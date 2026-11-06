@@ -945,7 +945,7 @@ fn fly(
     pictures: Query<&crate::creatures::body::animation::Animator>,
     mut tints: ResMut<crate::fx::FlashTints>,
     cursor: Res<crate::camera::CursorWorld>,
-    mut murks: ResMut<crate::murk::Murks>,
+    (mut murks, mut caves): (ResMut<crate::murk::Murks>, ResMut<crate::cave_murk::CaveMurks>),
 ) {
     let mut booms = Vec::new();
     let mut landed = Vec::new();
@@ -1101,10 +1101,16 @@ fn fly(
                 }
                 // (Into a murk's thick, or its heart: it stops there, and the
                 // murk has what it does: `murk::take`.)
-                if murks.thick(next) {
+                let (space, cave) = (murks.thick(next), caves.thick(next));
+                if space || cave {
                     let damage = s.cast.payloads.iter().map(|p| if let &Payload::Damage(d) = p { d } else { 0.0 }).sum();
                     let blast = s.cast.payloads.iter().map(|p| match *p { Payload::Blast { radius, .. } => radius as f32, Payload::Nova { radius, .. } => radius as f32, _ => 0.0 }).fold(0.0, f32::max);
-                    murks.struck(crate::murk::MurkHit { at: next, dir: s.vel.normalize_or(Vec2::X), damage, blast, shown: true });
+                    let hit = crate::murk::MurkHit { at: next, dir: s.vel.normalize_or(Vec2::X), damage, blast, shown: true };
+                    if space {
+                        murks.struck(hit);
+                    } else {
+                        caves.struck(hit);
+                    }
                     end = Some((None, Vec2::ZERO));
                     break;
                 }

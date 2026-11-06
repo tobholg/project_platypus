@@ -6093,21 +6093,36 @@ fn dig_script(mut commands: Commands, s: Res<Scenario>, mut sim: ResMut<SimWorld
 }
 
 /// `cavemurk`: see the list at the top.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn cavemurk_script(
     mut commands: Commands,
     s: Res<Scenario>,
     mut sim: ResMut<SimWorld>,
-    mut player: Query<(&mut Kinematics, &crate::creatures::Health), With<LocalPlayer>>,
+    mut player: Query<(&mut Kinematics, &crate::creatures::Health, &mut crate::hands::items::Inventory, &mut crate::gear::Equipment), With<LocalPlayer>>,
     mut murks: ResMut<crate::cave_murk::CaveMurks>,
-    mut cheats: ResMut<crate::devmenu::Cheats>,
+    (mut cheats, mut menu): (ResMut<crate::devmenu::Cheats>, ResMut<crate::devmenu::DevMenu>),
     mut st: Local<(u8, f32, Vec2)>,
+    (items, mut hand, mut mouse, mut cursor): (Option<Res<crate::hands::items::Items>>, ResMut<crate::hands::Hand>, ResMut<ButtonInput<MouseButton>>, ResMut<CursorOverride>),
 ) {
     if s.name != "cavemurk" {
         return;
     }
     let t = s.elapsed;
-    let Ok((mut k, health)) = player.single_mut() else { return };
+    let Ok((mut k, health, mut inv, mut eq)) = player.single_mut() else { return };
     cheats.god = std::env::var("CAVEMURK_MORTAL").is_err();
+    // (`CAVEMURK_SHOOT`: a repeater in hand, fired at it once it's this near.)
+    let shoot: Option<f32> = std::env::var("CAVEMURK_SHOOT").ok().and_then(|v| v.parse().ok());
+    if shoot.is_some() {
+        menu.open = false;
+    }
+    if let (Some(_), Some(items)) = (shoot, items.as_ref())
+        && inv.slots[0].map(|s| s.item) != items.id("starforged_repeater")
+    {
+        inv.slots[0] = items.id("starforged_repeater").map(|i| crate::hands::items::Stack::new(i, 1));
+        eq.worn[crate::gear::AMMO_FROM] = items.id("starmetal_shot").map(|i| crate::hands::items::Stack::new(i, 999));
+        hand.bar = 0;
+        hand.slot = 0;
+    }
     let (step, next, o) = &mut *st;
     // (In a real cave (`PLATYPUS_SURVEY_AT=cave` or `deep`): you stood on
     // the floor, it summoned in the open, as far off as `CAVEMURK_FAR`
@@ -6146,10 +6161,25 @@ fn cavemurk_script(
             *step = 3;
             *next = t;
         }
+        // (Firing at its heart, held down, once it's near enough.)
+        let aim = murks.about().first().map(|a| a.0).filter(|h| shoot.is_some_and(|r| h.distance(you) < r));
+        cursor.0 = aim;
+        match (aim.is_some(), mouse.pressed(MouseButton::Left)) {
+            (true, false) => mouse.press(MouseButton::Left),
+            (false, true) => mouse.release(MouseButton::Left),
+            _ => {}
+        }
+        if shoot.is_some() {
+            k.body.vel.x = 0.0;
+        }
         if *step == 3 && t >= *next {
             *next += 0.5;
-            for ((heart, mass, stuck, way), (off, seep)) in murks.about().into_iter().zip(murks.strays()) {
-                info!("cavemurk: t {t:.1} heart ({:.0}, {:.0}) mass ({:.0}, {:.0}) to you {:.0} stuck {stuck} way {way} off {off} seep {seep} hp {:.0}", heart.x, heart.y, mass.x, mass.y, heart.distance(you), health.hp);
+            for (((heart, mass, stuck, way), (off, seep)), mhp) in murks.about().into_iter().zip(murks.strays()).zip(murks.health()) {
+                info!("cavemurk: t {t:.1} heart ({:.0}, {:.0}) mass ({:.0}, {:.0}) to you {:.0} stuck {stuck} way {way} off {off} seep {seep} hp {:.0} its hp {mhp:.0}", heart.x, heart.y, mass.x, mass.y, heart.distance(you), health.hp);
+            }
+            if *step == 3 && murks.health().is_empty() {
+                info!("cavemurk: t {t:.1} it's gone");
+                *step = 4;
             }
         }
         return;

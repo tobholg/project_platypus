@@ -41,6 +41,7 @@ impl Plugin for CaveMurkPlugin {
         app.init_resource::<CaveMurks>()
             .init_resource::<CaveCanvas>()
             .add_systems(FixedUpdate, live.in_set(TickSet::Bodies).after(crate::creatures::move_creatures))
+            .add_systems(Update, numbers)
             .add_systems(PostUpdate, show.before(bevy::transform::TransformSystems::Propagate));
     }
 }
@@ -120,6 +121,68 @@ const LOOSE: f32 = 0.08;
 const BLOCK: f32 = 4.0;
 const SEEP_AFTER: f32 = 2.0;
 const SEEP: f32 = 45.0;
+/// Its health; a blow at its heart does half as much again. Torn, it
+/// keeps this share of its motes at the least (the rest go as it's hurt).
+const HP: f32 = 600.0;
+const HEART_HIT: f32 = 1.5;
+const LEAST: f32 = 0.35;
+/// Where shots read it: motes counted in squares this big (cells); a
+/// square with this many is thick (a shot stops there).
+const BIN: f32 = 2.0;
+const THICK: u16 = 2;
+/// A blade cuts it once a swing (ticks before the same blade may again).
+const CUT_AGAIN: u64 = 18;
+/// Dead: it spills apart and fades this long (s).
+const DIE: f32 = 2.2;
+/// Eating at you, it gulps every so often (s): what it's eaten since.
+const GULP: f32 = 0.5;
+/// Its attacks: the first so long (s) after it's after you, then one every
+/// so often (s, and up to so much more).
+const ATTACK_FIRST: f32 = 2.0;
+const ATTACK_EVERY: (f32, f32) = (3.0, 2.5);
+/// Lunging: from this near to this far (cells). It coils so long (s),
+/// gathering itself (drawn so much harder to its heart), then flies at
+/// about this speed (cells/s), its motes this near its heart with it; it
+/// hits so hard, flinging you.
+const LUNGE_R: (f32, f32) = (14.0, 60.0);
+const COIL: f32 = 0.6;
+const COIL_PULL: f32 = 2.5;
+const LUNGE_SPEED: f32 = 150.0;
+const LUNGE_TAKES: f32 = 16.0;
+const LUNGE_HIT: f32 = 12.0;
+const LUNGE_KNOCK: f32 = 260.0;
+/// Globs: so many, so many motes each, from this near to this far
+/// (cells), about so fast; each hurts so much and slimes you: drags you
+/// (s⁻¹) so long (s).
+const GLOBS: usize = 3;
+const GLOB_MOTES: usize = 30;
+const GLOB_R: (f32, f32) = (22.0, 120.0);
+const GLOB_SPEED: f32 = 170.0;
+const GLOB_HIT: f32 = 4.0;
+const SLIME: f32 = 4.0;
+const SLIMED: f32 = 1.6;
+/// Over you (this far across, this far up), it lets go and falls on you,
+/// hitting so hard where it lands, so near.
+const DROP_ACROSS: f32 = 12.0;
+const DROP_UP: (f32, f32) = (10.0, 90.0);
+const DROP_HIT: f32 = 16.0;
+const DROP_NEAR: f32 = 12.0;
+
+/// A glob of it in flight, so many motes.
+struct Glob {
+    pos: Vec2,
+    vel: Vec2,
+    n: usize,
+    /// Below nought: not thrown yet.
+    age: f32,
+}
+
+/// Thrown from `from` to land on `to`, about so fast: the velocity.
+fn lob(from: Vec2, to: Vec2, speed: f32) -> Vec2 {
+    let d = to - from;
+    let t = (d.length() / speed).clamp(0.25, 1.1);
+    d / t + Vec2::Y * 0.5 * GRAVITY * t
+}
 
 fn unit(seed: &[u64]) -> f32 {
     (hash(seed) % 100_000) as f32 / 100_000.0
@@ -180,10 +243,26 @@ pub struct CaveMurk {
     light: Entity,
     seed: u64,
     age: f32,
-    /// Eating at you: since its last gulp (s).
+    /// Eating at you: since its last gulp (s), and what it's eaten since.
     ate: f32,
+    owed: f32,
     /// Its motes cut off from it (not seeping yet), last tick.
     cut: usize,
+    hp: f32,
+    /// Just hurt (fading: it flares).
+    hurt: f32,
+    /// Dead this long: spilling apart, fading.
+    dying: Option<f32>,
+    /// Till its next attack (s). Coiling to lunge (s left); lunging (its
+    /// heart's flight); let go over you (s), to slam where it lands.
+    next: f32,
+    coil: Option<f32>,
+    leap: Option<Vec2>,
+    letgo: f32,
+    slam: bool,
+    /// Its globs in flight; you, slimed by them (s left).
+    globs: Vec<Glob>,
+    slimed: f32,
 }
 
 #[derive(Resource, Default)]
@@ -191,9 +270,34 @@ pub struct CaveMurks {
     list: Vec<CaveMurk>,
     /// Where scenarios want it to go instead of to you.
     pub goal: Option<Vec2>,
+    /// Motes a square (`BIN`), for shots; what's met it since.
+    bins: HashMap<IVec2, u16>,
+    hits: Vec<crate::murk::MurkHit>,
+    /// Where shots struck lately, and when (tick): a shot's own blast isn't
+    /// a second blow.
+    lately: Vec<(Vec2, u64)>,
+    /// Blades that cut it lately, and when (tick).
+    cut_by: Vec<(Entity, u64)>,
+    /// Numbers to float up off it: where, how much, at its heart.
+    numbers: Vec<(Vec2, f32, bool)>,
 }
 
 impl CaveMurks {
+    /// Thick with motes here, or its heart: a shot stops in it.
+    pub fn thick(&self, p: Vec2) -> bool {
+        !self.list.is_empty() && (self.bins.get(&(p / BIN).floor().as_ivec2()).is_some_and(|n| *n >= THICK) || self.list.iter().any(|m| m.dying.is_none() && m.heart.distance(p) < CORE_R))
+    }
+
+    /// A shot met it (`thick`): what it does is done next tick.
+    pub fn struck(&mut self, hit: crate::murk::MurkHit) {
+        self.hits.push(hit);
+    }
+
+    /// Each one's health (for the scenarios).
+    pub fn health(&self) -> Vec<f32> {
+        self.list.iter().map(|m| m.hp).collect()
+    }
+
     /// One at `at`, now.
     pub fn summon(&mut self, commands: &mut Commands, at: Vec2, seed: u64) {
         let light = commands.spawn((Name::new("Cave murk heart"), CaveLight, LightSource { color: HEART_LIGHT, flicker: 0.15 }, Transform::from_translation(at.extend(0.0)))).id();
@@ -205,7 +309,7 @@ impl CaveMurks {
                 Mote { pos, vel: Vec2::ZERO, stuck: false, floor: false, apart: 0.0, seep: false, buried: false }
             })
             .collect();
-        self.list.push(CaveMurk { heart: at, mass: at, mass_vel: Vec2::ZERO, motes, way: Vec::new(), goal: None, field: None, fall: 0.0, waited: 0.0, splat: 0.0, light, seed, age: 0.0, ate: 0.0, cut: 0 });
+        self.list.push(CaveMurk { heart: at, mass: at, mass_vel: Vec2::ZERO, motes, way: Vec::new(), goal: None, field: None, fall: 0.0, waited: 0.0, splat: 0.0, light, seed, age: 0.0, ate: 0.0, owed: 0.0, cut: 0, hp: HP, hurt: 0.0, dying: None, next: ATTACK_FIRST, coil: None, leap: None, letgo: 0.0, slam: false, globs: Vec::new(), slimed: 0.0 });
     }
 
     /// Each: its heart, its mass's middle, how many of its motes are
@@ -408,8 +512,23 @@ fn find_way(sim: &SimWorld, from: Vec2, to: Vec2, spread: (Vec2, Vec2)) -> (Vec<
 }
 
 /// Each cave murk's life, a tick: its way, its heart, its motes.
-fn live(mut sim: ResMut<SimWorld>, mut murks: ResMut<CaveMurks>, mut player: Query<(&mut Kinematics, &mut Health), With<LocalPlayer>>, mut hearts: Query<&mut Transform, With<CaveLight>>, mut sparks: ResMut<crate::vfx::Sparks>, mut sounds: MessageWriter<crate::sound::PlaySound>) {
+#[allow(clippy::too_many_arguments)]
+fn live(
+    mut commands: Commands,
+    mut sim: ResMut<SimWorld>,
+    mut murks: ResMut<CaveMurks>,
+    mut player: Query<(&mut Kinematics, &mut Health), With<LocalPlayer>>,
+    mut hearts: Query<&mut Transform, With<CaveLight>>,
+    mut sparks: ResMut<crate::vfx::Sparks>,
+    mut sounds: MessageWriter<crate::sound::PlaySound>,
+    mut booms: MessageReader<crate::fx::Explosion>,
+    mut trauma: ResMut<crate::fx::Trauma>,
+    (blades, mut stop): (Res<crate::combat::LiveBlades>, ResMut<crate::combat::HitStop>),
+) {
     if murks.list.is_empty() {
+        murks.bins.clear();
+        murks.hits.clear();
+        booms.clear();
         return;
     }
     let sim = &mut *sim;
@@ -417,9 +536,72 @@ fn live(mut sim: ResMut<SimWorld>, mut murks: ResMut<CaveMurks>, mut player: Que
     let tick = sim.world.tick();
     let you = player.single().ok().map(|(k, _)| k.body.pos);
     let goal = murks.goal.or(you);
+    // What struck it: shots (`struck`), blades through it (a cut a swing,
+    // where it's nearest its heart), blasts (not a shot's own, just after
+    // it struck).
+    let mut hits = std::mem::take(&mut murks.hits);
+    murks.lately.retain(|(_, at)| tick.saturating_sub(*at) < 4);
+    murks.lately.extend(hits.iter().map(|h| (h.at, tick)));
+    murks.cut_by.retain(|(_, at)| tick.saturating_sub(*at) < CUT_AGAIN);
+    let mut cuts = false;
+    for b in &blades.0 {
+        if murks.cut_by.iter().any(|(w, _)| *w == b.who) {
+            continue;
+        }
+        let near = |c: &Vec2| murks.list.iter().map(|m| m.heart.distance(*c)).fold(f32::MAX, f32::min);
+        let Some(at) = b.cells.iter().copied().filter(|c| murks.thick(*c)).min_by(|a, b| near(a).total_cmp(&near(b))) else { continue };
+        hits.push(crate::murk::MurkHit { at, dir: b.dir, damage: b.damage, blast: 0.0, shown: true });
+        murks.cut_by.push((b.who, tick));
+        cuts = true;
+    }
+    if cuts {
+        stop.hit(crate::combat::STOP);
+        trauma.0 = (trauma.0 + 0.12).min(1.0);
+    }
+    let lately = &murks.lately;
+    let blasts: Vec<_> = booms.read().filter(|b| lately.iter().all(|(s, _)| s.distance(b.at) > 6.0)).map(|b| crate::murk::MurkHit { at: b.at, dir: Vec2::ZERO, damage: b.power * 0.4, blast: b.radius, shown: true }).collect();
+    hits.extend(blasts);
+    let mut numbers = Vec::new();
     for m in &mut murks.list {
         m.age += dt;
         m.splat = (m.splat - dt * 1.5).max(0.0);
+        m.hurt = (m.hurt - dt * 2.5).max(0.0);
+        // Dead: its drops fall, scatter and fade.
+        if let Some(d) = &mut m.dying {
+            *d += dt;
+            for o in &mut m.motes {
+                o.vel.y -= GRAVITY * dt;
+                o.vel *= 1.0 - dt;
+                let p = o.pos + o.vel * dt;
+                if solid(sim, p) {
+                    o.vel = Vec2::ZERO;
+                } else {
+                    o.pos = p;
+                }
+            }
+            continue;
+        }
+        for h in &hits {
+            if let Some(n) = take(m, h, &mut sparks, &mut sounds) {
+                if n.2 {
+                    trauma.0 = (trauma.0 + 0.25).min(1.0);
+                }
+                numbers.push(n);
+            }
+        }
+        if m.hp <= 0.0 {
+            m.dying = Some(0.0);
+            info!("cave murk: dead at ({:.0}, {:.0})", m.heart.x, m.heart.y);
+            for (i, o) in m.motes.iter_mut().enumerate() {
+                let out = (o.pos - m.heart).normalize_or(Vec2::from_angle(i as f32));
+                o.vel += out * (40.0 + 110.0 * unit(&[m.seed, i as u64, 0xDE])) + Vec2::Y * 60.0;
+                o.seep = false;
+            }
+            sparks.emit(&SPLAT, 40, m.heart, Vec2::Y, Vec2::ZERO);
+            sounds.write(crate::sound::PlaySound::at("murk_death", m.heart).volume(0.8).pitch(0.6));
+            trauma.0 = (trauma.0 + 0.4).min(1.0);
+            continue;
+        }
         // Its way: to you, when you're near enough.
         let target = goal.filter(|g| g.distance(m.heart) < if m.goal.is_some() { LEASH } else { AGGRO });
         if (tick + m.seed).is_multiple_of(PATH_EVERY) || target.is_some() != m.goal.is_some() {
@@ -464,18 +646,91 @@ fn live(mut sim: ResMut<SimWorld>, mut murks: ResMut<CaveMurks>, mut player: Que
         let hc = m.heart.floor().as_ivec2();
         let unheld = ![IVec2::X, IVec2::NEG_X, IVec2::Y, IVec2::NEG_Y, IVec2::new(0, -2)].iter().any(|s| solid_cell(sim, hc + *s));
         let landed = solid_cell(sim, hc - IVec2::Y) || solid_cell(sim, hc - IVec2::new(0, 2));
+        // Its attacks, after you (not while it's eating you, falling or
+        // flying): over you, it lets go and falls on you; near, it coils
+        // and lunges; further, it lobs globs of itself.
+        m.slimed = (m.slimed - dt).max(0.0);
+        m.letgo = (m.letgo - dt).max(0.0);
+        if m.goal.is_none() {
+            m.next = m.next.max(ATTACK_FIRST);
+        }
+        m.next -= dt;
+        if let Some(y) = you.filter(|_| m.next <= 0.0 && m.goal.is_some() && m.coil.is_none() && m.leap.is_none() && m.fall == 0.0 && m.ate == 0.0) {
+            let d = y - m.heart;
+            let seen = clear(sim, m.heart, y);
+            let roll = unit(&[m.seed, tick, 0xA7]);
+            let rest = ATTACK_EVERY.0 + ATTACK_EVERY.1 * unit(&[m.seed, tick, 0xA8]);
+            if seen && d.x.abs() < DROP_ACROSS && -d.y > DROP_UP.0 && -d.y < DROP_UP.1 && !landed {
+                m.letgo = 1.5;
+                m.slam = true;
+                m.fall = 1.0;
+                m.next = rest;
+                sounds.write(crate::sound::PlaySound::at("murk_hit", m.heart).volume(0.5).pitch(0.4));
+                debug!("cave murk: lets go over you");
+            } else if seen && d.length() > LUNGE_R.0 && d.length() < LUNGE_R.1 && roll < 0.6 {
+                m.coil = Some(COIL);
+                m.next = rest;
+                sounds.write(crate::sound::PlaySound::at("murk_death", m.heart).volume(0.3).pitch(0.5));
+                debug!("cave murk: coils");
+            } else if d.length() > GLOB_R.0 && d.length() < GLOB_R.1 && clear(sim, m.heart + Vec2::Y * 3.0, m.heart + Vec2::Y * 3.0 + d.normalize_or_zero() * 12.0) && m.motes.len() > GLOBS * GLOB_MOTES * 4 {
+                let dir = d.normalize_or_zero();
+                for g in 0..GLOBS {
+                    // (Torn off its side toward you.)
+                    let from = m.heart + dir * 3.0;
+                    let mut near: Vec<(usize, f32)> = m.motes.iter().enumerate().filter(|(_, o)| !o.seep).map(|(i, o)| (i, o.pos.distance_squared(from))).collect();
+                    near.select_nth_unstable_by(GLOB_MOTES - 1, |a, b| a.1.total_cmp(&b.1));
+                    let mut gone: Vec<usize> = near[..GLOB_MOTES].iter().map(|n| n.0).collect();
+                    gone.sort_unstable_by(|a, b| b.cmp(a));
+                    for i in gone {
+                        m.motes.swap_remove(i);
+                    }
+                    let at = m.heart + Vec2::Y * 3.0 + dir * 4.0;
+                    let off = Vec2::new(unit(&[m.seed, tick, g as u64, 1]) - 0.5, unit(&[m.seed, tick, g as u64, 2]) - 0.5) * 14.0;
+                    let speed = GLOB_SPEED * (0.85 + 0.3 * unit(&[m.seed, tick, g as u64, 3]));
+                    m.globs.push(Glob { pos: at, vel: lob(at, y + off, speed) * (1.0 + 0.06 * g as f32), n: GLOB_MOTES, age: -0.12 * g as f32 });
+                }
+                m.next = rest;
+                sounds.write(crate::sound::PlaySound::at("murk_hit", m.heart).volume(0.6).pitch(1.3));
+                debug!("cave murk: lobs globs");
+            } else {
+                m.next = 0.4;
+            }
+        }
+        // (Coiled: it springs at you, its heart and what's round it.)
+        if let Some(c) = &mut m.coil {
+            *c -= dt;
+            if *c <= 0.0 {
+                m.coil = None;
+                if let Some(y) = you {
+                    let v = lob(m.heart, y + Vec2::Y * 2.0, LUNGE_SPEED);
+                    m.leap = Some(v);
+                    for (i, o) in m.motes.iter_mut().enumerate() {
+                        if !o.seep && o.pos.distance_squared(m.heart) < LUNGE_TAKES * LUNGE_TAKES {
+                            o.vel = v * (0.85 + 0.25 * unit(&[m.seed, tick, i as u64, 0xB1]));
+                        }
+                    }
+                    sounds.write(crate::sound::PlaySound::at("murk_hit", m.heart).volume(0.7).pitch(0.8));
+                    debug!("cave murk: lunges");
+                }
+            }
+        }
         // (Its way drops here: straight down, cell after cell.)
         let sheer = m.way.len() > 4 && m.way[..5].windows(2).all(|p| p[1] - p[0] == IVec2::NEG_Y);
         let dropping = (unheld && sheer) || (m.fall > 0.0 && !landed);
         m.fall = if dropping { (m.fall + GRAVITY * dt).min(TOP) } else { 0.0 };
         let (want, speed) = match on {
-            Some(_) if dropping => (m.heart - Vec2::Y * 50.0, m.fall.max(CRAWL)),
+            _ if m.coil.is_some() => (m.heart, 0.0),
+            _ if dropping => (m.heart - Vec2::Y * 50.0, m.fall.max(CRAWL)),
             Some(n) if round > KEEP => (n, CRAWL),
             Some(_) if round > KEEP * 0.3 && m.waited < WAIT => (m.heart, 0.0),
             _ => (mass, CRAWL.max(m.mass_vel.length()) * 1.5),
         };
         m.waited = if speed == 0.0 { m.waited + dt } else if round > KEEP { 0.0 } else { m.waited };
-        let step = ((want - m.heart) * HELD).clamp_length_max(speed) * dt;
+        // (Lunging: it flies, falling, till it lands or meets rock.)
+        if let Some(v) = &mut m.leap {
+            v.y -= GRAVITY * dt;
+        }
+        let step = m.leap.unwrap_or(((want - m.heart) * HELD).clamp_length_max(speed)) * dt;
         // (Less than a cell at a time, an axis at a time: it lands on what
         // it falls onto, however fast.)
         let n = (step.abs().max_element() / 0.8).ceil().max(1.0) as usize;
@@ -483,12 +738,20 @@ fn live(mut sim: ResMut<SimWorld>, mut murks: ResMut<CaveMurks>, mut player: Que
         for _ in 0..n {
             if !solid(sim, Vec2::new(m.heart.x + s.x, m.heart.y)) {
                 m.heart.x += s.x;
+            } else if let Some(v) = &mut m.leap {
+                v.x *= -0.2;
             }
             if !solid(sim, Vec2::new(m.heart.x, m.heart.y + s.y)) {
                 m.heart.y += s.y;
             } else if s.y < 0.0 {
                 m.fall = 0.0;
+                if m.leap.take().is_some() {
+                    m.splat = 1.0;
+                    sparks.emit(&SPLAT, 3, m.heart, Vec2::Y, Vec2::ZERO);
+                }
                 break;
+            } else if let Some(v) = &mut m.leap {
+                v.y = 0.0;
             }
         }
         // Its motes: pressing apart, dragging each other, drawn to its
@@ -498,6 +761,7 @@ fn live(mut sim: ResMut<SimWorld>, mut murks: ResMut<CaveMurks>, mut player: Que
             grid.entry((o.pos / PRESS_R).floor().as_ivec2()).or_default().push(i as u16);
         }
         let heart = m.heart;
+        let (letgo, coiling) = (m.letgo > 0.0, m.coil.is_some());
         let age = m.age;
         let field = m.field.as_ref();
         let here = field.and_then(|f| f.on(heart)).map_or(0, |(_, c)| c);
@@ -589,16 +853,17 @@ fn live(mut sim: ResMut<SimWorld>, mut murks: ResMut<CaveMurks>, mut player: Que
                 a += (dir * FLOW - o.vel) * FLOW_K;
             } else {
                 let loose = if joined(o.pos) { 1.0 } else { LOOSE };
-                a += to.normalize_or_zero() * PULL * l.min(PULL_FAR) * loose * if climbing { CLIMB_PULL } else { 1.0 };
+                a += to.normalize_or_zero() * PULL * l.min(PULL_FAR) * loose * if coiling { COIL_PULL } else if climbing { CLIMB_PULL } else { 1.0 };
             }
             let weight = match (o.stuck, climbing) {
+                _ if letgo => 1.0,
                 (true, true) => 0.0,
                 (true, false) => CLING,
                 (false, true) => CLIMB_WEIGHT,
                 (false, false) => 1.0,
             };
             a.y -= GRAVITY * weight;
-            if o.stuck && !o.floor {
+            if o.stuck && !o.floor && !letgo {
                 a -= o.vel * STICKY;
             }
             acc[i] = a;
@@ -670,17 +935,154 @@ fn live(mut sim: ResMut<SimWorld>, mut murks: ResMut<CaveMurks>, mut player: Que
                 let much = (on as f32 / ENGULF as f32).min(1.0);
                 let k = &mut *k;
                 k.body.vel *= 1.0 - (ENGULF_DRAG * much * dt).min(1.0);
-                h.harm_by(ENGULF_HIT * much * dt, Harm::Void, || crate::death::Cause::new("The cave murk", "swallowed by the cave murk"));
+                // (A gulp at a time, not a trickle.)
+                m.owed += ENGULF_HIT * much * dt;
                 m.ate += dt;
-                if m.ate > 0.4 {
+                if m.ate > GULP {
                     m.ate = 0.0;
-                    sounds.write(crate::sound::PlaySound::at("murk_hit", k.body.pos).volume(0.35).pitch(0.6));
+                    h.harm_by(std::mem::take(&mut m.owed), Harm::Void, || crate::death::Cause::new("The cave murk", "swallowed by the cave murk"));
+                    sounds.write(crate::sound::PlaySound::at("murk_hit", k.body.pos).volume(0.45).pitch(0.6));
                 }
+            } else {
+                m.ate = 0.0;
+                m.owed = 0.0;
+            }
+            let k = &mut *k;
+            let (you, half) = (k.body.pos, k.body.half);
+            let inside = |p: Vec2, r: f32| ((p - you).abs() - half).max_element() < r;
+            let cause = || crate::death::Cause::new("The cave murk", "crushed by the cave murk");
+            // (Lunging into you: a blow, flinging you; it stops there, on
+            // you.)
+            if m.leap.is_some() && inside(m.heart, 3.0) {
+                let v = m.leap.take().unwrap_or_default();
+                h.harm_by(LUNGE_HIT, Harm::Void, cause);
+                k.body.vel += (v.normalize_or_zero() * LUNGE_KNOCK).with_y(LUNGE_KNOCK * 0.5);
+                m.splat = 1.0;
+                sparks.emit(&SPLAT, 3, m.heart, Vec2::Y, Vec2::ZERO);
+                sounds.write(crate::sound::PlaySound::at("murk_death", m.heart).volume(0.7).pitch(0.7));
+            }
+            // (Let go over you, landed: a slam, near you.)
+            if m.slam && m.fall == 0.0 && m.letgo < 1.45 {
+                m.slam = false;
+                if m.heart.distance(you) < DROP_NEAR + half.y {
+                    h.harm_by(DROP_HIT, Harm::Void, cause);
+                    k.body.vel.x += (you.x - m.heart.x).signum() * 120.0;
+                    sounds.write(crate::sound::PlaySound::at("murk_death", m.heart).volume(0.7).pitch(0.5));
+                }
+            }
+            // (Its globs: falling, stuck to what they meet (you: slimed, and
+            // hurt), back to motes there (cut off: they seep home).)
+            let mut landed: Vec<(Vec2, Vec2, usize)> = Vec::new();
+            m.globs.retain_mut(|g| {
+                g.age += dt;
+                if g.age < 0.0 {
+                    g.pos = m.heart + Vec2::Y * 3.0;
+                    return true;
+                }
+                g.vel.y -= GRAVITY * dt;
+                let d = g.vel * dt;
+                let n = (d.abs().max_element() / 0.8).ceil().max(1.0) as usize;
+                for _ in 0..n {
+                    let p = g.pos + d / n as f32;
+                    if inside(p, 1.5) {
+                        h.harm_by(GLOB_HIT, Harm::Void, cause);
+                        m.slimed = SLIMED;
+                        sounds.write(crate::sound::PlaySound::at("murk_hit", p).volume(0.5).pitch(1.1));
+                        landed.push((p, Vec2::ZERO, g.n));
+                        return false;
+                    }
+                    if solid(sim, p) || g.age > 3.0 {
+                        landed.push((g.pos, -g.vel * 0.05, g.n));
+                        return false;
+                    }
+                    g.pos = p;
+                }
+                true
+            });
+            for (at, vel, n) in landed {
+                sparks.emit(&SPLAT, 2, at, Vec2::Y, Vec2::ZERO);
+                for i in 0..n {
+                    let j = Vec2::new(unit(&[m.seed, tick, i as u64, 0xC1]) - 0.5, unit(&[m.seed, tick, i as u64, 0xC2]) - 0.5) * 2.0;
+                    let p = if solid(sim, at + j) { at } else { at + j };
+                    m.motes.push(Mote { pos: p, vel, stuck: false, floor: false, apart: 0.0, seep: false, buried: false });
+                }
+            }
+            if m.slimed > 0.0 {
+                k.body.vel *= 1.0 - (SLIME * dt).min(1.0);
             }
         }
         if let Ok(mut tf) = hearts.get_mut(m.light) {
             tf.translation = m.heart.extend(tf.translation.z);
         }
+    }
+    // (Dead and faded: gone.)
+    murks.list.retain(|m| {
+        let gone = m.dying.is_some_and(|d| d > DIE);
+        if gone {
+            commands.entity(m.light).despawn();
+        }
+        !gone
+    });
+    murks.numbers.extend(numbers);
+    let CaveMurks { list, bins, .. } = &mut *murks;
+    bins.clear();
+    for o in list.iter().filter(|m| m.dying.is_none()).flat_map(|m| m.motes.iter().filter(|o| !o.seep)) {
+        *bins.entry((o.pos / BIN).floor().as_ivec2()).or_default() += 1;
+    }
+}
+
+/// A blow in it: at its heart, twice as hard. It's torn: the drops nearest
+/// the blow go (down to what its health leaves it), those round it thrown
+/// back; a spray of it, a wet tear of a sound. What it did, to float up:
+/// where, how much, at its heart.
+fn take(m: &mut CaveMurk, h: &crate::murk::MurkHit, sparks: &mut crate::vfx::Sparks, sounds: &mut MessageWriter<crate::sound::PlaySound>) -> Option<(Vec2, f32, bool)> {
+    let heart = h.at.distance(m.heart) < CORE_R + 1.5 + h.blast * 0.5;
+    let r = 4.0 + h.blast * 2.0;
+    if !heart && !m.motes.iter().any(|o| !o.seep && o.pos.distance_squared(h.at) < r * r) {
+        return None;
+    }
+    let damage = (h.damage + h.blast * 2.0) * if heart { HEART_HIT } else { 1.0 };
+    m.hp -= damage;
+    m.hurt = if heart { 1.0 } else { m.hurt.max(0.5) };
+    let keep = (MOTES as f32 * (LEAST + (1.0 - LEAST) * (m.hp / HP).max(0.0))) as usize;
+    let tear = m.motes.len().saturating_sub(keep);
+    if tear > 0 {
+        let mut near: Vec<(usize, f32)> = m.motes.iter().enumerate().map(|(i, o)| (i, o.pos.distance_squared(h.at))).collect();
+        near.select_nth_unstable_by(tear - 1, |a, b| a.1.total_cmp(&b.1));
+        let mut gone = vec![false; m.motes.len()];
+        for &(i, _) in &near[..tear] {
+            gone[i] = true;
+        }
+        let mut i = 0;
+        m.motes.retain(|_| {
+            i += 1;
+            !gone[i - 1]
+        });
+    }
+    for o in &mut m.motes {
+        let d = o.pos.distance(h.at);
+        if d < r * 1.5 {
+            let away = if h.blast > 0.0 { (o.pos - h.at).normalize_or(Vec2::Y) } else { (h.dir + (o.pos - h.at).normalize_or_zero() * 0.5).normalize_or(Vec2::Y) };
+            o.vel += away * 140.0 * (1.0 - d / (r * 1.5));
+        }
+    }
+    sparks.emit(&SPLAT, (6 + tear).min(30), h.at, -h.dir, Vec2::ZERO);
+    sounds.write(crate::sound::PlaySound::at(if heart { "murk_death" } else { "murk_hit" }, h.at).volume(0.4).pitch(if heart { 0.9 } else { 0.7 }));
+    h.shown.then_some((h.at, damage, heart))
+}
+
+/// What blows did to it, floating up (with damage numbers on): ember for
+/// its body (a stream of shots adds up on one), big gold with a "!" for
+/// its heart.
+fn numbers(mut commands: Commands, display: Res<crate::display::Display>, mut murks: ResMut<CaveMurks>, mut q: Query<(&mut crate::creatures::body::hurt::DamageNumber, &mut Text2d)>, mut last: Local<Option<Entity>>, mut n: Local<u32>) {
+    for (at, amount, heart) in std::mem::take(&mut murks.numbers) {
+        if !display.damage_numbers || amount <= 0.0 {
+            continue;
+        }
+        *n = n.wrapping_add(1);
+        let at = at + Vec2::new((*n % 5) as f32 * 3.0 - 6.0, 7.0);
+        let color = if heart { Color::srgb(1.0, 0.82, 0.2) } else { Color::srgb(1.0, 0.6, 0.3) };
+        crate::creatures::body::hurt::float_number(&mut commands, &mut q, &mut last, at, amount, color, heart);
     }
 }
 
@@ -716,8 +1118,10 @@ fn show(
     let Ok((cam, loader)) = camera.single() else { return };
     let Some(mut px) = canvas.0.frame(&mut commands, &mut images, &mut sprites, cam.translation().truncate(), loader.half_extent, !murks.list.is_empty()) else { return };
     let t = time.elapsed_secs();
-    let rgba = |c: [f32; 3], a: f32| [c[0].min(255.0) as u8, c[1].min(255.0) as u8, c[2].min(255.0) as u8, (a.clamp(0.0, 1.0) * 255.0) as u8];
     for m in &murks.list {
+        // (Dead: fading.)
+        let fade = m.dying.map_or(1.0, |d| (1.0 - d / DIE).max(0.0));
+        let rgba = |c: [f32; 3], a: f32| [c[0].min(255.0) as u8, c[1].min(255.0) as u8, c[2].min(255.0) as u8, (a.clamp(0.0, 1.0) * fade * 255.0) as u8];
         let (lo, hi) = m.motes.iter().fold((Vec2::MAX, Vec2::MIN), |(lo, hi), o| (lo.min(o.pos), hi.max(o.pos)));
         if lo.x > hi.x {
             continue;
@@ -767,7 +1171,7 @@ fn show(
         }
         let glow: Vec<u16> = (0..w * h).map(|i| ((i / w).saturating_sub(gr)..(i / w + gr + 1).min(h)).map(|j| rows[j * w + i % w]).sum()).collect();
         let breathe = 0.8 + 0.2 * (t * 1.7 + m.seed as f32).sin();
-        let flare = m.splat;
+        let flare = m.splat.max(m.hurt).max(m.coil.map_or(0.0, |c| 1.0 - c / COIL));
         for y in 0..h {
             for x in 0..w {
                 let i = y * w + x;
@@ -817,8 +1221,28 @@ fn show(
                 px.put(b.x.floor() as i32, b.y.floor() as i32, rgba([120.0, 46.0, 14.0], 0.6));
             }
         }
-        // Its heart, a slow ember beating in it.
-        let beat = (t * std::f32::consts::TAU * 0.8).sin().max(0.0).powi(3);
+        // Its globs: dark balls, an ember skin lit on top, a smear behind.
+        for g in m.globs.iter().filter(|g| g.age >= 0.0) {
+            let c = g.pos.floor().as_ivec2();
+            let back = g.pos - g.vel.normalize_or_zero() * 3.0;
+            px.put(back.x.floor() as i32, back.y.floor() as i32, rgba([110.0, 40.0, 12.0], 0.55));
+            for dy in -3..=3 {
+                for dx in -3..=3 {
+                    let l = Vec2::new(dx as f32, dy as f32).length();
+                    if l <= 3.3 {
+                        let rim = l > 2.2;
+                        let col = if rim && dy >= 0 { [220.0, 92.0, 22.0] } else if rim { [120.0, 42.0, 12.0] } else { [18.0, 8.0, 4.0] };
+                        px.put(c.x + dx, c.y + dy, rgba(col, 1.0));
+                    }
+                }
+            }
+        }
+        // Its heart, a slow ember beating in it (hurt, or coiling: flaring
+        // white-hot).
+        if m.dying.is_some() {
+            continue;
+        }
+        let beat = (t * std::f32::consts::TAU * 0.8).sin().max(0.0).powi(3).max(m.hurt).max(flare);
         let c = m.heart.floor().as_ivec2();
         let r = CORE_R * (0.75 + 0.15 * beat);
         let ri = r.ceil() as i32;

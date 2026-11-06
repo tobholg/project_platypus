@@ -260,7 +260,7 @@ fn fly(
     mut arrows: Query<(Entity, &mut Arrow, &mut Transform)>,
     targets: Query<Target, With<Health>>,
     factions: Query<&crate::creatures::factions::Faction>,
-    mut murks: ResMut<crate::murk::Murks>,
+    (mut murks, mut caves): (ResMut<crate::murk::Murks>, ResMut<crate::cave_murk::CaveMurks>),
 ) {
     let Some(def) = weapons.as_ref().and_then(|w| w.arrow_def().cloned()) else { return };
     for (e, mut a, mut tf) in &mut arrows {
@@ -322,8 +322,13 @@ fn fly(
                 break 'flight;
             }
             // (Into a murk's thick: it stops there, tearing what it meets.)
-            if a.damage > 0.0 && murks.thick(tip) {
-                murks.struck(crate::murk::MurkHit { at: tip, dir, damage: a.damage, blast: 0.0, shown: true });
+            if a.damage > 0.0 && (murks.thick(tip) || caves.thick(tip)) {
+                let hit = crate::murk::MurkHit { at: tip, dir, damage: a.damage, blast: 0.0, shown: true };
+                if murks.thick(tip) {
+                    murks.struck(hit);
+                } else {
+                    caves.struck(hit);
+                }
                 commands.entity(e).despawn();
                 break 'flight;
             }
