@@ -178,7 +178,9 @@ impl Shape {
     /// rim (a sphere's would stand steep there, blocky from the front).
     fn crowns_at(&self, x: f32, z: f32) -> (f32, f32, Option<Crown>) {
         let r = self.crowns;
-        if r <= 0.0 {
+        // (Trees standing apart aren't of the land's shape: they're
+        // painted over it, each whole (`standing`).)
+        if r <= 0.0 || self.stand > 0.0 {
             return (0.0, 0.0, None);
         }
         // (Its edge a slope, rising over a few trees' width: seen from the
@@ -235,6 +237,31 @@ impl Shape {
         // (Under the crowns, a canopy's floor: no gaps through the wood;
         // bushes in clumps on it, the undergrowth.)
         (best, if open { 0.0 } else { floor + self.undergrowth(x, z) * edge }, tree)
+    }
+
+    /// The trees standing apart (`stand`) whose crown or trunk may cross
+    /// column `x`: each where it stands (across, away), its crown's size,
+    /// and its own numbers' key.
+    fn standing(&self, x: f32) -> Vec<(f32, f32, f32, (i64, i64, u64))> {
+        let r = self.crowns;
+        let cell = r * 1.15;
+        let s = self.seed ^ 0x7ee;
+        let cx = (x / cell).floor() as i64;
+        let mut out = Vec::new();
+        for gx in cx - 3..=cx + 3 {
+            for gz in 0..=(self.deep / cell) as i64 {
+                if hash(gx, gz, s) > self.trees {
+                    continue;
+                }
+                let px = (gx as f32 + 0.15 + 0.7 * hash(gx, gz, s ^ 1)) * cell;
+                let pz = (gz as f32 + 0.15 + 0.7 * hash(gx, gz, s ^ 2)) * cell;
+                let ri = r * (0.6 + 0.8 * hash(gx, gz, s ^ 3));
+                if (x - px).abs() < ri * 1.8 {
+                    out.push((px, pz, ri, (gx, gz, s)));
+                }
+            }
+        }
+        out
     }
 
     /// The tree whose crown is at (x, z), if one is: its middle across, its
@@ -359,10 +386,6 @@ fn under_crown(shape: &Shape, x: f32, below: f32, row: f32, px: f32, ri: f32) ->
         let u = (dx / tw).clamp(-1.0, 1.0);
         return Texel { n: normalize([u * 0.85, 0.1, -0.6]), mat: SNOW, crest: false, stroke: noise2(x * 2.0, row / 1.5, shape.seed ^ 0xd8) > 0.78, up: 0.55 };
     }
-    // (A tree standing in the open: past its trunk, the meadow behind it.)
-    if shape.stand > 0.0 {
-        return Texel { n: normalize([0.0, 0.8, -0.6]), mat: ROCK, crest: false, stroke: false, up: 0.7 + 0.2 * k };
-    }
     // (Far trunks, thin and dark, now and then.)
     let far = hash((x * 0.8).floor() as i64, 7, shape.seed ^ 0xd9) < 0.1;
     Texel { n: normalize([0.0, 0.15, -0.99]), mat: ROCK, crest: false, stroke: far, up: 0.05 + 0.3 * k }
@@ -443,6 +466,55 @@ pub fn strip(shape: &Shape, x0: i64, w: usize, h: usize, foot: f32, detail: f32)
                 top = py;
             }
             z += dz;
+        }
+        // Trees standing apart on it, the far ones first: each a trunk up
+        // from where it stands and a crown on it (a ball of leaves, a few
+        // bunches round it), over whatever's behind.
+        if shape.stand > 0.0 && shape.crowns > 0.0 {
+            let mut trees = shape.standing(xf);
+            trees.sort_by(|a, b| b.1.total_cmp(&a.1));
+            for (px, pz, ri, key) in trees {
+                let base = foot - (shape.height(px, pz) + pz * shape.tilt);
+                let trunk = ri * shape.stand;
+                let dx = xf - px;
+                let tw = 0.5 + ri * 0.08;
+                for y in 0..h {
+                    // (Up from its foot, in units.)
+                    let up = base - (y as f32 + 0.5) / detail;
+                    if up < 0.0 || up > trunk + ri * 2.2 {
+                        continue;
+                    }
+                    // Its crown: the ball, and three bunches round it.
+                    let mut leaf: Option<[f32; 3]> = None;
+                    let balls = (0..4u64).map(|b| {
+                        if b == 0 {
+                            (0.0, trunk + ri * 0.75, ri)
+                        } else {
+                            let a = (hash(key.0, key.1, key.2 ^ (10 + b)) + b as f32 * 0.33) * std::f32::consts::TAU;
+                            (a.cos() * ri * 0.6, trunk + ri * (0.8 + a.sin() * 0.45), ri * (0.45 + 0.2 * hash(key.0, key.1, key.2 ^ (20 + b))))
+                        }
+                    });
+                    for (bx, by, br) in balls {
+                        let (ux, uy) = ((dx - bx) / br, (up - by) / (br * 0.9));
+                        let d2 = ux * ux + uy * uy;
+                        if d2 < 1.0 && leaf.is_none_or(|n: [f32; 3]| n[2] > -(1.0 - d2).sqrt()) {
+                            leaf = Some([ux, uy, -(1.0 - d2).sqrt()]);
+                        }
+                    }
+                    let i = (y * w + xi) * 4;
+                    if let Some(n) = leaf {
+                        let row = y as f32 / detail;
+                        let ruffle = |k: u64| noise2(xf / 1.9, row / 1.6, shape.seed ^ k) - 0.5;
+                        let rim = n[2] > -0.3 && n[1] > 0.0;
+                        let t = Texel { n: normalize([n[0] + ruffle(0xe1) * 0.9, n[1] + 0.25, n[2] + ruffle(0xe2) * 0.6]), mat: SCRUB, crest: rim, stroke: false, up: 0.6 };
+                        out[i..i + 4].copy_from_slice(&encode(&t));
+                    } else if dx.abs() < tw && up < trunk + ri * 0.4 {
+                        let u = (dx / tw).clamp(-1.0, 1.0);
+                        let t = Texel { n: normalize([u * 0.85, 0.1, -0.6]), mat: SNOW, crest: false, stroke: noise2(xf * 2.0, y as f32 / detail / 1.5, shape.seed ^ 0xd8) > 0.78, up: 0.55 };
+                        out[i..i + 4].copy_from_slice(&encode(&t));
+                    }
+                }
+            }
         }
         // Flowers and mushrooms over its grass, sparse (each where its
         // place says: tiles join).
