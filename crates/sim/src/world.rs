@@ -2527,18 +2527,25 @@ impl World {
             return;
         }
         let mats = self.materials.clone();
-        let bodies = std::mem::take(&mut self.bodies);
+        let mut evs = Vec::new();
+        let mut bodies: Vec<Option<Body>> = std::mem::take(&mut self.bodies).into_iter().map(Some).collect();
         let mut flying = Vec::with_capacity(bodies.len());
         let mut settled = Vec::new();
-        for mut body in bodies {
+        for i in 0..bodies.len() {
+            let Some(mut body) = bodies[i].take() else { continue };
             let ev = {
                 let world = &*self;
                 let hinge = body.hinge;
                 let solid = |p: CellPos| world.body_surface(p, hinge);
                 let mats = &world.materials;
                 let liquid = |p: CellPos| world.get(p).filter(|c| !c.is_air()).map(|c| mats.phys(c.material)).filter(|ph| ph.kind == Kind::Liquid).map(|ph| ph.density as f32);
-                body.step(&solid, &liquid, world.climate.gravity_f(body.pos[1]))
+                body.step(&solid, &liquid, &mut bodies, world.climate.gravity_f(body.pos[1]))
             };
+            bodies[i] = Some(body);
+            evs.push(ev);
+        }
+        for (body, ev) in bodies.into_iter().zip(evs) {
+            let Some(mut body) = body else { continue };
             if ev.shed {
                 let mut rng = self.rng_for(0x1EAF, CellPos::new(body.id as i32, 0));
                 for (at, leaf, vel) in body.shed(&mats) {

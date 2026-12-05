@@ -480,7 +480,10 @@ impl Body {
     /// One tick. `solid` says what a world cell is to the body; `g`, how
     /// much gravity there is where it is (1: the ground's).
     /// `liquid`: how dense the liquid at a world cell is, if it's one.
-    pub(crate) fn step(&mut self, solid: &impl Fn(CellPos) -> Option<Surface>, liquid: &impl Fn(CellPos) -> Option<f32>, g: f32) -> BodyEvents {
+    /// `others`: the other bodies in flight (none where this one is, in
+    /// the list): it doesn't pass through those that are loose things as
+    /// it is (`bumps`), and they knock each other about by their weight.
+    pub(crate) fn step(&mut self, solid: &impl Fn(CellPos) -> Option<Surface>, liquid: &impl Fn(CellPos) -> Option<f32>, others: &mut [Option<Body>], g: f32) -> BodyEvents {
         let mut ev = BodyEvents::default();
         self.age += 1;
         // In a liquid: borne up by what it pushes aside (each point under,
@@ -505,7 +508,16 @@ impl Body {
         let n = ((self.top_speed() + GRAVITY) / MAX_SUBSTEP_TRAVEL).ceil().clamp(1.0, MAX_SUBSTEPS as f32) as u32;
         let h = 1.0 / n as f32;
         let mut touched = false;
-        let mut contacts: Vec<([f32; 2], [f32; 2])> = Vec::new();
+        let mut contacts: Vec<Contact> = Vec::new();
+        // (Those near enough to touch this tick.)
+        let reach = self.radius + self.top_speed() + GRAVITY + 2.0;
+        let near: Vec<usize> = if self.bumps() {
+            (0..others.len())
+                .filter(|&i| others[i].as_ref().is_some_and(|o| o.bumps() && len([o.pos[0] - self.pos[0], o.pos[1] - self.pos[1]]) < reach + o.radius + o.top_speed()))
+                .collect()
+        } else {
+            Vec::new()
+        };
         for _ in 0..n {
             self.vel[1] -= GRAVITY * g * h;
             self.pos = [self.pos[0] + self.vel[0] * h, self.pos[1] + self.vel[1] * h];
@@ -523,8 +535,26 @@ impl Body {
                     // How far inside the cell, measured from its open side.
                     let from_center = [p[0] - (cell.x as f32 + 0.5), p[1] - (cell.y as f32 + 0.5)];
                     deepest = deepest.max((0.5 - dot(from_center, n)).clamp(0.0, 1.0));
-                    contacts.push((arm, n));
+                    contacts.push(Contact { arm, n, other: None });
                     on_front |= s == Surface::Front;
+                    continue;
+                }
+                // Inside another body: out of it the way that's open
+                // (towards what's not it, round the point).
+                for &i in &near {
+                    let Some(o) = others[i].as_ref() else { continue };
+                    if o.sample(p).is_none() {
+                        continue;
+                    }
+                    let inside = |c: CellPos| o.sample([c.x as f32 + 0.5, c.y as f32 + 0.5]).map(|_| Surface::Front);
+                    let rel = self.velocity_at(p);
+                    let vo = o.velocity_at(p);
+                    let n = surface_normal(&inside, cell, [rel[0] - vo[0], rel[1] - vo[1]]);
+                    let arm = [p[0] - self.pos[0], p[1] - self.pos[1]];
+                    deepest = deepest.max(0.35);
+                    contacts.push(Contact { arm, n, other: Some((i, [p[0] - o.pos[0], p[1] - o.pos[1]])) });
+                    on_front = true;
+                    break;
                 }
             }
             if !ev.shed && !self.foliage.is_empty() {
@@ -536,12 +566,12 @@ impl Body {
             touched = true;
             self.rests_on_front = on_front;
             let before = self.vel;
-            self.solve(&contacts);
+            self.solve(&contacts, others);
             ev.impact = ev.impact.max(len([self.vel[0] - before[0], self.vel[1] - before[1]]));
             // Out of the ground, along the average normal.
             let mut push = [0.0f32; 2];
-            for (_, n) in &contacts {
-                push = [push[0] + n[0], push[1] + n[1]];
+            for c in &contacts {
+                push = [push[0] + c.n[0], push[1] + c.n[1]];
             }
             let l = len(push);
             if l > 1e-4 {
@@ -568,29 +598,49 @@ impl Body {
         ev
     }
 
-    /// Sequential impulses: stop motion into the ground, with friction.
-    fn solve(&mut self, contacts: &[([f32; 2], [f32; 2])]) {
+    /// A loose thing in the playfield (a boulder, a chunk, an object
+    /// knocked free): these don't pass through each other. A felled tree
+    /// and its logs do (they fall behind things, and come apart in place).
+    pub fn bumps(&self) -> bool {
+        self.hinge.is_none() && !self.logging()
+    }
+
+    /// Sequential impulses: stop motion into the ground (and into other
+    /// bodies: each takes the push by its own weight), with friction.
+    fn solve(&mut self, contacts: &[Contact], others: &mut [Option<Body>]) {
         let mut jn = vec![0.0f32; contacts.len()];
         let mut jt = vec![0.0f32; contacts.len()];
         for _ in 0..SOLVER_ITERATIONS {
-            for (i, &(r, n)) in contacts.iter().enumerate() {
-                let v = [self.vel[0] - self.omega * r[1], self.vel[1] + self.omega * r[0]];
-                let rn = cross(r, n);
-                let k = self.inv_mass + rn * rn * self.inv_inertia;
-                let new = (jn[i] - dot(v, n) / k).max(0.0);
-                let d = new - jn[i];
-                jn[i] = new;
-                self.apply(r, [n[0] * d, n[1] * d]);
-
+            for (i, c) in contacts.iter().enumerate() {
+                let (r, n) = (c.arm, c.n);
                 let t = [-n[1], n[0]];
-                let v = [self.vel[0] - self.omega * r[1], self.vel[1] + self.omega * r[0]];
-                let rt = cross(r, t);
-                let k = self.inv_mass + rt * rt * self.inv_inertia;
-                let limit = FRICTION * jn[i];
-                let new = (jt[i] - dot(v, t) / k).clamp(-limit, limit);
-                let d = new - jt[i];
-                jt[i] = new;
-                self.apply(r, [t[0] * d, t[1] * d]);
+                for (dir, along) in [(n, true), (t, false)] {
+                    let mut v = [self.vel[0] - self.omega * r[1], self.vel[1] + self.omega * r[0]];
+                    let rd = cross(r, dir);
+                    let mut k = self.inv_mass + rd * rd * self.inv_inertia;
+                    if let Some((o, ro)) = c.other.and_then(|(j, ro)| others[j].as_ref().map(|o| (o, ro))) {
+                        let vo = [o.vel[0] - o.omega * ro[1], o.vel[1] + o.omega * ro[0]];
+                        v = [v[0] - vo[0], v[1] - vo[1]];
+                        let rod = cross(ro, dir);
+                        k += o.inv_mass + rod * rod * o.inv_inertia;
+                    }
+                    let d = if along {
+                        let new = (jn[i] - dot(v, dir) / k).max(0.0);
+                        let d = new - jn[i];
+                        jn[i] = new;
+                        d
+                    } else {
+                        let limit = FRICTION * jn[i];
+                        let new = (jt[i] - dot(v, dir) / k).clamp(-limit, limit);
+                        let d = new - jt[i];
+                        jt[i] = new;
+                        d
+                    };
+                    self.apply(r, [dir[0] * d, dir[1] * d]);
+                    if let Some((o, ro)) = c.other.and_then(|(j, ro)| others[j].as_mut().map(|o| (o, ro))) {
+                        o.apply(ro, [-dir[0] * d, -dir[1] * d]);
+                    }
+                }
             }
         }
     }
@@ -600,6 +650,15 @@ impl Body {
         self.vel = [self.vel[0] + j[0] * self.inv_mass, self.vel[1] + j[1] * self.inv_mass];
         self.omega += cross(r, j) * self.inv_inertia;
     }
+}
+
+/// Where a body touches: the point (from its centre of mass), the way out,
+/// and the other body if that's what it touches (which, and the point
+/// from its centre of mass).
+struct Contact {
+    arm: [f32; 2],
+    n: [f32; 2],
+    other: Option<(usize, [f32; 2])>,
 }
 
 /// Outward normal of the solid around `cell`: towards the open cells nearby.

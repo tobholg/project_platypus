@@ -189,3 +189,71 @@ fn wood_floats_rock_sinks_and_the_water_is_all_still_there() {
     assert!((85..97).any(|x| w.get(CellPos::new(x, 1)).unwrap().material == stone), "the rock's on the bottom:\n{}", picture(&w, 60, 128, 0, 45));
     assert_eq!(all(&w, water), wet, "no water lost");
 }
+
+fn ball(w: &mut World, cx: i32, cy: i32, r: i32) -> u32 {
+    let boulder = w.materials().expect_id("boulder");
+    for y in cy - r..=cy + r {
+        for x in cx - r..=cx + r {
+            if (x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r {
+                w.set(CellPos::new(x, y), Cell::new(boulder, 128));
+            }
+        }
+    }
+    w.lift(CellPos::new(cx, cy)).expect("a boulder lifts")
+}
+
+/// Most cells two flying bodies share at once, till all's at rest.
+fn most_overlap(w: &mut World, max: usize) -> usize {
+    let mut most = 0;
+    for _ in 0..max {
+        w.step();
+        let b = w.bodies();
+        for i in 0..b.len() {
+            for j in i + 1..b.len() {
+                most = most.max(b[i].world_cells().filter(|(p, _)| b[j].sample([p.x as f32 + 0.5, p.y as f32 + 0.5]).is_some()).count());
+            }
+        }
+        if w.bodies().is_empty() && w.particles().is_empty() {
+            return most;
+        }
+    }
+    panic!("still moving:\n{}", picture(w, 0, 128, 0, 64));
+}
+
+#[test]
+fn flying_bodies_do_not_pass_through_each_other() {
+    let mut w = boxed_world(2, 2, 3);
+    let boulder = w.materials().expect_id("boulder");
+    ball(&mut w, 40, 12, 6);
+    ball(&mut w, 42, 30, 6);
+    let before = all(&w, boulder);
+    let overlap = most_overlap(&mut w, 3000);
+    assert!(overlap <= 14, "one landed on the other, not through it (most cells shared: {overlap})");
+    assert_eq!(all(&w, boulder), before, "no rock lost");
+    // (Two boulders' worth of ground covered or stacked: neither squeezed
+    // into the other's place.)
+    let (_, x0, x1, _, y1) = extent(&w, boulder);
+    assert!(x1 - x0 >= 22 || y1 >= 22, "side by side or one on the other ({x0}..{x1}, up to {y1}):\n{}", picture(&w, 10, 90, 0, 32));
+}
+
+#[test]
+fn a_heavy_body_shoves_a_light_one_and_is_hardly_slowed() {
+    // A big boulder rolling along the floor, into a small one or into nothing.
+    let run = |with: bool| {
+        let mut w = boxed_world(3, 2, 4);
+        let big = ball(&mut w, 40, 14, 12);
+        let small = with.then(|| ball(&mut w, 70, 6, 4));
+        w.body_mut(big).unwrap().vel = [1.5, 0.0];
+        let mut pushed = 0.0f32;
+        for _ in 0..40 {
+            w.step();
+            if let Some(b) = w.bodies().iter().find(|b| Some(b.id) == small) {
+                pushed = pushed.max(b.vel[0]);
+            }
+        }
+        (w.bodies().iter().find(|b| b.id == big).map_or(0.0, |b| b.pos[0]), pushed)
+    };
+    let ((alone, _), (shoving, pushed)) = (run(false), run(true));
+    assert!(pushed > 0.5, "the small one's knocked along ({pushed})");
+    assert!(shoving - 40.0 > (alone - 40.0) * 0.6, "the big one rolls on nearly as far ({shoving} against {alone} alone)");
+}
