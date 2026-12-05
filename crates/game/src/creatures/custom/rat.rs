@@ -84,6 +84,9 @@ fn think(
     mut bodies: Query<(Entity, &Kinematics, Option<&mut Gnawed>), (With<Corpse>, Without<Rat>)>,
     mut sounds: MessageWriter<crate::sound::PlaySound>,
 ) {
+    // (Who's hunted, found once: not every creature in the world gone
+    // through again for every rat.)
+    let hunted: Vec<Vec2> = hunted.iter().filter(|(_, t)| t.hunted()).map(|(hk, _)| hk.body.pos).collect();
     for (e, mut o, k, mut c, mut anim) in &mut q {
         let pos = k.body.pos;
         if !o.started {
@@ -96,7 +99,7 @@ fn think(
             o.squeak = SQUEAK.0 + (SQUEAK.1 - SQUEAK.0) * (o.seed * 7.7 + o.squeak.abs()).fract();
             sounds.write(crate::sound::PlaySound::at("rat_squeak", pos).volume(0.6).pitch(0.9 + o.seed * 0.3));
         }
-        let quarry = hunted.iter().filter(|(_, t)| t.hunted()).map(|(hk, _)| hk.body.pos).min_by(|a, b| a.distance(pos).total_cmp(&b.distance(pos)));
+        let quarry = hunted.iter().copied().min_by(|a, b| a.distance(pos).total_cmp(&b.distance(pos)));
         let dist = quarry.map_or(f32::MAX, |q| q.distance(pos));
         let mut nibbling = false;
         if dist < QUIET {
