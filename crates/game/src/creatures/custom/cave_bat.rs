@@ -153,7 +153,10 @@ fn between(seed: f32, (lo, hi): (f32, f32)) -> f32 {
 #[allow(clippy::type_complexity)]
 fn wake(
     sim: Res<SimWorld>,
-    mut q: Query<(Entity, &mut CaveBat, &mut Kinematics)>,
+    // (Not the far ones, at rest (`Dormant`): nothing that wakes a bat
+    // reaches a sixth as far, and every bat in the world asked every tick
+    // was what a world explored cost most.)
+    mut q: Query<(Entity, &mut CaveBat, &mut Kinematics), Without<crate::creatures::Dormant>>,
     hunted: Query<(&Kinematics, &Team, Option<&Controls>), Without<CaveBat>>,
     lamps: Query<(&GlobalTransform, &crate::light::LightSource), Without<crate::magic::Spell>>,
     (mut heard, mut struck, mut flashes): (MessageReader<crate::sound::PlaySound>, MessageReader<crate::combat::Hit>, MessageReader<crate::fx::Flare>),
@@ -180,6 +183,9 @@ fn wake(
     let blows: Vec<Entity> = struck.read().map(|h| h.target).collect();
     let flashes: Vec<Vec2> = flashes.read().filter(|f| f.color.iter().copied().fold(0.0f32, f32::max) >= FLASH.1).map(|f| f.at).collect();
     let lamps: Vec<Vec2> = lamps.iter().filter(|(_, l)| l.color.iter().copied().fold(0.0f32, f32::max) >= LAMP.1).map(|(t, _)| t.translation().truncate()).collect();
+    // (Who a bat might wake to, found once: not every creature in the
+    // world gone through again for every bat.)
+    let hunted: Vec<(Vec2, bool)> = hunted.iter().filter(|(_, t, _)| t.hunted()).map(|(hk, _, c)| (hk.body.pos, c.is_some_and(|c| c.0.crouch))).collect();
     for (e, mut o, mut k) in &mut q {
         if !o.started {
             continue;
@@ -197,10 +203,10 @@ fn wake(
             }
             continue;
         }
-        let near = hunted.iter().filter(|(_, t, _)| t.hunted()).any(|(hk, _, c)| {
-            let d = hk.body.pos - pos;
+        let near = hunted.iter().any(|&(at, crouched)| {
+            let d = at - pos;
             let below = if d.y < 0.0 { 0.5 } else { 1.0 };
-            Vec2::new(d.x, d.y * below).length() < if c.is_some_and(|c| c.0.crouch) { NEAR.1 } else { NEAR.0 }
+            Vec2::new(d.x, d.y * below).length() < if crouched { NEAR.1 } else { NEAR.0 }
         });
         let woken = flashed || near || blows.contains(&e) || noises.iter().any(|&(at, far)| at.distance(pos) < far) || lamps.iter().any(|l| l.distance(pos) < LAMP.0);
         if woken && matches!(o.doing, Doing::Roost | Doing::Settle) {
@@ -212,13 +218,16 @@ fn wake(
 #[allow(clippy::type_complexity)]
 fn think(
     sim: Res<SimWorld>,
-    mut q: Query<(Entity, &mut CaveBat, &mut Kinematics, &mut Controls, &mut Animator)>,
+    mut q: Query<(Entity, &mut CaveBat, &mut Kinematics, &mut Controls, &mut Animator), Without<crate::creatures::Dormant>>,
     hunted: Query<(Entity, &Kinematics, &Team), Without<CaveBat>>,
     (mut hits, mut sounds, mut flares): (MessageWriter<crate::combat::Hit>, MessageWriter<crate::sound::PlaySound>, MessageWriter<crate::fx::Flare>),
 ) {
     // (Where the swarm is, and how many of it are diving.)
     let flock: Vec<(Entity, Vec2)> = q.iter().filter(|x| x.1.awake()).map(|(e, _, k, ..)| (e, k.body.pos)).collect();
     let mut diving = q.iter().filter(|x| matches!(x.1.doing, Doing::Tell(_) | Doing::Dive(..))).count();
+    // (Who there is to hunt, found once, in the order they were found in
+    // for every bat before.)
+    let hunted: Vec<(Entity, &Kinematics, &Team)> = hunted.iter().filter(|(_, _, t)| t.hunted()).collect();
     for (e, mut o, mut k, mut c, mut anim) in &mut q {
         let pos = k.body.pos;
         if !o.started {
@@ -238,7 +247,7 @@ fn think(
             k.prev_pos = free;
         }
         let pos = k.body.pos;
-        let target = hunted.iter().filter(|(_, tk, t)| t.hunted() && tk.body.pos.distance(pos) < HUNT).min_by(|a, b| a.1.body.pos.distance(pos).total_cmp(&b.1.body.pos.distance(pos)));
+        let target = hunted.iter().copied().filter(|(_, tk, _)| tk.body.pos.distance(pos) < HUNT).min_by(|a, b| a.1.body.pos.distance(pos).total_cmp(&b.1.body.pos.distance(pos)));
         let tp = target.map(|(_, tk, _)| tk.body.pos);
         if o.awake() {
             o.lost = if tp.is_some() { 0.0 } else { o.lost + DT };
