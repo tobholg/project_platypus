@@ -16,8 +16,15 @@
 #   first-save-reused   as first-save, on the copy the last run saved to
 #                 (never refreshed from the master)
 #   autosave      the mature save left to its own first autosave (60 s)
+#   aged-idle     the aged world (see `age`), stood in a cave by the start
 #   murk-death    a cave murk summoned in a real cave and shot dead
-#   profile-mature, profile-fresh   the per-system profile (--features spikes)
+#   profile-mature, profile-aged, profile-fresh   the per-system profile
+#                 (--features spikes)
+#   age           makes the aged world, if there's none: a new large world
+#                 (seed 1) hopped through underground for 400 s and saved to
+#                 $PERF_HOME/master-aged/aged (about 18 000 changed chunks
+#                 and 1 700 creatures; timing decides the details, so one is
+#                 made once and shared between machines, not remade)
 #
 # The mature save is never run itself: every run works on a copy of
 # $PERF_HOME/master/large-1 (rsync'd back to the master's state first).
@@ -32,7 +39,7 @@ out=$PERF_HOME/results/$label
 mkdir -p $out $PERF_HOME/work $PERF_HOME/bin
 
 if [[ $run == all ]]; then
-  for r in mature-idle mature-move fresh-spawn fresh-cave fresh-deep first-save murk-death; do $0 $label $r $reps; done
+  for r in mature-idle mature-move aged-idle fresh-spawn fresh-cave fresh-deep first-save murk-death; do $0 $label $r $reps; done
   exit 0
 fi
 
@@ -49,12 +56,23 @@ if [[ ! -x $bin ]]; then
   (cd $REPO && git log -1 --format='%h %s' && git status --short) > $out/built-from-$kind.txt
 fi
 
-copy() { # a work copy of the mature save, as the master is
+copy() { # a work copy of a master save (the mature one, or `aged`), as the master is
+  local from=${2:-master/large-1}
   mkdir -p $PERF_HOME/work/$1
-  rsync -a --delete $PERF_HOME/master/large-1/ $PERF_HOME/work/$1/large-1/
+  rsync -a --delete $PERF_HOME/$from/ $PERF_HOME/work/$1/${from:t}/
   chmod -R u+w $PERF_HOME/work/$1
 }
 mature() { echo PLATYPUS_SAVE_DIR=$PERF_HOME/work/$1 PLATYPUS_SAVE=large-1 }
+aged() { copy aged master-aged/aged; echo PLATYPUS_SAVE_DIR=$PERF_HOME/work/aged PLATYPUS_SAVE=aged PLATYPUS_SURVEY_AT=cave }
+
+if [[ $run == age ]]; then
+  [[ -d $PERF_HOME/master-aged/aged ]] && { echo "there is an aged world already: $PERF_HOME/master-aged/aged"; exit 0 }
+  mkdir -p $PERF_HOME/master-aged
+  env PLATYPUS_OFFSCREEN=1 PLATYPUS_MUTE=1 PLATYPUS_SCENARIO=idle PLATYPUS_SCENARIO_SECS=400 PLATYPUS_SURVEY_MOVE=age PLATYPUS_MODE=dev PLATYPUS_SEED=1 PLATYPUS_SAVE_DIR=$PERF_HOME/master-aged PLATYPUS_SAVE=aged $bin > $out/age.log 2>&1
+  grep -aE 'SURVEY-WORLD|save: saved' $out/age.log | tail -2
+  chmod -R a-w $PERF_HOME/master-aged
+  exit 0
+fi
 
 : > $out/$run.txt
 for i in $(seq 1 $reps); do
@@ -69,8 +87,10 @@ for i in $(seq 1 $reps); do
     first-save-reused) [[ -d $PERF_HOME/work/reused/large-1 ]] || copy reused
                     envs+=($(mature reused) PLATYPUS_SAVE_AT=15 PLATYPUS_SCENARIO_SECS=25) ;;
     autosave)       copy bench; envs+=($(mature bench) PLATYPUS_SCENARIO_SECS=70) ;;
+    aged-idle)      envs+=($(aged)) ;;
     murk-death)     envs=(PLATYPUS_OFFSCREEN=1 PLATYPUS_MUTE=1 PLATYPUS_SCENARIO=cavemurk PLATYPUS_SURVEY_AT=cave CAVEMURK_SHOOT=60 PLATYPUS_SURVEY_WARM=4 PLATYPUS_SURVEY_WINDOW=21,29 PLATYPUS_SCENARIO_SECS=${MURK_SECS:-40}) ;;
     profile-mature) copy bench; envs+=($(mature bench) PLATYPUS_PROFILE=10 PLATYPUS_PROFILE_TOP=40) ;;
+    profile-aged)   envs+=($(aged) PLATYPUS_PROFILE=10 PLATYPUS_PROFILE_TOP=40) ;;
     profile-fresh)  envs+=(PLATYPUS_SURVEY_AT=cave PLATYPUS_PROFILE=10 PLATYPUS_PROFILE_TOP=40) ;;
     *) echo "no run called $run"; exit 2 ;;
   esac

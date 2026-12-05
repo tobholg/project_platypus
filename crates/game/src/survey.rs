@@ -6,7 +6,8 @@
 //!   `flooded` | `lava` | `deep` | `cave`: the player put there at 0.5 s
 //!   (held till 2.5 s while the chunks load), god mode on.
 //! - `PLATYPUS_SURVEY_MOVE=run`: D held from 2.5 s, jumping now and then
-//!   (streams the world in); `fly`: as run, the player's height held.
+//!   (streams the world in); `fly`: as run, the player's height held;
+//!   `age`: put from stop to stop under the ground, to age a world.
 //! - `PLATYPUS_SAVE_AT=<seconds>`: a save asked for then (as Ctrl+S), to
 //!   time a save in the frame; `PLATYPUS_SURVEY_WARM`: when the log starts.
 //!
@@ -243,6 +244,24 @@ fn place(time: Res<Time<Real>>, sim: Res<SimWorld>, mut cheats: ResMut<crate::de
             let ground = sim.generator.surface_hint(k.body.pos.x as i32).unwrap_or(0) as f32;
             info!("survey: slow frame {ms:.1} ms at {:.0} under the ground", ground - k.body.pos.y);
         }
+    }
+    // (`age`: put from stop to stop, back and forth in rows going down
+    // under the ground about the start, held at each while the world
+    // there loads, wakes and settles: with `PLATYPUS_SAVE`, a world aged
+    // for the benchmark. `PLATYPUS_AGE=step_x,step_y,columns,seconds`.)
+    if std::env::var("PLATYPUS_SURVEY_MOVE").as_deref() == Ok("age") && st.0 >= 2.5 {
+        let set: Vec<f32> = std::env::var("PLATYPUS_AGE").map(|v| v.split(',').filter_map(|n| n.parse().ok()).collect()).unwrap_or_default();
+        let get = |i: usize, d: f32| set.get(i).copied().unwrap_or(d);
+        let (step_x, step_y, cols, hold) = (get(0, 1200.0) as i32, get(1, 800.0) as i32, get(2, 30.0) as i32, get(3, 2.0));
+        let n = ((st.0 - 2.5) / hold) as i32;
+        let (row, col) = (n / cols, n % cols);
+        let col = if row % 2 == 0 { col } else { cols - 1 - col };
+        let g = &sim.generator;
+        let x = g.spawn_point().x + (col - cols / 2) * step_x;
+        let y = g.surface_hint(x).unwrap_or(g.spawn_point().y) - 300 - row * step_y;
+        k.body.pos = Vec2::new(x as f32, y as f32);
+        k.prev_pos = k.body.pos;
+        k.body.vel = Vec2::ZERO;
     }
     if std::env::var("PLATYPUS_SURVEY_MOVE").as_deref() == Ok("fly") && st.0 >= 2.5 {
         k.body.pos.y = st.2;
