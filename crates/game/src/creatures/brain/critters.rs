@@ -67,7 +67,16 @@ pub struct CritterMind {
     dir: Vec2,
     next: f32,
     last_hp: Option<f32>,
+    /// Ticks left of a leap at a wall (the jump held: its whole height,
+    /// not a hop), and ticks till it may try one again.
+    leap: u8,
+    leapt: u8,
 }
+
+/// A leap at a wall: the jump held this long (ticks), and no other tried
+/// for this long after (it turns round in between).
+const LEAP_TICKS: u8 = 40;
+const LEAP_AGAIN: u8 = 150;
 
 /// Blasts and hurts scare critters (a blast: within 4 × its radius).
 fn scare(mut blasts: MessageReader<crate::fx::Explosion>, time: Res<Time>, mut q: Query<(&Critter, &Kinematics, &Health, &mut CritterMind)>) {
@@ -202,6 +211,28 @@ fn critters(
                     move_y = -0.6;
                     move_x = m.dir.x.signum() * 0.5;
                 }
+            }
+            // Walled, on its feet, and able to jump: first it leaps at the
+            // wall, as high as it can (out of a hole, up a step too high
+            // to hop: hopping from side to side in a pit, it never got
+            // out, and they gathered there). Still walled after that, it
+            // turns round.
+            m.leapt = m.leapt.saturating_sub(1);
+            let walled = (move_x > 0.0 && cts.wall_right) || (move_x < 0.0 && cts.wall_left);
+            if walled && grounded && m.leap == 0 && m.leapt == 0 && !c.flies && !c.swims && c.hovers.is_none() {
+                m.leap = LEAP_TICKS;
+                m.leapt = LEAP_AGAIN;
+            }
+            if m.leap > 0 {
+                m.leap -= 1;
+                // (Let go once it's over the top and coming down.)
+                if !grounded && k.body.vel.y < 0.0 {
+                    m.leap = 0;
+                }
+                controls.0.move_x = move_x.signum();
+                controls.0.move_y = move_y;
+                controls.0.jump = true;
+                continue;
             }
             // Walled: turn round.
             if (move_x > 0.0 && cts.wall_right) || (move_x < 0.0 && cts.wall_left) {
