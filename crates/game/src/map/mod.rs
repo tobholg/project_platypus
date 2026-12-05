@@ -48,11 +48,13 @@ pub struct Tile {
     seen: Vec<u64>,
     /// Changed since the screen last drew it.
     pub dirty: bool,
+    /// Changed since it was last saved (or loaded).
+    unsaved: bool,
 }
 
 impl Tile {
     fn new() -> Self {
-        Tile { px: vec![0; TILE_PX], seen: vec![0; TILE_PX / 64], dirty: true }
+        Tile { px: vec![0; TILE_PX], seen: vec![0; TILE_PX / 64], dirty: true, unsaved: true }
     }
 
     pub fn seen(&self, i: usize) -> bool {
@@ -75,6 +77,11 @@ pub struct WorldMap {
     /// Round a wrapping world, its width in tiles: tiles are kept as
     /// stored (x in 0 … that), whichever lap they were charted on.
     pub laps: Option<i32>,
+    /// Each tile as last saved (or loaded), packed as the file has it: a
+    /// save packs again only the tiles charted since. (Copying every tile
+    /// to save it was 67 MB a save at 482 tiles, 3 to 6 ms of its frame,
+    /// more with every tile charted. Shared with the save's thread.)
+    saved: std::sync::Arc<std::sync::Mutex<HashMap<IVec2, Vec<u8>>>>,
 }
 
 impl WorldMap {
@@ -123,6 +130,7 @@ impl WorldMap {
             tile.px[i] = what;
             tile.see(i);
             tile.dirty = true;
+            tile.unsaved = true;
         }
     }
 }
@@ -274,7 +282,19 @@ pub fn standing_room(sim: &SimWorld, at: Vec2, half: Vec2, reach: i32) -> Option
 const MAGIC: &[u8; 4] = b"PMAP";
 const VERSION: u32 = 1;
 
-fn write_map(path: &Path, names: &[String], map: &WorldMap) -> std::io::Result<()> {
+/// A tile's seen bits and pixels, packed as the file has them.
+fn pack_tile(seen: &[u64], px: &[u16]) -> Vec<u8> {
+    let mut raw = Vec::with_capacity(TILE_PX / 8 + TILE_PX * 2);
+    for w in seen {
+        raw.extend_from_slice(&w.to_le_bytes());
+    }
+    for p in px {
+        raw.extend_from_slice(&p.to_le_bytes());
+    }
+    lz4_flex::compress_prepend_size(&raw)
+}
+
+fn write_map(path: &Path, names: &[String], pins: &[Vec2], death: Option<Vec2>, tiles: &HashMap<IVec2, Vec<u8>>) -> std::io::Result<()> {
     let mut out = Vec::new();
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&VERSION.to_le_bytes());
@@ -283,28 +303,20 @@ fn write_map(path: &Path, names: &[String], map: &WorldMap) -> std::io::Result<(
         out.extend_from_slice(&(n.len() as u16).to_le_bytes());
         out.extend_from_slice(n.as_bytes());
     }
-    out.extend_from_slice(&(map.pins.len() as u32).to_le_bytes());
-    for p in &map.pins {
+    out.extend_from_slice(&(pins.len() as u32).to_le_bytes());
+    for p in pins {
         out.extend_from_slice(&p.x.to_le_bytes());
         out.extend_from_slice(&p.y.to_le_bytes());
     }
-    let death = map.death.unwrap_or(Vec2::NAN);
+    let death = death.unwrap_or(Vec2::NAN);
     out.extend_from_slice(&death.x.to_le_bytes());
     out.extend_from_slice(&death.y.to_le_bytes());
-    out.extend_from_slice(&(map.tiles.len() as u32).to_le_bytes());
-    for (k, t) in &map.tiles {
-        let mut raw = Vec::with_capacity(TILE_PX / 8 + TILE_PX * 2);
-        for w in &t.seen {
-            raw.extend_from_slice(&w.to_le_bytes());
-        }
-        for p in &t.px {
-            raw.extend_from_slice(&p.to_le_bytes());
-        }
-        let packed = lz4_flex::compress_prepend_size(&raw);
+    out.extend_from_slice(&(tiles.len() as u32).to_le_bytes());
+    for (k, packed) in tiles {
         out.extend_from_slice(&k.x.to_le_bytes());
         out.extend_from_slice(&k.y.to_le_bytes());
         out.extend_from_slice(&(packed.len() as u32).to_le_bytes());
-        out.extend_from_slice(&packed);
+        out.extend_from_slice(packed);
     }
     let tmp = path.with_extension("bin.tmp");
     std::fs::write(&tmp, out)?;
@@ -336,7 +348,11 @@ fn read_map(path: &Path, sim: &SimWorld) -> Result<WorldMap, String> {
         let name = String::from_utf8_lossy(take(len)?).to_string();
         remap.push(mats.id(&name).map_or(MaterialId::AIR.0, |m| m.0));
     }
+    // (Its materials as the world's are now: its tiles are as a save would
+    // write them, and kept packed for the next one.)
+    let same = n == mats.len() && remap.iter().enumerate().all(|(i, &m)| m as usize == i);
     let mut map = WorldMap::default();
+    let mut saved = HashMap::new();
     for _ in 0..u32_(take(4)?) {
         let (x, y) = (f32_(take(4)?), f32_(take(4)?));
         map.pins.push(Vec2::new(x, y));
@@ -346,7 +362,8 @@ fn read_map(path: &Path, sim: &SimWorld) -> Result<WorldMap, String> {
     for _ in 0..u32_(take(4)?) {
         let (x, y) = (i32::from_le_bytes(take(4)?.try_into().expect("4 bytes")), i32::from_le_bytes(take(4)?.try_into().expect("4 bytes")));
         let len = u32_(take(4)?) as usize;
-        let raw = lz4_flex::decompress_size_prepended(take(len)?).map_err(|e| e.to_string())?;
+        let packed = take(len)?;
+        let raw = lz4_flex::decompress_size_prepended(packed).map_err(|e| e.to_string())?;
         if raw.len() != TILE_PX / 8 + TILE_PX * 2 {
             return Err("map.bin: a tile the wrong size".into());
         }
@@ -359,8 +376,13 @@ fn read_map(path: &Path, sim: &SimWorld) -> Result<WorldMap, String> {
             let id = remap.get((v & !WALL) as usize).copied().unwrap_or(0);
             t.px[i] = id | (v & WALL);
         }
+        t.unsaved = !same;
+        if same {
+            saved.insert(IVec2::new(x, y), packed.to_vec());
+        }
         map.tiles.insert(IVec2::new(x, y), t);
     }
+    map.saved = std::sync::Arc::new(std::sync::Mutex::new(saved));
     Ok(map)
 }
 
@@ -387,7 +409,7 @@ fn save(
     time: Res<Time<Real>>,
     slot: Option<Res<crate::save::SaveSlot>>,
     sim: Res<SimWorld>,
-    map: Res<WorldMap>,
+    mut map: ResMut<WorldMap>,
     mut now: MessageReader<crate::save::SaveNow>,
     mut exit: MessageReader<AppExit>,
     mut next: Local<Option<f32>>,
@@ -411,12 +433,31 @@ fn save(
     }
     let mats = sim.materials();
     let names: Vec<String> = (0..mats.len()).map(|i| mats.def(MaterialId(i as u16)).name.clone()).collect();
-    // (A copy to write from: the map goes on being charted meanwhile.)
-    let copy = WorldMap { tiles: map.tiles.iter().map(|(k, t)| (*k, Tile { px: t.px.clone(), seen: t.seen.clone(), dirty: false })).collect(), pins: map.pins.clone(), death: map.death, laps: map.laps };
+    // (The tiles charted since the last save copied, to pack and write
+    // from: the map goes on being charted meanwhile. The rest are written
+    // as they were packed last. Nothing's changed by saving: no one's told
+    // the map has.)
+    let map = map.bypass_change_detection();
+    let fresh: Vec<(IVec2, Vec<u64>, Vec<u16>)> = map
+        .tiles
+        .iter_mut()
+        .filter(|(_, t)| t.unsaved)
+        .map(|(k, t)| {
+            t.unsaved = false;
+            (*k, t.seen.clone(), t.px.clone())
+        })
+        .collect();
+    let keys: std::collections::HashSet<IVec2> = map.tiles.keys().copied().collect();
+    let (pins, death, saved) = (map.pins.clone(), map.death, map.saved.clone());
     let path = slot.dir.join("map.bin");
-    info!("map: {} tiles copied to save in {:.1} ms in the frame", copy.tiles.len(), copied_from.elapsed().as_secs_f32() * 1e3);
+    info!("map: {} of {} tiles copied to save in {:.1} ms in the frame", fresh.len(), keys.len(), copied_from.elapsed().as_secs_f32() * 1e3);
     let handle = std::thread::spawn(move || {
-        if let Err(e) = write_map(&path, &names, &copy) {
+        let mut saved = saved.lock().unwrap();
+        for (k, seen, px) in fresh {
+            saved.insert(k, pack_tile(&seen, &px));
+        }
+        saved.retain(|k, _| keys.contains(k));
+        if let Err(e) = write_map(&path, &names, &pins, death, &saved) {
             error!("map: {e}");
         }
     });
