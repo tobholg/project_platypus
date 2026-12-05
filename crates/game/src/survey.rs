@@ -6,7 +6,15 @@
 //!   `flooded` | `lava` | `deep` | `cave`: the player put there at 0.5 s
 //!   (held till 2.5 s while the chunks load), god mode on.
 //! - `PLATYPUS_SURVEY_MOVE=run`: D held from 2.5 s, jumping now and then
-//!   (streams the world in); `fly`: as run, the player's height held.
+//!   (streams the world in); `fly`: as run, the player's height held;
+//!   `age`: put from stop to stop under the ground, to age a world.
+//! - `PLATYPUS_SAVE_AT=<seconds>`: a save asked for then (as Ctrl+S), to
+//!   time a save in the frame; `PLATYPUS_SURVEY_WARM`: when the log starts.
+//!
+//! A `SURVEY-WORLD` line with it (chunks loaded and stored, creatures),
+//! and `SURVEY-HITCH`: the eight slowest frames and when they were.
+//! `PLATYPUS_SURVEY_WINDOW=from,to`: a `SURVEY-WINDOW` line for the frames
+//! of those seconds alone.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -20,8 +28,9 @@ use crate::world::{SimMetrics, SimWorld};
 
 pub struct SurveyPlugin;
 
-/// (frame ms, ticks run in it, those ticks' ms, the cell sim's ms in them)
-static LOG: Mutex<Vec<(f32, u8, f32, f32)>> = Mutex::new(Vec::new());
+/// (frame ms, ticks run in it, those ticks' ms, the cell sim's ms in them,
+/// the second it ended)
+static LOG: Mutex<Vec<(f32, u8, f32, f32, f32)>> = Mutex::new(Vec::new());
 
 #[derive(Resource, Default)]
 struct Frame {
@@ -41,7 +50,7 @@ impl Plugin for SurveyPlugin {
             .add_systems(FixedFirst, tick_start)
             .add_systems(FixedLast, tick_end)
             .add_systems(Last, (record, report).chain())
-            .add_systems(Update, place)
+            .add_systems(Update, (place, save_at))
             .add_systems(PreUpdate, drive.after(bevy::input::InputSystems));
     }
 }
@@ -62,7 +71,7 @@ fn record(time: Res<Time<Real>>, mut f: ResMut<Frame>) {
     f.elapsed += time.delta_secs();
     let warm = std::env::var("PLATYPUS_SURVEY_WARM").ok().and_then(|s| s.parse().ok()).unwrap_or(6.0);
     if f.elapsed > warm {
-        LOG.lock().unwrap().push((time.delta_secs() * 1e3, f.ticks, f.fixed.as_secs_f32() * 1e3, f.cells.as_secs_f32() * 1e3));
+        LOG.lock().unwrap().push((time.delta_secs() * 1e3, f.ticks, f.fixed.as_secs_f32() * 1e3, f.cells.as_secs_f32() * 1e3, f.elapsed));
     }
     f.ticks = 0;
     f.fixed = Duration::ZERO;
@@ -77,13 +86,34 @@ fn pct(v: &mut [f32], p: f32) -> f32 {
     v[((v.len() - 1) as f32 * p).round() as usize]
 }
 
-fn report(mut exits: MessageReader<AppExit>) {
+/// `PLATYPUS_SAVE_AT`: a save asked for, that many seconds in.
+fn save_at(time: Res<Time<Real>>, mut now: MessageWriter<crate::save::SaveNow>, mut st: Local<(f32, bool)>) {
+    st.0 += time.delta_secs();
+    let Some(at) = std::env::var("PLATYPUS_SAVE_AT").ok().and_then(|s| s.parse::<f32>().ok()) else { return };
+    if !st.1 && st.0 >= at {
+        st.1 = true;
+        info!("survey: a save asked for at {:.2} s", st.0);
+        now.write(crate::save::SaveNow);
+    }
+}
+
+fn report(mut exits: MessageReader<AppExit>, sim: Res<SimWorld>, creatures: Query<(), (With<crate::creatures::Creature>, Without<LocalPlayer>)>) {
     if exits.read().next().is_none() {
         return;
     }
     let log = LOG.lock().unwrap();
     if log.is_empty() {
         return;
+    }
+    println!("SURVEY-WORLD loaded={} stored={} creatures={}", sim.world.loaded_count(), sim.store.len(), creatures.iter().count());
+    let mut worst: Vec<(f32, f32)> = log.iter().map(|r| (r.0, r.4)).collect();
+    worst.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
+    println!("SURVEY-HITCH {}", worst.iter().take(8).map(|(ms, at)| format!("{ms:.1}ms@{at:.2}s")).collect::<Vec<_>>().join(" "));
+    // (`PLATYPUS_SURVEY_WINDOW=from,to`: those seconds' frames on their own.)
+    if let Some((from, to)) = std::env::var("PLATYPUS_SURVEY_WINDOW").ok().and_then(|w| w.split_once(',').and_then(|(a, b)| Some((a.parse::<f32>().ok()?, b.parse::<f32>().ok()?)))) {
+        let mut w: Vec<f32> = log.iter().filter(|r| r.4 >= from && r.4 < to).map(|r| r.0).collect();
+        let avg = w.iter().sum::<f32>() / w.len().max(1) as f32;
+        println!("SURVEY-WINDOW from={from} to={to} frames={} avg={avg:.2} p99={:.2} max={:.2} over8.3={} over16.7={}", w.len(), pct(&mut w, 0.99), pct(&mut w, 1.0), w.iter().filter(|&&ms| ms > 8.33).count(), w.iter().filter(|&&ms| ms > 16.7).count());
     }
     let n = log.len() as f32;
     let mut ft: Vec<f32> = log.iter().map(|r| r.0).collect();
@@ -214,6 +244,24 @@ fn place(time: Res<Time<Real>>, sim: Res<SimWorld>, mut cheats: ResMut<crate::de
             let ground = sim.generator.surface_hint(k.body.pos.x as i32).unwrap_or(0) as f32;
             info!("survey: slow frame {ms:.1} ms at {:.0} under the ground", ground - k.body.pos.y);
         }
+    }
+    // (`age`: put from stop to stop, back and forth in rows going down
+    // under the ground about the start, held at each while the world
+    // there loads, wakes and settles: with `PLATYPUS_SAVE`, a world aged
+    // for the benchmark. `PLATYPUS_AGE=step_x,step_y,columns,seconds`.)
+    if std::env::var("PLATYPUS_SURVEY_MOVE").as_deref() == Ok("age") && st.0 >= 2.5 {
+        let set: Vec<f32> = std::env::var("PLATYPUS_AGE").map(|v| v.split(',').filter_map(|n| n.parse().ok()).collect()).unwrap_or_default();
+        let get = |i: usize, d: f32| set.get(i).copied().unwrap_or(d);
+        let (step_x, step_y, cols, hold) = (get(0, 1200.0) as i32, get(1, 800.0) as i32, get(2, 30.0) as i32, get(3, 2.0));
+        let n = ((st.0 - 2.5) / hold) as i32;
+        let (row, col) = (n / cols, n % cols);
+        let col = if row % 2 == 0 { col } else { cols - 1 - col };
+        let g = &sim.generator;
+        let x = g.spawn_point().x + (col - cols / 2) * step_x;
+        let y = g.surface_hint(x).unwrap_or(g.spawn_point().y) - 300 - row * step_y;
+        k.body.pos = Vec2::new(x as f32, y as f32);
+        k.prev_pos = k.body.pos;
+        k.body.vel = Vec2::ZERO;
     }
     if std::env::var("PLATYPUS_SURVEY_MOVE").as_deref() == Ok("fly") && st.0 >= 2.5 {
         k.body.pos.y = st.2;

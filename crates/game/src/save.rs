@@ -86,7 +86,7 @@ pub struct SaveSlot {
     /// what's changed since (`Chunk::take_save_dirty`); encoding them all
     /// every time was a frame's stall that grew with the world explored.
     /// (Filled on the save's thread, read on the next save's: shared.)
-    encoded: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<ChunkPos, std::sync::Arc<[u8]>>>>,
+    encoded: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<ChunkPos, store::Packed>>>,
 }
 
 impl Plugin for SavePlugin {
@@ -310,7 +310,7 @@ fn read_ron<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<T, String> {
 }
 
 /// The changed chunks: count, then each chunk's position, length and bytes.
-fn write_chunks(path: &Path, chunks: &[(ChunkPos, std::sync::Arc<[u8]>)]) -> Result<(), String> {
+fn write_chunks(path: &Path, chunks: &[(ChunkPos, store::Packed)]) -> Result<(), String> {
     let mut out = Vec::with_capacity(12 + chunks.iter().map(|(_, b)| b.len() + 12).sum::<usize>());
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&VERSION.to_le_bytes());
@@ -420,10 +420,12 @@ fn save(
     // (Each changed chunk copied, to be packed again on the save's thread;
     // the rest as last saved. What's no longer loaded is in the store.)
     // The last save's writing finishes first: it fills what this reads.
+    let head_ms = started.elapsed().as_secs_f32() * 1e3;
     if let Some(last) = slot.writing.take() {
         let _ = last.join();
     }
-    let mut chunks: Vec<(ChunkPos, std::sync::Arc<[u8]>)> = Vec::new();
+    let joined_ms = started.elapsed().as_secs_f32() * 1e3 - head_ms;
+    let mut chunks: Vec<(ChunkPos, store::Packed)> = Vec::new();
     let mut fresh: Vec<(ChunkPos, Vec<u8>)> = Vec::new();
     let chunks_from = std::time::Instant::now();
     {
@@ -441,7 +443,10 @@ fn save(
     }
     let encoded = fresh.len();
     let chunks_ms = chunks_from.elapsed().as_secs_f32() * 1e3;
+    let stored_from = std::time::Instant::now();
     chunks.extend(sim.store.iter().map(|(p, b)| (p, b.clone())));
+    let stored_ms = stored_from.elapsed().as_secs_f32() * 1e3;
+    let things_from = std::time::Instant::now();
     // (Round a wrapping world, where things are as stored: x in 0 … its
     // width, whichever lap they were on.)
     let stored = |x: f32| sim.world.canon_f(x);
@@ -495,13 +500,16 @@ fn save(
     // on the frame, a stall growing with the world explored). Leaving,
     // it's written before the game goes.
     let gathered = started.elapsed().as_secs_f32() * 1e3;
+    // (Where the frame's share went: the world's file, waiting on the last
+    // save's writing, the loaded chunks, the stored ones, everything else.)
+    let parts = format!("head {head_ms:.1}, last save {joined_ms:.1}, loaded {chunks_ms:.1}, stored {stored_ms:.1}, things {:.1}", things_from.elapsed().as_secs_f32() * 1e3);
     let cache = slot.encoded.clone();
     let write = move || {
         let mut chunks = chunks;
         {
             let mut cache = cache.lock().unwrap();
             for (pos, raw) in fresh {
-                let b: std::sync::Arc<[u8]> = store::pack(&raw).into();
+                let b = store::share(store::pack(&raw));
                 cache.insert(pos, b.clone());
                 chunks.push((pos, b));
             }
@@ -511,7 +519,7 @@ fn save(
             .and_then(|_| write_ron(&dir.join("player.ron"), &me))
             .and_then(|_| write_ron(&dir.join("things.ron"), &things));
         match result {
-            Ok(()) => info!("save: saved {} chunks ({encoded} changed, copied in {chunks_ms:.1} ms), {} chests, {} creatures in {:.1} ms ({gathered:.1} ms in the frame)", chunks.len(), things.chests.len(), things.creatures.len(), started.elapsed().as_secs_f32() * 1e3),
+            Ok(()) => info!("save: saved {} chunks ({encoded} changed, copied in {chunks_ms:.1} ms), {} chests, {} creatures in {:.1} ms ({gathered:.1} ms in the frame: {parts})", chunks.len(), things.chests.len(), things.creatures.len(), started.elapsed().as_secs_f32() * 1e3),
             Err(e) => error!("save: {e}"),
         }
     };

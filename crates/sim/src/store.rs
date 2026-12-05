@@ -63,16 +63,30 @@ pub fn checksum(chunk: &Chunk) -> u64 {
     h
 }
 
+/// A chunk's bytes as `encode` gives them, shared. (The count of who shares
+/// them is kept apart from the bytes, in a small allocation of its own: a
+/// save takes a share of every stored chunk in its frame, and with the
+/// count at the head of each chunk's bytes that touched a page of memory a
+/// chunk, thousands of pages not used since they were stored, some of them
+/// squeezed or paged out by then: the first save after loading stalled,
+/// the longer the more of the world had been explored.)
+pub type Packed = std::sync::Arc<Box<[u8]>>;
+
+/// `bytes` to share.
+pub fn share(bytes: Vec<u8>) -> Packed {
+    std::sync::Arc::new(bytes.into_boxed_slice())
+}
+
 /// Modified chunks that are not currently loaded. (Each shared, so a save
 /// takes them without copying: thousands of them.)
 #[derive(Default)]
 pub struct ChunkStore {
-    chunks: FxHashMap<ChunkPos, std::sync::Arc<[u8]>>,
+    chunks: FxHashMap<ChunkPos, Packed>,
 }
 
 impl ChunkStore {
     pub fn put(&mut self, chunk: &Chunk) {
-        self.chunks.insert(chunk.pos, encode(chunk).into());
+        self.chunks.insert(chunk.pos, share(encode(chunk)));
     }
 
     pub fn take(&mut self, pos: ChunkPos) -> Option<Chunk> {
@@ -97,7 +111,7 @@ impl ChunkStore {
     }
 
     /// Every chunk kept, encoded (a save writes these as they are).
-    pub fn iter(&self) -> impl Iterator<Item = (ChunkPos, &std::sync::Arc<[u8]>)> {
+    pub fn iter(&self) -> impl Iterator<Item = (ChunkPos, &Packed)> {
         self.chunks.iter().map(|(p, b)| (*p, b))
     }
 }
