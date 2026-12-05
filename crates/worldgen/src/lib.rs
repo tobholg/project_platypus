@@ -328,6 +328,10 @@ const CHASM_LINING: i32 = 8;
 const GRASS_MOST: i32 = 40;
 const GRASS_CLUMP: i32 = 9;
 const GRASS_TALL: f64 = 0.08;
+/// The start meadow's bushes: a stretch this long (columns) has one this
+/// often (in a hundred).
+const BUSH_EVERY: i32 = 40;
+const BUSH_CHANCE: f64 = 20.0;
 /// Healroot (`TerrainGen::herbs`): a sprig on one in this many cells of
 /// bare cave floor, this deep under the surface or more; picked, it's back over this many days (some by the first, all by the
 /// second).
@@ -420,6 +424,8 @@ struct Ids {
     starmetal: MaterialId,
     solarite: MaterialId,
     tall_grass: MaterialId,
+    flowers: [MaterialId; 4],
+    bush: MaterialId,
     ice: MaterialId,
     sandstone: MaterialId,
     slate: MaterialId,
@@ -574,6 +580,8 @@ impl TerrainGen {
             starmetal: mats.expect_id("starmetal_ore"),
             solarite: mats.expect_id("solarite_ore"),
             tall_grass: mats.expect_id("tall_grass"),
+            flowers: ["flower_white", "flower_yellow", "flower_red", "flower_violet"].map(|n| mats.expect_id(n)),
+            bush: mats.expect_id("bush"),
             ice: mats.expect_id("ice"),
             sandstone: mats.expect_id("sandstone"),
             slate: mats.expect_id("slate"),
@@ -791,8 +799,8 @@ impl TerrainGen {
     pub fn sample(&self, x: i32, y: i32) -> (MaterialId, MaterialId) {
         let x = self.plan.wrap(x);
         let mut front = self.material_at(x, y);
-        if front == self.ids.air && self.grass_at(x, y) {
-            front = self.ids.tall_grass;
+        if front == self.ids.air {
+            front = self.growth_at(x, y).unwrap_or(front);
         }
         (front, self.background_at(x, y, &self.trees_near(x, x)).0)
     }
@@ -1196,19 +1204,21 @@ impl TerrainGen {
     fn grass_at(&self, x: i32, y: i32) -> bool {
         let surface = self.surface_at(x);
         let above = y - surface; // 0 = first cell above the grass
-        if !(0..GRASS_MOST).contains(&above) {
-            return false;
-        }
+        (0..GRASS_MOST).contains(&above) && above < self.grass_height(x, surface)
+    }
+
+    /// How tall the grass stands at column `x` (cells; 0: none), its
+    /// ground's top at `surface`.
+    fn grass_height(&self, x: i32, surface: i32) -> i32 {
         let ground = self.material_at(x, surface - 1);
         if ground != self.ids.grass {
-            return false;
+            return 0;
         }
         let m = self.seam(x as f64, |xf| self.meadow.get([xf / 105.0, 3.3]));
         // (The start's plain is a meadow: grass all over it, deep in
         // places and short in others, hardly a bare patch; easing into
         // the land's own over its last few hundred cells.)
-        let (p0, p1, _) = self.plan.plain;
-        let inside = ((x - p0).min(p1 - x) as f64 / 300.0).clamp(0.0, 1.0);
+        let inside = self.in_meadow(x);
         let m = m + (m * 0.45 + 0.4 - m) * inside;
         let blade = (hash(&[self.plan.seed, 0x6A55, x as u64]) % 100) as f64 / 100.0;
         // (A clump's height, eased into the next one's across it: most
@@ -1221,8 +1231,65 @@ impl TerrainGen {
         let (i, f) = (x.div_euclid(GRASS_CLUMP), x.rem_euclid(GRASS_CLUMP) as f64 / GRASS_CLUMP as f64);
         let f = f * f * (3.0 - 2.0 * f);
         let tuft = clump(i) * (1.0 - f) + clump(i + 1) * f;
-        let height = ((m + 0.2) * 19.5 * (0.3 + 0.7 * blade) * tuft) as i32;
-        above < height
+        (((m + 0.2) * 19.5 * (0.3 + 0.7 * blade) * tuft) as i32).clamp(0, GRASS_MOST)
+    }
+
+    /// How far into the start's meadow column `x` is: 0 outside it, 1 a
+    /// few hundred cells in.
+    fn in_meadow(&self, x: i32) -> f64 {
+        let (p0, p1, _) = self.plan.plain;
+        ((x - p0).min(p1 - x) as f64 / 300.0).clamp(0.0, 1.0)
+    }
+
+    /// What grows out of grassy ground into the open air at a cell: tall
+    /// grass anywhere; in the start's meadow, flowers too (a head two
+    /// cells high on a stalk of the grass, in drifts of a colour) and
+    /// bushes (low domes of leaves, standing on the ground).
+    fn growth_at(&self, x: i32, y: i32) -> Option<MaterialId> {
+        let surface = self.surface_at(x);
+        let above = y - surface;
+        if !(0..GRASS_MOST + 2).contains(&above) {
+            return None;
+        }
+        let grass = self.grass_height(x, surface);
+        let meadow = self.in_meadow(x);
+        if meadow > 0.0 && self.material_at(x, surface - 1) == self.ids.grass {
+            let seed = self.plan.seed;
+            // A bush: one in five of the 40-column stretches has one,
+            // 13 to 23 across and 8 to 13 high (over the grass).
+            let slot = x.div_euclid(BUSH_EVERY);
+            let h = hash(&[seed, 0xB054, slot as u64]);
+            if ((h % 100) as f64) < BUSH_CHANCE * meadow {
+                let half = 6 + ((h >> 8) % 6) as i32;
+                let mid = slot * BUSH_EVERY + half + ((h >> 16) % (BUSH_EVERY - 2 * half) as u64) as i32;
+                let high = 8.0 + ((h >> 24) % 6) as f64;
+                let off = (x - mid) as f64 / (half as f64 + 0.5);
+                // (Its top a little ragged, column by column.)
+                let ragged = (hash(&[seed, 0xB055, x as u64]) % 2) as f64;
+                if off.abs() < 1.0 && (above as f64) < (high * (1.0 - off * off).sqrt() - ragged).round() {
+                    // (Berries on some: a red one here and there in it.)
+                    let berry = (h >> 32) % 3 == 0 && above > 2 && hash(&[seed, 0xB056, x as u64, y as u64]) % 14 == 0;
+                    return Some(if berry { self.ids.flowers[2] } else { self.ids.bush });
+                }
+            }
+            // A flower: where they drift (a patch of them, then none), on
+            // grass that stands at least 2 high, one column in a few.
+            let drift = self.meadow.get([x as f64 / 70.0, 9.1]);
+            let chance = ((drift + 0.15) * 90.0).clamp(0.0, 34.0) * meadow;
+            // (Some two columns wide: the one beside a broad one flowers too.)
+            let flowers = |x: i32| {
+                let h = hash(&[seed, 0xF10E, x as u64]);
+                (((h % 100) as f64) < chance, (h >> 8) % 3 == 0)
+            };
+            if grass >= 2 && (above == grass || above == grass + 1) && (flowers(x).0 || flowers(x - 1) == (true, true)) {
+                // (A drift is mostly one colour, a few of the others in it.)
+                let patch = hash(&[seed, 0xF10F, x.div_euclid(90) as u64]);
+                let own = hash(&[seed, 0xF110, if flowers(x).0 { x } else { x - 1 } as u64]);
+                let kind = if own % 5 == 0 { own >> 8 } else { patch } % 4;
+                return Some(self.ids.flowers[kind as usize]);
+            }
+        }
+        (above < grass).then_some(self.ids.tall_grass)
     }
 
     fn material_at(&self, x: i32, y: i32) -> MaterialId {
@@ -2484,8 +2551,8 @@ impl ChunkGenerator for TerrainGen {
             for lx in 0..CHUNK {
                 let (x, y) = (origin.x + lx, origin.y + ly);
                 let mut m = self.material_at(x, y);
-                if m == self.ids.air && self.grass_at(x, y) {
-                    m = self.ids.tall_grass;
+                if m == self.ids.air {
+                    m = self.growth_at(x, y).unwrap_or(m);
                 }
                 let structure = self.plan.structures.glyph_at(x, y).map(|(_, kind)| kind);
                 let mut front = make(m, &mut rng, lx, ly);

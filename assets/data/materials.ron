@@ -508,6 +508,13 @@
 
         // ---- fire ---------------------------------------------------------
         (name: "fire",     kind: Fire, hot: true, heat: 800, heat_source: true, lifetime: (12, 40), decays_into: "smoke", glow: (255, 170, 70), colors: [(255, 220, 90), (255, 140, 30), (230, 70, 20)]),
+        // Meadow flowers (the start's plain: worldgen), a head on a stalk of
+        // tall grass, and bushes: plants like the grass, burning like it.
+        (name: "flower_white",  kind: Plant, living: true, density: 100, hardness: 1, flammability: 8, spread: 176, ignites_at: 240, burn_time: 5, chars_at: 1.0, colors: [(246, 244, 232), (232, 232, 216)]),
+        (name: "flower_yellow", kind: Plant, living: true, density: 100, hardness: 1, flammability: 8, spread: 176, ignites_at: 240, burn_time: 5, chars_at: 1.0, colors: [(250, 212, 64), (240, 190, 48)]),
+        (name: "flower_red",    kind: Plant, living: true, density: 100, hardness: 1, flammability: 8, spread: 176, ignites_at: 240, burn_time: 5, chars_at: 1.0, colors: [(222, 72, 64), (198, 54, 58)]),
+        (name: "flower_violet", kind: Plant, living: true, density: 100, hardness: 1, flammability: 8, spread: 176, ignites_at: 240, burn_time: 5, chars_at: 1.0, colors: [(158, 112, 222), (132, 92, 204)]),
+        (name: "bush",          kind: Plant, living: true, density: 150, hardness: 2, flammability: 12, spread: 120, ignites_at: 250, burn_time: 20, chars_at: 1.0, opacity: 40, colors: [(40, 104, 44), (54, 128, 50), (72, 150, 58), (34, 88, 40)]),
     ],
 
     // (latent: the heat freezing, melting and boiling take, held at the point
