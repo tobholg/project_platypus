@@ -175,12 +175,11 @@ pub fn try_floor(world: &World, cursor: Vec2, (w, h): (i32, i32)) -> Tried {
 /// The piece's box outlined where it would go: cyan if it can, red if not
 /// (what's in the way or missing under it marked), the soft ground it'd
 /// level tinted.
-pub fn outline(gizmos: &mut Gizmos, world: &World, tried: &Tried) {
+pub fn outline(gizmos: &mut Gizmos, world: &World, tried: &Tried) -> (Vec2, IVec2, bool) {
     let (w, h) = tried.size;
     let size = Vec2::new(w as f32, h as f32);
     let ok = tried.at.is_ok();
-    let color = if ok { Color::srgba(0.4, 0.9, 1.0, 0.9) } else { Color::srgba(1.0, 0.35, 0.3, 0.9) };
-    gizmos.rect_2d(bevy::math::Isometry2d::from_translation(tried.feet() + Vec2::new(0.0, size.y / 2.0)), size, color);
+    let frame = (tried.feet() + Vec2::new(0.0, size.y / 2.0), IVec2::new(w, h), ok);
     let mark = |gizmos: &mut Gizmos, p: CellPos, c: Color| gizmos.rect_2d(bevy::math::Isometry2d::from_translation(Vec2::new(p.x as f32 + 0.5, p.y as f32 + 0.5)), Vec2::splat(0.8), c);
     for &p in &tried.cells {
         mark(gizmos, p, Color::srgba(1.0, 0.25, 0.2, 0.95));
@@ -196,6 +195,7 @@ pub fn outline(gizmos: &mut Gizmos, world: &World, tried: &Tried) {
             }
         }
     }
+    frame
 }
 
 #[cfg(test)]

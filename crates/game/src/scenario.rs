@@ -1502,6 +1502,8 @@ fn chest_script(
             // A chest in slot 9.
             inv.slots[8] = Some(Stack::new(chest, 1));
             keys.press(KeyCode::Digit9);
+            // (The cursor there already: where it would go is lit.)
+            cursor.0 = Some(at);
             *step = 1;
         }
         1 if s.elapsed > 1.2 => {

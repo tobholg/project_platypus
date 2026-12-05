@@ -1385,10 +1385,68 @@ fn mark(
     sprite.color = Color::srgba(1.0, 1.0, 1.0, breath);
 }
 
-/// The spot the hands would build on or set something down at, outlined in
-/// cyan (what a mining tool would take is lit: `mark`).
+/// Where the hands would build, lit (`outline`).
+#[derive(Component)]
+struct Placing;
+
+/// What a build's spot is lit with: pale mint where it can go (not the
+/// mining mark's yellow: you see which tool is aimed), amber for the
+/// hammer, red where it can't.
+const PLACE: (u8, u8, u8) = (206, 255, 226);
+const SHAPE: (u8, u8, u8) = (255, 168, 84);
+const BLOCKED: (u8, u8, u8) = (255, 92, 78);
+
+/// A see-through panel `w` by `h` cells, its corners rounded a little
+/// (a cell on a block, two on what's bigger), brighter along its edge and
+/// with a thin dark rim outside that: it shows on grass, on sky, on snow
+/// and in the dark.
+fn panel(w: i32, h: i32, (r, g, b): (u8, u8, u8)) -> Image {
+    let (iw, ih) = (w + 2, h + 2);
+    let round = if w.min(h) >= 8 { 2 } else { 1 };
+    // (How far a cell is inside the rounded panel: 0 outside, 1 its edge.)
+    let inside = |x: i32, y: i32| {
+        if x < 0 || y < 0 || x >= w || y >= h {
+            return false;
+        }
+        let (cx, cy) = (x.min(w - 1 - x), y.min(h - 1 - y));
+        cx + cy >= round
+    };
+    let mut px = vec![0u8; (iw * ih * 4) as usize];
+    for y in 0..ih {
+        for x in 0..iw {
+            let (cx, cy) = (x - 1, y - 1);
+            let near = |d: i32| [(d, 0), (-d, 0), (0, d), (0, -d)].into_iter().any(|(dx, dy)| inside(cx + dx, cy + dy));
+            let i = ((y * iw + x) * 4) as usize;
+            if inside(cx, cy) {
+                let edge = [(1, 0), (-1, 0), (0, 1), (0, -1)].into_iter().any(|(dx, dy)| !inside(cx + dx, cy + dy));
+                px[i..i + 4].copy_from_slice(&[r, g, b, if edge { 215 } else { 92 }]);
+            } else if near(1) {
+                px[i..i + 4].copy_from_slice(&[12, 16, 22, 120]);
+            }
+        }
+    }
+    let mut image = Image::new(
+        bevy::render::render_resource::Extent3d { width: iw as u32, height: ih as u32, depth_or_array_layers: 1 },
+        bevy::render::render_resource::TextureDimension::D2,
+        px,
+        bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+        bevy::asset::RenderAssetUsages::RENDER_WORLD,
+    );
+    image.sampler = bevy::image::ImageSampler::nearest();
+    image
+}
+
+/// The spot the hands would build on or set something down at, lit as
+/// Terraria lights it: a see-through panel over it, its corners rounded,
+/// brighter at its edge, breathing gently (`panel`; what a mining tool
+/// would take is lit yellow: `mark`).
 #[allow(clippy::too_many_arguments)]
 fn outline(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut images: ResMut<Assets<Image>>,
+    mut placing_mark: Query<(&mut Sprite, &mut Transform, &mut Visibility), With<Placing>>,
+    mut last: Local<Option<(IVec2, (u8, u8, u8))>>,
     input: Res<HandInput>,
     items: Option<Res<Items>>,
     hand: Res<Hand>,
@@ -1398,43 +1456,61 @@ fn outline(
     creatures: Query<&Kinematics, With<Creature>>,
     mut gizmos: Gizmos,
 ) {
+    let Ok((mut sprite, mut tf, mut vis)) = placing_mark.single_mut() else {
+        commands.spawn((Name::new("Placing mark"), Placing, Sprite::default(), Transform::from_xyz(0.0, 0.0, Z_MARK), Visibility::Hidden));
+        return;
+    };
+    *vis = Visibility::Hidden;
     let (Some(items), Some(cursor)) = (items, input.cursor) else { return };
     let Ok((k, inv)) = player.single() else { return };
     let from = hand_at(k);
     let slot = if input.auto { auto_slot(&sim.world, &items, inv, hand.bar_slots(), &k.body, from, cursor).unwrap_or(hand.active()) } else { hand.active() };
     let Some(stack) = inv.slots[slot] else { return };
     let world = &sim.world;
+    // (What's lit: its middle, its size in cells, its colour.)
+    let mut lit: Option<(Vec2, IVec2, (u8, u8, u8))> = None;
+    let framed = |(c, size, ok): (Vec2, IVec2, bool)| Some((c, size, if ok { PLACE } else { BLOCKED }));
     let (block, color) = match &items.def(stack.item).use_ {
         Use::Station(id) => {
             if let Some(kind) = crafting.station(id) {
-                placing::outline(&mut gizmos, world, &crafting.try_place(world, cursor, kind).within(from, PLACE_REACH));
+                lit = framed(placing::outline(&mut gizmos, world, &crafting.try_place(world, cursor, kind).within(from, PLACE_REACH)));
             }
-            (None, Color::NONE)
+            (None, PLACE)
         }
         Use::Chest => {
-            placing::outline(&mut gizmos, world, &placing::try_floor(world, cursor, platypus_worldgen::CHEST_SIZE).within(from, PLACE_REACH));
-            (None, Color::NONE)
+            lit = framed(placing::outline(&mut gizmos, world, &placing::try_floor(world, cursor, platypus_worldgen::CHEST_SIZE).within(from, PLACE_REACH)));
+            (None, PLACE)
         }
         Use::Block(m) => {
             let bodies: Vec<Body> = creatures.iter().map(|k| k.body).collect();
-            (place_spot(world, from, cursor, &bodies, *m), Color::srgba(0.4, 0.9, 1.0, 0.9))
+            (place_spot(world, from, cursor, &bodies, *m), PLACE)
         }
-        Use::Torch => (place_spot(world, from, cursor, &[], platypus_sim::MaterialId::AIR), Color::srgba(0.4, 0.9, 1.0, 0.9)),
-        Use::Hammer { reach } => (hammer_at(world, from, cursor, *reach).map(|(b, _)| b), Color::srgba(1.0, 0.85, 0.3, 0.9)),
+        Use::Torch => (place_spot(world, from, cursor, &[], platypus_sim::MaterialId::AIR), PLACE),
+        Use::Hammer { reach } => (hammer_at(world, from, cursor, *reach).map(|(b, _)| b), SHAPE),
         Use::Door => {
             if let Some(b) = door_spot(world, from, cursor) {
                 let size = Vec2::new(BLOCK as f32, (BLOCK * DOOR_TALL) as f32);
                 let c = Vec2::new((b.x as f32 + 0.5) * BLOCK as f32, b.y as f32 * BLOCK as f32 + size.y / 2.0);
-                gizmos.rect_2d(bevy::math::Isometry2d::from_translation(c), size, Color::srgba(0.4, 0.9, 1.0, 0.9));
+                lit = Some((c, IVec2::new(BLOCK, BLOCK * DOOR_TALL), PLACE));
+                let _ = size;
             }
-            (None, Color::NONE)
+            (None, PLACE)
         }
-        _ => (None, Color::NONE),
+        _ => (None, PLACE),
     };
     if let Some(b) = block {
         let c = Vec2::new((b.x as f32 + 0.5) * BLOCK as f32, (b.y as f32 + 0.5) * BLOCK as f32);
-        gizmos.rect_2d(bevy::math::Isometry2d::from_translation(c), Vec2::splat(BLOCK as f32), color);
+        lit = Some((c, IVec2::splat(BLOCK), color));
     }
+    let Some((c, size, rgb)) = lit else { return };
+    if *last != Some((size, rgb)) {
+        sprite.image = images.add(panel(size.x, size.y, rgb));
+        sprite.custom_size = Some(Vec2::new(size.x as f32 + 2.0, size.y as f32 + 2.0));
+        *last = Some((size, rgb));
+    }
+    tf.translation = c.extend(Z_MARK);
+    *vis = Visibility::Visible;
+    sprite.color = Color::srgba(1.0, 1.0, 1.0, 0.88 + 0.12 * (time.elapsed_secs() * 3.5).sin());
 }
 
 #[cfg(test)]
