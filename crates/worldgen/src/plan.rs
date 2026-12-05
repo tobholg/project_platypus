@@ -707,7 +707,8 @@ impl WorldPlan {
         // roll left, so it isn't a table), easing back into the land beyond.
         let plain = start_plain(&mut surface, mid, sw);
 
-        let water = water_levels(&surface, &biomes, &rugged, (&bowls, &greats, scale.grand()), sea_level, ocean_w, sh, sw, seed, (plain.0, plain.1));
+        let mut water = water_levels(&surface, &biomes, &rugged, (&bowls, &greats, scale.grand()), sea_level, ocean_w, sh, sw, seed, (plain.0, plain.1));
+        meadow_pond(&mut surface, &mut water, mid, sw, seed);
         let spires = plan_spires(seed, &surface, &biomes, &water, mid, ocean_w, sw, sh);
         for (r, &w) in rugged.iter_mut().zip(&water) {
             if w > 0 {
@@ -1412,6 +1413,36 @@ fn start_plain(surface: &mut [i32], mid: i32, sw: f64) -> (i32, i32, i32) {
         surface[x as usize] = (flat + (h - flat) * s).round() as i32;
     }
     (x0, x1, level)
+}
+
+/// The meadow's pond: a shallow bowl of water a walk from the spawn (650
+/// to 1 000 cells off, on the side the seed says), 140 to 220 across and
+/// 8 to 12 deep in the middle (the large world's), its banks easy to walk
+/// down. The only
+/// water on the start's plain.
+fn meadow_pond(surface: &mut [i32], water: &mut [i32], mid: i32, sw: f64, seed: u64) {
+    let h = hash(&[seed, 0x90ED]);
+    let side = if h & 1 == 0 { 1.0 } else { -1.0 };
+    let cx = mid + (side * (650.0 + ((h >> 8) % 350) as f64) * sw) as i32;
+    let half = ((70.0 + ((h >> 20) % 40) as f64) * sw.max(0.5)) as i32;
+    // (No deeper than its width lets its banks stay easy: a small world's
+    // is a smaller pond.)
+    let deep = (10.0 + ((h >> 32) % 7) as f64).min(half as f64 * 0.11);
+    let n = surface.len() as i32;
+    if cx - half - 2 < 0 || cx + half + 2 >= n {
+        return;
+    }
+    // (Its water a cell under the lower bank.)
+    let level = surface[(cx - half) as usize].min(surface[(cx + half) as usize]) - 1;
+    for x in cx - half..=cx + half {
+        let t = (x - cx) as f64 / half as f64;
+        let bed = level - (deep * (1.0 - t * t)).round() as i32;
+        let i = x as usize;
+        surface[i] = surface[i].min(bed.max(level - deep as i32));
+        if surface[i] < level && water[i] == 0 {
+            water[i] = level;
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

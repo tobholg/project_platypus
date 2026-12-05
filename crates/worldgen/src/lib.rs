@@ -3830,7 +3830,13 @@ mod tests {
                 assert!(worst >= 8, "{preset:?}: the plain rolls only {worst}: a table");
             }
             let wet: Vec<i32> = (x0..=x1).filter(|&x| g.plan.water_at(x).is_some()).collect();
-            assert!(wet.is_empty(), "{preset:?}: the plain ({x0}..{x1}) is dry, but not {}..{} (water at {:?}, ground {})", wet[0], wet[wet.len() - 1], g.plan.water_at(wet[0]), g.plan.surface_at(wet[0]));
+            // (Dry but for its pond: one stretch of water, no more than
+            // 230 across, well away from where the player wakes.)
+            assert!(!wet.is_empty(), "{preset:?}: the meadow has its pond");
+            let (w0, w1) = (wet[0], wet[wet.len() - 1]);
+            let mid = (x0 + x1) / 2;
+            assert!(wet.len() as i32 == w1 - w0 + 1 && w1 - w0 <= 230, "{preset:?}: one pond, not {} wet columns over {w0}..{w1}", wet.len());
+            assert!((w0 - mid).abs().min((w1 - mid).abs()) > (x1 - x0) / 20, "{preset:?}: the pond ({w0}..{w1}) is away from the spawn ({mid})");
         }
     }
 
