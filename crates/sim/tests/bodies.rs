@@ -158,3 +158,34 @@ fn a_clod_of_earth_breaks_up_where_it_lands_and_rock_from_high_breaks_too() {
         assert_eq!(extent(&w, id).0 - before, 280, "{name}: none lost");
     }
 }
+
+#[test]
+fn wood_floats_rock_sinks_and_the_water_is_all_still_there() {
+    let mut w = boxed_world(2, 2, 6);
+    let m = w.materials().clone();
+    let (wood, stone, water) = (m.expect_id("wood"), m.expect_id("stone"), m.expect_id("water"));
+    let floor = extent(&w, stone).0;
+    fill(&mut w, "water", 1, 127, 1, 30);
+    fill(&mut w, "wood", 20, 50, 45, 50);
+    w.lift(CellPos::new(30, 46)).expect("a log lifts");
+    fill(&mut w, "stone", 85, 97, 45, 55);
+    disturb(&mut w, CellPos::new(90, 50));
+    let wet = all(&w, water);
+    assert_eq!(w.bodies().len(), 2, "a log and a rock, falling");
+    let mut deepest = i32::MAX;
+    for _ in 0..1500 {
+        w.step();
+        if let Some(b) = w.bodies().iter().find(|b| b.density < 1000.0) {
+            deepest = deepest.min(b.pos[1] as i32);
+        }
+    }
+    assert!(w.bodies().is_empty(), "both came to rest, and stay at rest (not lifted again and again): {} flying", w.bodies().len());
+    let (n, _, _, y0, y1) = extent(&w, wood);
+    assert_eq!(n, 150, "the log's whole");
+    assert!(y0 >= 22 && y1 <= 36, "the log floats at the surface (rows {y0}..{y1}):\n{}", picture(&w, 0, 128, 0, 45));
+    assert!(deepest >= 14, "it plunged in and bobbed up, not to the bottom (deepest {deepest})");
+    let (n, _, _, y0, _) = extent(&w, stone);
+    assert_eq!((n - floor, y0), (120, 0), "the rock's whole");
+    assert!((85..97).any(|x| w.get(CellPos::new(x, 1)).unwrap().material == stone), "the rock's on the bottom:\n{}", picture(&w, 60, 128, 0, 45));
+    assert_eq!(all(&w, water), wet, "no water lost");
+}

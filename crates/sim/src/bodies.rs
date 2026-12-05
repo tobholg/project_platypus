@@ -44,6 +44,13 @@ const REST_TICKS: u32 = 15;
 const MAX_AGE: u32 = 600;
 /// Under this much gravity (a share) it's weightless (`climate::WEIGHTLESS`).
 const WEIGHTLESS_G: f32 = crate::climate::WEIGHTLESS as f32 / 256.0;
+/// In a liquid: the share of its speed there it loses a tick (drag), and
+/// the most points of it that are tried for being under.
+const DRAG: f32 = 0.08;
+/// More of it the faster it goes (a share more per cell a tick): it
+/// plunges in a little way, not to the bottom.
+const DRAG_FAST: f32 = 0.08;
+const BULK_SAMPLES: usize = 160;
 /// Leaves weigh this much relative to wood.
 const LEAF_WEIGHT: f32 = 0.15;
 
@@ -78,6 +85,13 @@ pub struct Body {
     hull: Vec<[f32; 2]>,
     /// Outer leaf cells, relative to the centre of mass: touching ground sheds.
     foliage: Vec<[f32; 2]>,
+    /// Some of its solid cells, evenly through it (relative to the centre
+    /// of mass): where liquid bears it up and drags on it.
+    bulk: Vec<[f32; 2]>,
+    /// What it's made of weighs, on average (its solid cells' density).
+    pub density: f32,
+    /// Ticks since any of it was in a liquid.
+    dry: u32,
     /// Farthest cell from the centre of mass.
     pub radius: f32,
     pub age: u32,
@@ -187,6 +201,9 @@ impl Body {
             inv_inertia: 0.0,
             hull: Vec::new(),
             foliage: Vec::new(),
+            bulk: Vec::new(),
+            density: 1000.0,
+            dry: u32::MAX / 2,
             radius: 0.0,
             age: 0,
             still: 0,
@@ -258,6 +275,10 @@ impl Body {
         }
         self.inv_mass = 1.0 / m;
         self.inv_inertia = 1.0 / inertia.max(1e-3);
+        let solid: Vec<(i32, i32, Cell)> = (0..self.h).flat_map(|ly| (0..self.w).map(move |lx| (lx, ly))).filter_map(|(lx, ly)| self.local(lx, ly).filter(|&c| Self::collides(mats, c)).map(|c| (lx, ly, c))).collect();
+        let every = solid.len().div_ceil(BULK_SAMPLES).max(1);
+        self.bulk = solid.iter().step_by(every).map(|&(lx, ly, _)| [lx as f32 + 0.5 - self.com[0], ly as f32 + 0.5 - self.com[1]]).collect();
+        self.density = if solid.is_empty() { 1000.0 } else { solid.iter().map(|&(_, _, c)| mats.phys(c.material).density as f32).sum::<f32>() / solid.len() as f32 };
     }
 
     /// World point of a point given relative to the centre of mass.
@@ -458,9 +479,29 @@ impl Body {
 
     /// One tick. `solid` says what a world cell is to the body; `g`, how
     /// much gravity there is where it is (1: the ground's).
-    pub(crate) fn step(&mut self, solid: &impl Fn(CellPos) -> Option<Surface>, g: f32) -> BodyEvents {
+    /// `liquid`: how dense the liquid at a world cell is, if it's one.
+    pub(crate) fn step(&mut self, solid: &impl Fn(CellPos) -> Option<Surface>, liquid: &impl Fn(CellPos) -> Option<f32>, g: f32) -> BodyEvents {
         let mut ev = BodyEvents::default();
         self.age += 1;
+        // In a liquid: borne up by what it pushes aside (each point under,
+        // its share of the body's weight, by the liquid's density against
+        // its own: lighter, it rises and floats; heavier, it sinks slower),
+        // and slowed. At each point: one end under, it's turned level.
+        let mut wet = 0;
+        if !self.bulk.is_empty() {
+            let share = self.mass() / self.bulk.len() as f32;
+            for i in 0..self.bulk.len() {
+                let p = self.world_of(self.bulk[i]);
+                let Some(d) = liquid(floor_cell(p)) else { continue };
+                wet += 1;
+                let r = [p[0] - self.pos[0], p[1] - self.pos[1]];
+                let v = self.velocity_at(p);
+                let lift = GRAVITY * g * (d / self.density.max(1.0)).min(3.0);
+                let drag = (DRAG + DRAG_FAST * len(v)).min(0.6);
+                self.apply(r, [-v[0] * drag * share, (lift - v[1] * drag) * share]);
+            }
+        }
+        self.dry = if wet > 0 { 0 } else { self.dry.saturating_add(1) };
         let n = ((self.top_speed() + GRAVITY) / MAX_SUBSTEP_TRAVEL).ceil().clamp(1.0, MAX_SUBSTEPS as f32) as u32;
         let h = 1.0 / n as f32;
         let mut touched = false;
@@ -515,7 +556,11 @@ impl Body {
         }
         self.omega = self.omega.clamp(-MAX_SPIN, MAX_SPIN);
 
-        self.airborne = if touched { 0 } else { self.airborne + 1 };
+        // (Afloat, it's held as on ground: it comes to rest there.)
+        self.airborne = if touched || wet > 0 { 0 } else { self.airborne + 1 };
+        if !touched && wet > 0 {
+            self.rests_on_front = true;
+        }
         self.still = if self.airborne < 3 && self.top_speed() < REST_SPEED { self.still + 1 } else { 0 };
         // (Weightless, it drifts on till something stops it: no giving up
         // and settling where it is, in the middle of nothing.)
