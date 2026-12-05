@@ -405,6 +405,7 @@ fn save(
     if slot.hold || map.tiles.is_empty() {
         return;
     }
+    let copied_from = std::time::Instant::now();
     if let Some(w) = writing.take() {
         let _ = w.join();
     }
@@ -413,6 +414,7 @@ fn save(
     // (A copy to write from: the map goes on being charted meanwhile.)
     let copy = WorldMap { tiles: map.tiles.iter().map(|(k, t)| (*k, Tile { px: t.px.clone(), seen: t.seen.clone(), dirty: false })).collect(), pins: map.pins.clone(), death: map.death, laps: map.laps };
     let path = slot.dir.join("map.bin");
+    info!("map: {} tiles copied to save in {:.1} ms in the frame", copy.tiles.len(), copied_from.elapsed().as_secs_f32() * 1e3);
     let handle = std::thread::spawn(move || {
         if let Err(e) = write_map(&path, &names, &copy) {
             error!("map: {e}");
