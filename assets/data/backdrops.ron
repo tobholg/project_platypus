@@ -91,19 +91,25 @@
             (every: 260, size: (0.04, 0.11), slope: (1.8, 3), rough: 1, base: 0.5,
              ground: (82, 100, 144), growth: (50, 63, 112), snow: (204, 209, 219), snow_line: 0, water: 0, trees: 0, haze: 0, mist: 0.3),
         ]),
-        // The plains' (the start valley's): low mountains far off in the
-        // haze, a little snow on their tops; a wood, a bushy band of big
-        // crowns, its floor dark under them; before it a meadow of rolling
-        // grass, lighter and darker bands, flowers and small mushrooms
-        // scattered over it (the world's own grass in front). No clouds.
-        (name: "meadow", sky: ((86, 150, 210), (196, 222, 236)), clouds: (many: 0, big: 1, lit: (255, 255, 255), shade: (206, 218, 236), foot: 130),
+        // The plains' (the start valley's): mountains far off in the haze,
+        // a little snow on their tops; two ranges of rolling hills before
+        // them, the far one blue with distance, the near one green with
+        // woods on its slopes; a hedgerow of small crowns; and in front a
+        // meadow of rolling grass with a tree here and there, flowers and
+        // small mushrooms scattered over it (the world's own grass in
+        // front of that). A fair-weather cloud or two.
+        (name: "meadow", sky: ((86, 150, 210), (196, 222, 236)), clouds: (many: 0.5, big: 0.8, lit: (255, 255, 255), shade: (206, 218, 236), foot: 150),
          layers: [
-            (every: 120, size: (0.09, 0.19), slope: (0.9, 1.5), rough: 1, base: 0.5,
-             ground: (150, 162, 196), growth: (112, 124, 166), snow: (214, 220, 232), snow_line: 0.14, water: 0, trees: 0, haze: 0.5, mist: 0.6),
-            (every: 90, size: (0.012, 0.03), slope: (1.5, 2.5), rough: 0, base: 0.5, crowns: 18, drop: 44,
-             ground: (38, 92, 62), growth: (92, 164, 74), snow: (104, 78, 58), snow_line: 0, water: 0, trees: 1, haze: 0.06, mist: 0.1),
-            (every: 100, size: (0.075, 0.11), slope: (1.6, 2.6), rough: 0, base: 0.5, decor: 1, drop: 40,
-             ground: (148, 206, 78), growth: (110, 168, 68), snow: (204, 209, 219), snow_line: 0, water: 0, trees: 0.45, haze: 0, mist: 0),
+            (every: 150, size: (0.06, 0.15), slope: (1.0, 1.7), rough: 1, base: 0.5,
+             ground: (158, 170, 202), growth: (124, 138, 178), snow: (222, 228, 238), snow_line: 0.16, water: 0, trees: 0, haze: 0.62, mist: 0.7),
+            (every: 130, size: (0.035, 0.12), slope: (1.1, 1.8), rough: 0, base: 0.5, drop: 6,
+             ground: (112, 158, 150), growth: (84, 134, 128), snow: (204, 209, 219), snow_line: 0, water: 0, trees: 0.5, haze: 0.42, mist: 0.5),
+            (every: 100, size: (0.03, 0.105), slope: (1.0, 1.7), rough: 0, base: 0.5, drop: 20,
+             ground: (126, 190, 88), growth: (58, 128, 72), snow: (204, 209, 219), snow_line: 0, water: 0, trees: 0.5, haze: 0.2, mist: 0.25),
+            (every: 90, size: (0.012, 0.03), slope: (1.5, 2.5), rough: 0, base: 0.5, crowns: 11, drop: 38,
+             ground: (36, 88, 60), growth: (84, 156, 72), snow: (104, 78, 58), snow_line: 0, water: 0, trees: 0.45, haze: 0.1, mist: 0.12),
+            (every: 110, size: (0.05, 0.1), slope: (1.4, 2.2), rough: 0, base: 0.5, decor: 1, crowns: 17, drop: 44,
+             ground: (150, 208, 80), growth: (72, 152, 62), snow: (104, 78, 58), snow_line: 0, water: 0, trees: 0.1, haze: 0, mist: 0),
         ]),
     ],
 )
