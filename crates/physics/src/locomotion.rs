@@ -69,8 +69,18 @@ const STABILISE_STOP: f32 = 4.0;
 const SWING_PUMP: f32 = 0.33;
 const SWING_PUMP_MAX: f32 = 3.0;
 /// Left alone on a rope, the swing dies down: this share of its sideways
-/// speed lost a second.
-const SWING_DAMP: f32 = 0.3;
+/// speed lost a second while it swings wide (a big swing carries: a few
+/// passes), and `SWING_SETTLE` more as it slows under `SWING_SLOW`
+/// cells/s: the last small dangling is over in a second or two, not a
+/// minute of ticking to and fro.
+const SWING_DAMP: f32 = 0.8;
+const SWING_SETTLE: f32 = 2.4;
+const SWING_SLOW: f32 = 150.0;
+/// A rope hauled shorter (reeled in, climbed) takes the swing with it: the
+/// speed round the rope's end falls with the cube of how much shorter it
+/// got (half the rope: an eighth of the swing). Left to itself a shorter
+/// pendulum would whip faster and wider.
+const REEL_DAMP: i32 = 3;
 
 /// Fastest a rope lets a body go (cells/s).
 const TETHER_MAX: f32 = 1350.0;
@@ -88,6 +98,13 @@ pub fn tether(body: &mut Body, at: Vec2, len: f32, dt: f32) -> bool {
         return false;
     }
     let n = if d > 1e-4 { r / d } else { Vec2::NEG_Y };
+    // (Hauled in: the rope's shorter than it's out. The swing goes with
+    // the rope taken in.)
+    if d > len && len > 1e-3 {
+        let t = n.perp();
+        let round = body.vel.dot(t);
+        body.vel -= t * round * (1.0 - (len / d).powi(REEL_DAMP));
+    }
     let out = body.vel.dot(n);
     if out > 0.0 {
         body.vel -= n * out;
@@ -812,7 +829,8 @@ impl Locomotion {
             if push != 0.0 && body.vel.x * push < s.run_speed * SWING_PUMP_MAX {
                 body.vel.x += push * s.gravity * SWING_PUMP * dt;
             } else if push == 0.0 {
-                body.vel.x *= 1.0 - SWING_DAMP * dt;
+                let slow = 1.0 - (body.vel.x.abs() / SWING_SLOW).min(1.0);
+                body.vel.x *= 1.0 - ((SWING_DAMP + SWING_SETTLE * slow) * dt).min(1.0);
             }
         } else {
             // (Carried on from rocketing: not slowed while it steers on.)
@@ -1391,7 +1409,62 @@ mod tests {
                 reach[1] = reach[1].max(x);
             }
         }
-        assert!(reach[1] < reach[0] * 0.6, "it swung out {:.0} at first, {:.0} after 8 s", reach[0], reach[1]);
+        assert!(reach[1] < reach[0] * 0.08, "it swung out {:.0} at first, {:.0} after 8 s", reach[0], reach[1]);
+    }
+
+    fn open_room() -> Vec<&'static str> {
+        let mut rows = vec!["#                                                                                                                                                                                                      #"; 200];
+        rows.push("########################################################################################################################################################################################################");
+                rows
+    }
+
+    /// Left alone on a rope it hangs still soon: half its swing gone in
+    /// two seconds, all but nothing in five.
+    #[test]
+    fn a_dangle_settles_in_seconds() {
+        let g = Ascii::new(&open_room());
+        let s = MovementStats { gravity: 1450.0, fall_gravity: 1.5, ..Default::default() };
+        let at = Vec2::new(100.0, 150.0);
+        let mut b = Body::new(at + Vec2::new(-50.0, -30.0), Vec2::new(8.0, 16.0));
+        let mut l = Locomotion { swinging: true, ..Default::default() };
+        let mut reach = [0.0f32; 3];
+        for n in 0..360 {
+            l.steer(&s, &Intent::default(), &mut b, DT);
+            tether(&mut b, at, 58.0, DT);
+            let c = move_and_collide(&g, &mut b, DT);
+            l.after_move(c);
+            let x = (b.pos.x - at.x).abs();
+            let i = if n < 60 { 0 } else if (120..180).contains(&n) { 1 } else if n >= 300 { 2 } else { continue };
+            reach[i] = reach[i].max(x);
+        }
+        assert!(reach[1] < reach[0] * 0.5, "{:.0} at first, {:.0} in the third second", reach[0], reach[1]);
+        assert!(reach[2] < 2.0, "still by five seconds: {:.1}", reach[2]);
+    }
+
+    /// Hauled up a rope in mid swing, the swing dies as the rope shortens:
+    /// it doesn't whip wider.
+    #[test]
+    fn hauling_in_a_rope_calms_the_swing() {
+        let g = Ascii::new(&open_room());
+        let at = Vec2::new(100.0, 150.0);
+        let swing = |haul: f32| {
+            let mut b = Body::new(at + Vec2::new(-50.0, -30.0), Vec2::new(8.0, 16.0));
+            let (mut len, mut late) = (58.0f32, 0.0f32);
+            for n in 0..120 {
+                // (Falling freely: nothing but the rope slows it.)
+                b.vel.y -= 1450.0 * DT;
+                len = (len - haul * DT).max(24.0);
+                tether(&mut b, at, len, DT);
+                move_and_collide(&g, &mut b, DT);
+                if n >= 90 {
+                    late = late.max((b.pos.x - at.x).abs());
+                }
+            }
+            late
+        };
+        let (held, hauled) = (swing(0.0), swing(30.0));
+        assert!(held > 30.0, "left at its length it still swings wide: {held:.0}");
+        assert!(hauled < held * 0.25, "hauled in: {hauled:.1} out, {held:.0} when not");
     }
 
     #[test]
