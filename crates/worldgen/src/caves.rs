@@ -508,7 +508,9 @@ impl Caves {
         for i in 0..starts {
             for _try in 0..40 {
                 let x = s0 + (i as f32 + 0.2 + 0.6 * unit(&mut srng)) / starts as f32 * (s1 - s0);
-                if (x - g.spawn_x as f32).abs() < START_CLEAR || (x as i32 - 120..x as i32 + 120).step_by(15).any(wet) {
+                // (None under the meadow round the spawn: a 165th of the world
+                // either side, ~1 200 cells of the large one.)
+                if (x - g.spawn_x as f32).abs() < START_CLEAR.max(g.width as f32 / 165.0) || (x as i32 - 120..x as i32 + 120).step_by(15).any(wet) {
                     continue;
                 }
                 let (rx, ry) = (range(&mut srng, START_SIZE.0), range(&mut srng, START_SIZE.1));
@@ -703,7 +705,9 @@ impl Caves {
                 break;
             }
             let x = 450.0 + unit(&mut rng) * (g.width as f32 - 900.0);
-            if (x as i32 - g.spawn_x).abs() < 375 || (x as i32 - 90..x as i32 + 90).step_by(15).any(wet) {
+            // (No cave's mouth in the meadow round the spawn: a 130th of
+            // the world either side, ~1 500 cells of the large one.)
+            if (x as i32 - g.spawn_x).abs() < (g.width / 130).max(375) || (x as i32 - 90..x as i32 + 90).step_by(15).any(wet) {
                 continue;
             }
             let top = (x, surface(x as i32) as f32 + 6.0);

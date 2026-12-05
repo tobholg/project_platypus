@@ -215,11 +215,13 @@ const MOUNTAIN_PEAK: (f64, f64) = (1_200.0, 2_700.0);
 const SPAWN_CLEAR: f64 = 8_000.0;
 /// The start valley (reference world, cells): the plain's half width, and
 /// each wood's width beyond it.
-const START_PLAIN: f64 = 3_000.0;
-const START_WOOD: f64 = 4_000.0;
+const START_PLAIN: f64 = 4_200.0;
+const START_WOOD: f64 = 3_000.0;
 /// How far either side of the spawn trees are sure to grow (cells): a
 /// new player's first logs.
 const SPAWN_TREES: i32 = 450;
+/// The groves either side of the spawn: from and to this far from it.
+const SPAWN_GROVE: (i32, i32) = (70, 295);
 /// The village (structures.rs): not in the world for now.
 pub(crate) const VILLAGE: bool = false;
 const LAKE_BOWLS: f64 = 3.0;
@@ -796,16 +798,20 @@ impl WorldPlan {
             // A wood round the spawn, whatever the land: a new player's first
             // logs (with none in reach, there was no first workbench).
             let home = |x: i32| (x - mid).abs() < SPAWN_TREES;
+            // (A meadow, with a grove either side of where the player
+            // wakes and a tree here and there between: open ground to
+            // stand in, the first logs in sight.)
+            let grove = |x: i32| (SPAWN_GROVE.0..SPAWN_GROVE.1).contains(&(x - mid).abs());
             Forest::plan(
                 seed,
                 width,
                 at,
                 // Denser toward a deep forest's heart, and round the spawn.
                 // (Round the spawn, woods for sure: dense whatever the noise.)
-                |x| if home(x) { 2.0 } else { lush[i(x)] + heart[i(x)] as f64 * 0.6 },
+                |x| if grove(x) { 2.0 } else if home(x) { 0.0 } else { lush[i(x)] + heart[i(x)] as f64 * 0.6 },
                 |x| {
                     let b = biomes[i(x)];
-                    let chance = if home(x) { b.trees().max(200) } else { b.trees() };
+                    let chance = if grove(x) { 256 } else if home(x) { b.trees().max(110) } else { b.trees() };
                     hash(&[seed, 0x72EE, x as u64]) % 256 < chance
                         // (From where the chasm is at the surface: it wanders.)
                         && chasms.iter().all(|c| (x as f64 - c.at(at(x)).0).abs() > c.width * 1.5 + 120.0)
@@ -1247,7 +1253,8 @@ fn crypts(seed: u64, surface: &[i32], water: &[i32], biomes: &[Biome], chasms: &
         let flat = (x - half..=x + half).step_by(structures::BLOCK as usize).all(|x| (at(x) - y).abs() <= 2 * structures::BLOCK);
         let dry = (x - 225..=x + 225).step_by(15).all(|x| water[x.clamp(0, width - 1) as usize] == 0);
         let lowland = !matches!(biomes[x as usize], Biome::Ocean | Biome::Mountains) && (surface_lo..surface_hi).contains(&y);
-        let clear = (x - mid).abs() > (1_050.0 * sw.max(0.4)) as i32
+        // (None in the meadow round the spawn.)
+        let clear = (x - mid).abs() > (2_600.0 * sw.max(0.4)) as i32
             && chasms.iter().all(|c| (x - c.x).abs() as f64 > c.width + c.wander + 630.0)
             && out.iter().all(|s| (s.site.0 - x).abs() > spacing);
         if !(flat && dry && lowland && clear) {
@@ -1379,12 +1386,15 @@ pub(crate) fn seam(width: f64, x: f64, f: impl Fn(f64) -> f64) -> f64 {
 /// sized with it).
 const PLAIN: f64 = START_PLAIN;
 const PLAIN_EASE: f64 = 450.0;
-/// How much of the land's roll the plain keeps (a quarter: gentle rises
-/// and dips, easy walking, not a table).
-const PLAIN_ROLL: f64 = 0.25;
+/// How much of the land's roll the plain keeps (a tenth: all but level),
+/// and the meadow's own swells over it (cells high, cells from crest to
+/// crest: a long low rise and a shorter one on it; easy walking, not a
+/// table).
+const PLAIN_ROLL: f64 = 0.1;
+const MEADOW_SWELLS: [(f64, f64); 2] = [(7.0, 1_300.0), (3.0, 420.0)];
 
 /// Flatten the ground round `mid` into a plain at its median height (a
-/// twentieth of the roll kept), easing back into the land over `PLAIN_EASE`.
+/// tenth of the roll kept, and the meadow's swells), easing back into the land over `PLAIN_EASE`.
 /// Returns (from x, to x, level) of the plain proper.
 fn start_plain(surface: &mut [i32], mid: i32, sw: f64) -> (i32, i32, i32) {
     let (half, ease) = ((PLAIN * sw) as i32, (PLAIN_EASE * sw).max(12.0) as i32);
@@ -1397,7 +1407,8 @@ fn start_plain(surface: &mut [i32], mid: i32, sw: f64) -> (i32, i32, i32) {
         let out = (x0 - x).max(x - x1).max(0) as f64 / ease as f64;
         let s = out * out * (3.0 - 2.0 * out);
         let h = surface[x as usize] as f64;
-        let flat = level as f64 + (h - level as f64) * PLAIN_ROLL;
+        let swell: f64 = MEADOW_SWELLS.iter().enumerate().map(|(i, &(high, long))| high * sw.sqrt() * ((x - mid) as f64 / (long * sw) * std::f64::consts::TAU + 1.7 * i as f64 + 0.6).sin()).sum();
+        let flat = level as f64 + (h - level as f64) * PLAIN_ROLL + swell;
         surface[x as usize] = (flat + (h - flat) * s).round() as i32;
     }
     (x0, x1, level)
