@@ -90,7 +90,11 @@ fn draw_bodies(
         }
         if let Ok((mut tf, mut sprite)) = sprites.get_mut(d.entity) {
             let n = side as f32;
-            *tf = Transform::from_xyz(lo.x as f32 + n / 2.0, lo.y as f32 + n / 2.0, if body.log { Z_LOGS } else { Z_BODIES });
+            // (A felled tree falls behind things, dimmed as the background
+            // it was; anything else is of the playfield: a log, a boulder,
+            // a chunk of rock come loose.)
+            let front = body.log || !body.felled();
+            *tf = Transform::from_xyz(lo.x as f32 + n / 2.0, lo.y as f32 + n / 2.0, if front { Z_LOGS } else { Z_BODIES });
             sprite.image = d.image.clone();
             sprite.custom_size = Some(Vec2::splat(n));
         }
@@ -101,7 +105,7 @@ fn draw_bodies(
         for (p, c) in body.world_cells() {
             let (tx, ty) = ((p.x - lo.x) as usize, (hi.y - p.y) as usize);
             let i = (ty * side as usize + tx) * 4;
-            data[i..i + 4].copy_from_slice(&cell_rgba(mats, c, ambient, if body.log { 1.0 } else { DIM }, p.x as usize, p.y as usize));
+            data[i..i + 4].copy_from_slice(&cell_rgba(mats, c, ambient, if body.log || !body.felled() { 1.0 } else { DIM }, p.x as usize, p.y as usize));
         }
     }
 }
