@@ -1,0 +1,160 @@
+//! Rigid bodies (things that break off and fall whole): how they should
+//! behave, using the real `materials.ron`.
+
+use std::sync::Arc;
+
+use platypus_sim::rng::Rng;
+use platypus_sim::{CHUNK, Cell, CellPos, Chunk, ChunkPos, MaterialId, MaterialTable, World};
+
+const MATERIALS: &str = include_str!("../../../assets/data/materials.ron");
+
+fn mats() -> Arc<MaterialTable> {
+    Arc::new(MaterialTable::from_ron(MATERIALS).expect("materials.ron is valid"))
+}
+
+/// A `w`×`h`-chunk box: stone floor and walls, air inside.
+fn boxed_world(w: i32, h: i32, seed: u64) -> World {
+    let m = mats();
+    let stone = Cell::new(m.expect_id("stone"), 0);
+    let mut world = World::new(seed, m);
+    for cy in 0..h {
+        for cx in 0..w {
+            world.insert_chunk(Chunk::filled(ChunkPos::new(cx, cy), Cell::AIR));
+        }
+    }
+    let (wc, hc) = (w * CHUNK, h * CHUNK);
+    for x in 0..wc {
+        world.set(CellPos::new(x, 0), stone);
+    }
+    for y in 0..hc {
+        world.set(CellPos::new(0, y), stone);
+        world.set(CellPos::new(wc - 1, y), stone);
+    }
+    world
+}
+
+fn fill(w: &mut World, name: &str, x0: i32, x1: i32, y0: i32, y1: i32) {
+    let id = w.materials().expect_id(name);
+    let mut rng = Rng::seeded(&[x0 as u64, y0 as u64]);
+    for x in x0..x1 {
+        for y in y0..y1 {
+            let c = w.materials().spawn(id, &mut rng);
+            w.set(CellPos::new(x, y), c);
+        }
+    }
+}
+
+#[allow(dead_code)]
+fn clear(w: &mut World, x0: i32, x1: i32, y0: i32, y1: i32) {
+    for x in x0..x1 {
+        for y in y0..y1 {
+            w.set(CellPos::new(x, y), Cell::AIR);
+        }
+    }
+}
+
+/// Cells of `id`, in the playfield and in flying bodies.
+#[allow(dead_code)]
+fn all(w: &World, id: MaterialId) -> usize {
+    w.chunks().flat_map(|c| c.cells()).filter(|c| c.material == id).count() + w.bodies().iter().map(|b| b.world_cells().filter(|(_, c)| c.material == id).count()).sum::<usize>()
+}
+
+/// Playfield cells of `id`: (count, leftmost x, rightmost x, lowest y, highest y).
+fn extent(w: &World, id: MaterialId) -> (usize, i32, i32, i32, i32) {
+    let mut e = (0, i32::MAX, i32::MIN, i32::MAX, i32::MIN);
+    for c in w.chunks() {
+        for (i, cell) in c.cells().iter().enumerate() {
+            if cell.material == id {
+                let p = c.pos.origin().offset(i as i32 % CHUNK, i as i32 / CHUNK);
+                e = (e.0 + 1, e.1.min(p.x), e.2.max(p.x), e.3.min(p.y), e.4.max(p.y));
+            }
+        }
+    }
+    e
+}
+
+/// The world as text, `x0..x1` by `y0..y1` (top row first): a letter a
+/// material (its first), capital in a flying body, `.` air.
+fn picture(w: &World, x0: i32, x1: i32, y0: i32, y1: i32) -> String {
+    let m = w.materials();
+    let mut out = String::new();
+    for y in (y0..y1).rev() {
+        for x in x0..x1 {
+            let p = CellPos::new(x, y);
+            let flying = w.bodies().iter().find_map(|b| b.sample([x as f32 + 0.5, y as f32 + 0.5]));
+            let ch = |c: Cell| m.def(c.material).name.chars().next().unwrap_or('?');
+            out.push(match (flying, w.get(p)) {
+                (Some(c), _) => ch(c).to_ascii_uppercase(),
+                (None, Some(c)) if !c.is_air() => ch(c),
+                _ => '.',
+            });
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// Steps till nothing flies (bodies or particles); the ticks it took.
+fn rest(w: &mut World, max: usize) -> usize {
+    for t in 0..max {
+        if w.bodies().is_empty() && w.particles().is_empty() {
+            return t;
+        }
+        w.step();
+    }
+    panic!("still moving after {max} ticks:\n{}", picture(w, 0, 128, 0, 64));
+}
+
+/// The check the game makes after something's dug or blown away near `at`.
+fn disturb(w: &mut World, at: CellPos) {
+    w.loosen_fragments(at, 8);
+}
+
+#[test]
+fn a_chunk_of_rock_cut_free_falls_whole_and_lands_as_it_was() {
+    let mut w = boxed_world(2, 2, 7);
+    let stone = w.materials().expect_id("stone");
+    let floor = extent(&w, stone).0;
+    fill(&mut w, "stone", 30, 60, 40, 60);
+    disturb(&mut w, CellPos::new(45, 50));
+    assert_eq!(w.bodies().len(), 1, "it came away as one body");
+    assert!(w.get(CellPos::new(45, 50)).unwrap().is_air(), "out of the grid");
+    rest(&mut w, 2000);
+    let (n, x0, x1, y0, y1) = extent(&w, stone);
+    assert_eq!(n - floor, 600, "no rock lost or made");
+    // (Lying on the floor, the block it was: not a heap of rubble.)
+    let block = (30..60).flat_map(|x| (1..21).map(move |y| CellPos::new(x, y))).filter(|&p| w.get(p).is_some_and(|c| c.material == stone && c.flags & platypus_sim::cell::flags::LOOSE == 0)).count();
+    assert_eq!(block, 600, "the block, whole, on the floor ({x0}..{x1}, {y0}..{y1}):\n{}", picture(&w, 10, 80, 0, 30));
+}
+
+#[test]
+fn a_crumb_cut_free_is_rubble() {
+    let mut w = boxed_world(1, 1, 8);
+    fill(&mut w, "stone", 30, 34, 30, 34);
+    disturb(&mut w, CellPos::new(32, 32));
+    assert!(w.bodies().is_empty(), "too small for a body");
+    let loose = |w: &World, p: CellPos| w.get(p).unwrap().flags & platypus_sim::cell::flags::LOOSE != 0;
+    assert!(loose(&w, CellPos::new(32, 32)), "it falls as rubble");
+}
+
+#[test]
+fn a_clod_of_earth_breaks_up_where_it_lands_and_rock_from_high_breaks_too() {
+    for (name, drop, pieces) in [("dirt", 40, 2), ("stone", 200, 2)] {
+        let mut w = boxed_world(2, 5, 9);
+        let id = w.materials().expect_id(name);
+        let before = extent(&w, id).0;
+        fill(&mut w, name, 50, 70, drop, drop + 14);
+        disturb(&mut w, CellPos::new(60, drop + 7));
+        assert_eq!(w.bodies().len(), 1, "{name}: it came away whole");
+        let mut most = 1;
+        for _ in 0..4000 {
+            w.step();
+            most = most.max(w.bodies().len());
+            if w.bodies().is_empty() && w.particles().is_empty() {
+                break;
+            }
+        }
+        assert!(most >= pieces, "{name} from {drop} up broke as it landed (most bodies at once: {most})");
+        assert_eq!(extent(&w, id).0 - before, 280, "{name}: none lost");
+    }
+}

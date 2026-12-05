@@ -28,6 +28,12 @@ const FRACTURE_MIN: f32 = 27.0;
 const FRACTURE_PART: f32 = 0.52;
 const KICK_SPEED: f32 = 1.3;
 const ANCHOR_BUDGET: usize = 6_750;
+/// A piece of plain solid (not an object's material) at least this big
+/// that comes loose falls whole, as a body; smaller, it's rubble.
+const CHUNK_MIN_CELLS: usize = 20;
+/// Bodies in flight past which what comes loose is rubble (a blast
+/// through a wall asks for hundreds).
+const MAX_CHUNK_BODIES: usize = 40;
 /// A thing afloat is looked at again this often (ticks), at most this many
 /// at once.
 const AFLOAT_EVERY: u64 = 30;
@@ -1767,6 +1773,24 @@ impl World {
                     }
                     continue;
                 }
+                // A chunk of anything solid (rock cut out of a roof, a
+                // piece of a wall blown free) comes away whole and falls
+                // as one: it tumbles, lands, and breaks if it lands hard
+                // (`fractures`). Crumbs are rubble, as is anything past
+                // what the tick's bodies can carry.
+                // (Weightless, nothing falls: what isn't cut loose hangs
+                // where it is.)
+                if pass == Pass::Front
+                    && piece.len() >= CHUNK_MIN_CELLS
+                    && piece.len() <= OBJECT_MAX
+                    && self.bodies.len() < MAX_CHUNK_BODIES
+                    && self.climate.gravity(piece[0].y) >= crate::climate::WEIGHTLESS
+                {
+                    let cells = std::mem::take(&mut piece);
+                    loosened += cells.len();
+                    self.lift_cells(cells);
+                    continue;
+                }
                 for &p in &piece {
                     if pass == Pass::Front
                         && let Some(mut c) = self.get(p)
@@ -2571,7 +2595,9 @@ impl World {
         for (_, c) in body.world_cells() {
             let ph = mats.phys(c.material);
             n += 1;
-            if ph.brittle {
+            // (Brittle things, and plain ground: rock, earth, brick. Not
+            // wood or metal: a log or an ingot lands whole.)
+            if ph.brittle || (!ph.object && ph.kind == Kind::Static && !ph.grows) {
                 brittle += 1;
                 hard += ph.hardness as u32;
             }

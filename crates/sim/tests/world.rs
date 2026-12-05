@@ -32,6 +32,13 @@ fn boxed_world(w: i32, h: i32, seed: u64) -> World {
     world
 }
 
+/// The box's floor and walls made ground (held by bedrock): what stands
+/// on them is held up, as in the real world.
+fn anchor(w: &mut World) {
+    let bedrock = w.materials().expect_id("bedrock");
+    w.set(CellPos::new(0, 0), Cell::new(bedrock, 0));
+}
+
 fn count(world: &World, id: MaterialId) -> usize {
     world.chunks().flat_map(|c| c.cells()).filter(|c| c.material == id).count()
 }
@@ -1311,6 +1318,7 @@ fn an_axe_fells_a_tree_whose_branches_touch_its_neighbours() {
 #[test]
 fn an_axe_felled_tree_cracks_into_logs_that_come_to_rest_as_loot() {
     let mut w = boxed_world(3, 2, 58);
+    anchor(&mut w);
     fill(&mut w, "stone", 1, 191, 1, 10);
     let (wood, leaves) = (w.materials().expect_id("wood"), w.materials().expect_id("leaves"));
     fill_bg(&mut w, "wood", 94, 99, 1, 70);
@@ -2340,10 +2348,11 @@ fn a_block_breaks_all_at_once_after_enough_hits() {
 #[test]
 fn an_area_swing_bites_the_near_face_not_what_is_behind_it() {
     let mut w = boxed_world(1, 1, 62);
+    anchor(&mut w);
     // A dirt wall (x 30..40), a gap of air, then more dirt (x 44..60); the
     // pick swings from the left, at the wall's face.
-    fill(&mut w, "dirt", 30, 40, 5, 40);
-    fill(&mut w, "dirt", 44, 60, 5, 40);
+    fill(&mut w, "dirt", 30, 40, 1, 40);
+    fill(&mut w, "dirt", 44, 60, 1, 40);
     let dirt = w.materials().expect_id("dirt");
     let (from, center) = (CellPos::new(18, 20), CellPos::new(30, 20));
     let reach = w.within_reach(center, 4, from, 4, 100);
@@ -2418,9 +2427,10 @@ fn placing_a_block_draws_it_by_what_is_round_it() {
 fn an_axe_block_takes_the_background_only_where_the_front_is_open() {
     use platypus_sim::BLOCK;
     let mut w = boxed_world(1, 1, 63);
+    anchor(&mut w);
     fill_bg(&mut w, "wood", 5 * BLOCK, 7 * BLOCK, 2 * BLOCK, 3 * BLOCK);
     // Something standing in front of half of it.
-    fill(&mut w, "stone", 6 * BLOCK, 7 * BLOCK, 2 * BLOCK, 3 * BLOCK);
+    fill(&mut w, "stone", 6 * BLOCK, 7 * BLOCK, 1, 3 * BLOCK);
     let wood = w.materials().expect_id("wood");
     let r = w.apply_edit(&WorldEdit::MineBlock { block: CellPos::new(5, 2), power: 50, max_hardness: 100, back: true });
     assert_eq!(r.removed, vec![(wood, (BLOCK * BLOCK) as u32)]);
@@ -3009,7 +3019,7 @@ fn a_piece_with_aerolite_in_it_floats_free() {
     assert_eq!(freed[0].len(), 120, "all of it");
     let loose = |x: i32| w.get(CellPos::new(x, 65)).unwrap().flags & platypus_sim::cell::flags::LOOSE != 0;
     assert!(!loose(26), "it holds itself up");
-    assert!(loose(86), "the other falls");
+    assert!(!loose(86) && w.get(CellPos::new(86, 65)).unwrap().is_air() && w.bodies().len() == 1, "the other falls, whole");
 }
 
 /// A spring (a sky island's waterfall) pours its spray out of a rock face
