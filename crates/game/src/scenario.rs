@@ -478,7 +478,8 @@ impl Plugin for ScenarioPlugin {
             .add_systems(Update, spaceboots_script)
             .add_systems(PreUpdate, murk_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(PreUpdate, cavemurk_script.after(InputSystems).before(crate::camera::track_cursor))
-            .add_systems(PreUpdate, (hands_script, chest_script, drop_script, chestfall_script, zoom_script, shroom_script, magic_script, shock_script, inventory_script, well_script, force_script, wellwater_script, splash_script, airjump_script, critters_script, arena_script, wands_script, melee_script, fight_script, archery_script).after(InputSystems).before(crate::camera::track_cursor));
+            .add_systems(PreUpdate, (hands_script, chest_script, drop_script, chestfall_script, zoom_script, shroom_script, magic_script, shock_script, inventory_script, well_script, force_script, wellwater_script, splash_script, airjump_script, critters_script, arena_script, wands_script, melee_script, fight_script, archery_script).after(InputSystems).before(crate::camera::track_cursor))
+            .add_systems(PreUpdate, pits_script);
     }
 }
 
@@ -2067,6 +2068,38 @@ fn airjump_script(
     if t >= state.1 {
         state.1 = (t * 4.0).floor() / 4.0 + 0.25;
         info!("airjump: t {t:.2} height {:+.0} hp {:.0}{}", k.body.pos.y - ground, h.hp, if state.2 == 2 { " (saved)" } else { "" });
+    }
+}
+
+/// Rabbits in pits: one they can leap out of (9 deep: over a hop, under
+/// a jump), one they can't (30 deep), six in each; the far one out of
+/// sight. Says every two seconds how many are still in each.
+fn pits_script(s: Res<Scenario>, mut sim: ResMut<SimWorld>, mut commands: Commands, player: Query<&Kinematics, With<LocalPlayer>>, critters: Query<(&crate::creatures::Creature, &Kinematics), Without<LocalPlayer>>, mut state: Local<(u8, f32, [(i32, i32); 2])>) {
+    if s.name != "pits" {
+        return;
+    }
+    let Ok(k) = player.single() else { return };
+    let t = s.elapsed;
+    if state.0 == 0 && t > 1.0 {
+        for (i, (dx, deep)) in [(150, 9), (470, 30)].into_iter().enumerate() {
+            let x0 = k.body.pos.x as i32 + dx;
+            let Some(top) = (x0 - 6..x0 + 46).filter_map(|x| find_ground(&sim.world, x, k.body.pos.y as i32 + 60, 150)).max() else { continue };
+            for x in x0..x0 + 40 {
+                for y in top - deep..top + 40 {
+                    sim.world.set(CellPos::new(x, y), platypus_sim::Cell::AIR);
+                }
+            }
+            for n in 0..6 {
+                crate::creatures::def::spawn_creature(&mut commands, "rabbit", Vec2::new((x0 + 5 + n * 6) as f32 + 0.5, (top - deep) as f32 + 1.0), |_| {});
+            }
+            state.2[i] = (x0, top);
+        }
+        state.0 = 1;
+    }
+    if state.0 == 1 && t >= state.1 {
+        state.1 = (t / 2.0).floor() * 2.0 + 2.0;
+        let within = |i: usize| critters.iter().filter(|(c, r)| c.kind == "rabbit" && (state.2[i].0 as f32..state.2[i].0 as f32 + 40.0).contains(&r.body.pos.x) && r.body.pos.y < state.2[i].1 as f32).count();
+        info!("pits: t {t:.0} shallow {} deep {} rabbits {}", within(0), within(1), critters.iter().filter(|(c, _)| c.kind == "rabbit").count());
     }
 }
 

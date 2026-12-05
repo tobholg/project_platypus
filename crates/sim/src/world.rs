@@ -28,6 +28,12 @@ const FRACTURE_MIN: f32 = 27.0;
 const FRACTURE_PART: f32 = 0.52;
 const KICK_SPEED: f32 = 1.3;
 const ANCHOR_BUDGET: usize = 6_750;
+/// A piece of plain solid (not an object's material) at least this big
+/// that comes loose falls whole, as a body; smaller, it's rubble.
+const CHUNK_MIN_CELLS: usize = 20;
+/// Bodies in flight past which what comes loose is rubble (a blast
+/// through a wall asks for hundreds).
+const MAX_CHUNK_BODIES: usize = 40;
 /// A thing afloat is looked at again this often (ticks), at most this many
 /// at once.
 const AFLOAT_EVERY: u64 = 30;
@@ -1736,23 +1742,31 @@ impl World {
                 // a body passes through liquid to the bottom, pushing it
                 // aside), else it floats, and is looked at again now and
                 // then in case the liquid drains away from under it.
-                if pass == Pass::Front
-                    && piece.len() >= OBJECT_MIN_CELLS
-                    && piece.len() <= OBJECT_MAX
-                    && piece.iter().any(|&p| self.get(p).is_some_and(|c| mats.phys(c.material).object))
-                {
+                let object = pass == Pass::Front && piece.len() >= OBJECT_MIN_CELLS && piece.iter().any(|&p| self.get(p).is_some_and(|c| mats.phys(c.material).object));
+                // A chunk of anything solid (rock cut out of a roof, a
+                // piece of a wall blown free) comes away whole too, and
+                // falls as one: it tumbles, lands, and breaks if it lands
+                // hard (`fractures`). Crumbs are rubble, as is anything
+                // past what the tick's bodies can carry. (Weightless,
+                // nothing falls: what isn't cut loose hangs where it is.)
+                let chunk = pass == Pass::Front && piece.len() >= CHUNK_MIN_CELLS && self.bodies.len() < MAX_CHUNK_BODIES && self.climate.gravity(piece[0].y) >= crate::climate::WEIGHTLESS;
+                if (object || chunk) && piece.len() <= OBJECT_MAX {
                     let inside: FxHashSet<CellPos> = piece.iter().copied().collect();
-                    let heaviest = piece.iter().filter_map(|&p| self.get(p)).filter(|c| mats.phys(c.material).object).map(|c| mats.phys(c.material).density).max().unwrap_or(0);
+                    let weight = piece.iter().filter_map(|&p| self.get(p)).map(|c| mats.phys(c.material).density as u32).sum::<u32>() / piece.len() as u32;
                     let mut on_liquid = false;
                     let resting = piece.iter().any(|p| {
                         let q = p.offset(0, -1);
-                        // (Not on rubble: that's falling itself.)
-                        let Some(c) = self.get(q).filter(|c| !inside.contains(&q) && !c.is_air() && c.flags & flags::LOOSE == 0) else { return false };
+                        let Some(c) = self.get(q).filter(|c| !inside.contains(&q) && !c.is_air()) else { return false };
+                        // (Not on rubble that's falling itself: on a heap
+                        // of it, lying on something, it rests.)
+                        if c.flags & flags::LOOSE != 0 && self.get(q.offset(0, -1)).is_none_or(|u| u.is_air()) {
+                            return false;
+                        }
                         let ph = mats.phys(c.material);
                         match ph.kind {
                             Kind::Powder | Kind::Static => true,
                             // (Afloat if it's no heavier than the liquid.)
-                            Kind::Liquid if heaviest <= ph.density => {
+                            Kind::Liquid if weight <= ph.density as u32 => {
                                 on_liquid = true;
                                 true
                             }
@@ -1761,6 +1775,7 @@ impl World {
                     });
                     if !resting {
                         let cells = std::mem::take(&mut piece);
+                        loosened += cells.len();
                         self.lift_cells(cells);
                     } else if on_liquid && self.afloat.len() < MAX_AFLOAT {
                         self.afloat.push((self.tick + AFLOAT_EVERY, piece[0]));
@@ -2512,16 +2527,25 @@ impl World {
             return;
         }
         let mats = self.materials.clone();
-        let bodies = std::mem::take(&mut self.bodies);
+        let mut evs = Vec::new();
+        let mut bodies: Vec<Option<Body>> = std::mem::take(&mut self.bodies).into_iter().map(Some).collect();
         let mut flying = Vec::with_capacity(bodies.len());
         let mut settled = Vec::new();
-        for mut body in bodies {
+        for i in 0..bodies.len() {
+            let Some(mut body) = bodies[i].take() else { continue };
             let ev = {
                 let world = &*self;
                 let hinge = body.hinge;
                 let solid = |p: CellPos| world.body_surface(p, hinge);
-                body.step(&solid, world.climate.gravity_f(body.pos[1]))
+                let mats = &world.materials;
+                let liquid = |p: CellPos| world.get(p).filter(|c| !c.is_air()).map(|c| mats.phys(c.material)).filter(|ph| ph.kind == Kind::Liquid).map(|ph| ph.density as f32);
+                body.step(&solid, &liquid, &mut bodies, world.climate.gravity_f(body.pos[1]))
             };
+            bodies[i] = Some(body);
+            evs.push(ev);
+        }
+        for (body, ev) in bodies.into_iter().zip(evs) {
+            let Some(mut body) = body else { continue };
             if ev.shed {
                 let mut rng = self.rng_for(0x1EAF, CellPos::new(body.id as i32, 0));
                 for (at, leaf, vel) in body.shed(&mats) {
@@ -2571,7 +2595,9 @@ impl World {
         for (_, c) in body.world_cells() {
             let ph = mats.phys(c.material);
             n += 1;
-            if ph.brittle {
+            // (Brittle things, and plain ground: rock, earth, brick. Not
+            // wood or metal: a log or an ingot lands whole.)
+            if ph.brittle || (!ph.object && ph.kind == Kind::Static && !ph.grows) {
                 brittle += 1;
                 hard += ph.hardness as u32;
             }
@@ -2767,6 +2793,7 @@ impl World {
         let front = body.rests_on_front;
         body.square_up();
         let cells: Vec<(CellPos, Cell)> = body.world_cells().collect();
+        let mut spilt: Vec<(CellPos, Cell)> = Vec::new();
         for (p, c) in cells {
             if front {
                 // (Sunk a little into what it rests on: a cell that meets
@@ -2774,14 +2801,24 @@ impl World {
                 let open = |w: &World, q: CellPos| w.get(q).map(|f| (f, if f.is_air() { Kind::Empty } else { mats.phys(f.material).kind })).filter(|(_, k)| matches!(k, Kind::Empty | Kind::Gas | Kind::Fire | Kind::Plant | Kind::Liquid));
                 let Some((p, (f, kind))) = (0..=15).map(|dy| p.offset(0, dy)).find_map(|q| open(self, q).map(|o| (q, o))) else { continue };
                 if kind == Kind::Liquid {
-                    // Water it lands in is pushed up out of the way, not lost.
-                    self.particles.push(Particle::new(center_of(p), [0.0, 0.9], f, 120, Landing::Settle));
+                    spilt.push((p, f));
                 }
                 let mut c = c;
                 c.flags &= !flags::LOOSE;
                 self.set(p, c);
             } else if self.get_bg(p).is_some_and(|b| b.is_air()) {
                 self.set_bg(p, c);
+            }
+        }
+        // Liquid it came to rest in is pushed up out of the way, not lost:
+        // to the first open cell over where it was (its surface rises), or
+        // thrown up if there's none in reach.
+        for (p, f) in spilt {
+            match (1..=64).map(|dy| p.offset(0, dy)).find(|&q| self.get(q).is_none_or(|c| c.is_air())).filter(|&q| self.get(q).is_some()) {
+                Some(q) => {
+                    self.set(q, f);
+                }
+                None => self.particles.push(Particle::new(center_of(p), [0.0, 0.9], f, 120, Landing::Settle)),
             }
         }
         let center = CellPos::new(body.pos[0].floor() as i32, body.pos[1].floor() as i32);

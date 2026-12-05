@@ -67,7 +67,73 @@ pub struct CritterMind {
     dir: Vec2,
     next: f32,
     last_hp: Option<f32>,
+    /// Ticks left of a leap at a wall (the jump held: its whole height,
+    /// not a hop), and ticks till it may try one again.
+    leap: u8,
+    leapt: u8,
+    /// Where it last got somewhere from, and how often it's turned round
+    /// at a wall since without getting `ROAM` away: walled in (`trapped`).
+    home: Vec2,
+    turns: u8,
 }
+
+impl CritterMind {
+    /// It's in a place it can't get out of: turned back at walls
+    /// `TRAPPED_TURNS` times (a leap at each first) and never `ROAM` cells
+    /// from where it started. Out of sight, it's taken away (`ambient`):
+    /// what falls in a pit doesn't stay there for good, the next one on
+    /// top of it.
+    pub fn trapped(&self) -> bool {
+        self.turns >= TRAPPED_TURNS
+    }
+}
+
+/// A critter that's gone this far (cells, across) has got somewhere.
+const ROAM: f32 = 45.0;
+/// Turned round at walls this often without getting anywhere: trapped.
+const TRAPPED_TURNS: u8 = 8;
+/// A spot to come to on the ground is no pit: within this many columns
+/// either side, a way out no step of which is higher than `PIT_CLIMB`
+/// (a rabbit jumps 11).
+const PIT_SPAN: i32 = 36;
+const PIT_CLIMB: i32 = 10;
+
+/// Whether the ground at (x, y) (its top cell) is walled in on both sides:
+/// walking either way from it, down any drop, a step higher than
+/// `PIT_CLIMB` comes within `PIT_SPAN` columns.
+pub(crate) fn pit(world: &platypus_sim::World, x: i32, y: i32) -> bool {
+    let mats = world.materials();
+    let solid = |x: i32, y: i32| {
+        world.get(CellPos::new(x, y)).is_some_and(|c| {
+            let ph = mats.phys(c.material);
+            !c.is_air() && matches!(ph.kind, Kind::Static | Kind::Powder) && !ph.object
+        })
+    };
+    [-1, 1].into_iter().all(|dir| {
+        let mut h = y;
+        (1..=PIT_SPAN).any(|n| {
+            let col = x + dir * n;
+            if solid(col, h + 1) {
+                match (1..=PIT_CLIMB).find(|&k| !solid(col, h + k + 1)) {
+                    Some(k) => h += k,
+                    None => return true,
+                }
+            } else {
+                let mut drop = 0;
+                while !solid(col, h) && drop < 60 {
+                    h -= 1;
+                    drop += 1;
+                }
+            }
+            false
+        })
+    })
+}
+
+/// A leap at a wall: the jump held this long (ticks), and no other tried
+/// for this long after (it turns round in between).
+const LEAP_TICKS: u8 = 40;
+const LEAP_AGAIN: u8 = 150;
 
 /// Blasts and hurts scare critters (a blast: within 4 × its radius).
 fn scare(mut blasts: MessageReader<crate::fx::Explosion>, time: Res<Time>, mut q: Query<(&Critter, &Kinematics, &Health, &mut CritterMind)>) {
@@ -203,8 +269,34 @@ fn critters(
                     move_x = m.dir.x.signum() * 0.5;
                 }
             }
+            // Walled, on its feet, and able to jump: first it leaps at the
+            // wall, as high as it can (out of a hole, up a step too high
+            // to hop: hopping from side to side in a pit, it never got
+            // out, and they gathered there). Still walled after that, it
+            // turns round.
+            m.leapt = m.leapt.saturating_sub(1);
+            if (pos.x - m.home.x).abs() > ROAM {
+                (m.home, m.turns) = (pos, 0);
+            }
+            let walled = (move_x > 0.0 && cts.wall_right) || (move_x < 0.0 && cts.wall_left);
+            if walled && grounded && m.leap == 0 && m.leapt == 0 && !c.flies && !c.swims && c.hovers.is_none() {
+                m.leap = LEAP_TICKS;
+                m.leapt = LEAP_AGAIN;
+            }
+            if m.leap > 0 {
+                m.leap -= 1;
+                // (Let go once it's over the top and coming down.)
+                if !grounded && k.body.vel.y < 0.0 {
+                    m.leap = 0;
+                }
+                controls.0.move_x = move_x.signum();
+                controls.0.move_y = move_y;
+                controls.0.jump = true;
+                continue;
+            }
             // Walled: turn round.
             if (move_x > 0.0 && cts.wall_right) || (move_x < 0.0 && cts.wall_left) {
+                m.turns = m.turns.saturating_add(1);
                 m.dir.x = -m.dir.x;
                 if fleeing {
                     m.from = pos + Vec2::new(move_x * 15.0, 0.0);
@@ -430,7 +522,7 @@ fn ambient(
     life: Res<Life>,
     day: Res<crate::light::Daylight>,
     player: Query<&Kinematics, With<crate::creatures::player::LocalPlayer>>,
-    critters: Query<(Entity, &Creature, &Kinematics), Passing>,
+    critters: Query<(Entity, &Creature, &Kinematics, Option<&CritterMind>), Passing>,
     keepers: Query<(&Creature, &Kinematics), With<crate::clock::Keeps>>,
     mut clock: Local<f32>,
     mut seed: Local<u64>,
@@ -445,13 +537,15 @@ fn ambient(
     }
     let p = pk.body.pos;
     // (Only what life.ron brings comes and goes this way.)
-    for (e, c, k) in &critters {
+    for (e, c, k, mind) in &critters {
         let d = k.body.pos.distance(p);
         let haunts = life.haunts.iter().any(|h| h.kind == c.kind);
         // (Off its hours only when none of its kind's haunts are in theirs:
         // a zombie of the night, by day, is still the dark wood's.)
         let off_hours = life.haunts.iter().filter(|h| h.kind == c.kind).all(|h| !h.when.now(day.time));
-        if haunts && (d > GONE || (off_hours && d > OUT_OF_SIGHT)) {
+        // (One walled in where it can't get out, too: no pile in a pit.)
+        let trapped = mind.is_some_and(|m| m.trapped());
+        if haunts && (d > GONE || ((off_hours || trapped) && d > OUT_OF_SIGHT)) {
             commands.entity(e).despawn();
         }
     }
@@ -472,7 +566,7 @@ fn ambient(
             continue;
         }
         // (Its lairs' keepers count: none brought to a roost already full.)
-        let near = critters.iter().map(|(_, c, k)| (c, k)).chain(keepers.iter()).filter(|(c, k)| c.kind == h.kind && k.body.pos.distance(p) < NEAR).count();
+        let near = critters.iter().map(|(_, c, k, _)| (c, k)).chain(keepers.iter()).filter(|(c, k)| c.kind == h.kind && k.body.pos.distance(p) < NEAR).count();
         // (No more round the player than its biggest pack where it is: two
         // bats near the top, five deep down.)
         let here = sim.generator.surface_hint(p.x as i32).map_or(0.0, |s| s as f32 - p.y);
@@ -506,6 +600,10 @@ fn ambient(
                 if (y as f32 - p.y).abs() > 300.0 {
                     continue;
                 }
+                // (Not into a hole it couldn't walk out of.)
+                if h.above.is_none() && pit(world, x, y) {
+                    continue;
+                }
                 // (A shore: by one of the seed's lakes or oceans, at its
                 // level, with water still in it. Not a puddle, a pond the
                 // rain filled, a pool of blood or acid.)
@@ -530,7 +628,7 @@ fn ambient(
                 let reach = |dir: i32| (1..=WATER_SPAN / 4).take_while(|&n| sim.generator.water_hint(x + dir * n * 4).is_some()).count() as i32 * 4;
                 let (lo, hi) = (x - reach(-1), x + reach(1));
                 let room = ((hi - lo) / WATER_PER).max(1) as usize;
-                let there = critters.iter().filter(|(_, c, k)| c.kind == h.kind && (lo as f32..=hi as f32).contains(&k.body.pos.x) && k.body.pos.y < level as f32 + 5.0).count();
+                let there = critters.iter().filter(|(_, c, k, _)| c.kind == h.kind && (lo as f32..=hi as f32).contains(&k.body.pos.x) && k.body.pos.y < level as f32 + 5.0).count();
                 (there < room).then(|| Vec2::new(x as f32 + 0.5, y as f32 - 1.0))
             }),
             // In open water under the ground, on its bed: water all round
