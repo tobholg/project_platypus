@@ -408,7 +408,7 @@ fn lay_out(
         if d.gib.is_some()
             && let Some(m) = sim.world.materials().id(&d.def.blood)
         {
-            gore.push((d.body.pos, m, d.def.bleeds));
+            gore.push((d.body.pos, m, crate::creatures::body::hurt::sheds(sim.world.materials(), m, d.def.bleeds)));
         }
         if let Some((limp, looks)) = limp_of(d, &items, blood).or_else(|| walker_of(d)) {
             let root_at = limp.pieces[limp.root].pos;

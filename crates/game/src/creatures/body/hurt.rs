@@ -71,6 +71,18 @@ pub struct DeathGas(pub platypus_sim::MaterialId, pub i32);
 #[derive(Component, Clone, Copy)]
 pub struct Bleeds(pub MaterialId, pub f32);
 
+/// How much of its blood a creature sheds (hit, cut, dead, blown apart),
+/// of what its `bleeds` says: a good third. All of it where the blood's a
+/// danger of its own (what corrodes or burns: a spider's acid), a part of
+/// fighting it.
+pub const BLOOD_SHARE: f32 = 0.35;
+
+/// How much a creature whose blood is `m` sheds, its `bleeds` being `much`.
+pub fn sheds(mats: &platypus_sim::material::MaterialTable, m: MaterialId, much: f32) -> f32 {
+    let ph = mats.phys(m);
+    if ph.corrosive > 0 || ph.hot { much } else { much * BLOOD_SHARE }
+}
+
 /// Cells of blood a hit sprays for each share of its health it takes (a
 /// tenth: 30; a bit much: it's more fun, and blood boils, freezes, conducts
 /// and washes off like the rest), at most this many a hit...

@@ -2847,8 +2847,9 @@ impl World {
             let x0 = (center.x - half.0).div_euclid(t) * t + tx * t;
             let y0 = (center.y - half.1).div_euclid(t) * t + ty * t;
             // What dries away (blood, spilt goo; rain water where it's hot):
-            // a cell of it open to the air above, now and then; what
-            // something living holds stays.
+            // a cell of it open to the air above, now and then, or lying
+            // on ground that soaks it up; what something living holds
+            // stays.
             let tick = self.tick;
             let dry: Vec<CellPos> = (0..t)
                 .flat_map(|dy| (0..t).map(move |dx| CellPos::new(x0 + dx, y0 + dy)))
@@ -2856,7 +2857,16 @@ impl World {
                     self.get(p).is_some_and(|c| {
                         let hot_rain = c.marks & crate::cell::marks::RAIN != 0 && self.climate.ambient(p.x, p.y) >= HOT_DRY;
                         let e = if hot_rain { RAIN_DRIES } else { mats.phys(c.material).evaporates };
-                        e > 0 && c.flags & flags::HELD == 0 && self.get(p.offset(0, 1)).is_some_and(|a| a.is_air()) && (crate::rng::hash(&[tick, p.x as u64, p.y as u64]) % 256) < e as u64
+                        if e == 0 || c.flags & flags::HELD != 0 {
+                            return false;
+                        }
+                        let roll = |k: u64| crate::rng::hash(&[tick, p.x as u64, p.y as u64, k]) % 256;
+                        // (And what lies on ground that soaks (earth, grass,
+                        // sand) drains into it from below: half the
+                        // ground's chance for rain. A pool on it goes down
+                        // from its bed as well as its top.)
+                        let seeps = !hot_rain && self.get(p.offset(0, -1)).is_some_and(|b| !b.is_air() && roll(1) < mats.phys(b.material).soaks as u64 / 2);
+                        seeps || (self.get(p.offset(0, 1)).is_some_and(|a| a.is_air()) && roll(0) < e as u64)
                     })
                 })
                 .collect();

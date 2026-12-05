@@ -681,6 +681,7 @@ pub fn spawn_creature(commands: &mut Commands, kind: &str, feet: Vec2, then: imp
             .unwrap_or((None, None));
 
         let blood = world.resource::<crate::world::SimWorld>().materials().id(&def.blood);
+        let blood = blood.map(|m| (m, super::body::hurt::sheds(world.resource::<crate::world::SimWorld>().materials(), m, def.bleeds)));
         let gas_id = def.death_gas.as_ref().and_then(|(g, _)| world.resource::<crate::world::SimWorld>().materials().id(g));
         let number = {
             let mut ids = world.resource_mut::<super::StableIds>();
@@ -757,8 +758,8 @@ pub fn spawn_creature(commands: &mut Commands, kind: &str, feet: Vec2, then: imp
                 e.insert(crate::light::Glow { color, period: l.pulse, phase });
             }
         }
-        if let Some(m) = blood {
-            e.insert(super::body::hurt::Bleeds(m, def.bleeds));
+        if let Some((m, much)) = blood {
+            e.insert(super::body::hurt::Bleeds(m, much));
         }
         if let Some((gas, r)) = &def.death_gas
             && let Some(m) = gas_id

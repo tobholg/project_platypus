@@ -3117,3 +3117,37 @@ fn in_the_void_nothing_falls_and_nothing_burns() {
     assert!(count(&w, ice) > 50, "the cold froze the blob ({} ice, {} water)", count(&w, ice), count(&w, water));
     assert_eq!(within(&w, ice, 60, 70) + within(&w, water, 60, 70), 100, "where it hung");
 }
+
+/// Spilt blood doesn't lie for ever: a pool of it on earth drains into the
+/// ground and dries from its top, gone in a minute or two; on rock it only
+/// dries, slower; water, not spilt goo, stays as it was.
+#[test]
+fn spilt_blood_drains_into_earth_and_dries_off_rock() {
+    let pool = |ground: &str, liquid: &str, ticks: usize| {
+        let mut w = boxed_world(64, 64, 5);
+        let (g, l, stone) = (w.materials().expect_id(ground), w.materials().expect_id(liquid), w.materials().expect_id("stone"));
+        // A bed of the ground, stone walls, a pool 20 across and 4 deep.
+        for x in 10..40 {
+            for y in 1..10 {
+                w.set(CellPos::new(x, y), platypus_sim::Cell::new(if (15..35).contains(&x) && y >= 6 { l } else if y < 6 { g } else { stone }, 0));
+            }
+        }
+        let count = |w: &World| (1..63).flat_map(|y| (1..63).map(move |x| CellPos::new(x, y))).filter(|&p| w.get(p).is_some_and(|c| c.material == l)).count();
+        let before = count(&w);
+        for _ in 0..ticks {
+            w.sweep_specks(CellPos::new(32, 32), (720, 420));
+            w.step();
+        }
+        (before, count(&w))
+    };
+    // (A minute and a half, the sweep as wide as the game's.)
+    let (before, left) = pool("dirt", "blood", 5_400);
+    assert_eq!(before, 80);
+    assert_eq!(left, 0, "on earth: gone in a minute and a half");
+    let (_, on_rock_soon) = pool("stone", "blood", 5_400);
+    assert!(on_rock_soon > 0, "on rock it's slower: only its top dries");
+    let (_, on_rock) = pool("stone", "blood", 18_000);
+    assert_eq!(on_rock, 0, "on rock: dried in five minutes");
+    let (_, water) = pool("dirt", "water", 5_400);
+    assert_eq!(water, 80, "water isn't spilt blood: it stays");
+}
