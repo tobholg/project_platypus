@@ -105,18 +105,23 @@ fn critters(
     time: Res<Time>,
     sim: Res<SimWorld>,
     players: Query<(&Kinematics, &Team), Without<Critter>>,
-    mut q: Query<(Entity, &Critter, &Kinematics, &mut Controls, Option<&mut CritterMind>)>,
+    // (Not the far ones, at rest (`Dormant`): they can't move where the
+    // ground isn't loaded, and every critter in the world thinking every
+    // tick grew with the world explored.)
+    mut q: Query<(Entity, &Critter, &Kinematics, &mut Controls, Option<&mut CritterMind>), Without<crate::creatures::Dormant>>,
     ids: Query<&crate::creatures::Stable>,
 ) {
     let now = time.elapsed_secs();
     let world = &sim.world;
+    // (The players, found once: not every creature gone through for each.)
+    let players: Vec<Vec2> = players.iter().filter(|(_, t)| **t == Team::Player).map(|(pk, _)| pk.body.pos).collect();
     for (e, c, k, mut controls, mind) in &mut q {
         let Some(mut m) = mind else {
             commands.entity(e).insert(CritterMind::default());
             continue;
         };
         let pos = k.body.pos;
-        if let Some(p) = players.iter().filter(|(_, t)| **t == Team::Player).map(|(pk, _)| pk.body.pos).find(|p| p.distance(pos) < c.flee_range) {
+        if let Some(p) = players.iter().copied().find(|p| p.distance(pos) < c.flee_range) {
             m.until = now + c.calm_after;
             m.from = p;
         }
