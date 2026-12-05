@@ -31,6 +31,11 @@ pub struct Layer {
     pub trees: f32,
     #[serde(default)]
     pub crowns: f32,
+    /// Its trees stand apart on open ground (a meadow's), each on a
+    /// trunk this tall (crown sizes; 0: a wood's short ones, crown to
+    /// crown over a dark floor).
+    #[serde(default)]
+    pub stand: f32,
     #[serde(default)]
     pub decor: f32,
     /// How far its feet sit below where the stack puts them (cells): a
@@ -128,6 +133,7 @@ pub fn shape(look: &Look, k: usize, hf: f32, seed: u64) -> Shape {
         water: l.water,
         trees: l.trees,
         crowns: l.crowns,
+        stand: l.stand,
         decor: l.decor,
         seed: seed.wrapping_add(k as u64 * 9173 + 5),
     }

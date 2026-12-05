@@ -38,6 +38,9 @@ pub struct Shape {
     /// standing close all over the band (as many as `trees` says), their
     /// tops a bumpy canopy, each lit as a ball of leaves.
     pub crowns: f32,
+    /// Its trees stand apart on open ground, each on a trunk this tall
+    /// (crown sizes; 0: a wood, crown to crown over its dark floor).
+    pub stand: f32,
     /// Flowers and small mushrooms scattered over its grass (0 none .. 1).
     pub decor: f32,
     pub seed: u64,
@@ -181,7 +184,9 @@ impl Shape {
         // (Its edge a slope, rising over a few trees' width: seen from the
         // front, bushes row on row, not a wall.)
         let edge = smoothstep(-r * 2.0, r * 0.6, z);
-        let floor = r * 0.9 * self.trees * edge;
+        // (Standing apart: no canopy's floor, open ground between them.)
+        let open = self.stand > 0.0;
+        let floor = if open { 0.0 } else { r * 0.9 * self.trees * edge };
         let cell = r * 1.15;
         let (cx, cz) = ((x / cell).floor() as i64, (z / cell).floor() as i64);
         let (mut best, mut tree) = (0.0f32, None);
@@ -201,7 +206,7 @@ impl Shape {
                 let ri = r * (0.6 + 0.8 * hash(gx, gz, s ^ 3));
                 // (Lifted on its trunk: under it, the trunk, the shade, the
                 // undergrowth, drawn in `strip`.)
-                let lift = floor + ri * CROWN_LIFT;
+                let lift = floor + ri * if open { self.stand } else { CROWN_LIFT };
                 let u2 = ((x - px).powi(2) + (z - pz).powi(2)) / (ri * ri);
                 // (Its dome: round, as a ball's top.)
                 let (dome, dk) = if u2 < 1.0 { (ri * 0.9 * (1.0 - u2).sqrt(), -0.9 / (1.0 - u2).max(0.06).sqrt()) } else { (0.0, 0.0) };
@@ -229,7 +234,7 @@ impl Shape {
         }
         // (Under the crowns, a canopy's floor: no gaps through the wood;
         // bushes in clumps on it, the undergrowth.)
-        (best, floor + self.undergrowth(x, z) * edge, tree)
+        (best, if open { 0.0 } else { floor + self.undergrowth(x, z) * edge }, tree)
     }
 
     /// The tree whose crown is at (x, z), if one is: its middle across, its
@@ -290,7 +295,7 @@ impl Shape {
         // its undergrowth, a trunk here and there.)
         let (crowns, floor, tree) = self.crowns_at(x, z);
         let crown = self.crowns > 0.0 && crowns > floor + 0.3;
-        let under = self.crowns > 0.0 && !crown;
+        let under = self.crowns > 0.0 && !crown && self.stand <= 0.0;
         // (A crown's face is its own, smooth, the bunch of leaves it's in;
         // its leaves ruffle it, a little light and shade in clumps.)
         let n = match tree.filter(|_| crown) {
@@ -354,6 +359,10 @@ fn under_crown(shape: &Shape, x: f32, below: f32, row: f32, px: f32, ri: f32) ->
         let u = (dx / tw).clamp(-1.0, 1.0);
         return Texel { n: normalize([u * 0.85, 0.1, -0.6]), mat: SNOW, crest: false, stroke: noise2(x * 2.0, row / 1.5, shape.seed ^ 0xd8) > 0.78, up: 0.55 };
     }
+    // (A tree standing in the open: past its trunk, the meadow behind it.)
+    if shape.stand > 0.0 {
+        return Texel { n: normalize([0.0, 0.8, -0.6]), mat: ROCK, crest: false, stroke: false, up: 0.7 + 0.2 * k };
+    }
     // (Far trunks, thin and dark, now and then.)
     let far = hash((x * 0.8).floor() as i64, 7, shape.seed ^ 0xd9) < 0.1;
     Texel { n: normalize([0.0, 0.15, -0.99]), mat: ROCK, crest: false, stroke: far, up: 0.05 + 0.3 * k }
@@ -399,7 +408,7 @@ pub fn strip(shape: &Shape, x0: i64, w: usize, h: usize, foot: f32, detail: f32)
                     // smooth hills as their ground; a range as its scrub.)
                     let body = if wet {
                         texel
-                    } else if shape.crowns > 0.0 {
+                    } else if shape.crowns > 0.0 && shape.stand <= 0.0 {
                         // (A wood's lowest rows: a hedge of undergrowth in
                         // its shade, leaves in clumps, by where they show:
                         // no streaks, no flat band.)
@@ -625,7 +634,7 @@ mod tests {
     use super::*;
 
     fn shape() -> Shape {
-        Shape { scale: 110.0, amp: 120.0, low: 0.35, deep: 150.0, tilt: 0.2, snow: 0.4, rough: 1.0, water: 0.0, trees: 0.0, crowns: 0.0, decor: 0.0, seed: 5 }
+        Shape { scale: 110.0, amp: 120.0, low: 0.35, deep: 150.0, tilt: 0.2, snow: 0.4, rough: 1.0, water: 0.0, trees: 0.0, crowns: 0.0, stand: 0.0, decor: 0.0, seed: 5 }
     }
 
     #[test]
