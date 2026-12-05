@@ -7,7 +7,7 @@
 import os, re, statistics, sys
 from pathlib import Path
 
-HOME = Path(os.environ.get("PERF_HOME", Path.home() / "Projects/platypus-perf")) / "results"
+HOME = Path(os.environ.get("PERF_RESULTS", Path(os.environ.get("PERF_HOME", Path.home() / "Projects/platypus-perf")) / "results"))
 KEYS = ["fps", "avg", "p50", "p99", "max", "over8.3", "over16.7", "tick avg", "cells avg", "other p50", "save first", "save max", "way n", "way max", "win avg", "win max", "win >8.3", "gone at", "load"]
 
 
@@ -26,7 +26,7 @@ def read(label):
                     if m:
                         r[k] = float(m.group(1))
             elif kind == "SAVE":
-                ms = float(re.search(r"\(([\d.]+) ms in the frame\)", rest).group(1))
+                ms = float(re.search(r"\(([\d.]+) ms in the frame", rest).group(1))
                 r.setdefault("save first", ms)
                 r["save max"] = max(ms, r.get("save max", 0))
             elif kind == "WAY":
