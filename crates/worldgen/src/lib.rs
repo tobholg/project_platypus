@@ -331,6 +331,9 @@ const GRASS_TALL: f64 = 0.08;
 /// The start meadow's bushes: a stretch this long (columns) has one this
 /// often (in a hundred).
 const BUSH_EVERY: i32 = 40;
+/// The meadow's boulders and fallen logs: at most one to a stretch this
+/// long (columns).
+const THING_EVERY: i32 = 300;
 const BUSH_CHANCE: f64 = 20.0;
 /// Healroot (`TerrainGen::herbs`): a sprig on one in this many cells of
 /// bare cave floor, this deep under the surface or more; picked, it's back over this many days (some by the first, all by the
@@ -1251,8 +1254,36 @@ impl TerrainGen {
         if !(0..GRASS_MOST + 2).contains(&above) {
             return None;
         }
-        let grass = self.grass_height(x, surface);
         let meadow = self.in_meadow(x);
+        // A boulder or a fallen log lying in the meadow: one stretch of
+        // 300 columns in three has a boulder (half sunk, 9 to 17 across),
+        // one in seven a log (26 to 44 long, 4 or 5 thick): things to
+        // climb on, kick, break up or chop for a first few logs.
+        if meadow >= 1.0 {
+            let seed = self.plan.seed;
+            let slot = x.div_euclid(THING_EVERY);
+            let h = hash(&[seed, 0x7417, slot as u64]);
+            let cx = slot * THING_EVERY + 60 + ((h >> 8) % (THING_EVERY as u64 - 120)) as i32;
+            let what = h % 100;
+            if what < 48 && (x - cx).abs() <= 24 && (cx - self.plan.width / 2).abs() > 90 && self.plan.water_at(cx).is_none() {
+                let s0 = self.surface_at(cx);
+                if what < 33 {
+                    let r = 4.5 + ((h >> 24) % 5) as f64;
+                    let (dx, dy) = ((x - cx) as f64, (y - s0) as f64 - r * 0.45);
+                    // (Not a ball: a little flat, its edge a little rough.)
+                    let rough = (hash(&[seed, 0x7418, x as u64, y as u64]) % 100) as f64 / 100.0 * 0.9;
+                    if dx * dx + dy * dy * 1.5 <= (r - rough) * (r - rough) {
+                        return Some(self.ids.boulder);
+                    }
+                } else {
+                    let (half, thick) = (13 + ((h >> 24) % 10) as i32, 4 + ((h >> 32) % 2) as i32);
+                    if (x - cx).abs() <= half && (0..thick).contains(&(y - s0)) {
+                        return Some(self.ids.wood);
+                    }
+                }
+            }
+        }
+        let grass = self.grass_height(x, surface);
         if meadow > 0.0 && self.material_at(x, surface - 1) == self.ids.grass {
             let seed = self.plan.seed;
             // A bush: one in five of the 40-column stretches has one,
