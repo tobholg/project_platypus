@@ -1389,20 +1389,19 @@ fn mark(
 #[derive(Component)]
 struct Placing;
 
-/// What a build's spot is lit with: pale mint where it can go (not the
-/// mining mark's yellow: you see which tool is aimed), amber for the
-/// hammer, red where it can't.
-const PLACE: (u8, u8, u8) = (206, 255, 226);
+/// What a build's spot is lit with: the mining mark's warm yellow where it
+/// can go, amber for the hammer, red where it can't.
+const PLACE: (u8, u8, u8) = (255, 214, 90);
 const SHAPE: (u8, u8, u8) = (255, 168, 84);
 const BLOCKED: (u8, u8, u8) = (255, 92, 78);
 
-/// A see-through panel `w` by `h` cells, its corners rounded a little
-/// (a cell on a block, two on what's bigger), brighter along its edge and
+/// A see-through panel `w` by `h` cells, still a square, only its very
+/// corners taken off (a cell each: not harsh), brighter along its edge and
 /// with a thin dark rim outside that: it shows on grass, on sky, on snow
 /// and in the dark.
 fn panel(w: i32, h: i32, (r, g, b): (u8, u8, u8)) -> Image {
     let (iw, ih) = (w + 2, h + 2);
-    let round = if w.min(h) >= 8 { 2 } else { 1 };
+    let round = 1;
     // (How far a cell is inside the rounded panel: 0 outside, 1 its edge.)
     let inside = |x: i32, y: i32| {
         if x < 0 || y < 0 || x >= w || y >= h {
@@ -1419,7 +1418,7 @@ fn panel(w: i32, h: i32, (r, g, b): (u8, u8, u8)) -> Image {
             let i = ((y * iw + x) * 4) as usize;
             if inside(cx, cy) {
                 let edge = [(1, 0), (-1, 0), (0, 1), (0, -1)].into_iter().any(|(dx, dy)| !inside(cx + dx, cy + dy));
-                px[i..i + 4].copy_from_slice(&[r, g, b, if edge { 215 } else { 92 }]);
+                px[i..i + 4].copy_from_slice(&[r, g, b, if edge { 190 } else { 96 }]);
             } else if near(1) {
                 px[i..i + 4].copy_from_slice(&[12, 16, 22, 120]);
             }
