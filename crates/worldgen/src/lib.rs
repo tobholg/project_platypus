@@ -1200,18 +1200,11 @@ impl TerrainGen {
         (wall, None)
     }
 
-    /// Tall grass growing out of grassy ground: in meadows with bare patches
+    /// How tall the grass stands at column `x` (cells; 0: none), its
+    /// ground's top at `surface`. Tall grass grows out of grassy ground: in meadows with bare patches
     /// between them (natural firebreaks), each blade its own height, rising
     /// and falling in clumps (`GRASS_CLUMP` columns), and now and then a
     /// stand far above the rest.
-    fn grass_at(&self, x: i32, y: i32) -> bool {
-        let surface = self.surface_at(x);
-        let above = y - surface; // 0 = first cell above the grass
-        (0..GRASS_MOST).contains(&above) && above < self.grass_height(x, surface)
-    }
-
-    /// How tall the grass stands at column `x` (cells; 0: none), its
-    /// ground's top at `surface`.
     fn grass_height(&self, x: i32, surface: i32) -> i32 {
         let ground = self.material_at(x, surface - 1);
         if ground != self.ids.grass {
