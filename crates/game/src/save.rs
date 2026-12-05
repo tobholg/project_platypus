@@ -86,7 +86,7 @@ pub struct SaveSlot {
     /// what's changed since (`Chunk::take_save_dirty`); encoding them all
     /// every time was a frame's stall that grew with the world explored.
     /// (Filled on the save's thread, read on the next save's: shared.)
-    encoded: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<ChunkPos, std::sync::Arc<[u8]>>>>,
+    encoded: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<ChunkPos, store::Packed>>>,
 }
 
 impl Plugin for SavePlugin {
@@ -310,7 +310,7 @@ fn read_ron<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<T, String> {
 }
 
 /// The changed chunks: count, then each chunk's position, length and bytes.
-fn write_chunks(path: &Path, chunks: &[(ChunkPos, std::sync::Arc<[u8]>)]) -> Result<(), String> {
+fn write_chunks(path: &Path, chunks: &[(ChunkPos, store::Packed)]) -> Result<(), String> {
     let mut out = Vec::with_capacity(12 + chunks.iter().map(|(_, b)| b.len() + 12).sum::<usize>());
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&VERSION.to_le_bytes());
@@ -425,7 +425,7 @@ fn save(
         let _ = last.join();
     }
     let joined_ms = started.elapsed().as_secs_f32() * 1e3 - head_ms;
-    let mut chunks: Vec<(ChunkPos, std::sync::Arc<[u8]>)> = Vec::new();
+    let mut chunks: Vec<(ChunkPos, store::Packed)> = Vec::new();
     let mut fresh: Vec<(ChunkPos, Vec<u8>)> = Vec::new();
     let chunks_from = std::time::Instant::now();
     {
@@ -509,7 +509,7 @@ fn save(
         {
             let mut cache = cache.lock().unwrap();
             for (pos, raw) in fresh {
-                let b: std::sync::Arc<[u8]> = store::pack(&raw).into();
+                let b = store::share(store::pack(&raw));
                 cache.insert(pos, b.clone());
                 chunks.push((pos, b));
             }
