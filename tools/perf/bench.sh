@@ -4,7 +4,12 @@
 #
 #   tools/perf/bench.sh <label> <run> [repeats=5]
 #   tools/perf/bench.sh <label> all            every run below but the profiles
+#   tools/perf/ab.sh "<label> <label>" "<run> <run>" [rounds=5]
+#                                              labels taking turns, run by run
+#                                              (their binaries built already)
 #   tools/perf/summary.py <label> [<label>]    one label, or before against after
+#
+# (<run> `build`: only builds the label's binary from the working tree.)
 #
 # Runs:
 #   mature-idle   the mature save, standing where it was saved
@@ -56,6 +61,8 @@ if [[ ! -x $bin ]]; then
   (cd $REPO && git log -1 --format='%h %s' && git status --short) > $out/built-from-$kind.txt
 fi
 
+[[ $run == build ]] && exit 0
+
 copy() { # a work copy of a master save (the mature one, or `aged`), as the master is
   local from=${2:-master/large-1}
   mkdir -p $PERF_HOME/work/$1
@@ -74,8 +81,11 @@ if [[ $run == age ]]; then
   exit 0
 fi
 
-: > $out/$run.txt
-for i in $(seq 1 $reps); do
+# (BENCH_FROM=n: repeats numbered from n and added to what's there: how
+# ab.sh takes turns between labels.)
+from=${BENCH_FROM:-1}
+[[ -n $BENCH_FROM ]] || : > $out/$run.txt
+for i in $(seq $from $((from + reps - 1))); do
   envs=(PLATYPUS_OFFSCREEN=1 PLATYPUS_MUTE=1 PLATYPUS_SCENARIO=idle PLATYPUS_SCENARIO_SECS=36)
   case $run in
     mature-idle)    copy bench; envs+=($(mature bench)) ;;
