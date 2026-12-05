@@ -689,7 +689,7 @@ fn tree_script(
     let t = s.elapsed - t0;
     let Some(wood) = sim.materials().id("wood") else { return };
     if state.1 == 0 && t > 0.3 {
-        let x = p.body.pos.x + 105.0;
+        let x = p.body.pos.x + std::env::var("PLATYPUS_BLAST_DX").ok().and_then(|v| v.parse().ok()).unwrap_or(105.0); // (0: at its feet)
         let Some(ground) = find_ground(&sim.world, x as i32, p.body.pos.y as i32 + 90, 450) else { return };
         let base = Vec2::new(x, ground as f32);
         state.2 = base;
@@ -737,7 +737,7 @@ fn blast_script(
     }
     let Ok(p) = player.single() else { return };
     let (x, top) = *shaft.get_or_insert_with(|| {
-        let x = p.body.pos.x + 105.0;
+        let x = p.body.pos.x + std::env::var("PLATYPUS_BLAST_DX").ok().and_then(|v| v.parse().ok()).unwrap_or(105.0); // (0: at its feet)
         (x, find_ground(&sim.world, x as i32, p.body.pos.y as i32 + 90, 450).unwrap_or(p.body.pos.y as i32) + 18)
     });
     spawn_bomb(&mut commands, Vec2::new(x, top as f32), Vec2::ZERO, tools.bomb.clone());
