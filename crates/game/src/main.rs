@@ -224,6 +224,7 @@ fn main() {
         .add_plugins(load::LoadPlugin)
         .add_plugins((survey::SurveyPlugin, survey::ImageLogPlugin))
         .add_plugins(spikes_plugin)
+        .add_plugins(executors)
         .add_systems(Last, pace_frames)
         .run();
     // (The title or the game menu asked for another world: `title.rs`.)
@@ -265,6 +266,35 @@ fn log_plugin() -> bevy::log::LogPlugin {
 #[cfg(not(feature = "spikes"))]
 fn log_plugin() -> bevy::log::LogPlugin {
     default()
+}
+
+/// The game's systems run one after another on the main thread, not handed
+/// out across the cores: there are some 770 of them, all but a handful
+/// tiny, and handing each to a worker cost more than running it (a quarter
+/// of the frame on an M2 Max). What's heavy has threads of its own as
+/// before: the cells (rayon), the light's solve (a task), the drawing
+/// (the render thread).
+///
+/// Systems with no order said between them ran in whichever order the
+/// workers took them, one frame to the next; now always in the one order.
+///
+/// `PLATYPUS_EXECUTOR=multi`: as it was (to compare, or to tell whether
+/// something odd is this); `fixed`: only the tick's systems this way.
+fn executors(app: &mut App) {
+    use bevy::ecs::schedule::ScheduleLabel;
+    let which = std::env::var("PLATYPUS_EXECUTOR").unwrap_or_default();
+    if which == "multi" {
+        return;
+    }
+    let mut labels = vec![FixedFirst.intern(), FixedPreUpdate.intern(), FixedUpdate.intern(), FixedPostUpdate.intern(), FixedLast.intern()];
+    if which != "fixed" {
+        labels.extend([First.intern(), PreUpdate.intern(), Update.intern(), PostUpdate.intern(), Last.intern()]);
+    }
+    for label in labels {
+        app.edit_schedule(label, |s| {
+            s.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
+        });
+    }
 }
 
 fn spikes_plugin(_app: &mut App) {
