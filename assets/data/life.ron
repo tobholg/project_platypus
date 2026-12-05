@@ -28,18 +28,18 @@
 //     above): the great halls' lakes, not a flooded tunnel
 //
 // The start valley in rings: HOME (1500 cells either side of the start:
-// slimes by day, the dead by night, nothing else that hunts), its EDGES
+// slimes by day; by night the dead, a gnasher, a skeleton now and then), its EDGES
 // (to 3000: the dark wood's dead and spiders on one side, raptors, Jan
 // Willy) and BEYOND (the rest; orcs camp out there: creatures/spawn.rs).
 //   emerges: it comes up out of the ground (the dead), nearer than the
 //     rest so it's seen coming up; a group one after another
 // Hot-reloaded. Add a kind here and it lives in the world.
 [
-    (kind: "rabbit", place: Surface, when: Day, most: 4, rate: 0.5),
+    (kind: "rabbit", place: Surface, when: Day, most: 6, rate: 0.5),
     // Out in space: star wisps, cold flames drifting among the asteroids,
     // diving at what comes by (a few at a time).
     (kind: "star_wisp", place: Space, most: 3, rate: 0.12),
-    (kind: "bird", place: Surface, when: Day, most: 6, rate: 0.6),
+    (kind: "bird", place: Surface, when: Day, most: 8, rate: 0.6),
     (kind: "frog", place: Shore, most: 4, rate: 0.6),
     (kind: "firefly", place: Surface, when: Night, above: (9, 36), most: 14, rate: 3.0),
     (kind: "fish", place: Water, most: 8, rate: 1.2),
@@ -83,6 +83,11 @@
     // mouths, a lure glowing over their brows), likewise.
     (kind: "watcher", place: Surface, when: Night, above: (30, 60), most: 1, rate: 0.04, away: 1500),
     (kind: "gnasher", place: Surface, when: Night, above: (30, 60), most: 2, rate: 0.05, away: 1500),
+    // Over the start's meadow too, by night: one gnasher at a time, and a
+    // skeleton now and then up out of the ground with the dead (the
+    // night's a reason for walls and a roof, from the first one on).
+    (kind: "gnasher", place: Surface, when: Night, above: (30, 60), most: 1, rate: 0.03, within: 1500),
+    (kind: "skeleton", place: Surface, when: Night, most: 1, rate: 0.02, group: (1, 1), emerges: true, within: 1500),
     // The bestiary's walkers (BE limbs), where they belong.
     (kind: "stalker", place: Surface, biomes: ["plains", "desert", "tundra"], most: 2, rate: 0.08, away: 3000),
     (kind: "crab", place: Shore, most: 2, rate: 0.15),
