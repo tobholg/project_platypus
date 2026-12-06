@@ -479,7 +479,7 @@ impl Plugin for ScenarioPlugin {
             .add_systems(PreUpdate, murk_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(PreUpdate, cavemurk_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(PreUpdate, (hands_script, chest_script, drop_script, chestfall_script, zoom_script, shroom_script, magic_script, shock_script, inventory_script, well_script, force_script, wellwater_script, splash_script, airjump_script, critters_script, arena_script, wands_script, melee_script, fight_script, archery_script).after(InputSystems).before(crate::camera::track_cursor))
-            .add_systems(PreUpdate, pits_script);
+            .add_systems(PreUpdate, (pits_script, waves_script));
     }
 }
 
@@ -2071,6 +2071,49 @@ fn airjump_script(
         state.1 = (t * 4.0).floor() / 4.0 + 0.25;
         info!("airjump: t {t:.2} height {:+.0} hp {:.0}{}", k.body.pos.y - ground, h.hp, if state.2 == 2 { " (saved)" } else { "" });
     }
+}
+
+/// `waves` (`PLATYPUS_WORLD=arena PLATYPUS_ARENA=flat`): a pool 160 cells
+/// across and 24 deep dug in the floor and filled; at 3 s the player's
+/// dropped into its middle from 70 cells up, at 5 s walked right through
+/// it. To look at the waves on it (`render::WaterWaves`:
+/// `PLATYPUS_SCREENSHOT`, `PLATYPUS_FILM`). `PLATYPUS_WAVES_OF=lava`: of
+/// that.
+fn waves_script(s: Res<Scenario>, mut sim: ResMut<SimWorld>, mut commands: Commands, mut player: Query<&mut Kinematics, With<LocalPlayer>>, them: Query<(Entity, &crate::creatures::Creature), Without<LocalPlayer>>, mut keys: ResMut<ButtonInput<KeyCode>>, mut done: Local<u8>) {
+    if s.name != "waves" {
+        return;
+    }
+    let t = s.elapsed;
+    let fl = platypus_worldgen::arena::FLOOR;
+    let (x0, x1) = (920, 1080);
+    if *done == 0 && t > 0.5 {
+        *done = 1;
+        for (e, c) in &them {
+            if c.kind == "dummy" || c.kind == "sandbag" {
+                commands.entity(e).despawn();
+            }
+        }
+        let of = std::env::var("PLATYPUS_WAVES_OF").unwrap_or_else(|_| "water".into());
+        let liquid = sim.materials().expect_id(&of);
+        for x in x0..x1 {
+            for y in fl - 24..fl {
+                sim.queue(WorldEdit::Paint { center: CellPos::new(x, y), radius: 0, material: liquid, overwrite: true });
+            }
+        }
+        if let Ok(mut k) = player.single_mut() {
+            k.body.pos = Vec2::new(x0 as f32 - 40.0, fl as f32 + k.body.half.y + 0.5);
+            k.prev_pos = k.body.pos;
+        }
+    }
+    if *done == 1 && t > 3.0 {
+        *done = 2;
+        if let Ok(mut k) = player.single_mut() {
+            k.body.pos = Vec2::new((x0 + x1) as f32 / 2.0, fl as f32 + 70.0);
+            k.body.vel = Vec2::ZERO;
+            k.prev_pos = k.body.pos;
+        }
+    }
+    if t > 5.0 { keys.press(KeyCode::KeyD) } else { keys.release(KeyCode::KeyD) }
 }
 
 /// Rabbits in pits: one they can leap out of (9 deep: over a hop, under

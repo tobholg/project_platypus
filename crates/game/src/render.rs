@@ -47,12 +47,27 @@ struct PlantPx {
     lift: u8,
 }
 
+/// A cell of a still liquid's surface (air over it, more of it under it):
+/// where it is in the chunk, its colour, how many cells of air are over it
+/// and of liquid under it (each up to `WAVE_MOST`: how far a wave may lift
+/// or sink it there).
+#[derive(Clone, Copy)]
+struct SurfPx {
+    x: u8,
+    y: u8,
+    rgba: [u8; 4],
+    room: u8,
+    depth: u8,
+}
+
 struct Layer {
     entity: Entity,
     image: Handle<Image>,
     /// RGBA without plants (texture row order: row 0 = top).
     base: Vec<u8>,
     plants: Vec<PlantPx>,
+    /// A pool's top cells (`SurfPx`): its waves are drawn off them.
+    surface: Vec<SurfPx>,
     /// Cells that shed motes (`MaterialDef::motes`).
     glints: Vec<Glint>,
     /// This frame's picture, composed off the main thread, then copied
@@ -167,6 +182,155 @@ impl FoliageSprings {
     }
 }
 
+/// Waves on still liquid, for the eye only (the cells never move, as the
+/// grass's sway): a spring a column of a pool's surface, each pulled level
+/// and toward its neighbours' height, so what disturbs one runs along the
+/// surface as a wave, comes back off the pool's ends, and dies away. Made
+/// where bodies go into or through the surface, dropped once settled.
+/// Heights in cells.
+///
+/// A column's spring is kept by its column and the band of rows its
+/// surface is in (`WAVE_BAND`), and found from a row or two off (`WAVE_OFF`):
+/// a splash takes the top cells off a pool and they come back, and the
+/// wave stays the surface's as it does.
+#[derive(Resource, Default)]
+pub struct WaterWaves {
+    springs: HashMap<(i32, i32), Wave>,
+}
+
+/// A column's wave: how far it's lifted (cells), how fast it's moving, and
+/// the row its surface was last seen in.
+#[derive(Clone, Copy)]
+struct Wave {
+    disp: f32,
+    vel: f32,
+    row: i32,
+}
+
+/// A wave lifts or sinks a surface at most this far (cells).
+const WAVE_MOST: u8 = 4;
+/// How hard a column's pulled toward its neighbours (a wave runs at the
+/// root of this, cells a second), pulled level, and slowed.
+const WAVE_TENSION: f32 = 2200.0;
+const WAVE_LEVEL: f32 = 3.0;
+const WAVE_DAMP: f32 = 0.8;
+/// A wave spreads to the next column while it's at least this high.
+const WAVE_SPREADS: f32 = 0.12;
+/// At most this many columns waving at once.
+const WAVE_COLUMNS: usize = 6_000;
+/// Rows to a band (a power of two), and how far off its row a surface is
+/// still the same one (cells).
+const WAVE_BAND: i32 = 4;
+const WAVE_OFF: i32 = 4;
+
+impl WaterWaves {
+    /// How far past a body's sides it stirs the surface (cells).
+    const REACH: f32 = 10.0;
+
+    /// The key of the wave on the surface at (or a little off) row `y` of
+    /// column `x`, if there's one.
+    fn key(&self, x: i32, y: i32) -> Option<(i32, i32)> {
+        [0, WAVE_OFF, -WAVE_OFF].into_iter().map(|d| (x, (y + d) >> WAVE_BAND)).find(|k| self.springs.get(k).is_some_and(|w| (w.row - y).abs() <= WAVE_OFF))
+    }
+
+    fn disp(&self, x: i32, y: i32) -> f32 {
+        self.key(x, y).map_or(0.0, |k| self.springs[&k].disp)
+    }
+
+    /// A body at a surface: where it's going down through it the surface
+    /// is pushed down by it (coming up, lifted), and moving along it a
+    /// bow wave is pushed up ahead of it and a trough left behind.
+    /// `surface`: the surface's row in a column, if there's one by the body.
+    fn push(&mut self, b: &platypus_physics::Body, vel: Vec2, dt: f32, surface: impl Fn(i32) -> Option<i32>) {
+        if vel.length_squared() < 100.0 {
+            return;
+        }
+        // (Well past its sides: a body shoulders the liquid out of its own
+        // columns, so the surface it stirs is what's beside it.)
+        let reach = b.half.x + Self::REACH;
+        for x in (b.pos.x - reach) as i32..=(b.pos.x + reach) as i32 {
+            let Some(y) = surface(x) else { continue };
+            let dx = x as f32 + 0.5 - b.pos.x;
+            let close = (1.0 - (dx.abs() - b.half.x).max(0.0) / Self::REACH).clamp(0.0, 1.0);
+            let along = (dx * vel.x).signum() * (vel.x.abs() * 0.05).min(2.5);
+            let target = ((vel.y * 0.08).clamp(-4.0, 4.0) + along) * close;
+            let k = self.key(x, y).unwrap_or((x, y >> WAVE_BAND));
+            let s = self.springs.entry(k).or_insert(Wave { disp: 0.0, vel: 0.0, row: y });
+            s.row = y;
+            s.vel += (target - s.disp) * 1500.0 * close * dt;
+        }
+    }
+
+    /// The springs a step on: each toward its neighbours and toward level.
+    /// A neighbour that isn't waving counts as level if there's surface
+    /// there (`surface`: its row, by a column and about what row; the wave
+    /// spreads to it), else as this one's own height (the pool's end: the
+    /// wave comes back off it).
+    fn relax(&mut self, dt: f32, surface: impl Fn(i32, i32) -> Option<i32>) {
+        let mut spread: Vec<(i32, i32)> = Vec::new();
+        let old: Vec<((i32, i32), Wave)> = self.springs.iter().map(|(k, s)| (*k, *s)).collect();
+        for (k, w) in old {
+            let x = k.0;
+            let side = |dx: i32, spread: &mut Vec<(i32, i32)>| match self.key(x + dx, w.row) {
+                Some(n) => self.springs[&n].disp,
+                None => match surface(x + dx, w.row) {
+                    Some(row) => {
+                        if w.disp.abs() > WAVE_SPREADS {
+                            spread.push((x + dx, row));
+                        }
+                        0.0
+                    }
+                    None => w.disp,
+                },
+            };
+            let (l, r) = (side(-1, &mut spread), side(1, &mut spread));
+            let s = self.springs.get_mut(&k).expect("just listed");
+            s.vel += (WAVE_TENSION * (l + r - 2.0 * w.disp) - WAVE_LEVEL * w.disp - WAVE_DAMP * s.vel) * dt;
+        }
+        for s in self.springs.values_mut() {
+            s.disp = (s.disp + s.vel * dt).clamp(-(WAVE_MOST as f32), WAVE_MOST as f32);
+        }
+        self.springs.retain(|_, s| s.disp.abs() > 0.03 || s.vel.abs() > 0.3);
+        // (After the settled are dropped: a new one starts level and still.)
+        if self.springs.len() < WAVE_COLUMNS {
+            for (x, row) in spread {
+                self.springs.entry((x, row >> WAVE_BAND)).or_insert(Wave { disp: 0.0, vel: 0.0, row });
+            }
+        }
+    }
+}
+
+/// Bodies near a player make waves where they go through a still liquid's
+/// surface, and the waves run (`WaterWaves`).
+fn excite_water(time: Res<Time>, sim: Res<SimWorld>, mut waves: ResMut<WaterWaves>, bodies: Query<&Kinematics, Without<crate::creatures::Dormant>>, players: Query<&Kinematics, With<crate::creatures::player::LocalPlayer>>) {
+    let dt = time.delta_secs().min(0.05);
+    let world = &sim.world;
+    let mats = sim.materials();
+    let liquid = |x: i32, y: i32| world.get(CellPos::new(x, y)).is_some_and(|c| c.flags & flags::HELD == 0 && mats.phys(c.material).kind == Kind::Liquid);
+    let top = |x: i32, y: i32| liquid(x, y) && liquid(x, y - 1) && world.get(CellPos::new(x, y + 1)).is_some_and(|c| c.is_air());
+    let near: Vec<Vec2> = players.iter().map(|k| k.body.pos).collect();
+    for k in &bodies {
+        if !near.iter().any(|p| p.distance(k.body.pos) < FOLIAGE_NEAR) {
+            continue;
+        }
+        let b = &k.body;
+        let (lo, hi) = ((b.pos.y - b.half.y - 2.0) as i32, (b.pos.y + b.half.y + 2.0) as i32);
+        // (How it really moved this tick: a body at rest in water is
+        // still pulled at, and held.)
+        let moved = (b.pos - k.prev_pos) * crate::world::TICK_HZ as f32;
+        waves.push(b, moved, dt, |x| (lo..=hi).rev().find(|&y| top(x, y)));
+    }
+    if waves.springs.is_empty() {
+        return;
+    }
+    // (Two steps a frame: steady at any frame rate. The surface by a row:
+    // at it, or the nearest a little off it.)
+    let by = |x: i32, row: i32| (0..=WAVE_OFF).flat_map(|d| [row + d, row - d]).find(|&y| top(x, y));
+    for _ in 0..2 {
+        waves.relax(dt / 2.0, by);
+    }
+}
+
 #[derive(Resource)]
 struct SwayClock(Timer);
 
@@ -176,8 +340,9 @@ impl Plugin for ChunkRenderPlugin {
             .init_resource::<ChunkGfxs>()
             .init_resource::<Aerolite>()
             .init_resource::<FoliageSprings>()
+            .init_resource::<WaterWaves>()
             .insert_resource(SwayClock(Timer::from_seconds(1.0 / SWAY_HZ, TimerMode::Repeating)))
-            .add_systems(Update, (excite_foliage, sparkle))
+            .add_systems(Update, (excite_foliage, excite_water, sparkle))
             .add_systems(PostUpdate, sync_chunks);
     }
 }
@@ -426,6 +591,7 @@ fn rebuild(layer: &mut Layer, cells: &[Cell], mats: &MaterialTable, origin: Cell
     // (A background, shaded by what's in front of it.)
     let shade = front.map(|f| occlusion(f, mats));
     layer.plants.clear();
+    layer.surface.clear();
     layer.glints.clear();
     for ly in 0..N {
         // (A chunk has one entry in the across-the-world table.)
@@ -469,6 +635,16 @@ fn rebuild(layer: &mut Layer, cells: &[Cell], mats: &MaterialTable, origin: Cell
                     }
                 }
             }
+            // A still liquid's top (air over it, more of it under it, not
+            // a slime's): its waves are drawn off it (`compose`).
+            if !back && ly + 1 < N && ly > 0 && c.vy == 0 && c.flags & flags::HELD == 0 && mats.phys(c.material).kind == Kind::Liquid && cells[(ly + 1) * N + lx].is_air() {
+                let most = WAVE_MOST as usize;
+                let room = (1..=most).take_while(|k| ly + k < N && cells[(ly + k) * N + lx].is_air()).count() as u8;
+                let depth = (1..=most).take_while(|k| ly >= *k && cells[(ly - k) * N + lx].material == c.material).count() as u8;
+                if depth > 0 {
+                    layer.surface.push(SurfPx { x: lx as u8, y: ly as u8, rgba, room, depth });
+                }
+            }
             if !back && is_plant(mats, c) && c.flags & flags::BURNING == 0 {
                 // Height above its root: plant cells below it in this column.
                 let lift = (1..=23).take_while(|d| ly >= *d && is_plant(mats, cells[(ly - d) * N + lx])).count() as u8 + 1;
@@ -487,8 +663,35 @@ struct Sway {
 
 /// Base + grass shifted by wind and springs, into the image. Each blade bends
 /// with its height above the root, so the tip moves most.
-fn compose(layer: &Layer, data: &mut [u8], origin: (i32, i32), sway: &Sway, springs: &FoliageSprings) {
+fn compose(layer: &Layer, data: &mut [u8], origin: (i32, i32), sway: &Sway, springs: &FoliageSprings, waves: &WaterWaves) {
     data.copy_from_slice(&layer.base);
+    // A pool's surface, lifted or sunk by its waves (and a chop in a wind):
+    // lifted, its top cell's colour drawn that many cells up into the air
+    // over it, the crest a little lighter; sunk, that many of its top cells
+    // not drawn. The cells themselves never move.
+    for p in &layer.surface {
+        let (wx, wy) = (origin.0 + p.x as i32, origin.1 + p.y as i32);
+        let chop = (sway.t * 1.7 + wx as f32 * 0.21).sin() * (sway.t * 0.9 - wx as f32 * 0.13).sin() * (0.2 + 0.6 * sway.wind.abs());
+        let d = (waves.disp(wx, wy) + chop).round() as i32;
+        if d > 0 {
+            let up = d.min(p.room as i32);
+            for k in 1..=up {
+                let i = px(p.x as usize, p.y as usize + k as usize);
+                let mut c = p.rgba;
+                if k == up {
+                    for v in &mut c[..3] {
+                        *v = v.saturating_add(22);
+                    }
+                }
+                data[i..i + 4].copy_from_slice(&c);
+            }
+        } else if d < 0 {
+            for k in 0..(-d).min(p.depth as i32) {
+                let i = px(p.x as usize, p.y as usize - k as usize);
+                data[i..i + 4].copy_from_slice(&[0; 4]);
+            }
+        }
+    }
     for p in &layer.plants {
         let (wx, wy) = (origin.0 + p.x as i32, origin.1 + p.y as i32);
         let wave = (sway.t * 2.4 + wx as f32 * 0.073).sin();
@@ -520,7 +723,7 @@ fn new_layer(commands: &mut Commands, images: &mut Assets<Image>, pos: ChunkPos,
     let entity = commands
         .spawn((Sprite { image: image.clone(), custom_size: Some(Vec2::splat(CHUNK as f32)), ..default() }, layer_transform(pos, z), ChunkSprite))
         .id();
-    Layer { entity, image, base: vec![0; N * N * 4], plants: Vec::new(), glints: Vec::new(), out: Vec::new(), composed: false }
+    Layer { entity, image, base: vec![0; N * N * 4], plants: Vec::new(), surface: Vec::new(), glints: Vec::new(), out: Vec::new(), composed: false }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -529,6 +732,7 @@ fn sync_chunks(
     time: Res<Time>,
     sim: Res<SimWorld>,
     springs: Res<FoliageSprings>,
+    waves: Res<WaterWaves>,
     mut clock: ResMut<SwayClock>,
     mut gfx: ResMut<ChunkGfxs>,
     mut images: ResMut<Assets<Image>>,
@@ -613,12 +817,12 @@ fn sync_chunks(
             rebuild(&mut g.back, chunk.background(), mats, o, &climate, true, ground.as_deref(), Some(chunk.cells()), None);
         }
         for (layer, dirty) in [(&mut g.front, dirty), (&mut g.back, bg_dirty)] {
-            let animate = sway_now && visible && !layer.plants.is_empty();
+            let animate = sway_now && visible && (!layer.plants.is_empty() || !layer.surface.is_empty());
             layer.composed = dirty || animate;
             if layer.composed {
                 let mut out = std::mem::take(&mut layer.out);
                 out.resize(N * N * 4, 0);
-                compose(layer, &mut out, (seen.x, seen.y), &sway, &springs);
+                compose(layer, &mut out, (seen.x, seen.y), &sway, &springs, &waves);
                 layer.out = out;
             }
         }
@@ -784,6 +988,36 @@ mod tests {
     use platypus_physics::Body;
 
     const DT: f32 = 1.0 / 120.0;
+
+    /// A body dropped through a pool's surface pushes it down there; the
+    /// wave runs out along the surface, comes back off the pool's ends
+    /// (it never leaves the pool), and it all settles: no springs left.
+    #[test]
+    fn a_wave_runs_along_a_pool_comes_back_off_its_ends_and_dies() {
+        let mut waves = WaterWaves::default();
+        // (A pool from column 0 to 99, its surface at row 10.)
+        let pool = |x: i32, y: i32| ((y - 10).abs() <= WAVE_OFF && (0..100).contains(&x)).then_some(10);
+        let b = Body::new(Vec2::new(50.0, 10.0), Vec2::new(5.0, 14.0));
+        for _ in 0..12 {
+            waves.push(&b, Vec2::new(0.0, -250.0), DT, |x| pool(x, 10));
+            waves.relax(DT, pool);
+        }
+        assert!(waves.disp(50, 10) < -1.0, "pushed down under it: {}", waves.disp(50, 10));
+        assert_eq!(waves.disp(20, 10), 0.0, "not there yet");
+        let (mut far, mut most) = (0.0f32, 0.0f32);
+        for _ in 0..(1.5 / DT) as usize {
+            waves.relax(DT, pool);
+            far = far.max(waves.disp(20, 10).abs());
+            most = most.max(waves.springs.values().fold(0.0, |m, s| m.max(s.disp.abs())));
+        }
+        assert!(far > 0.4, "the wave reached 30 cells off: {far}");
+        assert!(most <= WAVE_MOST as f32);
+        assert!(waves.springs.iter().all(|(&(x, _), w)| pool(x, w.row).is_some()), "none of it outside the pool");
+        for _ in 0..(20.0 / DT) as usize {
+            waves.relax(DT, pool);
+        }
+        assert!(waves.springs.is_empty(), "settled: {} springs left", waves.springs.len());
+    }
 
     #[test]
     fn grass_parts_visibly_around_someone_in_it_and_settles_after() {
