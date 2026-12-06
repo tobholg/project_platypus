@@ -13289,6 +13289,8 @@ fn build_script(
     mut player: Query<&mut Kinematics, With<LocalPlayer>>,
     them: Query<(Entity, &crate::creatures::Creature), Without<LocalPlayer>>,
     crafting: Res<crate::craft::Crafting>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut said: Local<f32>,
     mut done: Local<u8>,
 ) {
     if s.name != "build" {
@@ -13296,13 +13298,28 @@ fn build_script(
     }
     menu.open = false;
     let t = s.elapsed;
+    // `PLATYPUS_DOORWALK=1`: from 2 s the player walks right, into the
+    // door and through (it opens for them, and shuts behind); `=stop`:
+    // they stop in the doorway (to look at it open). Where they are and
+    // whether it's shut, said four times a second.
+    if let Ok(walk) = std::env::var("PLATYPUS_DOORWALK") {
+        let b = platypus_sim::BLOCK;
+        let door = platypus_sim::CellPos::new(1000 + b / 2, platypus_worldgen::arena::FLOOR + 3 * b);
+        let x = player.single().map_or(0.0, |k| k.body.pos.x);
+        let go = t > 2.0 && !(walk == "stop" && x > 1000.0 + b as f32 * 0.5);
+        if go { keys.press(KeyCode::KeyD) } else { keys.release(KeyCode::KeyD) }
+        if t > 2.0 && t >= *said {
+            *said = t + 0.25;
+            info!("door: t {t:.2} the player at x {x:.0} (the door: 1000..1008), {}", match sim.world.door_at(door) { Some((blocks, shut)) => format!("{} blocks, {}", blocks.len(), if shut { "shut" } else { "open" }), None => "no door".into() });
+        }
+    }
     let b = platypus_sim::BLOCK;
     let fl = platypus_worldgen::arena::FLOOR;
     let g = fl.div_euclid(b);
     let x0 = 1000 / b;
     // Sized to the player (drawn ~33 cells tall then, 42 since canon42,
     // its box 29: still room): a ground floor of seven blocks, an upper of
-    // six, a door of five.
+    // six, a door of six.
     let (l, r) = (x0, x0 + 24);
     let (up, ceil) = (g + 8, g + 15);
     let bare = std::env::var("PLATYPUS_BARE").is_ok();
@@ -13385,9 +13402,9 @@ fn build_script(
     for x in l - 1..=r + 1 {
         fg.push((x, g, cobble));
     }
-    // Ground floor: stone-brick walls, a stone wall behind; a door of five
+    // Ground floor: stone-brick walls, a stone wall behind; a door of six
     // on the left (`PLATYPUS_BARE=1`: a gap), brick over it.
-    let door_top = g + 5;
+    let door_top = g + 6;
     for y in g + 1..up {
         if y > door_top {
             fg.push((l, y, brick));

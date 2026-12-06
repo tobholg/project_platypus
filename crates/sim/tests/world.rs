@@ -2785,8 +2785,9 @@ fn a_slosh_throws_the_surface_and_loses_nothing() {
     assert_eq!(w.slosh([32.5, 50.0], [0.0, 1.0], 10, 2.5, 0.5), 0);
 }
 
-/// A door, three blocks on a floor: opened, a body passes (only its edge
-/// along its hinge stays, passable); shut again, it's whole and solid.
+/// A door, three blocks on a floor: opened, a body passes (its edge at its
+/// hinge and its leaf swung back are drawn, of `door_open`: passable; past
+/// the leaf it's clear); shut again, it's whole and solid.
 #[test]
 fn a_door_opens_and_shuts() {
     use platypus_sim::BLOCK;
@@ -2801,8 +2802,11 @@ fn a_door_opens_and_shuts() {
     assert_eq!(blocks.len(), 3, "its three blocks");
     assert!(shut);
     w.apply_edit(&WorldEdit::ToggleDoor { cell: mid });
-    assert!(w.get(mid).unwrap().is_air(), "open: its middle is clear");
+    assert_eq!(w.get(mid).unwrap().material, open, "open: its leaf swung back, drawn");
+    assert!(w.get(CellPos::new(4 * BLOCK + 7, 3 * BLOCK + 4)).unwrap().is_air(), "past the leaf it's clear");
     assert_eq!(w.get(CellPos::new(4 * BLOCK, 3 * BLOCK + 4)).unwrap().material, open, "its edge along the hinge stays");
+    let solid = (2 * BLOCK..5 * BLOCK).flat_map(|y| (4 * BLOCK..5 * BLOCK).map(move |x| CellPos::new(x, y))).filter(|&p| w.is_solid(p)).count();
+    assert_eq!(solid, 0, "nothing of an open door is in a body's way");
     assert!(!w.door_at(mid).unwrap().1, "it's open");
     w.apply_edit(&WorldEdit::ToggleDoor { cell: CellPos::new(4 * BLOCK, 3 * BLOCK + 4) });
     assert_eq!(w.get(mid).unwrap().material, door, "shut again");

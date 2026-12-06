@@ -24,7 +24,7 @@ use platypus_physics::{Body, Locomotion};
 use platypus_sim::{BLOCK, CellPos, Kind, World, WorldEdit, block_cells};
 
 use crate::creatures::player::LocalPlayer;
-use crate::creatures::{Creature, Kinematics};
+use crate::creatures::{Controls, Creature, Kinematics};
 use crate::camera::CursorWorld;
 use crate::data::{data_path, load_ron};
 use crate::light::{LightSettings, plant_torch};
@@ -148,7 +148,7 @@ impl Plugin for HandsPlugin {
             .init_resource::<HandInput>()
             .add_systems(Startup, build_items)
             .add_systems(PreUpdate, (q_is_right.after(bevy::input::InputSystems), sample_input.after(crate::camera::track_cursor).after(bevy::ui::UiSystems::Focus)).chain())
-            .add_systems(Update, (toggle_dev, select, wield, give_start, outline.run_if(play), mark, icons::make_icons, icons::reload_icons, dress_bombs, doors, beds))
+            .add_systems(Update, (toggle_dev, select, wield, give_start, outline.run_if(play), mark, icons::make_icons, icons::reload_icons, dress_bombs, doors, auto_doors, beds))
             .add_systems(FixedUpdate, use_hands.run_if(play).in_set(TickSet::Intent))
             .add_systems(FixedUpdate, collect.after(crate::props::fly).in_set(TickSet::Bodies))
             .add_plugins((ui::UiPlugin, chests::ChestsPlugin, corpses::CorpsesPlugin, filter::FilterPlugin));
@@ -919,8 +919,9 @@ fn use_hands(
     }
 }
 
-/// A door's height, in blocks (a head and more over the player's).
-const DOOR_TALL: i32 = 5;
+/// A door's height, in blocks (the player's drawn 42 cells tall: a block's
+/// room over their head).
+const DOOR_TALL: i32 = 6;
 
 /// Where a door would go for the cursor: its bottom block, on something
 /// solid, the column of `DOOR_TALL` above it free (the cursor's block or
@@ -991,6 +992,61 @@ pub fn doors(
     sim.world.apply_edit(&WorldEdit::ToggleDoor { cell });
     let mid = (min + max) / 2.0;
     sounds.write(crate::sound::PlaySound::at("place", mid).pitch(if shut { 0.8 } else { 0.65 }));
+}
+
+/// How near a door (cells, from the player's side) opens it as they walk
+/// at it, and how far clear of it everyone must be before it swings shut.
+const DOOR_NEAR: f32 = 3.0;
+const DOOR_CLEAR: f32 = 10.0;
+
+/// A shut door the player walks into opens for them, as Terraria's do, and
+/// shuts behind them once nobody's in or near the doorway (only a door
+/// that opened this way: one opened by hand stays as it was left). A
+/// monster can't: a shut door keeps it out.
+fn auto_doors(
+    mut sim: ResMut<SimWorld>,
+    player: Query<(&Kinematics, Option<&Controls>), With<LocalPlayer>>,
+    bodies: Query<&Kinematics, With<Creature>>,
+    mut swung: Local<Vec<CellPos>>,
+    mut sounds: MessageWriter<crate::sound::PlaySound>,
+) {
+    let Ok((k, controls)) = player.single() else { return };
+    let span = |world: &World, cell: CellPos| {
+        world.door_at(cell).map(|(blocks, shut)| {
+            let (lo, hi) = (blocks[0], blocks[blocks.len() - 1]);
+            (Vec2::new((lo.x * BLOCK) as f32, (lo.y * BLOCK) as f32), Vec2::new(((hi.x + 1) * BLOCK) as f32, ((hi.y + 1) * BLOCK) as f32), shut)
+        })
+    };
+    // Shut behind them: nobody within `DOOR_CLEAR` of the doorway.
+    let mut i = 0;
+    while i < swung.len() {
+        let cell = swung[i];
+        let Some((min, max, shut)) = span(&sim.world, cell).filter(|s| !s.2) else {
+            swung.swap_remove(i);
+            continue;
+        };
+        let _ = shut;
+        let near = |b: &Kinematics| {
+            let (bl, bh) = (b.body.pos - b.body.half, b.body.pos + b.body.half);
+            bl.x < max.x + DOOR_CLEAR && bh.x > min.x - DOOR_CLEAR && bl.y < max.y && bh.y > min.y
+        };
+        if near(k) || bodies.iter().any(near) {
+            i += 1;
+            continue;
+        }
+        sim.world.apply_edit(&WorldEdit::ToggleDoor { cell });
+        sounds.write(crate::sound::PlaySound::at("place", (min + max) / 2.0).pitch(0.65));
+        swung.swap_remove(i);
+    }
+    // Walking at a shut door: it opens.
+    let want = controls.map_or(0.0, |c| c.0.move_x);
+    let dir = if want.abs() > 0.3 { want.signum() } else { return };
+    let ahead = k.body.pos + Vec2::new(dir * (k.body.half.x + DOOR_NEAR), 0.0);
+    let cell = CellPos::from_world(ahead.x, ahead.y);
+    let Some((min, max, true)) = span(&sim.world, cell) else { return };
+    sim.world.apply_edit(&WorldEdit::ToggleDoor { cell });
+    sounds.write(crate::sound::PlaySound::at("place", (min + max) / 2.0).pitch(0.8));
+    swung.push(cell);
 }
 
 /// The nearest door within `reach` of `pos`, by its blocks' middles, and
@@ -1360,24 +1416,32 @@ fn mark(
         let lo = cells.iter().fold(IVec2::MAX, |m, p| m.min(IVec2::new(p.x, p.y)));
         let hi = cells.iter().fold(IVec2::MIN, |m, p| m.max(IVec2::new(p.x, p.y)));
         let (w, h) = ((hi.x - lo.x + 1) as u32, (hi.y - lo.y + 1) as u32);
-        let set: std::collections::HashSet<CellPos> = cells.iter().copied().collect();
-        let mut px = vec![0u8; (w * h * 4) as usize];
-        for p in &cells {
-            let edge = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|&(dx, dy)| !set.contains(&CellPos::new(p.x + dx, p.y + dy)));
-            let i = (((hi.y - p.y) as u32 * w + (p.x - lo.x) as u32) * 4) as usize;
-            let (r, g, b) = if hard { HARD } else { (255, 214, 90) };
-            px[i..i + 4].copy_from_slice(&[r, g, b, if edge { 150 } else { 88 }]);
-        }
-        let mut image = Image::new(
-            bevy::render::render_resource::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-            bevy::render::render_resource::TextureDimension::D2,
-            px,
-            bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
-            bevy::asset::RenderAssetUsages::RENDER_WORLD,
-        );
-        image.sampler = bevy::image::ImageSampler::nearest();
+        let color = if hard { HARD } else { PLACE };
+        // (A whole block, or blocks: the build panel, the same mark as
+        // where a block would go, `panel`. A bite: its own shape.)
+        let (image, rim) = if cells.len() as u32 == w * h {
+            (panel(w as i32, h as i32, color), 1)
+        } else {
+            let set: std::collections::HashSet<CellPos> = cells.iter().copied().collect();
+            let mut px = vec![0u8; (w * h * 4) as usize];
+            for p in &cells {
+                let edge = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|&(dx, dy)| !set.contains(&CellPos::new(p.x + dx, p.y + dy)));
+                let i = (((hi.y - p.y) as u32 * w + (p.x - lo.x) as u32) * 4) as usize;
+                let (r, g, b) = color;
+                px[i..i + 4].copy_from_slice(&[r, g, b, if edge { 150 } else { 88 }]);
+            }
+            let mut image = Image::new(
+                bevy::render::render_resource::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                bevy::render::render_resource::TextureDimension::D2,
+                px,
+                bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+                bevy::asset::RenderAssetUsages::RENDER_WORLD,
+            );
+            image.sampler = bevy::image::ImageSampler::nearest();
+            (image, 0)
+        };
         sprite.image = images.add(image);
-        sprite.custom_size = Some(Vec2::new(w as f32, h as f32));
+        sprite.custom_size = Some(Vec2::new((w + 2 * rim) as f32, (h + 2 * rim) as f32));
         tf.translation = Vec3::new(lo.x as f32 + w as f32 / 2.0, lo.y as f32 + h as f32 / 2.0, Z_MARK);
         *last = cells;
     }

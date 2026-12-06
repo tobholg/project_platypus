@@ -1125,20 +1125,49 @@ impl World {
         Some((blocks, closed))
     }
 
-    /// Open a shut door (its hinge's edge stays, the rest cleared), or shut
-    /// an open one.
+    /// An open door's cell (`cx`, `cy` in its block, of its `top` or
+    /// `bottom` block), as a colour of `door_open`'s (the door's own
+    /// sixteen), or none (air): the door's edge at its hinge, lit, and its
+    /// leaf swung back from it, seen at a slant: narrower, in the dark
+    /// woods, its iron bands on it, an outline round it. All of it lets a
+    /// body through.
+    fn door_ajar(cx: i32, cy: i32, top: bool, bottom: bool) -> Option<u8> {
+        let b = BLOCK;
+        if cx >= 6 {
+            return None;
+        }
+        if (top && cy == b - 1) || (bottom && cy == 0) || cx == 0 || cx == 5 {
+            return Some(0);
+        }
+        if cx == 1 {
+            return Some(if cy % 4 == 1 { 5 } else { 6 });
+        }
+        if (top && cy == b - 3) || (bottom && cy == 2) {
+            return Some(if cx == 4 { 7 } else { 8 });
+        }
+        Some(match cx {
+            2 => 1,
+            3 => 3,
+            _ => 2,
+        })
+    }
+
+    /// Open a shut door (its edge at its hinge and its leaf swung back:
+    /// `door_ajar`, nothing of it in a body's way), or shut an open one.
     fn toggle_door(&mut self, cell: CellPos) {
         let mats = self.materials.clone();
         let (Some(shut), Some(open)) = (mats.id("door"), mats.id("door_open")) else { return };
         let Some((blocks, closed)) = self.door_at(cell) else { return };
         let mut rng = self.rng_for(0xD008, cell);
+        let (lowest, highest) = (blocks[0].y, blocks[blocks.len() - 1].y);
         for &b in &blocks {
             for p in block_cells(b) {
                 let Some(c) = self.get(p) else { continue };
-                let hinge = p.x.rem_euclid(BLOCK) < 2;
                 if closed {
                     if c.material == shut {
-                        self.set(p, if hinge { mats.spawn(open, &mut rng) } else { Cell::AIR });
+                        let (cx, cy) = (p.x.rem_euclid(BLOCK), p.y.rem_euclid(BLOCK));
+                        let drawn = Self::door_ajar(cx, cy, b.y == highest, b.y == lowest);
+                        self.set(p, drawn.map_or(Cell::AIR, |i| Cell::new(open, i * 16 + 8)));
                     }
                 } else if c.material == open || Self::room(&mats, c) {
                     self.set(p, mats.spawn(shut, &mut rng));
