@@ -492,6 +492,12 @@ pub struct MatPhys {
     pub aquatic: bool,
     /// See `MaterialDef::grows`.
     pub grows: bool,
+    /// What a growth is once it's charred or burnt (charcoal, ash; worked
+    /// out from `chars_into` and `burns_into` of what `grows`, and of what
+    /// those turn into): in the background it's still the thing it was, not
+    /// a wall: it needs holding up as wood does, and comes down when it's
+    /// cut off from what holds it.
+    pub remains: bool,
     /// See `MaterialDef::living`.
     pub living: bool,
     /// A blast throws it whole (`MaterialDef::flung`).
@@ -736,6 +742,7 @@ impl MaterialTable {
                 hangs: d.hangs,
                 aquatic: d.aquatic,
                 grows: d.grows,
+                remains: false,
                 living: d.living,
                 flung: d.flung,
                 object: d.object,
@@ -801,6 +808,23 @@ impl MaterialTable {
                 || p.climate_sensitive
                 || p.heat_source
                 || matches!(p.kind, Kind::Powder | Kind::Liquid | Kind::Gas | Kind::Fire | Kind::Plant);
+        }
+
+        // What growths leave (`MatPhys::remains`): followed through, so a
+        // trunk charred to charcoal and then burnt to ash is still one.
+        loop {
+            let from: Vec<MaterialId> = phys.iter().filter(|p| p.grows || p.remains).flat_map(|p| [p.chars_into, p.burns_into]).collect();
+            let mut more = false;
+            for m in from {
+                let p = &mut phys[m.0 as usize];
+                if m != MaterialId::AIR && !p.grows && !p.remains && matches!(p.kind, Kind::Static | Kind::Powder) {
+                    p.remains = true;
+                    more = true;
+                }
+            }
+            if !more {
+                break;
+            }
         }
 
         let mut palette = Vec::with_capacity(defs.len() * PALETTE_SIZE);

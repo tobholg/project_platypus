@@ -1578,6 +1578,12 @@ impl World {
         self.loosen_around(center, reach, &mut FxHashSet::default(), Layer::Front)
     }
 
+    /// The same for the background near `center`: growths (and what's left
+    /// of them) no longer held up come down (`loosen_around`).
+    pub fn loosen_background(&mut self, center: CellPos, reach: i32) -> usize {
+        self.loosen_around(center, reach, &mut FxHashSet::default(), Layer::Back)
+    }
+
     /// `anchored` is shared across calls in one tick, so ground explored by
     /// one check is known to the next.
     ///
@@ -1653,7 +1659,9 @@ impl World {
                 // Charred wood carries nothing (it hangs on until it burns away).
                 (Some(b), _) if pass == Pass::Wood && !mats.bears_load(b) => Probe::Open,
                 // Walls (rock behind a cave) neither fall nor hold growths up.
-                (Some(b), _) if !plant(b) && !mats.phys(b.material).grows => Probe::Open,
+                // (What's left of a growth, a charred trunk, isn't a wall:
+                // it's held up or it comes down, as wood.)
+                (Some(b), _) if !plant(b) && !mats.phys(b.material).grows && !mats.phys(b.material).remains => Probe::Open,
                 // Wood: leaves carry nothing. Leaves: any wood holds them.
                 (Some(b), _) if plant(b) != (pass == Pass::Leaves) => {
                     if pass == Pass::Wood { Probe::Open } else { Probe::Anchor }

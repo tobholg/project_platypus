@@ -479,7 +479,7 @@ impl Plugin for ScenarioPlugin {
             .add_systems(PreUpdate, murk_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(PreUpdate, cavemurk_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(PreUpdate, (hands_script, chest_script, drop_script, chestfall_script, zoom_script, shroom_script, magic_script, shock_script, inventory_script, well_script, force_script, wellwater_script, splash_script, airjump_script, critters_script, arena_script, wands_script, melee_script, fight_script, archery_script).after(InputSystems).before(crate::camera::track_cursor))
-            .add_systems(PreUpdate, (pits_script, waves_script));
+            .add_systems(PreUpdate, (pits_script, waves_script, probe_script));
     }
 }
 
@@ -2071,6 +2071,54 @@ fn airjump_script(
         state.1 = (t * 4.0).floor() / 4.0 + 0.25;
         info!("airjump: t {t:.2} height {:+.0} hp {:.0}{}", k.body.pos.y - ground, h.hp, if state.2 == 2 { " (saved)" } else { "" });
     }
+}
+
+/// `probe`: at 1 s, what's around the player, as text: each layer's
+/// materials (how many cells, how many burning, how many loose) and a map
+/// of the playfield and of the background, a letter a material, every
+/// second cell. `PLATYPUS_PROBE=w,h`: how far each way (cells; 120,90).
+/// To see what a thing in a save really is. (`PLATYPUS_PROBE_LOOSEN`: below.)
+fn probe_script(s: Res<Scenario>, mut sim: ResMut<SimWorld>, player: Query<&Kinematics, With<LocalPlayer>>, mut done: Local<bool>) {
+    if s.name != "probe" || *done || s.elapsed < 1.0 {
+        return;
+    }
+    let Ok(k) = player.single() else { return };
+    *done = true;
+    // (`PLATYPUS_PROBE_LOOSEN=dx,dy`: first, the background there, that
+    // far from the player, is checked for what's no longer held up.)
+    if let Some(v) = std::env::var("PLATYPUS_PROBE_LOOSEN").ok().map(|v| v.split(',').filter_map(|n| n.parse::<i32>().ok()).collect::<Vec<_>>()).filter(|v| v.len() == 2) {
+        let n = sim.world.loosen_background(CellPos::new(k.body.pos.x as i32 + v[0], k.body.pos.y as i32 + v[1]), 8);
+        println!("probe loosened {n}");
+    }
+    let v: Vec<i32> = std::env::var("PLATYPUS_PROBE").ok().map(|v| v.split(',').filter_map(|n| n.parse().ok()).collect()).unwrap_or_default();
+    let (w, h) = (v.first().copied().unwrap_or(120), v.get(1).copied().unwrap_or(90));
+    let (px, py) = (k.body.pos.x as i32, k.body.pos.y as i32);
+    let mats = sim.materials();
+    let letters: Vec<char> = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".chars().collect();
+    for back in [false, true] {
+        let at = |x: i32, y: i32| if back { sim.world.get_bg(CellPos::new(x, y)) } else { sim.world.get(CellPos::new(x, y)) };
+        let mut seen: Vec<(platypus_sim::MaterialId, [usize; 3])> = Vec::new();
+        let mut rows: Vec<String> = Vec::new();
+        for y in (py - h..=py + h).rev() {
+            let mut row = String::new();
+            for x in px - w..=px + w {
+                let Some(c) = at(x, y).filter(|c| !c.is_air()) else {
+                    if y % 2 == 0 && x % 2 == 0 { row.push(if (x - px).abs() < 2 && (y - py).abs() < 2 { '@' } else { ' ' }) }
+                    continue;
+                };
+                let i = seen.iter().position(|(m, _)| *m == c.material).unwrap_or_else(|| { seen.push((c.material, [0; 3])); seen.len() - 1 });
+                seen[i].1[0] += 1;
+                seen[i].1[1] += (c.flags & platypus_sim::cell::flags::BURNING != 0) as usize;
+                seen[i].1[2] += (c.flags & platypus_sim::cell::flags::LOOSE != 0) as usize;
+                if y % 2 == 0 && x % 2 == 0 { row.push(letters[i % letters.len()]) }
+            }
+            if y % 2 == 0 { rows.push(row) }
+        }
+        let key: Vec<String> = seen.iter().enumerate().map(|(i, (m, n))| format!("{}={} {} (burning {}, loose {})", letters[i % letters.len()], mats.def(*m).name, n[0], n[1], n[2])).collect();
+        println!("probe {} around ({px}, {py}): {}", if back { "background" } else { "playfield" }, key.join(" | "));
+        for r in rows { println!("{r}") }
+    }
+    println!("probe bodies: {}", sim.world.bodies().len());
 }
 
 /// `waves` (`PLATYPUS_WORLD=arena PLATYPUS_ARENA=flat`): a pool 160 cells

@@ -1088,6 +1088,39 @@ fn count_bg(world: &World, id: MaterialId) -> usize {
     world.chunks().flat_map(|c| c.background()).filter(|c| c.material == id).count()
 }
 
+/// A charred trunk (charcoal in the background, as a burnt forest's) cut
+/// through near its foot: what's over the cut comes down, as a tree's
+/// would, and ends as charcoal in the playfield; the stump stays. Rock
+/// behind a cave (a wall) cut the same way stays where it is.
+#[test]
+fn a_charred_trunk_cut_off_from_the_ground_comes_down() {
+    let mut w = boxed_world(3, 3, 5);
+    anchor(&mut w);
+    let m = mats();
+    let (charcoal, stone) = (m.expect_id("charcoal"), m.expect_id("stone"));
+    assert!(m.phys(charcoal).remains && !m.phys(stone).remains && !m.phys(m.expect_id("wood")).remains);
+    fill_bg(&mut w, "charcoal", 60, 80, 0, 70);
+    fill_bg(&mut w, "stone", 120, 140, 0, 70);
+    for x in [60, 120] {
+        for dx in 0..20 {
+            for y in 8..14 {
+                w.set_bg(CellPos::new(x + dx, y), Cell::AIR);
+            }
+        }
+        w.loosen_background(CellPos::new(x + 10, 11), 12);
+    }
+    let high = |w: &World, mat: MaterialId, x0: i32| (x0..x0 + 20).flat_map(|x| (14..70).map(move |y| CellPos::new(x, y))).filter(|&p| w.get_bg(p).is_some_and(|c| c.material == mat)).count();
+    assert_eq!(high(&w, stone, 120), 20 * 56, "a wall hangs where it is");
+    assert_eq!(high(&w, charcoal, 60), 0, "the trunk over the cut left the background at once");
+    assert_eq!(w.bodies().len(), 1, "as one piece");
+    for _ in 0..900 {
+        w.step();
+    }
+    assert!(w.bodies().is_empty(), "it came to rest");
+    assert_eq!(count_bg(&w, charcoal), 20 * 8, "the stump stays");
+    assert!(count(&w, charcoal) > 20 * 56 * 8 / 10, "and lies as charcoal in the playfield: {}", count(&w, charcoal));
+}
+
 /// Background cells not connected (by edges, through background) to one that
 /// rests against solid playfield.
 fn floating_background(w: &World) -> Vec<CellPos> {
