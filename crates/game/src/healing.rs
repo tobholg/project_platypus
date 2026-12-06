@@ -1,6 +1,6 @@
 //! Healing, shown: whatever puts health back on the player (a potion
 //! mending, a heart taken, a regen draught, rest) sends green plusses
-//! rising out of it, one for every couple of points, a few at a time:
+//! rising out of it, one for every six points, five at most for one heal:
 //! each pops in (a little past full, settling), drifts up swaying, slows,
 //! twinkles and fades, some of them lighting what's round them; soft green
 //! motes rise with them. A heart (a lot at once) bursts a ring of green
@@ -24,9 +24,9 @@ impl Plugin for HealingPlugin {
 
 /// Points of health a plus; at most this many owed (a big heal's plusses
 /// come over a moment, not all at once); seconds between two.
-const PER_PLUS: f32 = 2.0;
-const OWED_MOST: f32 = 36.0;
-const GAP: f32 = 0.05;
+const PER_PLUS: f32 = 6.0;
+const OWED_MOST: f32 = 30.0;
+const GAP: f32 = 0.12;
 /// Seconds after the player turns up before its health rising is healing.
 const SETTLE: f32 = 1.0;
 /// A number says at least this much (points), gathered over gaps of at most
