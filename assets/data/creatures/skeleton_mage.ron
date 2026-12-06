@@ -1,0 +1,64 @@
+// A skeleton mage: the dead of crypts and deep caves that kept their
+// craft. A hood, a ragged shawl, a gnarled staff with a green stone: it
+// stands off and throws slow balls of grave-light that burst where they
+// strike (lift of the staff: the tell). Bones, as the skeleton
+// (skeleton.ron): it crumbles to a heap and gets up again unless the heap's
+// broken or its skull smashed.
+(
+    name: "Skeleton mage",
+    // What it may have on it when it dies (loot.ron), besides what it wears.
+    loot: "skeleton",
+    size: (11, 29),
+    health: 38,
+    team: Enemy,
+    faction: "undead",
+    // Its kind (kinds.ron): how it takes each kind of hurt.
+    kind: "undead",
+    // (Bones don't burn: the undead's weakness to fire is dead flesh's.)
+    profile: {fire: 0.75},
+    cant: [burn],
+    // A heap for 10 s, its last 4 glowing (its skull too, if it's lying
+    // loose): break either and it's done.
+    rises: Some((after: 10.0, waking: 4.0, health: 0.5, breaks: [blunt], anchor: true, remains: Rubble, glow: (90, 255, 190))),
+    // (Its head off, it fights on blind: it hears.)
+    headless: Blind,
+    blood: "ash",
+    fall_damage: (safe_height: 180, per_cell: 0.3),
+    movement: (
+        // (Its body grown 1.2 times, canon42: these are as they were, in
+        // its own body heights: `scale`.)
+        scale: 1.2,
+        run_speed: 87,
+        jump_height: 48,
+        air_jumps: 0,
+        step_height: 5,
+        dash_speed: 0,
+    ),
+    // (Its eyes and its staff's stone, alight in the dark.)
+    eyes: (33, 255, 193),
+    light: (color: (60, 255, 170), strength: 0.4),
+    art: "skeleton_mage",
+    // Hunched: its upper body is its art (animated: its arms, its sword),
+    // bent forward from the hips; its legs are two bone legs (legs.rs,
+    // `rig`) from its pelvis, 15 cells up and longer than that, so its
+    // knees are always bent: each a thigh and a shin, a knob at the knee,
+    // a small bony foot forward; they step on whatever's under them, one
+    // then the other, and can be cut off one at a time.
+    // (Its hips placed from an 11 x 29 box's middle.)
+    legs: (view: Side, rig: true, reach: 17, upper: 0.5, step: 0.12, lift: 3.2, stride: 10,
+           color: (223, 207, 179), joint: (239, 225, 192), outline: (62, 50, 48), width: [2.3, 2.1, 1.9], toes: 3.6,
+           body: "skeleton_mage",
+           each: [
+               (hip: (1.5, 0.5), lean: 2.5, gait: 0, knee: Forward),
+               (hip: (-2.5, 0.5), lean: -3, gait: 1, knee: Forward, far: true),
+           ]),
+    // No blade: it keeps its distance and throws grave-light off its staff
+    // (moves.ron, the zombie warlock's bolt).
+    moves: ["warlock_bolt"],
+    stamina: 60,
+    poise: 12,
+    brain: (
+        kind: "hunter",
+        params: (aggro: 340, close: Range(near: 90, far: 200), wander: (speed: 0.3, every: 3.0), senses: (dark: 0.7)),
+    ),
+)

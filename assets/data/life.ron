@@ -132,6 +132,7 @@
     (kind: "chain_wraith", place: Cave, bands: ["caverns", "deep"], most: 1, rate: 0.015),
     (kind: "armored_skeleton", place: Cave, bands: ["caverns", "deep"], most: 1, rate: 0.05),
     (kind: "skeleton_archer", place: Cave, bands: ["caverns", "deep"], most: 2, rate: 0.06),
+    (kind: "skeleton_mage", place: Cave, bands: ["caverns", "deep"], most: 1, rate: 0.04),
     // The Deep.
     (kind: "necromancer", place: Cave, bands: ["deep", "underworld"], most: 1, rate: 0.006),
     (kind: "dread_knight", place: Cave, bands: ["deep", "underworld"], most: 1, rate: 0.006),
