@@ -780,6 +780,7 @@ fn touch(
     mut bodies: Query<Touched, With<Health>>,
     factions: Query<&crate::creatures::factions::Faction>,
     pogo: (Query<&Swing>, Query<(), With<PogoGrace>>),
+    sim: Res<crate::world::SimWorld>,
 ) {
     let (swings, graced) = pogo;
     for (me, mut t, k, team, health, goo) in &mut touchers {
@@ -811,6 +812,10 @@ fn touch(
             let (lo, hi) = goo.and_then(|g| g.extent()).map_or((lo, hi), |(a, b)| (lo.min(a), hi.max(b)));
             let (tlo, thi) = (tk.body.pos - tk.body.half, tk.body.pos + tk.body.half);
             if tlo.x > hi.x + 0.75 || thi.x < lo.x - 0.75 || tlo.y > hi.y + 0.75 || thi.y < lo.y - 0.75 {
+                continue;
+            }
+            // (Nor through a wall they're each against a side of.)
+            if !crate::creatures::moves::unwalled(&sim, k.body.pos, tk.body.pos) {
                 continue;
             }
             let push = (Vec2::new(d.x, 0.0).normalize_or(Vec2::X * k.loco.facing) + Vec2::new(0.0, 0.4)).normalize() * t.knock;
@@ -1576,6 +1581,16 @@ fn swing(
                 let hugging = ((tk.body.pos - k.body.pos).abs() - (tk.body.half + k.body.half)).max_element() < 2.0 && (tk.body.pos - hand_at).normalize_or_zero().dot(dir(a)) > 0.2;
                 let touched = touched.copied().or_else(|| hugging.then_some(tk.body.pos));
                 let Some(at) = touched else { continue };
+                // (A wall stops a blade: nothing solid between the two
+                // bodies, from the middle of this one to the nearest of
+                // that one to where the blade met it. Their bodies, not
+                // their pictures: an arm or a snout drawn through a wall
+                // is no way through it. One of its parts met (a tail, a
+                // leg), to there.)
+                let met = if parts.is_some_and(|p| p.touch(at, 0.0).is_some()) { at } else { at.clamp(tk.body.pos - tk.body.half, tk.body.pos + tk.body.half) };
+                if !crate::creatures::moves::unwalled(&sim, k.body.pos, met) {
+                    continue;
+                }
                 s.hit.push(e);
                 let away = (tk.body.pos - k.body.pos).normalize_or(Vec2::X * facing);
                 let roll = (platypus_sim::rng::hash(&[sim.world.tick(), crate::creatures::stable(&ids, me), crate::creatures::stable(&ids, e)]) % 10_000) as f32 / 10_000.0;

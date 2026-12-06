@@ -479,7 +479,7 @@ impl Plugin for ScenarioPlugin {
             .add_systems(PreUpdate, murk_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(PreUpdate, cavemurk_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(PreUpdate, (hands_script, chest_script, drop_script, chestfall_script, zoom_script, shroom_script, magic_script, shock_script, inventory_script, well_script, force_script, wellwater_script, splash_script, airjump_script, critters_script, arena_script, wands_script, melee_script, fight_script, archery_script).after(InputSystems).before(crate::camera::track_cursor))
-            .add_systems(PreUpdate, (pits_script, waves_script, probe_script));
+            .add_systems(PreUpdate, (pits_script, waves_script, probe_script, wallfight_script).after(InputSystems).before(crate::camera::track_cursor));
     }
 }
 
@@ -2070,6 +2070,74 @@ fn airjump_script(
     if t >= state.1 {
         state.1 = (t * 4.0).floor() / 4.0 + 0.25;
         info!("airjump: t {t:.2} height {:+.0} hp {:.0}{}", k.body.pos.y - ground, h.hp, if state.2 == 2 { " (saved)" } else { "" });
+    }
+}
+
+/// `wallfight` (`PLATYPUS_WORLD=arena PLATYPUS_ARENA=flat`): a brick wall
+/// a block thick and eight tall, the player against one side of it and a
+/// zombie put against the other; the player swings at the zombie through
+/// it for 8 s. Neither should be hurt: a blow doesn't land through a
+/// wall. `PLATYPUS_WALLFIGHT=open`: no wall (both are hurt), to compare.
+/// Each second says each one's health.
+#[allow(clippy::too_many_arguments)]
+fn wallfight_script(
+    s: Res<Scenario>,
+    mut sim: ResMut<SimWorld>,
+    mut commands: Commands,
+    mut player: Query<(&mut Kinematics, &crate::creatures::Health, &mut crate::hands::items::Inventory), With<LocalPlayer>>,
+    them: Query<(Entity, &crate::creatures::Creature, &Kinematics, &crate::creatures::Health), Without<LocalPlayer>>,
+    mut cursor: ResMut<CursorOverride>,
+    hands: (ResMut<crate::devmenu::DevMenu>, ResMut<crate::hands::Hand>, Option<Res<crate::hands::items::Items>>),
+    mut mouse: ResMut<ButtonInput<MouseButton>>,
+    mut state: Local<(u8, f32)>,
+) {
+    if s.name != "wallfight" {
+        return;
+    }
+    let (mut menu, mut hand, items) = hands;
+    menu.open = false;
+    let t = s.elapsed;
+    let fl = platypus_worldgen::arena::FLOOR;
+    let wall = 1000;
+    let Ok((mut k, h, mut inv)) = player.single_mut() else { return };
+    // (An iron shortsword in hand.)
+    if let Some(item) = items.as_ref().and_then(|i| i.id("iron_shortsword")) {
+        if !inv.slots.iter().any(|st| st.is_some_and(|st| st.item == item)) {
+            let last = inv.slots.len() - 1;
+            inv.slots[last] = Some(crate::hands::items::Stack::new(item, 1));
+        }
+        take_up(&mut hand, &inv, items.as_deref(), "iron_shortsword");
+    }
+    if state.0 == 0 && t > 0.3 {
+        state.0 = 1;
+        for (e, c, _, _) in &them {
+            if c.kind == "dummy" || c.kind == "sandbag" {
+                commands.entity(e).despawn();
+            }
+        }
+        if std::env::var("PLATYPUS_WALLFIGHT").as_deref() != Ok("open") {
+            let brick = sim.materials().expect_id("brick");
+            for x in wall..wall + platypus_sim::BLOCK {
+                for y in fl..fl + 8 * platypus_sim::BLOCK {
+                    sim.world.set(CellPos::new(x, y), platypus_sim::Cell::new(brick, 128));
+                }
+            }
+        }
+        k.body.pos = Vec2::new(wall as f32 - k.body.half.x - 1.0, fl as f32 + k.body.half.y + 0.5);
+        k.prev_pos = k.body.pos;
+        crate::creatures::def::spawn_creature(&mut commands, &std::env::var("PLATYPUS_WALLFIGHT_FOE").unwrap_or_else(|_| "orc".into()), Vec2::new(wall as f32 + platypus_sim::BLOCK as f32 + 30.0, fl as f32 + 20.0), |_| {});
+    }
+    let zombie = them.iter().find(|(_, c, _, _)| c.kind != "dummy" && c.kind != "sandbag");
+    let aim = zombie.map_or(k.body.pos + Vec2::X * 30.0, |(_, _, zk, _)| zk.body.pos);
+    cursor.0 = Some(aim);
+    // (A click a third of a second: a swing each.)
+    if t > 1.0 && (t * 3.0).fract() < 0.5 { mouse.press(MouseButton::Left) } else { mouse.release(MouseButton::Left) }
+    if t >= state.1 {
+        state.1 = t.floor() + 1.0;
+        match zombie {
+            Some((_, _, zk, zh)) => info!("wallfight: t {t:.0} player {:.0} hp at x {:.0}; zombie {:.0} hp at x {:.0}", h.hp, k.body.pos.x, zh.hp, zk.body.pos.x),
+            None => info!("wallfight: t {t:.0} player {:.0} hp; no zombie", h.hp),
+        }
     }
 }
 

@@ -467,6 +467,22 @@ pub(crate) fn clear(sim: &SimWorld, a: Vec2, b: Vec2) -> bool {
     })
 }
 
+/// No wall between `a` and `b`: nothing a body can't pass on the line (a
+/// look a cell; a platform's no wall, nor rubble still falling). What a
+/// blow has to have to land: a blade, a claw, a body's touch don't reach
+/// through a wall.
+pub(crate) fn unwalled(sim: &SimWorld, a: Vec2, b: Vec2) -> bool {
+    let mats = sim.materials();
+    let n = a.distance(b).ceil() as i32;
+    (1..n).all(|i| {
+        let p = a.lerp(b, i as f32 / n as f32);
+        sim.world.get(platypus_sim::CellPos::from_world(p.x, p.y)).is_none_or(|c| {
+            let ph = mats.phys(c.material);
+            !matches!(ph.kind, platypus_sim::Kind::Static | platypus_sim::Kind::Powder) || ph.platform || c.flags & platypus_sim::cell::flags::LOOSE != 0
+        })
+    })
+}
+
 type Mover<'a> = (Entity, &'a mut Moves, &'a mut Kinematics, &'a mut Controls, Option<&'a mut Rear>, Option<&'a mut Animator>, Option<&'a crate::magic::field::Slowed>);
 type Prey<'a> = (Entity, &'a Kinematics, &'a Team);
 
@@ -554,6 +570,7 @@ pub fn run(
     mut limbs: Query<&mut crate::creatures::body::legs::Legs>,
     dodging: Query<(), With<crate::combat::Invulnerable>>,
     mut strands: Query<&mut web::Strand>,
+    sim: Res<SimWorld>,
 ) {
     let now = time.elapsed_secs();
     // (What a move may be at, as it stands before any of this tick's moves:
@@ -771,7 +788,8 @@ pub fn run(
                             None => at(s.at),
                         };
 
-                        if ((pk.pos - head).abs() - pk.half).max_element() <= s.reach {
+                        // (Not through a wall: from its body to where it lands on them.)
+                        if ((pk.pos - head).abs() - pk.half).max_element() <= s.reach && unwalled(&sim, pos, head.clamp(pk.pos - pk.half, pk.pos + pk.half)) {
                             d.struck = true;
                             hits.write(Hit { by: Some(e), target: d.target, damage: s.damage, harm: s.harm, knock: (dir + Vec2::Y * s.up).normalize() * s.knock, stun: s.stun, at: head, dir, weight: s.damage / 12.0, crit: false });
                             if let Some(coat) = &s.coat
