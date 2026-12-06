@@ -2124,7 +2124,7 @@ fn probe_script(s: Res<Scenario>, mut sim: ResMut<SimWorld>, player: Query<&Kine
 /// `waves` (`PLATYPUS_WORLD=arena PLATYPUS_ARENA=flat`): a pool 160 cells
 /// across and 24 deep dug in the floor and filled; at 3 s the player's
 /// dropped into its middle from 70 cells up, at 5 s walked right through
-/// it. To look at the waves on it (`render::WaterWaves`:
+/// it; before that, at 1.5 s, a burst of drops rains into its left end. To look at the waves on it (`render::WaterWaves`:
 /// `PLATYPUS_SCREENSHOT`, `PLATYPUS_FILM`). `PLATYPUS_WAVES_OF=lava`: of
 /// that.
 fn waves_script(s: Res<Scenario>, mut sim: ResMut<SimWorld>, mut commands: Commands, mut player: Query<&mut Kinematics, With<LocalPlayer>>, them: Query<(Entity, &crate::creatures::Creature), Without<LocalPlayer>>, mut keys: ResMut<ButtonInput<KeyCode>>, mut done: Local<u8>) {
@@ -2160,6 +2160,11 @@ fn waves_script(s: Res<Scenario>, mut sim: ResMut<SimWorld>, mut commands: Comma
             k.body.vel = Vec2::ZERO;
             k.prev_pos = k.body.pos;
         }
+    }
+    // (And a burst of drops over its left end at 1.5 s: they rain back in.)
+    if *done == 1 && t > 1.5 && t < 1.55 {
+        let water = sim.materials().expect_id("water");
+        sim.world.splash([(x0 + 35) as f32, fl as f32 + 30.0], water, 40, 1.5);
     }
     if t > 5.0 { keys.press(KeyCode::KeyD) } else { keys.release(KeyCode::KeyD) }
 }

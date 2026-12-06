@@ -278,6 +278,13 @@ pub struct Spell {
 }
 
 impl Spell {
+    /// Where it is and how it's moving (cells, cells a second).
+    pub fn flight(&self) -> (Vec2, Vec2) {
+        (self.pos, self.vel)
+    }
+}
+
+impl Spell {
     /// Where it is, and who cast it.
     pub fn at(&self) -> Vec2 {
         self.pos

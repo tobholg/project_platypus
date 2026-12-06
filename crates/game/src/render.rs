@@ -208,7 +208,7 @@ struct Wave {
 }
 
 /// A wave lifts or sinks a surface at most this far (cells).
-const WAVE_MOST: u8 = 4;
+const WAVE_MOST: u8 = 6;
 /// How hard a column's pulled toward its neighbours (a wave runs at the
 /// root of this, cells a second), pulled level, and slowed.
 const WAVE_TENSION: f32 = 2200.0;
@@ -226,6 +226,8 @@ const WAVE_OFF: i32 = 4;
 impl WaterWaves {
     /// How far past a body's sides it stirs the surface (cells).
     const REACH: f32 = 10.0;
+    /// The fastest kicks leave a column (cells a second).
+    const KICK_MOST: f32 = 90.0;
 
     /// The key of the wave on the surface at (or a little off) row `y` of
     /// column `x`, if there's one.
@@ -241,24 +243,38 @@ impl WaterWaves {
     /// is pushed down by it (coming up, lifted), and moving along it a
     /// bow wave is pushed up ahead of it and a trough left behind.
     /// `surface`: the surface's row in a column, if there's one by the body.
-    fn push(&mut self, b: &platypus_physics::Body, vel: Vec2, dt: f32, surface: impl Fn(i32) -> Option<i32>) {
+    fn push(&mut self, pos: Vec2, half: f32, vel: Vec2, dt: f32, surface: impl Fn(i32) -> Option<i32>) {
         if vel.length_squared() < 100.0 {
             return;
         }
         // (Well past its sides: a body shoulders the liquid out of its own
         // columns, so the surface it stirs is what's beside it.)
-        let reach = b.half.x + Self::REACH;
-        for x in (b.pos.x - reach) as i32..=(b.pos.x + reach) as i32 {
+        let reach = half + Self::REACH;
+        for x in (pos.x - reach) as i32..=(pos.x + reach) as i32 {
             let Some(y) = surface(x) else { continue };
-            let dx = x as f32 + 0.5 - b.pos.x;
-            let close = (1.0 - (dx.abs() - b.half.x).max(0.0) / Self::REACH).clamp(0.0, 1.0);
-            let along = (dx * vel.x).signum() * (vel.x.abs() * 0.05).min(2.5);
-            let target = ((vel.y * 0.08).clamp(-4.0, 4.0) + along) * close;
+            let dx = x as f32 + 0.5 - pos.x;
+            let close = (1.0 - (dx.abs() - half).max(0.0) / Self::REACH).clamp(0.0, 1.0);
+            let along = (dx * vel.x).signum() * (vel.x.abs() * 0.08).min(4.0);
+            let most = WAVE_MOST as f32;
+            let target = ((vel.y * 0.14).clamp(-most, most) + along).clamp(-most, most) * close;
             let k = self.key(x, y).unwrap_or((x, y >> WAVE_BAND));
             let s = self.springs.entry(k).or_insert(Wave { disp: 0.0, vel: 0.0, row: y });
             s.row = y;
             s.vel += (target - s.disp) * 1500.0 * close * dt;
         }
+    }
+
+    /// Something small through the surface at column `x`, row `row` (a
+    /// drop landing, an arrow, a bolt): that column kicked `by` (cells a
+    /// second; down is negative).
+    fn kick(&mut self, x: i32, row: i32, by: f32) {
+        if self.springs.len() >= WAVE_COLUMNS {
+            return;
+        }
+        let k = self.key(x, row).unwrap_or((x, row >> WAVE_BAND));
+        let s = self.springs.entry(k).or_insert(Wave { disp: 0.0, vel: 0.0, row });
+        s.row = row;
+        s.vel = (s.vel + by).clamp(-Self::KICK_MOST, Self::KICK_MOST);
     }
 
     /// The springs a step on: each toward its neighbours and toward level.
@@ -300,25 +316,77 @@ impl WaterWaves {
     }
 }
 
-/// Bodies near a player make waves where they go through a still liquid's
-/// surface, and the waves run (`WaterWaves`).
-fn excite_water(time: Res<Time>, sim: Res<SimWorld>, mut waves: ResMut<WaterWaves>, bodies: Query<&Kinematics, Without<crate::creatures::Dormant>>, players: Query<&Kinematics, With<crate::creatures::player::LocalPlayer>>) {
+/// What goes through a still liquid's surface near a player makes waves
+/// on it, and the waves run (`WaterWaves`): bodies (creatures, the
+/// player), the sim's rigid pieces (a log, a trunk coming down), arrows
+/// and bolts, and anything flying that lands in it (drops of a splash
+/// coming back, rubble, a liquid poured in).
+fn excite_water(
+    time: Res<Time>,
+    sim: Res<SimWorld>,
+    mut waves: ResMut<WaterWaves>,
+    bodies: Query<&Kinematics, Without<crate::creatures::Dormant>>,
+    players: Query<&Kinematics, With<crate::creatures::player::LocalPlayer>>,
+    arrows: Query<(&Transform, &crate::archery::Arrow)>,
+    bolts: Query<&crate::magic::Spell>,
+) {
     let dt = time.delta_secs().min(0.05);
     let world = &sim.world;
     let mats = sim.materials();
+    let hz = crate::world::TICK_HZ as f32;
     let liquid = |x: i32, y: i32| world.get(CellPos::new(x, y)).is_some_and(|c| c.flags & flags::HELD == 0 && mats.phys(c.material).kind == Kind::Liquid);
     let top = |x: i32, y: i32| liquid(x, y) && liquid(x, y - 1) && world.get(CellPos::new(x, y + 1)).is_some_and(|c| c.is_air());
     let near: Vec<Vec2> = players.iter().map(|k| k.body.pos).collect();
+    let by_us = |p: Vec2| near.iter().any(|n| n.distance(p) < FOLIAGE_NEAR);
     for k in &bodies {
-        if !near.iter().any(|p| p.distance(k.body.pos) < FOLIAGE_NEAR) {
+        let b = &k.body;
+        if !by_us(b.pos) {
             continue;
         }
-        let b = &k.body;
         let (lo, hi) = ((b.pos.y - b.half.y - 2.0) as i32, (b.pos.y + b.half.y + 2.0) as i32);
         // (How it really moved this tick: a body at rest in water is
         // still pulled at, and held.)
-        let moved = (b.pos - k.prev_pos) * crate::world::TICK_HZ as f32;
-        waves.push(b, moved, dt, |x| (lo..=hi).rev().find(|&y| top(x, y)));
+        let moved = (b.pos - k.prev_pos) * hz;
+        waves.push(b.pos, b.half.x, moved, dt, |x| (lo..=hi).rev().find(|&y| top(x, y)));
+    }
+    for b in world.bodies() {
+        let (pos, r) = (Vec2::from(b.pos), b.radius);
+        if !by_us(pos) {
+            continue;
+        }
+        let (lo, hi) = ((pos.y - r - 2.0) as i32, (pos.y + r + 2.0) as i32);
+        waves.push(pos, (r * 0.6).min(24.0), Vec2::from(b.vel) * hz, dt, |x| (lo..=hi).rev().find(|&y| top(x, y)));
+    }
+    // Small things: where one's at the surface this frame (or goes through
+    // it before the next), the columns there are kicked, the middle most.
+    let mut small = |pos: Vec2, vel: Vec2, weight: f32| {
+        if vel.y.abs() < 12.0 || !by_us(pos) {
+            return;
+        }
+        let (x, y) = (pos.x.floor() as i32, pos.y.floor() as i32);
+        let far = (vel.y.abs() * dt).ceil() as i32 + 1;
+        let Some(row) = (0..=far).map(|d| y + d * vel.y.signum() as i32).find(|&r| top(x, r)) else { return };
+        for (dx, part) in [(0, 1.0), (-1, 0.6), (1, 0.6), (-2, 0.25), (2, 0.25)] {
+            if let Some(r) = (row - 1..=row + 1).find(|&r| top(x + dx, r)) {
+                waves.kick(x + dx, r, vel.y * weight * part);
+            }
+        }
+    };
+    for (t, a) in &arrows {
+        if a.flying() {
+            small(t.translation.truncate(), a.vel, 0.25);
+        }
+    }
+    for b in &bolts {
+        let (pos, vel) = b.flight();
+        small(pos, vel, 0.3);
+    }
+    // (Flying cells: the first few thousand, a storm of them is waves
+    // enough.)
+    for p in world.particles().iter().take(4_000) {
+        if p.vel[1] < -0.2 {
+            small(Vec2::from(p.pos), Vec2::from(p.vel) * hz, 0.12);
+        }
     }
     if waves.springs.is_empty() {
         return;
@@ -999,7 +1067,7 @@ mod tests {
         let pool = |x: i32, y: i32| ((y - 10).abs() <= WAVE_OFF && (0..100).contains(&x)).then_some(10);
         let b = Body::new(Vec2::new(50.0, 10.0), Vec2::new(5.0, 14.0));
         for _ in 0..12 {
-            waves.push(&b, Vec2::new(0.0, -250.0), DT, |x| pool(x, 10));
+            waves.push(b.pos, b.half.x, Vec2::new(0.0, -250.0), DT, |x| pool(x, 10));
             waves.relax(DT, pool);
         }
         assert!(waves.disp(50, 10) < -1.0, "pushed down under it: {}", waves.disp(50, 10));
@@ -1017,6 +1085,24 @@ mod tests {
             waves.relax(DT, pool);
         }
         assert!(waves.springs.is_empty(), "settled: {} springs left", waves.springs.len());
+    }
+
+    /// A drop landing kicks its column down, and the ring runs out from it.
+    #[test]
+    fn a_drop_landing_makes_a_ripple_that_runs_out() {
+        let mut waves = WaterWaves::default();
+        let pool = |x: i32, y: i32| ((y - 10).abs() <= WAVE_OFF && (0..100).contains(&x)).then_some(10);
+        waves.kick(50, 10, -60.0);
+        let mut far = 0.0f32;
+        for _ in 0..(1.0 / DT) as usize {
+            waves.relax(DT, pool);
+            far = far.max(waves.disp(40, 10).abs());
+        }
+        assert!(far > 0.15, "the ripple reached 10 cells off: {far}");
+        for _ in 0..(20.0 / DT) as usize {
+            waves.relax(DT, pool);
+        }
+        assert!(waves.springs.is_empty());
     }
 
     #[test]
