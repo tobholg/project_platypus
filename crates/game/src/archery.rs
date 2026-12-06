@@ -46,6 +46,10 @@ const DT: f32 = 1.0 / TICK_HZ as f32;
 const FLIGHT: f32 = 8.0;
 /// Speed kept per cell of liquid an arrow goes through.
 const WADE: f32 = 0.953;
+/// Through a slime's goo, an arrow knocks off this many cells of it a
+/// step, flung this fast (cells a tick).
+const GOO_OFF: usize = 3;
+const GOO_FLUNG: f32 = 2.8;
 /// Too slow to fly on: it drops.
 const SPENT: f32 = 38.0;
 
@@ -305,6 +309,11 @@ fn fly(
                     a.burning = def.burn;
                 } else if ph.kind == Kind::Liquid {
                     a.vel *= WADE;
+                    // (Through a slime's goo: it knocks some off, the way
+                    // it's going; the slime's only hurt where its core is.)
+                    if c.flags & platypus_sim::cell::flags::HELD != 0 && a.damage > 0.0 {
+                        sim.world.slosh([tip.x, tip.y], [dir.x, dir.y + 0.5], GOO_OFF, GOO_FLUNG, 0.7);
+                    }
                     if ph.flammability == 0 {
                         a.burning = 0.0;
                     }

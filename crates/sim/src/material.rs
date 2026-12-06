@@ -124,6 +124,11 @@ pub struct MaterialDef {
     /// a puddle shrinks from the top. What a living thing holds stays.
     #[serde(default)]
     pub evaporates: u8,
+    /// Flung, it bounces off what it strikes instead of landing at once
+    /// (a slime's goo): the share of its speed it keeps each bounce
+    /// (/256), till it's too slow to (`particles::BOUNCE_LEAST`). 0: none.
+    #[serde(default)]
+    pub bouncy: u8,
     /// Rain landing on it soaks in (earth, grass, sand): the chance (/256)
     /// a drop that would have stood as water is gone into it. Water lying
     /// on it also soaks away sooner where no one is (`TerrainGen`'s
@@ -465,6 +470,8 @@ pub struct MatPhys {
     pub evaporates: u8,
     /// (`MaterialDef::soaks`.)
     pub soaks: u8,
+    /// (`MaterialDef::bouncy`.)
+    pub bouncy: u8,
     /// Left behind after burning out (`AIR` = nothing).
     pub burns_into: MaterialId,
     pub burns_into_chance: u8,
@@ -714,6 +721,7 @@ impl MaterialTable {
                 decays_into_chance: d.decays_into_chance,
                 evaporates: d.evaporates,
                 soaks: d.soaks,
+                bouncy: d.bouncy,
                 burns_into,
                 burns_into_chance: d.burns_into_chance,
                 burn_time: d.burn_time.unwrap_or(45),

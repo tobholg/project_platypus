@@ -412,8 +412,10 @@ impl World {
         let base = dir[1].atan2(dir[0]);
         let mut flew = 0;
         for p in surface.into_iter().take(most) {
-            let Some(cell) = self.get(p) else { continue };
+            let Some(mut cell) = self.get(p) else { continue };
             self.set(p, Cell::AIR);
+            // (Knocked off a slime, it's the slime's no more.)
+            cell.flags &= !flags::HELD;
             let a = base + (rng.next_u32() as f32 / u32::MAX as f32 * 2.0 - 1.0) * spread;
             let s = speed * (0.35 + 0.65 * rng.next_u32() as f32 / u32::MAX as f32);
             self.particles.push(Particle::new([p.x as f32 + 0.5, p.y as f32 + 0.5], [a.cos() * s, a.sin() * s], cell, 180, Landing::Settle));

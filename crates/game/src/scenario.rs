@@ -16373,6 +16373,8 @@ fn sever_script(
 ///   attack (glutton): struck with `PLATYPUS_GLUT_HARM` (fire, frost,
 ///     acid, poison, radiant, void, storm: the default) at 2 s, then let be: it attacks with it till
 ///     it's spent.
+///   arrows: an arrow a second from 2 s, in turn through its goo over its
+///     core (goo knocked off, hardly hurt) and at its core (hurt).
 ///   (anything else, `none`: let be: it hops at the player, spikes them.)
 /// Logs its health, the goo it holds and the goo loose near it.
 #[allow(clippy::type_complexity)]
@@ -16390,7 +16392,7 @@ fn slime_script(
     (items, swallowed, mut keys): (Option<Res<crate::hands::items::Items>>, Query<(Entity, Has<crate::hands::Dropped>, Option<&crate::creatures::Creature>), With<crate::creatures::body::goo::Swallowed>>, ResMut<ButtonInput<KeyCode>>),
     drops: Query<&crate::hands::Dropped>,
     mut drive: Query<&mut crate::creatures::Controls, Without<LocalPlayer>>,
-    (book, mut casts, player_e): (Res<crate::magic::Spellbook>, MessageWriter<crate::magic::CastRequest>, Query<Entity, With<LocalPlayer>>),
+    (book, mut casts, player_e, weapons): (Res<crate::magic::Spellbook>, MessageWriter<crate::magic::CastRequest>, Query<Entity, With<LocalPlayer>>, Option<Res<crate::combat::Weapons>>),
 ) {
     if s.name != "slime" {
         return;
@@ -16505,6 +16507,20 @@ fn slime_script(
             }
             info!("slime: t {t:.1} flames on its goo");
             state.0 = 2;
+        }
+        // (An arrow a second from 2 s, 12 damage each: one over its
+        // middle, through its goo only, then one at its core, in turn.)
+        "arrows" if state.0 >= 1 && t > state.1.max(2.0) => {
+            if let (Some(w), Ok(me)) = (weapons.as_deref(), player_e.single()) {
+                let graze = state.0 % 2 == 1;
+                let from = k.body.pos + Vec2::new(0.0, 4.0);
+                let at = sk.body.pos + if graze { Vec2::new(0.0, sk.body.half.y + 3.0) } else { Vec2::ZERO };
+                let vel = (at - from).normalize_or(Vec2::X) * 420.0;
+                crate::archery::spawn_arrow(&mut commands, w, from + vel.normalize() * 8.0, vel, me, Some(crate::creatures::Team::Player), (12.0, false), 0.0, 0.0);
+                info!("slime: t {t:.1} an arrow {}: hp {:.1}/{:.0}, holds {}", if graze { "through its goo, over its core" } else { "at its core" }, sh.hp, sh.max, goo.map_or(0, |g| g.held()));
+            }
+            state.0 += 1;
+            state.1 = t + 1.0;
         }
         "kill" if state.0 >= 1 && t > state.1 => {
             strike(&mut hits, crate::creatures::Harm::Slash, 8.0);

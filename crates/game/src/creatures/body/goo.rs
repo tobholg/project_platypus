@@ -117,6 +117,30 @@ const FLUNG: f32 = 1.4;
 const SPRING: f32 = 0.35;
 const HARD_LANDING: f32 = 160.0;
 
+/// Walking through loose goo kicks it up: this often (s), this many cells,
+/// this fast (cells a tick), at least this quick on your feet (cells/s).
+const TREAD_EVERY: f32 = 0.12;
+const TREAD_CELLS: usize = 4;
+const TREAD_FLUNG: f32 = 2.2;
+const TREAD_PACE: f32 = 30.0;
+
+/// The player on foot through goo lying loose (a slime's, knocked off or
+/// spilt: any liquid that bounces, `MaterialDef::bouncy`): it's kicked up
+/// ahead of their feet, and bounces as it comes down.
+pub fn tread(time: Res<Time>, mut sim: ResMut<SimWorld>, player: Query<&Kinematics, With<crate::creatures::player::LocalPlayer>>, mut next: Local<f32>) {
+    let Ok(k) = player.single() else { return };
+    let now = time.elapsed_secs();
+    if now < *next || !k.loco.grounded() || k.body.vel.x.abs() < TREAD_PACE {
+        return;
+    }
+    let way = k.body.vel.x.signum();
+    let feet = Vec2::new(k.body.pos.x + way * k.body.half.x * 0.5, k.body.pos.y - k.body.half.y + 1.5);
+    let loose = sim.world.get(CellPos::from_world(feet.x, feet.y)).is_some_and(|c| c.flags & HELD == 0 && sim.world.materials().phys(c.material).bouncy > 0);
+    if loose && sim.world.slosh([feet.x, feet.y], [way * 0.5, 1.0], TREAD_CELLS, TREAD_FLUNG, 0.5) > 0 {
+        *next = now + TREAD_EVERY;
+    }
+}
+
 /// What a slime holds: where its goo is, and how squashed it is.
 #[derive(Component, Default)]
 pub struct Goo {

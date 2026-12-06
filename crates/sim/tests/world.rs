@@ -3155,3 +3155,38 @@ fn spilt_blood_drains_into_earth_and_dries_off_rock() {
     let (_, water) = pool("dirt", "water", 5_400);
     assert_eq!(water, 80, "water isn't spilt blood: it stays");
 }
+
+/// A slime's goo flung at a stone floor bounces (`bouncy`): it comes back
+/// up off it, lower each time, then lands; water lands where it strikes.
+#[test]
+fn flung_goo_bounces_before_it_lands() {
+    let drop = |liquid: &str| {
+        let mut w = boxed_world(64, 64, 5);
+        let (l, stone) = (w.materials().expect_id(liquid), w.materials().expect_id("stone"));
+        for x in 1..63 {
+            for y in 1..4 {
+                w.set(CellPos::new(x, y), platypus_sim::Cell::new(stone, 0));
+            }
+        }
+        // (One drop, thrown straight down from 30 cells up.)
+        w.spill([32.5, 34.5], [0.0, -1.0], l, 1, 2.0, 0.0);
+        let (mut bounces, mut rising, mut ticks) = (0, false, 0);
+        while !w.particles().is_empty() && ticks < 600 {
+            w.step();
+            ticks += 1;
+            let up = w.particles().first().is_some_and(|p| p.vel[1] > 0.0);
+            if up && !rising {
+                bounces += 1;
+            }
+            rising = up;
+        }
+        let landed = (1..63).flat_map(|y| (1..63).map(move |x| CellPos::new(x, y))).filter(|&p| w.get(p).is_some_and(|c| c.material == l)).count();
+        (bounces, landed, ticks)
+    };
+    let (bounces, landed, ticks) = drop("green_goo");
+    assert!(bounces >= 2, "goo bounced {bounces} times");
+    assert_eq!(landed, 1, "and landed, as itself");
+    assert!(ticks < 400, "in a few seconds ({ticks} ticks)");
+    let (bounces, landed, _) = drop("water");
+    assert_eq!((bounces, landed), (0, 1), "water lands where it strikes");
+}

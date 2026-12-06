@@ -62,6 +62,9 @@ pub const GRAVITY: f32 = 0.375;
 const DRAG: f32 = 0.985;
 /// Fastest a particle may travel per tick.
 const MAX_SPEED: f32 = 12.0;
+/// Slower than this (cells a tick) a bouncy particle lands instead of
+/// bouncing (`MaterialDef::bouncy`).
+pub const BOUNCE_LEAST: f32 = 1.1;
 /// Most particles alive at once; the oldest are dropped beyond this.
 pub const MAX_PARTICLES: usize = 67_500;
 
@@ -278,7 +281,33 @@ fn fly_one(p: &mut Particle, world: &impl ParticleView) -> Flight {
                     _ => {}
                 }
             }
-            Some(_) => return dead(Some(Effect::Land(*p, at)), douse),
+            // Something bouncy (a slime's goo) springs off what's hard,
+            // keeping a share of its speed, till it's too slow to: then it
+            // lands. (Into a liquid, its own pool too: it lands.)
+            Some(c) => {
+                let bouncy = world.mats().phys(p.cell.material).bouncy;
+                let hard = matches!(world.mats().phys(c.material).kind, Kind::Static | Kind::Powder);
+                let fast = p.vel[0].abs().max(p.vel[1].abs());
+                if bouncy == 0 || !hard || fast < BOUNCE_LEAST || !matches!(p.landing, Landing::Settle | Landing::Spill) {
+                    return dead(Some(Effect::Land(*p, at)), douse);
+                }
+                // (Which way it struck: what's in its way across, what's in
+                // its way up or down; a corner, both.)
+                let shut = |x: f32, y: f32| world.get(CellPos::from_world(x, y)).is_none_or(|c| !open(world.mats(), c));
+                let (across, upright) = (shut(next[0], p.pos[1]), shut(p.pos[0], next[1]));
+                let keep = bouncy as f32 / 256.0;
+                if across || !upright {
+                    p.vel[0] = -p.vel[0] * keep;
+                } else {
+                    p.vel[0] *= keep;
+                }
+                if upright || !across {
+                    p.vel[1] = -p.vel[1] * keep;
+                } else {
+                    p.vel[1] *= keep;
+                }
+                break;
+            }
         }
     }
 
