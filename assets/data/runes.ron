@@ -323,6 +323,19 @@
             look: (trail: (count: 1.6, life: (0.2, 0.55), colors: [(255, 250, 200), (255, 190, 60), (255, 100, 25), (120, 40, 25), (50, 40, 40)], speed: 21, gravity: -68, drag: 1.5, size: 1.2, glow: true))),
         (id: "fire_drops", name: "Fire drops", mana: 3, color: (255, 140, 40), kind: Modifier(Shed(material: "oil", cells: 41, burning: true))),
         (id: "quick", name: "Quick", mana: 2, kind: Modifier(Speed(1.6))),
+        // The arcane staff's darts: slow enough to see curve, they turn
+        // hard onto what's nearest.
+        (id: "arcane_seek", name: "Seeking", mana: 1, kind: Modifier(Homing(420))),
+        (id: "arcane_dart", name: "Arcane dart", mana: 3, color: (200, 130, 255), kind: Carrier(Bolt(speed: 400, life: 1.8)),
+            look: (trail: (count: 1.0, life: (0.15, 0.4), colors: [(255, 235, 255), (210, 140, 255), (110, 60, 200)], speed: 14, drag: 3, size: 1.3, glow: true))),
+        (id: "arcane_bite", name: "Arcane bite", mana: 1, color: (210, 150, 255), kind: Payload(Damage(11)),
+            look: (burst: (count: 16, life: (0.15, 0.4), colors: [(255, 240, 255), (200, 130, 255), (90, 50, 180)], speed: 140, spread: 1.6, drag: 4, glow: true))),
+        // The radiant wand's: where its bolt lands it splits in three,
+        // glancing off.
+        (id: "prism", name: "Prism", mana: 1, kind: Modifier(Spray(count: 3, spread: 55))),
+        (id: "glint", name: "Glint", mana: 1, color: (255, 240, 180), kind: Payload(Damage(7)),
+            look: (trail: (count: 0.6, life: (0.05, 0.15), colors: [(255, 255, 255), (255, 235, 150)], speed: 30, jitter: 120, glow: true),
+                   burst: (count: 9, life: (0.08, 0.22), colors: [(255, 255, 255), (255, 235, 160), (255, 170, 60)], speed: 110, spread: 1.3, drag: 5, glow: true))),
         (id: "trigger", name: "Trigger", mana: 2, kind: Modifier(Trigger)),
         (id: "homing", name: "Homing", mana: 3, kind: Modifier(Homing(150))),
         // Steers for the cursor till it's there or past it (a comet rocket).

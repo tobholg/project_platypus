@@ -2324,7 +2324,9 @@ fn bolts_script(s: Res<Scenario>, mut hand: ResMut<crate::hands::Hand>, mut play
         k.body.pos = Vec2::new(700.0, fl + k.body.half.y + 0.5);
         k.prev_pos = k.body.pos;
     }
-    let wands = ["oak_wand", "frost_wand", "storm_wand", "acid_wand", "fire_wand"];
+    // (`PLATYPUS_BOLTS=a,b,…`: these instead.)
+    let named = std::env::var("PLATYPUS_BOLTS").unwrap_or_default();
+    let wands: Vec<&str> = if named.is_empty() { vec!["oak_wand", "frost_wand", "storm_wand", "acid_wand", "fire_wand"] } else { named.split(',').collect() };
     let n = ((t - 1.0).max(0.0) as usize).min(wands.len() - 1);
     if let Ok(inv) = inv.single() {
         take_up(&mut hand, inv, items.as_deref(), wands[n]);

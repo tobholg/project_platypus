@@ -12,6 +12,10 @@
     spells: [
         (id: "spark_bolt", name: "Spark bolt", runes: ["bolt", "spark", "knock", "shatter"], delay: 0.12, recharge: 0.12, element: Radiant,
             about: "Quick sparks of light: knock back what they hit and break earth and stone."),
+        (id: "prism_bolt", name: "Prism bolt", runes: ["trigger", "quick", "bolt", "spark", "shatter", "prism", "bolt", "glint"], delay: 0.22, recharge: 0.22, element: Radiant,
+            about: "A bolt of light that breaks earth and stone, and splits in three where it lands: the splinters glance off and fly on."),
+        (id: "arcane_missiles", name: "Arcane missiles", runes: ["arcane_seek", "arcane_dart", "arcane_bite", "arcane_seek", "arcane_dart", "arcane_bite", "arcane_seek", "arcane_dart", "arcane_bite"], delay: 0.09, recharge: 0.6, tier: 2,
+            about: "Three darts, one after another, each curving onto whatever's nearest."),
         (id: "shock_bolt", name: "Shock bolt", runes: ["bolt", "spark", "arc"], delay: 0.4, recharge: 0.4, element: Storm,
             about: "A bolt that arcs where it lands: into water, and whatever's wet or standing in it."),
         (id: "star_bomb", name: "Star bomb", runes: ["star", "starburst", "nova"], delay: 0.8, recharge: 0.8, element: Radiant,

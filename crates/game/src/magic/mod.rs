@@ -1288,7 +1288,8 @@ fn fly(
         }
         if let Some(then) = &cast.then {
             let dir = if n == Vec2::ZERO { dir } else { dir - 2.0 * dir.dot(n) * n };
-            firing.0.push(Fire { cast: then.clone(), caster, from: at, dir, reach: TRIGGERED_REACH, pace: 1.0, gun: false });
+            // (From just off what it hit: from in it, what it fires lands at once.)
+            firing.0.push(Fire { cast: then.clone(), caster, from: at + off * 3.0, dir, reach: TRIGGERED_REACH, pace: 1.0, gun: false });
         }
     }
     blasts.write_batch(booms);
