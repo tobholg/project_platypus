@@ -51,6 +51,9 @@ pub enum Carrier {
     /// heart), the right pulls it in; tears out solids up to `strength`
     /// (`pull` tries a tick); `drain` mana a second.
     Force { radius: f32, power: f32, strength: u8, pull: u32, drain: f32 },
+    /// A rift opened where it's aimed, out to `range` (short of what's in
+    /// the way): the caster's way in, then their way out (`void.rs`).
+    Rift { range: f32 },
     /// A beam, held: an instant line from the hand to the first thing in
     /// its way (anything but air, gas and flame; or a body), out to
     /// `range`, drawn `width` cells across. Its payloads go off at its tip
@@ -170,9 +173,8 @@ pub enum Payload {
     /// The caster is where it lands (beside what it hit), moving as they
     /// were (`void.rs`).
     Blink,
-    /// A portal where it lands, facing out of what it hit: the caster's
-    /// first, then second, of a pair (`void.rs`).
-    Portal,
+    /// The caster and the body it hit change places (`void.rs`).
+    Swap,
     /// A stasis bubble of `radius` where it lands, for `secs`: what's in it
     /// is held, and goes on as it was when it bursts (`void.rs`).
     Stasis { radius: f32, secs: f32 },

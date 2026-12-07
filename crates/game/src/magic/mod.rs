@@ -510,7 +510,7 @@ fn fire(
     mut blasts: MessageWriter<crate::fx::Explosion>,
     mut bodies: Query<Hittable>,
     drinkers: Res<Drinkers>,
-    (parts, teams, players, mut trauma): (Query<&crate::creatures::body::parts::Parts>, Query<&crate::creatures::Team>, Query<(), With<LocalPlayer>>, ResMut<crate::fx::Trauma>),
+    (parts, teams, players, mut trauma, mut acts): (Query<&crate::creatures::body::parts::Parts>, Query<&crate::creatures::Team>, Query<(), With<LocalPlayer>>, ResMut<crate::fx::Trauma>, ResMut<void::Acts>),
     (mut strokes, mut painted, mut kept, mut mana, mut sounds, mut fields): (ResMut<brush::Strokes>, ResMut<brush::Painted>, ResMut<brush::Kept>, Query<&mut Mana>, MessageWriter<crate::sound::PlaySound>, ResMut<field::Fields>),
     mut recoils: MessageWriter<crate::drift::Recoil>,
 ) {
@@ -606,6 +606,12 @@ fn fire(
                 if let Some(name) = sound {
                     sounds.write(crate::sound::PlaySound::at(name.clone(), at));
                 }
+            }
+            &Carrier::Rift { range } => {
+                // (Where it's aimed, short of what's in the way.)
+                let (tip, _) = beam::trace(&sim.world, std::iter::empty(), f.caster, f.from, f.dir, f.reach.min(range), |_, _| false);
+                let at = if tip.distance(f.from) < f.reach.min(range) - 0.5 { tip - f.dir * 8.0 } else { tip };
+                acts.0.push(void::Act::Portal { caster: f.caster, at });
             }
             Carrier::Cloud { material, radius, range } => {
                 let (tip, hit) = beam::trace(&sim.world, std::iter::empty(), f.caster, f.from, f.dir, f.reach.min(*range), |_, _| false);
@@ -904,7 +910,7 @@ fn land(commands: &mut Commands, world: &mut World, coatings: &Coatings, bodies:
             }
             &Payload::Nova { radius, power } => booms.push(crate::fx::Explosion { at, radius, power }),
             // (Void: `fly` hands these to `void::act`.)
-            Payload::Blink | Payload::Portal | Payload::Stasis { .. } => {}
+            Payload::Blink | Payload::Swap | Payload::Stasis { .. } => {}
             Payload::Arc => {
                 let back = at - dir * 9.0;
                 world.apply_edit(&WorldEdit::Zap { from: CellPos::from_world(back.x, back.y), to: center });
@@ -1252,7 +1258,11 @@ fn fly(
         for p in &cast.payloads {
             match *p {
                 Payload::Blink => acts.0.push(void::Act::Blink { caster, at, dir }),
-                Payload::Portal => acts.0.push(void::Act::Portal { caster, at, normal: off }),
+                Payload::Swap => {
+                    if let Some(with) = hit.filter(|&h| h != caster) {
+                        acts.0.push(void::Act::Swap { caster, with });
+                    }
+                }
                 Payload::Stasis { radius, secs } => acts.0.push(void::Act::Stasis { at, radius, secs }),
                 _ => {}
             }

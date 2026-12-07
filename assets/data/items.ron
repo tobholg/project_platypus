@@ -158,7 +158,7 @@
         (id: "void_wand",      name: "Void wand",      color: (150, 110, 240), use: Focus(tier: 1, element: Void, spells: ["blink_bolt"]),
             gear: (slot: Held, stats: { VoidPower: 40, CastSpeed: 5 }),
             aura: (light: (160, 120, 255), strength: 0.5, sparks: (count: 8, life: (0.3, 0.8), colors: [(230, 210, 255), (140, 90, 240), (40, 20, 90)], speed: 9, drag: 2, glow: true))),
-        (id: "void_staff",     name: "Void staff",     color: (150, 110, 240), use: Focus(tier: 2, element: Void, spells: ["portal", "slow_field"]),
+        (id: "void_staff",     name: "Void staff",     color: (150, 110, 240), use: Focus(tier: 2, element: Void, spells: ["portal", "swap"]),
             gear: (slot: Held, stats: { VoidPower: 50, SpellPower: 10, Mana: 20 }),
             aura: (light: (160, 120, 255), strength: 0.6, sparks: (count: 10, life: (0.3, 0.9), colors: [(230, 210, 255), (140, 90, 240), (40, 20, 90)], speed: 9, drag: 2, glow: true))),
         // Swords: a shortsword and a longsword of each metal (weapons.ron
