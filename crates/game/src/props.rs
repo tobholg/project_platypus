@@ -107,7 +107,8 @@ fn age_glowsticks(mut commands: Commands, mut q: Query<(Entity, &mut Glowstick, 
 }
 
 /// Ballistic flight with bounces.
-pub fn fly(sim: Res<SimWorld>, mut q: Query<(&mut Kinematics, &Thrown, Option<&crate::magic::field::Slowed>)>) {
+/// (Not what a slime's swallowed: it goes round in its goo, `goo::digest`.)
+pub fn fly(sim: Res<SimWorld>, mut q: Query<(&mut Kinematics, &Thrown, Option<&crate::magic::field::Slowed>), Without<crate::creatures::body::goo::Swallowed>>) {
     let grid = WorldGrid(&sim.world);
     for (mut k, thrown, slowed) in &mut q {
         // At rest on the ground: nothing to do until something pushes it or

@@ -107,6 +107,8 @@ const GROWN_ROOM: i32 = 30;
 /// this (health a second); an item dissolved after this (s); a slime grows
 /// by this share of a whole one for each small creature it digests.
 const SMALL: f32 = 160.0;
+/// What's thrown is caught this near its goo (cells).
+const CATCH: f32 = 5.0;
 const DIGEST: f32 = 9.0;
 const DISSOLVE: f32 = 12.0;
 const GROWS: f32 = 0.06;
@@ -177,7 +179,8 @@ impl Goo {
     }
 }
 
-/// Swallowed by a slime (an item, a small creature): held in its goo
+/// Swallowed by a slime (an item, a thrown bomb or glow stick, a small
+/// creature): held in its goo
 /// where it went in (sinking to its middle), going round with it; a
 /// creature digested as it's held, an item dissolved (not ore, gems or
 /// gear: they stay in it, and fall out of it as it dies).
@@ -642,8 +645,8 @@ pub fn merge(
     }
 }
 
-/// What a slime's goo closes round, it swallows: an item lying in it, a
-/// small creature in it (not the player: trapped in one was only
+/// What a slime's goo closes round, it swallows: an item lying in it,
+/// what's thrown into it (a bomb goes off in it), a small creature in it (not the player: trapped in one was only
 /// annoying). After its goo's laid out.
 #[allow(clippy::type_complexity)]
 pub fn engulf(
@@ -652,6 +655,7 @@ pub fn engulf(
     mut slimes: Query<(Entity, &mut Goo, &Kinematics), Without<Swallowed>>,
     items: Query<(Entity, &Kinematics), (With<crate::hands::Dropped>, Without<Swallowed>, Without<Goo>)>,
     small: Query<(Entity, &Kinematics), (With<crate::creatures::brain::critters::Critter>, Without<Swallowed>, Without<Goo>)>,
+    thrown: Query<(Entity, &Kinematics), (Or<(With<crate::props::Bomb>, With<crate::props::Glowstick>)>, Without<Swallowed>, Without<Goo>)>,
     mut sounds: MessageWriter<crate::sound::PlaySound>,
 ) {
     let now = time.elapsed_secs();
@@ -665,6 +669,16 @@ pub fn engulf(
         for (e, ik) in &items {
             if inside(ik.body.pos) {
                 swallow(&mut commands, e, ik.body.pos);
+            }
+        }
+        // What's thrown into it (a bomb, a stick of dynamite, a glow
+        // stick): caught, and held. A bomb's fuse burns on in there.
+        // (Flying by this near, too: its goo reaches for it.)
+        let caught = |p: Vec2| p.cmpge(lo - CATCH).all() && p.cmple(hi + CATCH).all();
+        for (e, tk) in &thrown {
+            if caught(tk.body.pos) {
+                swallow(&mut commands, e, tk.body.pos);
+                sounds.write(crate::sound::PlaySound::at("pour", tk.body.pos).pitch(0.8));
             }
         }
         for (e, ck) in &small {

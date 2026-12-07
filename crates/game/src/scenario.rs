@@ -16672,6 +16672,8 @@ fn sever_script(
 ///     is cut off it (slimes don't split).
 ///   merge: two half slimes side by side: they merge into one.
 ///   eat: a rabbit, two torches and copper ore put in its goo (1.5 s).
+///   bomb: a bomb and a glow stick thrown into it (2 s): swallowed; the
+///     bomb goes off in it.
 ///   squeeze: a slab with a gap 10 high under it, between it and the
 ///     player: it squeezes through.
 ///   glut (with PLATYPUS_SLIME_KIND=glutton): struck with fire (4 s),
@@ -16837,6 +16839,16 @@ fn slime_script(
             strike(&mut hits, crate::creatures::Harm::Slash, 8.0);
             state.1 = t + 0.7;
         }
+        // (A bomb and a glow stick thrown at it from the player's side.)
+        "bomb" if state.0 == 1 && t > 2.0 => {
+            let from = sk.body.pos + Vec2::new(-70.0, 30.0) + sk.body.vel * 0.3;
+            let cfg = crate::tools::BombCfg { radius: 66, power: 180, fuse: 1.6, throw_speed: 360.0, bounce: 0.35, chain_reaction: false };
+            // (The bomb as it reaches it: a throw at something hopping is luck.)
+            crate::props::spawn_bomb(&mut commands, sk.body.pos + Vec2::new(-6.0, 4.0), sk.body.vel + Vec2::X * 120.0, cfg);
+            crate::props::spawn_glowstick(&mut commands, from + Vec2::Y * 10.0, crate::hands::lob(from, sk.body.pos, 360.0), [0.25, 1.0, 0.45], 30.0, 0.0);
+            info!("slime: t {t:.1} a bomb and a glow stick thrown at it (hp {:.0}/{:.0})", sh.hp, sh.max);
+            state.0 = 2;
+        }
         "eat" if state.0 == 1 && t > 1.5 => {
             // (A rabbit and some things, in its goo.)
             crate::creatures::def::spawn_creature(&mut commands, "rabbit", sk.body.pos + Vec2::new(4.0, 0.0), |_| {});
@@ -16945,7 +16957,7 @@ fn slime_script(
             info!("slime: t {t:.1} the glutton holds {:?}, its goo {}", g.took, gg.material.map_or("its own".to_string(), |m| sim.world.materials().def(m).name.clone()));
         }
     }
-    if t >= state.2 && mode == "eat" {
+    if t >= state.2 && matches!(mode.as_str(), "eat" | "bomb") {
         let held: Vec<String> = swallowed.iter().map(|(_, d, c)| if d { "an item".to_string() } else { c.map_or("?".to_string(), |c| c.kind.clone()) }).collect();
         info!("slime: t {t:.1} in it: [{}]; items about: {}", held.join(", "), drops.iter().count());
     }
