@@ -51,6 +51,9 @@ impl WorldGrid<'_> {
             p if p.platform => Occupancy::Platform,
             p => match p.kind {
                 Kind::Powder if c.vy > 0 => Occupancy::Empty,
+                // (As rubble and earth come loose and still falling: the
+                // sim moves them as a powder.)
+                Kind::Static if c.vy > 0 && c.flags & platypus_sim::cell::flags::LOOSE != 0 => Occupancy::Empty,
                 Kind::Static | Kind::Powder => Occupancy::Solid,
                 Kind::Liquid => Occupancy::Liquid,
                 Kind::Empty | Kind::Gas | Kind::Fire | Kind::Plant => Occupancy::Empty,
@@ -118,5 +121,42 @@ impl NavWorld for WorldGrid<'_> {
     #[inline]
     fn backed(&self, x: i32, y: i32) -> bool {
         self.0.get_bg(CellPos::new(x, y)).is_some_and(|c| self.0.materials().phys(c.material).kind != Kind::Empty)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use platypus_sim::cell::flags;
+    use platypus_sim::{Cell, Chunk, ChunkPos, MaterialTable};
+
+    /// What's falling in a stream is walked through, whatever it's of:
+    /// sand, or rock and earth come loose. Come to rest, it's ground.
+    #[test]
+    fn what_is_still_falling_is_walked_through() {
+        let mats = MaterialTable::from_ron(include_str!("../../../assets/data/materials.ron")).unwrap();
+        let (sand, stone) = (mats.expect_id("sand"), mats.expect_id("stone"));
+        let mut w = World::new(1, std::sync::Arc::new(mats));
+        w.insert_chunk(Chunk::filled(ChunkPos::new(0, 0), Cell::AIR));
+        let mut put = |x: i32, material, vy: u8, loose: bool| {
+            let mut c = Cell::new(material, 128);
+            c.vy = vy as _;
+            if loose {
+                c.flags |= flags::LOOSE;
+            }
+            w.set(CellPos::new(x, 5), c);
+        };
+        put(1, sand, 3, false);
+        put(2, sand, 0, false);
+        put(3, stone, 3, true);
+        put(4, stone, 0, true);
+        put(5, stone, 0, false);
+        let g = WorldGrid(&w);
+        let at = |x: i32| g.occupancy(x, 5);
+        assert_eq!(at(1), Occupancy::Empty, "sand falling");
+        assert_eq!(at(2), Occupancy::Solid, "sand at rest");
+        assert_eq!(at(3), Occupancy::Empty, "loose rock falling");
+        assert_eq!(at(4), Occupancy::Solid, "loose rock at rest");
+        assert_eq!(at(5), Occupancy::Solid, "rock");
     }
 }

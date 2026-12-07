@@ -480,7 +480,7 @@ impl Plugin for ScenarioPlugin {
             .add_systems(PreUpdate, murk_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(PreUpdate, cavemurk_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(PreUpdate, (hands_script, chest_script, drop_script, chestfall_script, zoom_script, shroom_script, magic_script, shock_script, inventory_script, well_script, force_script, wellwater_script, splash_script, airjump_script, critters_script, arena_script, wands_script, melee_script, fight_script, archery_script).after(InputSystems).before(crate::camera::track_cursor))
-            .add_systems(PreUpdate, (pits_script, waves_script, probe_script, wallfight_script).after(InputSystems).before(crate::camera::track_cursor));
+            .add_systems(PreUpdate, (pits_script, waves_script, trickle_script, probe_script, wallfight_script).after(InputSystems).before(crate::camera::track_cursor));
     }
 }
 
@@ -2201,6 +2201,59 @@ fn probe_script(s: Res<Scenario>, mut sim: ResMut<SimWorld>, player: Query<&Kine
         for r in rows { println!("{r}") }
     }
     println!("probe bodies: {}", sim.world.bodies().len());
+}
+
+/// `trickle`: a thin stream of sand falling out of the air ahead of the
+/// player (`PLATYPUS_TRICKLE=wide,every`: that many cells wide, a row of
+/// grains every that many ticks; 2,1), from 1 s; the player walks right
+/// through it from 3 s. Logs where the player's got to each half second
+/// (`PLATYPUS_TRICKLE=0,1`: no stream, to compare).
+fn trickle_script(s: Res<Scenario>, mut sim: ResMut<SimWorld>, mut commands: Commands, mut player: Query<&mut Kinematics, With<LocalPlayer>>, them: Query<(Entity, &crate::creatures::Creature), Without<LocalPlayer>>, mut keys: ResMut<ButtonInput<KeyCode>>, mut state: Local<(u8, f32, u64)>) {
+    if s.name != "trickle" {
+        return;
+    }
+    let t = s.elapsed;
+    let fl = platypus_worldgen::arena::FLOOR;
+    let at = 1000;
+    let (wide, every) = std::env::var("PLATYPUS_TRICKLE").ok().and_then(|v| v.split_once(',').map(|(a, b)| (a.parse().unwrap_or(2), b.parse().unwrap_or(1)))).unwrap_or((2, 1u64));
+    if state.0 == 0 && t > 0.5 {
+        state.0 = 1;
+        for (e, c) in &them {
+            if c.kind == "dummy" || c.kind == "sandbag" {
+                commands.entity(e).despawn();
+            }
+        }
+        if let Ok(mut k) = player.single_mut() {
+            // (`PLATYPUS_TRICKLE_UNDER=1`: standing under it till then.)
+            let off = if std::env::var("PLATYPUS_TRICKLE_UNDER").is_ok() { 1.0 } else { -60.0 };
+            k.body.pos = Vec2::new(at as f32 + off, fl as f32 + k.body.half.y + 0.5);
+            k.prev_pos = k.body.pos;
+        }
+    }
+    let tick = sim.world.tick();
+    if t > 1.0 && tick != state.2 && tick.is_multiple_of(every.max(1)) {
+        state.2 = tick;
+        // (`PLATYPUS_TRICKLE_OF=stone`: of that instead, come loose, as
+        // rubble falls.)
+        let of = std::env::var("PLATYPUS_TRICKLE_OF").unwrap_or_else(|_| "sand".into());
+        let mut sand = platypus_sim::Cell::new(sim.materials().expect_id(&of), 128);
+        if sim.materials().phys(sand.material).kind == platypus_sim::Kind::Static {
+            sand.flags |= platypus_sim::cell::flags::LOOSE;
+        }
+        for x in at..at + wide {
+            let p = CellPos::new(x, fl + 70);
+            if sim.world.get(p).is_some_and(|c| c.is_air()) {
+                sim.world.set(p, sand);
+            }
+        }
+    }
+    if t > 3.0 { keys.press(KeyCode::KeyD) } else { keys.release(KeyCode::KeyD) }
+    if t >= state.1 {
+        state.1 = t + 0.5;
+        if let Ok(k) = player.single() {
+            info!("trickle: t {t:.1} player {:.0} past the stream, {:.1} up", k.body.pos.x - at as f32, k.body.pos.y - k.body.half.y - fl as f32);
+        }
+    }
 }
 
 /// `waves` (`PLATYPUS_WORLD=arena PLATYPUS_ARENA=flat`): a pool 160 cells
