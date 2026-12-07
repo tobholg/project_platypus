@@ -239,6 +239,39 @@ impl WaterWaves {
         self.key(x, y).map_or(0.0, |k| self.springs[&k].disp)
     }
 
+    /// How far (cells) the surface at row `y` of column `x` is drawn
+    /// lifted (or sunk): its wave, and a chop in a wind.
+    fn lift(&self, x: i32, y: i32, sway: &Sway) -> i32 {
+        let chop = (sway.t * 1.7 + x as f32 * 0.21).sin() * (sway.t * 0.9 - x as f32 * 0.13).sin() * (0.2 + 0.6 * sway.wind.abs());
+        (self.disp(x, y) + chop).round() as i32
+    }
+
+    /// Where the top of the liquid in column `x` is drawn this frame,
+    /// looking from row `from` down to `to`: the height of its upper edge
+    /// (cells), its waves and all, as `compose` draws it. None: no liquid
+    /// under air there. (For what's drawn over the water to keep to its
+    /// surface: the sky mirrored in it.)
+    pub fn drawn_top(&self, world: &platypus_sim::World, mats: &MaterialTable, x: i32, from: i32, to: i32, t: f32) -> Option<i32> {
+        let liquid = |c: Cell| !c.is_air() && mats.phys(c.material).kind == Kind::Liquid;
+        let mut over = world.get(CellPos::new(x, from + 1))?;
+        for y in (to..=from).rev() {
+            let c = world.get(CellPos::new(x, y))?;
+            if liquid(c) && over.is_air() {
+                let most = WAVE_MOST as i32;
+                let depth = (1..=most).take_while(|k| world.get(CellPos::new(x, y - k)).is_some_and(|b| b.material == c.material)).count() as i32;
+                // (As `rebuild` takes a pool's top cells.)
+                if c.vy != 0 || c.flags & flags::HELD != 0 || depth == 0 {
+                    return Some(y + 1);
+                }
+                let room = (1..=most).take_while(|k| world.get(CellPos::new(x, y + k)).is_some_and(|a| a.is_air())).count() as i32;
+                let d = self.lift(x, y, &Sway { t, wind: world.wind() });
+                return Some(y + 1 + d.clamp(-depth, room));
+            }
+            over = c;
+        }
+        None
+    }
+
     /// A body at a surface: where it's going down through it the surface
     /// is pushed down by it (coming up, lifted), and moving along it a
     /// bow wave is pushed up ahead of it and a trough left behind.
@@ -739,8 +772,7 @@ fn compose(layer: &Layer, data: &mut [u8], origin: (i32, i32), sway: &Sway, spri
     // not drawn. The cells themselves never move.
     for p in &layer.surface {
         let (wx, wy) = (origin.0 + p.x as i32, origin.1 + p.y as i32);
-        let chop = (sway.t * 1.7 + wx as f32 * 0.21).sin() * (sway.t * 0.9 - wx as f32 * 0.13).sin() * (0.2 + 0.6 * sway.wind.abs());
-        let d = (waves.disp(wx, wy) + chop).round() as i32;
+        let d = waves.lift(wx, wy, sway);
         if d > 0 {
             let up = d.min(p.room as i32);
             for k in 1..=up {

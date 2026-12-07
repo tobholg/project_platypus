@@ -823,6 +823,9 @@ pub struct ReflectMaterial {
     #[texture(3)]
     #[sampler(4)]
     backdrop: Handle<Image>,
+    /// Where each column of cells' surface is drawn (`surface_tops`).
+    #[texture(5)]
+    tops: Handle<Image>,
 }
 
 /// As `reflect.wgsl`'s `Reflect` says.
@@ -847,6 +850,48 @@ impl Material2d for ReflectMaterial {
 /// How strongly open water mirrors the sky.
 const MIRROR: f32 = 0.55;
 
+/// Where the water's surface is drawn, for its reflection to keep to
+/// (`reflect.wgsl`'s `tops`): a byte a column of cells across the grid,
+/// a row of them a row of the mask.
+fn tops_image(size: UVec2, data: Vec<u8>) -> Image {
+    let mut img = Image::new(Extent3d { width: size.x, height: size.y, depth_or_array_layers: 1 }, TextureDimension::D2, data, TextureFormat::R8Unorm, RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD);
+    img.sampler = bevy::image::ImageSampler::nearest();
+    img
+}
+
+/// The surface as drawn (its waves and all: `WaterWaves::drawn_top`) in
+/// every column of cells under the mask's surface texels: per column, per
+/// row of the mask, cells over that row's top + 128 (0: no surface there).
+fn surface_tops(mask: &[u8], water: &crate::light::WaterMask, sim: &crate::world::SimWorld, waves: &crate::render::WaterWaves, t: f32) -> (UVec2, Vec<u8>) {
+    let (w, h) = (water.size.x as usize, water.size.y as usize);
+    let texel = (water.extent.x / w.max(1) as f32).round().max(1.0) as i32;
+    let corner = water.center - water.extent / 2.0;
+    let (x0, y1) = (corner.x.round() as i32, (corner.y + water.extent.y).round() as i32);
+    let across = w * texel as usize;
+    let mut out = vec![0u8; across * h];
+    if mask.len() < w * h * 4 {
+        return (UVec2::new(across as u32, h as u32), out);
+    }
+    for row in 0..h {
+        // (Its top's cells: this row's, or the one over it where that's
+        // less than half liquid.)
+        let top = y1 - row as i32 * texel;
+        for tx in 0..w {
+            let m = &mask[(row * w + tx) * 4..];
+            if m[0] == 0 || m[1] != 0 {
+                continue;
+            }
+            for k in 0..texel {
+                let x = tx as i32 * texel + k;
+                if let Some(y) = waves.drawn_top(&sim.world, sim.materials(), x0 + x, top + texel - 1, top - texel, t) {
+                    out[row * across + x as usize] = (128 + y - top).clamp(1, 255) as u8;
+                }
+            }
+        }
+    }
+    (UVec2::new(across as u32, h as u32), out)
+}
+
 fn picture_target(images: &mut Assets<Image>, size: UVec2) -> Handle<Image> {
     images.add(Image::new_target_texture(size.x.max(1), size.y.max(1), TextureFormat::Rgba8UnormSrgb, None))
 }
@@ -867,7 +912,8 @@ fn picture_setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, mut 
         .id();
     let sprite = commands.spawn((Name::new("Backdrop picture"), Sprite { image: image.clone(), ..default() }, Transform::from_xyz(0.0, 0.0, Z_PICTURE))).id();
     let mask = images.add(Image::new_fill(Extent3d { width: 1, height: 1, depth_or_array_layers: 1 }, TextureDimension::D2, &[0, 0, 0, 0], TextureFormat::Rgba8Unorm, RenderAssetUsages::RENDER_WORLD));
-    let material = reflects.add(ReflectMaterial { params: ReflectParams::default(), mask, backdrop: image.clone() });
+    let tops = images.add(tops_image(UVec2::ONE, vec![0]));
+    let material = reflects.add(ReflectMaterial { params: ReflectParams::default(), mask, backdrop: image.clone(), tops });
     let reflect = commands.spawn((Name::new("Water's reflection"), Mesh2d(meshes.add(Rectangle::new(1.0, 1.0))), MeshMaterial2d(material.clone()), Transform::from_xyz(0.0, 0.0, Z_REFLECT), Visibility::Hidden)).id();
     commands.insert_resource(Picture { camera, sprite, image, size, reflect, material });
 }
@@ -882,6 +928,7 @@ fn picture(
     bd: Res<Backdrops>,
     time: Res<Time>,
     water: Res<crate::light::WaterMask>,
+    (sim, waves): (Res<crate::world::SimWorld>, Res<crate::render::WaterWaves>),
     main: Single<(&Transform, &Projection, &Camera), (With<MainCamera>, Without<BackdropCamera>)>,
     mut cams: Query<(&mut Transform, &mut Projection, &mut Camera), (With<BackdropCamera>, Without<MainCamera>)>,
     mut places: Query<(&mut Transform, &mut Visibility), (Without<MainCamera>, Without<BackdropCamera>)>,
@@ -936,8 +983,18 @@ fn picture(
         *tf = Transform::from_translation(water.center.extend(Z_REFLECT)).with_scale(water.extent.extend(1.0));
     }
     if shown
-        && let (Some(mask), Some(mut m)) = (water.image.clone(), reflects.get_mut(&pic.material))
+        && let Some(mask) = water.image.clone()
+        && let Some(tops) = images.get(&mask).and_then(|i| i.data.as_deref()).map(|d| surface_tops(d, &water, &sim, &waves, time.elapsed_secs()))
+        && let Some(mut m) = reflects.get_mut(&pic.material)
     {
+        // (Its surface as it's drawn this frame, waves and all.)
+        if images.get(&m.tops).is_some_and(|i| i.size() == tops.0) {
+            if let Some(mut img) = images.get_mut(&m.tops) {
+                img.data = Some(tops.1);
+            }
+        } else {
+            m.tops = images.add(tops_image(tops.0, tops.1));
+        }
         let corner = water.center - water.extent / 2.0;
         m.mask = mask;
         m.params = ReflectParams {

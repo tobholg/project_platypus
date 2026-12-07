@@ -789,8 +789,9 @@ const GLINTS_MOST: usize = 220;
 const GLINT_LIFE: (f32, f32) = (0.12, 0.3);
 
 /// Gems, crystal, glass, ice and water's surface caught by a beam or the
-/// sun glint: a point flaring up and gone (from `LightGrid::glints`).
-fn glimmer(mut commands: Commands, time: Res<Time>, mut glints: ResMut<Glints>, mut live: Query<(Entity, &mut Glint, &mut Sprite)>) {
+/// sun glint: a point flaring up and gone (from `LightGrid::glints`). A
+/// pool's glint where its surface is drawn, waves and all.
+fn glimmer(mut commands: Commands, time: Res<Time>, sim: Res<SimWorld>, waves: Res<crate::render::WaterWaves>, mut glints: ResMut<Glints>, mut live: Query<(Entity, &mut Glint, &mut Sprite)>) {
     let dt = time.delta_secs();
     let mut n = 0;
     for (e, mut g, mut sprite) in &mut live {
@@ -808,7 +809,15 @@ fn glimmer(mut commands: Commands, time: Res<Time>, mut glints: ResMut<Glints>, 
             break;
         }
         let life = GLINT_LIFE.0 + (GLINT_LIFE.1 - GLINT_LIFE.0) * (platypus_sim::rng::hash(&[at.x as u64, at.y as u64, 0x611]) % 1000) as f32 / 1000.0;
-        commands.spawn((Glint { age: 0.0, life, rgb }, Sprite::from_color(Color::NONE, Vec2::ONE), Transform::from_translation(Vec3::new(at.x as f32 + 0.5, at.y as f32 + 0.5, Z_GLINT))));
+        // (On a pool, where its surface is drawn: a wave carries its top
+        // cell's glint up with it, and none's left in the air over a
+        // trough.)
+        let y = match waves.drawn_top(&sim.world, sim.materials(), at.x, at.y + 8, at.y, time.elapsed_secs()) {
+            Some(top) if sim.world.get(at.offset(0, 1)).is_some_and(|c| c.is_air()) => top - 1,
+            Some(top) => at.y.min(top - 1),
+            None => at.y,
+        };
+        commands.spawn((Glint { age: 0.0, life, rgb }, Sprite::from_color(Color::NONE, Vec2::ONE), Transform::from_translation(Vec3::new(at.x as f32 + 0.5, y as f32 + 0.5, Z_GLINT))));
         n += 1;
     }
 }
