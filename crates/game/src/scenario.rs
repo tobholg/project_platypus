@@ -29,6 +29,7 @@
 //! - `strike`     lightning onto that tree at t = 2 s instead
 //! - `acid`       pours acid into a glass basin beside the player, boils it at 2 s, lights the fumes at 3.6 s
 //! - `rain`       lights the forest beside the player at 2 s, a storm over it at 3 s (F5), lightning at 6 s (F7)
+//!   (`PLATYPUS_RAIN_UP=-2000 PLATYPUS_RAIN_CAVERN=1`: held deep down in a dug-out cavern instead; it stays dry)
 //! - `swim`       a pool beside the player; oil on the player, set alight, then it walks into the water
 //! - `night`      the surface at 23:00 (`dusk`: 18:15)
 //! - `flood`      a big block of water released in a dug-out hall beside the player
@@ -1050,6 +1051,19 @@ fn rain_script(s: Res<Scenario>, mut sim: ResMut<SimWorld>, mut player: Query<&m
         && s.elapsed > 1.0
     {
         let at = *held.0.get_or_insert(p.body.pos + Vec2::Y * up);
+        // (`PLATYPUS_RAIN_CAVERN=1`, with a negative `PLATYPUS_RAIN_UP`:
+        // everything loaded round there dug out, each second: a cavern
+        // deep down whose roof is out of sight. No rain should come in.)
+        if std::env::var("PLATYPUS_RAIN_CAVERN").is_ok() && s.elapsed >= held.1 {
+            for y in at.y as i32 - 60..at.y as i32 + 700 {
+                for x in at.x as i32 - 500..at.x as i32 + 500 {
+                    let c = CellPos::new(x, y);
+                    if sim.world.get(c).is_some_and(|c| !c.is_air()) {
+                        sim.world.set(c, platypus_sim::Cell::AIR);
+                    }
+                }
+            }
+        }
         p.body.pos = at;
         p.prev_pos = at;
         p.body.vel = Vec2::ZERO;

@@ -71,6 +71,10 @@ pub struct Weather {
     window: Option<(usize, usize)>,
     /// How high rain and snow come in from (`rain_from`).
     ceiling: i32,
+    /// The ground's height under each column as the world was made (the
+    /// lowest across the column; `over_ground`), or none known: what's
+    /// under it and not loaded is taken for ground (`buried`).
+    ground: Vec<i32>,
 }
 
 /// Columns whose shape is recomputed per step: all of them every this many steps.
@@ -107,6 +111,7 @@ impl Weather {
             bias: vec![0.0; cols],
             window: None,
             ceiling: y0 + rows as i32 * TEXEL,
+            ground: Vec::new(),
         };
         w.shapes = (0..cols).map(|c| w.shape(c, 0)).collect();
         // Start in the weather the seed has for tick 0, not a clear sky.
@@ -166,6 +171,21 @@ impl Weather {
     pub fn rain_from(mut self, y: i32) -> Weather {
         self.ceiling = y.max(self.y1());
         self
+    }
+
+    /// The ground's height at each world x as the world was made
+    /// (`surface(x)`; none anywhere: not known), so the sky isn't taken to
+    /// be open through ground that's only not loaded (`buried`).
+    pub fn over_ground(mut self, surface: impl Fn(i32) -> Option<i32>) -> Weather {
+        self.ground = (0..self.cols as i32).map(|c| (0..TEXEL).map(|i| surface(c * TEXEL + i)).min().flatten()).collect::<Option<Vec<i32>>>().unwrap_or_default();
+        self
+    }
+
+    /// Is everything in column `x` below `y` under the ground the world
+    /// was made with? (Rock, short of looking: where it isn't loaded, no
+    /// sky shows through it.)
+    pub fn buried(&self, x: i32, y: i32) -> bool {
+        self.ground.get(self.col(x)).is_some_and(|&g| y <= g)
     }
 
     /// How high rain and snow come in from (`rain_from`).

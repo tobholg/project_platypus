@@ -255,7 +255,9 @@ impl World {
     /// Nothing solid (rock, earth, sand) in the `up` cells over `p`, nor a
     /// canopy thick enough to shade it (leaves as dark as the deep forest's,
     /// `SHADE` opacity): open to the sky there (light leaves and water
-    /// don't count).
+    /// don't count). What isn't loaded is open too, unless it's under the
+    /// ground the world was made with (`Weather::buried`): deep down, the
+    /// rock overhead is past what's loaded.
     pub fn under_sky(&self, p: CellPos, up: i32) -> bool {
         let mats = &self.materials;
         let mut y = p.y;
@@ -272,6 +274,9 @@ impl World {
                         return false;
                     }
                 }
+            } else if self.weather.as_ref().is_some_and(|w| w.buried(p.x, top)) {
+                // (Not loaded, and all of it under the ground: rock.)
+                return false;
             }
             y = top;
         }
@@ -301,6 +306,9 @@ impl World {
                         return false;
                     }
                 }
+            } else if self.weather.as_ref().is_some_and(|w| w.buried(p.x, top)) {
+                // (Not loaded, and all of it under the ground: rock.)
+                return false;
             }
             y = top;
         }

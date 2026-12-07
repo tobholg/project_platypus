@@ -1948,6 +1948,33 @@ fn rain_stops_a_forest_fire_and_puddles() {
 }
 
 
+/// Water fallen or falling in a cavern after 10 s of rain overhead: its
+/// clouds far over what's loaded, the world's ground at `ground` (or not
+/// known).
+fn rain_in_a_cavern(ground: Option<i32>) -> usize {
+    let mut w = boxed_world(3, 2, 95);
+    w.set_weather(platypus_sim::Weather::new(95, 192, 600, 28).over_ground(|_| ground));
+    for _ in 0..600 {
+        for x in (4..188).step_by(4) {
+            w.weather_mut().unwrap().feed(x, 0.4);
+        }
+        w.step();
+    }
+    let water = w.materials().expect_id("water");
+    count(&w, water) + w.particles().iter().filter(|p| p.cell.material == water).count()
+}
+
+/// Rain comes in through what's not loaded overhead where that's sky, not
+/// where it's under the ground: deep in a cavern whose roof is out of
+/// sight, it stays dry.
+#[test]
+fn it_does_not_rain_in_a_cavern_deep_under_the_ground() {
+    let (open, unknown, deep) = (rain_in_a_cavern(Some(0)), rain_in_a_cavern(None), rain_in_a_cavern(Some(500)));
+    assert!(open > 50, "under an open sky it rains in ({open})");
+    assert_eq!(open, unknown, "as it does where the ground's not known");
+    assert_eq!(deep, 0, "under 370 cells of ground not loaded, none");
+}
+
 #[test]
 fn lightning_strikes_the_first_thing_in_its_way_and_sets_it_alight() {
     let mut w = boxed_world(3, 2, 91);
