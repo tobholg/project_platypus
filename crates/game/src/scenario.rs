@@ -741,7 +741,12 @@ fn blast_script(
         let x = p.body.pos.x + std::env::var("PLATYPUS_BLAST_DX").ok().and_then(|v| v.parse().ok()).unwrap_or(105.0); // (0: at its feet)
         (x, find_ground(&sim.world, x as i32, p.body.pos.y as i32 + 90, 450).unwrap_or(p.body.pos.y as i32) + 18)
     });
-    spawn_bomb(&mut commands, Vec2::new(x, top as f32), Vec2::ZERO, tools.bomb.clone());
+    // (`PLATYPUS_BLAST=dynamite`: sticks of dynamite.)
+    if std::env::var("PLATYPUS_BLAST").is_ok_and(|v| v == "dynamite") {
+        crate::props::spawn_dynamite(&mut commands, Vec2::new(x, top as f32), Vec2::ZERO, tools.dynamite.clone());
+    } else {
+        spawn_bomb(&mut commands, Vec2::new(x, top as f32), Vec2::ZERO, tools.bomb.clone());
+    }
     *dropped += 1;
 }
 

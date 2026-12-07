@@ -420,10 +420,10 @@ fn supported(world: &World, block: CellPos) -> bool {
 }
 
 /// A bomb in flight looks as one in hand does: its item's picture.
-fn dress_bombs(items: Option<Res<Items>>, icons: Option<Res<icons::Icons>>, mut new: Query<&mut Sprite, Added<crate::props::Bomb>>) {
+fn dress_bombs(items: Option<Res<Items>>, icons: Option<Res<icons::Icons>>, mut new: Query<(&mut Sprite, &crate::props::Bomb), Added<crate::props::Bomb>>) {
     let (Some(items), Some(icons)) = (items, icons) else { return };
-    let Some(picture) = items.id("bomb").and_then(|b| icons.get(b)) else { return };
-    for mut sprite in &mut new {
+    for (mut sprite, bomb) in &mut new {
+        let Some(picture) = items.id(bomb.item).and_then(|b| icons.get(b)) else { continue };
         sprite.image = picture.clone();
         sprite.color = Color::WHITE;
     }
@@ -835,9 +835,11 @@ fn use_hands(
         Use::Throw(what) => {
             hand.readying = false;
             commands.entity(me).insert(crate::creatures::body::animation::Aiming { at: cursor, left: AIM_HOLD });
-            let vel = lob(from, cursor, tools.bomb.throw_speed) + k.body.vel * 0.5;
+            let strength = if what == Throwable::Dynamite { tools.dynamite.throw_speed } else { tools.bomb.throw_speed };
+            let vel = lob(from, cursor, strength) + k.body.vel * 0.5;
             match what {
                 Throwable::Bomb => spawn_bomb(&mut commands, from, vel, tools.bomb.clone()),
+                Throwable::Dynamite => crate::props::spawn_dynamite(&mut commands, from, vel, tools.dynamite.clone()),
                 Throwable::Glowstick => {
                     hand.thrown += 1;
                     let s = lights.glowstick.strength;

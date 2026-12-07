@@ -131,6 +131,7 @@ pub enum Use {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 pub enum Throwable {
     Bomb,
+    Dynamite,
     Glowstick,
 }
 
@@ -433,7 +434,7 @@ impl Items {
         }
         match &d.use_ {
             Use::Mine { .. } | Use::Vessel { .. } | Use::Hammer { .. } => Category::Tools,
-            Use::Melee(_) | Use::Bow(_) | Use::Gun { .. } | Use::Throw(Throwable::Bomb) => Category::Weapons,
+            Use::Melee(_) | Use::Bow(_) | Use::Gun { .. } | Use::Throw(Throwable::Bomb | Throwable::Dynamite) => Category::Weapons,
             Use::Focus { .. } => Category::Magic,
             Use::Potion { .. } => Category::Potions,
             Use::Station(_) | Use::Chest | Use::Door => Category::Furniture,

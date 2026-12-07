@@ -120,6 +120,7 @@ pub struct ToolsConfig {
     pub pickaxe: PickaxeCfg,
     pub axe: PickaxeCfg,
     pub bomb: BombCfg,
+    pub dynamite: BombCfg,
     pub spawner: RadiusCfg,
     pub igniter: RadiusCfg,
     pub eraser: RadiusCfg,

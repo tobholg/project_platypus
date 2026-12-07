@@ -849,6 +849,7 @@
         (makes: "chain_hook", needs: [("iron_bar", 6), ("silver_bar", 4)], at: "anvil"),
         (makes: "silk_line", needs: [("silver_bar", 6), ("gold_bar", 2)], at: "anvil", locked: true),
         (makes: "bomb", count: 3, needs: [("iron_bar", 1), ("block:coal", 2)], at: "anvil"),
+        (makes: "dynamite", needs: [("bomb", 2), ("block:coal", 3)], at: "anvil"),
         (makes: "arcane_altar", needs: [("block:stone", 10), ("silver_bar", 5), ("block:amethyst", 3)], at: "anvil", locked: true),
 
         // ---- at the arcane altar: foci ----

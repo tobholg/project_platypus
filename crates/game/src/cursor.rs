@@ -454,7 +454,10 @@ fn throw_arc(
         // (As the hands throw it: `use_hands`.)
         let from = crate::hands::hand_at(k);
         let mut body = Body::new(from, Vec2::splat(4.5));
-        body.vel = crate::hands::lob(from, at, tools.bomb.throw_speed) + k.body.vel * 0.5;
+        // (A stick of dynamite's thrown less far.)
+        let stick = !tossed && inv.slots.get(hand.active()).copied().flatten().is_some_and(|s| matches!(items.def(s.item).use_, Use::Throw(crate::hands::items::Throwable::Dynamite)));
+        let strength = if stick { tools.dynamite.throw_speed } else { tools.bomb.throw_speed };
+        body.vel = crate::hands::lob(from, at, strength) + k.body.vel * 0.5;
         let grid = crate::creatures::WorldGrid(&sim.world);
         let mut out = vec![body.pos];
         for _ in 0..(ARC_SECS / DT) as usize {

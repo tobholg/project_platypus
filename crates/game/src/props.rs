@@ -36,6 +36,8 @@ pub struct Glowstick {
 pub struct Bomb {
     fuse: f32,
     cfg: BombCfg,
+    /// The item it is (its picture, and what it's called when it kills).
+    pub item: &'static str,
 }
 
 impl Plugin for PropsPlugin {
@@ -46,12 +48,21 @@ impl Plugin for PropsPlugin {
 }
 
 pub fn spawn_bomb(commands: &mut Commands, at: Vec2, vel: Vec2, cfg: BombCfg) {
+    spawn_charge(commands, at, vel, cfg, "bomb");
+}
+
+/// A stick of dynamite thrown (`tools.ron` `dynamite`): a bomb, bigger.
+pub fn spawn_dynamite(commands: &mut Commands, at: Vec2, vel: Vec2, cfg: BombCfg) {
+    spawn_charge(commands, at, vel, cfg, "dynamite");
+}
+
+fn spawn_charge(commands: &mut Commands, at: Vec2, vel: Vec2, cfg: BombCfg, item: &'static str) {
     let mut body = Body::new(at, Vec2::splat(4.5));
     body.vel = vel;
     commands.spawn((
-        Name::new("Bomb"),
+        Name::new(if item == "dynamite" { "Dynamite" } else { "Bomb" }),
         Thrown { bounce: cfg.bounce, slide: 0.75 },
-        Bomb { fuse: cfg.fuse, cfg },
+        Bomb { fuse: cfg.fuse, cfg, item },
         Kinematics { body, loco: Locomotion::default(), prev_pos: at },
         // (Drawn as the bomb in hand is, its item's picture: `hands::dress_bombs`.)
         Sprite::from_color(Color::srgb(0.12, 0.12, 0.14), Vec2::splat(9.0)),
@@ -143,14 +154,14 @@ fn explode_bombs(
     for (entity, mut bomb, k) in &mut bombs {
         bomb.fuse -= DT;
         if bomb.fuse <= 0.0 {
-            blasts.push((k.body.pos, bomb.cfg.clone()));
+            blasts.push((k.body.pos, bomb.cfg.clone(), bomb.item));
             commands.entity(entity).despawn();
         }
     }
-    for (at, cfg) in blasts {
+    for (at, cfg, item) in blasts {
         // (The sim reports it with the rest, `StepStats::detonated`, and
         // creatures feel it from there: `creatures::blasted`.)
-        named.name(at, crate::death::Cause::new("A bomb", "blown up"));
+        named.name(at, crate::death::Cause::new(if item == "dynamite" { "Dynamite" } else { "A bomb" }, "blown up"));
         sim.world.apply_edit(&WorldEdit::Explode { center: CellPos::from_world(at.x, at.y), radius: cfg.radius, power: cfg.power });
         let reach = cfg.radius as f32 * 1.6;
         // Off by default, so a string of bombs digs a shaft instead of

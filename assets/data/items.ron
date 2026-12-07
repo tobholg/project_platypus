@@ -70,6 +70,7 @@
         (id: "safety_lamp",    name: "Safety lamp",    color: (214, 150, 96), light: SafetyLamp,
             about: "A miner's lamp, its flame behind gauze: it won't set off firedamp, and burns blue when there's some near. Wear it in the off hand."),
         (id: "bomb",           name: "Bomb",           stack: 30, color: (40, 40, 46), use: Throw(Bomb)),
+        (id: "dynamite",       name: "Dynamite",       stack: 15, color: (200, 50, 40), use: Throw(Dynamite)),
         (id: "glowstick",      name: "Glow stick",     stack: 30, color: (90, 255, 150), use: Throw(Glowstick)),
         // Potions: click to drink (or H, the first healing one carried).
         // (The health potion keeps its old id, so saves keep theirs.)
@@ -299,6 +300,7 @@
                 // (The hotbar: pick, sword, six staffs, bombs, torches.)
                 ("mithril_pickaxe", 1), ("mithril_longsword", 1), ("storm_staff", 1), ("blaze_staff", 1), ("rimebreath_staff", 1),
                 ("radiant_staff", 1), ("void_staff", 1), ("gravity_staff", 1), ("bomb", 30), ("torch", 99),
+                ("dynamite", 15),
                 ("small_health_potion", 30), ("regeneration_potion", 30), ("fire_ward_potion", 10), ("antidote", 10),
                 ("fire_staff", 1), ("frost_staff", 1), ("acid_staff", 1), ("force_staff", 1), ("arcane_staff", 1),
                 ("fire_wand", 1), ("frost_wand", 1), ("storm_wand", 1), ("acid_wand", 1), ("radiant_wand", 1), ("gravity_wand", 1),
@@ -310,14 +312,14 @@
                 ("hammer", 1), ("copper_axe", 1), ("glowstick", 30), ("block:platform", 200), ("bow", 1), ("arrow", 198),
                 // (For the void.)
                 ("void_helm", 1), ("void_suit", 1), ("thruster_pack", 1),
-                ("door", 2), ("table", 1), ("chair", 2), ("bed", 1), ("hanging_lantern", 4), ("block:firebrick", 60), ("bucket", 1), ("flask", 1),
+                ("door", 2), ("table", 1), ("bed", 1), ("hanging_lantern", 4), ("block:firebrick", 60), ("bucket", 1), ("flask", 1),
             ],
             wear: ["mithril_helm", "mithril_mail", "mithril_gauntlets", "mithril_greaves", "rocket_boots", "silk_line", "dread_cloak", "ring_of_vigour", "lucky_coin", "flashlight"]),
         (name: "spacer", about: "For the void: the void suit and helm, a thruster pack, a starmetal pick, a bow, stone to build with",
             carry: [("starmetal_pickaxe", 1), ("bow", 1), ("arrow", 200), ("fire_staff", 1), ("block:stone", 200), ("torch", 40), ("small_health_potion", 10)],
             wear: ["void_helm", "void_suit", "thruster_pack"]),
         (name: "miner", about: "A gold pick, bombs, a mining helmet and a lantern, and a way back up",
-            carry: [("gold_pickaxe", 1), ("bomb", 20), ("torch", 60), ("glowstick", 20), ("block:platform", 200), ("small_health_potion", 5)],
+            carry: [("gold_pickaxe", 1), ("bomb", 20), ("dynamite", 5), ("torch", 60), ("glowstick", 20), ("block:platform", 200), ("small_health_potion", 5)],
             wear: ["rocket_boots", "grappling_hook", "mining_helmet", "lantern"]),
         (name: "fighter", about: "Swords, a bow, iron armour and a shield, potions",
             carry: [("longsword", 1), ("shortsword", 1), ("cleaver", 1), ("club", 1), ("bow", 1), ("arrow", 200), ("small_health_potion", 10), ("wooden_shield", 1)],

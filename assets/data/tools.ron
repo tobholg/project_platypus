@@ -14,7 +14,11 @@
     // up to 0.65 × power in damage and 3 × in knockback (every explosion does).
     // `chain_reaction`: blasts set off other bombs nearby (off, so a string
     // of bombs digs a shaft one after another).
-    bomb: (radius: 57, power: 140, fuse: 1.6, throw_speed: 360, bounce: 0.35, chain_reaction: false),
+    bomb: (radius: 66, power: 180, fuse: 1.6, throw_speed: 360, bounce: 0.35, chain_reaction: false),
+    // A stick of dynamite: twice a bomb's reach and as hard as a blast gets,
+    // on a long fuse; thrown less far, and it lies where it lands. Its
+    // blast sets off the bombs and sticks about it.
+    dynamite: (radius: 132, power: 255, fuse: 3.0, throw_speed: 300, bounce: 0.0, chain_reaction: true),
 
     // Hold to pour the selected material (Q/E to change). Shift also replaces solids.
     spawner: (radius: 8),
