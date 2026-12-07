@@ -8,7 +8,8 @@
 //! the cone's edges. One at a time (the strongest); strength 0 is off.
 //!
 //! The same pass bends the light through painted fields (`fields`, see
-//! `FieldWarp`). (One pass for both: Bevy keeps one fullscreen pipeline a
+//! `FieldWarp`), and where a blast's shockwave is (`fx::Shocks`): a thin
+//! band of bent air, nothing drawn. (One pass for both: Bevy keeps one fullscreen pipeline a
 //! camera, so a second material would draw with the first's.)
 
 use bevy::core_pipeline::fullscreen_material::FullscreenMaterial;
@@ -78,4 +79,7 @@ pub struct FieldWarp {
     pub shapes: [Vec4; 16],
     /// Blows on repulsors: screen UV, age (s), how hard (0..1).
     pub ripples: [Vec4; 8],
+    /// Blasts' shockwaves (`fx::Shocks`): the blast in screen UV, how far
+    /// out the front is in screen heights, how hard (0: none).
+    pub shocks: [Vec4; 4],
 }

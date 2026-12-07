@@ -66,26 +66,58 @@ struct Flash {
     radius: f32,
 }
 
-/// A big blast's shockwave: a thin ring racing out past the fireball.
-#[derive(Component)]
-struct Ring {
-    age: f32,
-    radius: f32,
+/// A blast's shockwave: nothing's drawn of it. A front racing out through
+/// the air, shown by what it does: the picture bent where it is (the warp
+/// pass, `assets/shaders/warp.wgsl`), and what it passes thrown about (the
+/// grass flat, water kicked, dust off the ground: `render::shock_world`).
+#[derive(Clone, Copy, Debug)]
+pub struct Shock {
+    pub at: Vec2,
+    pub age: f32,
+    /// The blast's radius (cells).
+    pub radius: f32,
+    /// How far out its front was a frame ago (cells).
+    pub was: f32,
 }
+
+impl Shock {
+    /// How far out its front is (cells): fast at first, slowing.
+    pub fn front(&self) -> f32 {
+        let out = 1.0 - (1.0 - (self.age / SHOCK_LIFE).clamp(0.0, 1.0)).powi(3);
+        self.radius * (0.5 + (SHOCK_REACH - 0.5) * out)
+    }
+
+    /// How hard it is now (0..1): a bigger blast's harder, and it dies away
+    /// as it goes.
+    pub fn strength(&self) -> f32 {
+        let left = 1.0 - (self.age / SHOCK_LIFE).clamp(0.0, 1.0);
+        (self.radius / 36.0).clamp(0.3, 1.0) * left.powf(1.5)
+    }
+}
+
+/// The shockwaves in the air.
+#[derive(Resource, Default)]
+pub struct Shocks(pub Vec<Shock>);
 
 #[derive(Resource)]
 struct FlashAssets {
     mesh: Handle<Mesh>,
-    ring: Handle<Mesh>,
 }
 
+/// A flash is a soft glow (bright at its heart, nothing at its edge: no
+/// disc), drawn this much bigger than the blast for it.
+const FLASH_SOFT: f32 = 1.7;
 /// Seconds a flash lasts (a big blast's longer: `flash_life`).
 const FLASH_LIFE: f32 = 0.2;
-/// Blasts this big (radius, cells) and up throw a shockwave ring.
-const RING_FROM: f32 = 16.0;
-/// Seconds a shockwave ring lasts, and how far it gets (× the radius).
-const RING_LIFE: f32 = 0.55;
-const RING_REACH: f32 = 3.2;
+/// Blasts this big (radius, cells) and up leave a hot core that lingers.
+const CORE_FROM: f32 = 16.0;
+/// Blasts this big (radius, cells) and up throw a shockwave.
+const SHOCK_FROM: f32 = 10.0;
+/// Seconds a shockwave lasts, and how far it gets (× the radius).
+const SHOCK_LIFE: f32 = 0.55;
+const SHOCK_REACH: f32 = 3.2;
+/// The shockwaves the warp pass shows at once.
+const SHOCKS_SHOWN: usize = 4;
 
 /// How long a blast's flash burns: a moment, longer the bigger it is.
 fn flash_life(radius: f32) -> f32 {
@@ -106,13 +138,14 @@ impl Plugin for FxPlugin {
             .init_resource::<FlashTints>()
             .init_resource::<Trauma>()
             .init_resource::<ShakeOffset>()
+            .init_resource::<Shocks>()
             .add_systems(Startup, setup)
-            .add_systems(Update, (on_explosion, on_lightning, on_zap, shake, fade_flashes, fade_rings, fade_bolts).chain());
+            .add_systems(Update, (on_explosion, shocks, on_lightning, on_zap, shake, fade_flashes, fade_bolts).chain());
     }
 }
 
 fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>) {
-    commands.insert_resource(FlashAssets { mesh: meshes.add(Circle::new(1.0)), ring: meshes.add(Annulus::new(0.95, 1.0)) });
+    commands.insert_resource(FlashAssets { mesh: meshes.add(Rectangle::new(2.0, 2.0)) });
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -122,7 +155,9 @@ fn on_explosion(
     mut tints: ResMut<FlashTints>,
     mut blasts: MessageReader<Explosion>,
     mut trauma: ResMut<Trauma>,
+    mut shocks: ResMut<Shocks>,
     assets: Res<FlashAssets>,
+    halo: Res<crate::vfx::Halo>,
     mut materials: ResMut<Assets<ColorMaterial>>,
     cam: Single<&Transform, With<MainCamera>>,
 ) {
@@ -143,22 +178,19 @@ fn on_explosion(
         commands.spawn((
             Flash { age: 0.0, radius: e.radius },
             Mesh2d(assets.mesh.clone()),
-            MeshMaterial2d(materials.add(ColorMaterial::from_color(color))),
-            Transform::from_translation(e.at.extend(16.0)).with_scale(Vec3::splat(e.radius * 0.6)),
+            MeshMaterial2d(materials.add(ColorMaterial { color, texture: Some(halo.0.clone()), ..default() })),
+            Transform::from_translation(e.at.extend(16.0)).with_scale(Vec3::splat(e.radius * 0.6 * FLASH_SOFT)),
         ));
-        // A big one: a shockwave ring out past it, and a hot core that
-        // lingers (two flashes, the second smaller and whiter).
-        if e.radius >= RING_FROM {
-            commands.spawn((
-                Ring { age: 0.0, radius: e.radius },
-                Mesh2d(assets.ring.clone()),
-                MeshMaterial2d(materials.add(ColorMaterial::from_color(Color::srgba(1.0, 0.95, 0.85, 0.8)))),
-                Transform::from_translation(e.at.extend(16.1)).with_scale(Vec3::splat(e.radius * 0.5)),
-            ));
+        if e.radius >= SHOCK_FROM {
+            shocks.0.push(Shock { at: e.at, age: 0.0, radius: e.radius, was: 0.0 });
+        }
+        // A big one: a hot core that lingers (two flashes, the second
+        // smaller and whiter).
+        if e.radius >= CORE_FROM {
             commands.spawn((
                 Flash { age: -0.04, radius: e.radius * 0.45 },
                 Mesh2d(assets.mesh.clone()),
-                MeshMaterial2d(materials.add(ColorMaterial::from_color(Color::srgba(1.0, 1.0, 0.95, 0.0)))),
+                MeshMaterial2d(materials.add(ColorMaterial { color: Color::srgba(1.0, 1.0, 0.95, 0.0), texture: Some(halo.0.clone()), ..default() })),
                 Transform::from_translation(e.at.extend(16.2)).with_scale(Vec3::ZERO),
             ));
         }
@@ -188,35 +220,46 @@ fn fade_flashes(
             commands.entity(entity).despawn();
             continue;
         }
-        tf.scale = Vec3::splat(flash.radius * (0.6 + 0.9 * f.sqrt()));
+        tf.scale = Vec3::splat(flash.radius * (0.6 + 0.9 * f.sqrt()) * FLASH_SOFT);
         if let Some(mut m) = materials.get_mut(&mat.0) {
             m.color = Color::srgba(1.0, 0.92 - 0.4 * f, 0.7 - 0.5 * f, 0.9 * (1.0 - f) * (1.0 - f));
         }
     }
 }
 
-/// A shockwave ring races out, thinning and fading.
-fn fade_rings(
-    mut commands: Commands,
-    time: Res<Time>,
-    mut materials: ResMut<Assets<ColorMaterial>>,
-    mut q: Query<(Entity, &mut Ring, &mut Transform, &MeshMaterial2d<ColorMaterial>)>,
-) {
-    for (entity, mut ring, mut tf, mat) in &mut q {
-        ring.age += time.delta_secs();
-        let f = ring.age / RING_LIFE;
-        if f >= 1.0 {
-            materials.remove(&mat.0);
-            commands.entity(entity).despawn();
-            continue;
+/// Shockwaves race out and die; the nearest the view's middle go to the
+/// warp pass (where on screen, how far out, how hard).
+pub fn shocks(time: Res<Time>, mut shocks: ResMut<Shocks>, mut camera: Query<(&Camera, &GlobalTransform, &mut crate::magic::warp::Warp), With<MainCamera>>) {
+    let Ok((cam, cam_tf, mut warp)) = camera.single_mut() else { return };
+    if shocks.0.is_empty() {
+        if warp.fields.shocks.iter().any(|s| s.w != 0.0) {
+            warp.fields.shocks = [Vec4::ZERO; SHOCKS_SHOWN];
         }
-        // (Fast at first, slowing: out like a blast wave.)
-        let out = 1.0 - (1.0 - f).powi(3);
-        tf.scale = Vec3::splat(ring.radius * (0.5 + (RING_REACH - 0.5) * out));
-        if let Some(mut m) = materials.get_mut(&mat.0) {
-            m.color = Color::srgba(1.0, 0.97 - 0.2 * f, 0.88 - 0.25 * f, 0.9 * (1.0 - f).powi(2));
+        return;
+    }
+    let dt = time.delta_secs();
+    for s in &mut shocks.0 {
+        s.was = s.front();
+        s.age += dt;
+    }
+    shocks.0.retain(|s| s.age < SHOCK_LIFE);
+    let size = cam.logical_viewport_size().unwrap_or(Vec2::ONE);
+    let mid = cam_tf.translation().truncate();
+    let uv = |p: Vec2| cam.world_to_viewport(cam_tf, p.extend(0.0)).ok().map(|v| v / size);
+    let (Some(a), Some(b)) = (uv(mid), uv(mid + Vec2::Y)) else { return };
+    let per_cell = (a.y - b.y).abs().max(1e-6);
+    let mut near: Vec<&Shock> = shocks.0.iter().collect();
+    near.sort_by(|x, y| x.at.distance(mid).total_cmp(&y.at.distance(mid)));
+    let mut shown = [Vec4::ZERO; SHOCKS_SHOWN];
+    for (slot, s) in shown.iter_mut().zip(near) {
+        if let Some(p) = uv(s.at) {
+            *slot = Vec4::new(p.x, p.y, s.front() * per_cell, s.strength());
         }
     }
+    let w = &mut warp.fields;
+    w.shocks = shown;
+    w.aspect = size.x / size.y;
+    w.scale = 1.0 / per_cell;
 }
 
 fn on_lightning(

@@ -12,6 +12,9 @@
 //   rings race across it where it's struck.
 // - Slow: the picture wavers like heat haze, smeared, greyed toward violet.
 // - Updraft: the picture streams upward in ripples.
+//
+// And a blast's shockwave (game/src/fx.rs `Shocks`): a thin band of bent
+// air racing out, no colour, no line.
 
 #import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput
 
@@ -25,6 +28,7 @@ struct FieldWarp {
     count: f32,
     shapes: array<vec4<f32>, 16>,
     ripples: array<vec4<f32>, 8>,
+    shocks: array<vec4<f32>, 4>,
 }
 
 struct Warp {
@@ -113,6 +117,11 @@ fn well(uv: vec2<f32>) -> vec4<f32> {
     return color;
 }
 
+// A shockwave's band: how wide (cells), and how far it shifts the picture
+// (cells, at its hardest).
+const SHOCK_WIDE: f32 = 8.0;
+const SHOCK_BENDS: f32 = 2.8;
+
 fn sample(uv: vec2<f32>) -> vec4<f32> {
     return well(clamp(uv, vec2<f32>(0.0), vec2<f32>(1.0)));
 }
@@ -120,13 +129,33 @@ fn sample(uv: vec2<f32>) -> vec4<f32> {
 @fragment
 fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     var fw = warp.fields;
+    // A blast's shockwave: nothing drawn, the air bent in a thin band at its
+    // front (squeezed ahead of it, stretched behind: the picture jumps as
+    // it passes).
+    var shock = vec2<f32>(0.0);
+    for (var i = 0; i < 4; i++) {
+        let s = fw.shocks[i];
+        if (s.w <= 0.0) {
+            continue;
+        }
+        var d = in.uv - s.xy;
+        d.x = d.x * fw.aspect;
+        let dist = max(length(d), 1e-4);
+        let x = (dist - s.z) * fw.scale / SHOCK_WIDE;
+        if (abs(x) > 3.0) {
+            continue;
+        }
+        var out = d / dist;
+        out.x = out.x / fw.aspect;
+        shock += out * (-2.0 * x * exp(-x * x)) * s.w * SHOCK_BENDS / fw.scale;
+    }
     if (fw.count <= 0.0) {
-        return well(in.uv);
+        return well(in.uv + shock);
     }
     let t = fw.time;
     // What the fields here do: bend where the picture's drawn from, haze
     // it (slow), part its colours, and the ripples' brightness.
-    var bend = vec2<f32>(0.0);
+    var bend = shock;
     var haze = 0.0;
     var tint = 0.0;
     var split = 0.0;

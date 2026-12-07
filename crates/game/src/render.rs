@@ -444,6 +444,7 @@ impl Plugin for ChunkRenderPlugin {
             .init_resource::<WaterWaves>()
             .insert_resource(SwayClock(Timer::from_seconds(1.0 / SWAY_HZ, TimerMode::Repeating)))
             .add_systems(Update, (excite_foliage, excite_water, sparkle))
+            .add_systems(Update, shock_world.after(crate::fx::shocks).before(excite_foliage).before(excite_water))
             .add_systems(PostUpdate, sync_chunks);
     }
 }
@@ -1041,7 +1042,94 @@ fn excite_foliage(time: Res<Time>, mut springs: ResMut<FoliageSprings>, bodies: 
     springs.relax(dt);
 }
 
+/// What a blast's shockwave (`fx::Shocks`) does as it passes, for the eye:
+/// the grass and leaves thrown flat away from it, a pool's surface knocked
+/// down, dust blown off the ground. Along the ground only what the blast
+/// has a clear line to (not through a wall).
+fn shock_world(sim: Res<SimWorld>, shocks: Res<crate::fx::Shocks>, mut springs: ResMut<FoliageSprings>, mut waves: ResMut<WaterWaves>, mut sparks: ResMut<crate::vfx::Sparks>) {
+    let world = &sim.world;
+    let mats = sim.materials();
+    let kind = |x: i32, y: i32| world.get(CellPos::new(x, y)).filter(|c| !c.is_air()).map(|c| (c, mats.phys(c.material).kind));
+    for s in &shocks.0 {
+        let (r0, r1, hard) = (s.was, s.front(), s.strength());
+        if r1 <= r0 {
+            continue;
+        }
+        springs.gust(s.at, r0, r1, hard);
+        // (From over the crater, to just over the ground there.)
+        let eye = s.at + Vec2::Y * s.radius * 0.5;
+        let clear = |to: Vec2| {
+            let far = eye.distance(to);
+            let dir = (to - eye) / far.max(1.0);
+            (0..).map(|i| s.radius + i as f32 * 3.0).take_while(|&d| d < far - 4.0).all(|d| {
+                let p = eye + dir * d;
+                !kind(p.x.floor() as i32, p.y.floor() as i32).is_some_and(|(_, k)| k == Kind::Static)
+            })
+        };
+        let tall = (r1 * 0.6).min(SHOCK_TALL) as i32;
+        for side in [-1.0f32, 1.0] {
+            let (a, b) = ((s.at.x + side * r0).floor() as i32, (s.at.x + side * r1).floor() as i32);
+            for x in a.min(b)..a.max(b) {
+                // The ground or the pool there: the first thing under air.
+                let y0 = s.at.y as i32;
+                let Some(y) = (y0 - tall..=y0 + tall).rev().find(|&y| kind(x, y).is_some() && kind(x, y + 1).is_none()) else { continue };
+                let Some((c, k)) = kind(x, y) else { continue };
+                if !clear(Vec2::new(x as f32 + 0.5, y as f32 + 4.0)) {
+                    continue;
+                }
+                if k == Kind::Liquid {
+                    waves.kick(x, y, -SHOCK_KICKS * hard);
+                } else if matches!(k, Kind::Static | Kind::Powder) && x.rem_euclid(2) == 0 {
+                    let colors = mats.def(c.material).colors.clone();
+                    if !colors.is_empty() {
+                        let e = crate::magic::runes::Emitter { colors, speed: SHOCK_DUST.speed * (0.4 + 0.6 * hard), ..SHOCK_DUST.clone() };
+                        sparks.emit(&e, 1 + (hard * 2.0) as usize, Vec2::new(x as f32 + 0.5, y as f32 + 1.5), Vec2::new(side, 0.45).normalize(), Vec2::ZERO);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// How far over or under a blast its shockwave looks for ground (cells),
+/// and how hard it knocks a pool's surface down (cells a second).
+const SHOCK_TALL: f32 = 48.0;
+const SHOCK_KICKS: f32 = 45.0;
+/// The dust it blows off the ground (the ground's colours), low and away.
+static SHOCK_DUST: std::sync::LazyLock<crate::magic::runes::Emitter> = std::sync::LazyLock::new(|| crate::magic::runes::Emitter {
+    count: 1.0,
+    life: (0.3, 0.9),
+    colors: vec![],
+    speed: 190.0,
+    spread: 0.4,
+    gravity: 50.0,
+    drag: 3.0,
+    size: 1.0,
+    jitter: 0.0,
+    glow: false,
+});
+
 impl FoliageSprings {
+    /// A shockwave's front, between `from` and `to` cells out from `at`
+    /// this frame: the foliage there's thrown away from it.
+    fn gust(&mut self, at: Vec2, from: f32, to: f32, hard: f32) {
+        let (c0, c1) = (((at.x - to) as i32) >> SPRING_COL_BITS, ((at.x + to) as i32) >> SPRING_COL_BITS);
+        let (r0, r1) = (((at.y - to) as i32) >> SPRING_ROW_BITS, ((at.y + to) as i32) >> SPRING_ROW_BITS);
+        for col in c0..=c1 {
+            let dx = ((col << SPRING_COL_BITS) + 1) as f32 - at.x;
+            for row in r0..=r1 {
+                let dy = ((row << SPRING_ROW_BITS) + 4) as f32 - at.y;
+                let d = dx.hypot(dy);
+                if d >= from && d < to {
+                    self.springs.entry((col, row)).or_default().vel += dx.signum() * Self::GUST * hard;
+                }
+            }
+        }
+    }
+
+    /// How fast a shockwave at its hardest throws the foliage (cells a second).
+    const GUST: f32 = 60.0;
+
     /// How far (cells beyond its half-width) a body parts the foliage.
     const REACH: f32 = 17.0;
 
