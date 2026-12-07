@@ -6,13 +6,23 @@
 //! in front of), a frost ray freezes (water to an ice bridge, lava to
 //! stone), the vaporiser eats the cells it plays on, hardest last.
 //!
+//! Held, a beam has a life: it gathers at the staff for a moment
+//! (`WINDUP`: nothing lands yet), snaps out thin and swells; let go, it
+//! thins and breaks up. A player's, kept on one spot, focuses (`Hold`):
+//! wider, brighter, harder, and at full focus through the first body it
+//! meets into the next. Swept, it loses its focus.
+//!
 //! Drawn a cell at a time on a canvas above the light overlay (a beam is
-//! light: it doesn't darken in the dark), with a light where it ends.
+//! light: it doesn't darken in the dark), each element's its own way
+//! (`Look`: fire writhes and licks, frost crackles, light is a hard lance
+//! with pulses running down it), a bloom where it plays on something, a
+//! glow at the staff, with a light where it ends.
 
+use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use platypus_sim::{CellPos, Kind, World};
 
-use super::runes::Cast;
+use super::runes::{Cast, Emitter, Payload};
 use crate::camera::MainCamera;
 use crate::canvas::{Canvas, CanvasSprite, CanvasSprites};
 use crate::light::LightSource;
@@ -53,25 +63,131 @@ pub fn trace(world: &World, bodies: impl Iterator<Item = (Entity, Vec2, Vec2)>, 
     (from + dir * range, None)
 }
 
-/// A beam drawn this tick: from, to, cells across, colour, and the tick.
+/// How a beam's drawn, by what it's of.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Look {
+    /// A writhing rope of flame, licks peeling off it.
+    Fire,
+    /// A brittle, crackling line, crystals hanging by it.
+    Frost,
+    /// A hard straight lance, a halo round it, pulses running down it.
+    Light,
+}
+
+impl Look {
+    fn of(cast: &Cast) -> Look {
+        match cast.harm {
+            crate::creatures::Harm::Fire => Look::Fire,
+            crate::creatures::Harm::Frost => Look::Frost,
+            _ => Look::Light,
+        }
+    }
+}
+
+/// A beam drawn this tick: from, to, cells across, colour, the tick; how
+/// it looks, how long it's been held (s), its focus (0 to 1), whether it
+/// plays on something, and whose it is.
+#[derive(Clone)]
 pub struct Line {
     pub from: Vec2,
     pub to: Vec2,
     pub width: f32,
     pub color: (u8, u8, u8),
     pub tick: u64,
+    look: Look,
+    age: f32,
+    focus: f32,
+    hit: bool,
+    caster: Entity,
 }
 
-/// The beams held now (each tick's), for drawing.
+/// A caster's beam as it's held: since when, when last, how focused, and
+/// where its tip was.
+struct Hold {
+    since: u64,
+    last: u64,
+    focus: f32,
+    spot: Vec2,
+}
+
+/// Seconds a beam gathers at the staff before it lands on anything.
+pub const WINDUP: f32 = 0.1;
+/// A beam that stops for no longer than this (ticks) is the same one held
+/// (out of mana, it sputters: it doesn't gather again each time).
+const HOLD_GAP: u64 = 15;
+/// Seconds on one spot to full focus, and seconds of sweeping to lose it.
+const FOCUS_IN: f32 = 1.2;
+const FOCUS_OUT: f32 = 0.25;
+/// Its tip moving no faster than this (cells a tick) is on one spot (a
+/// creature walking, followed: still on it).
+const STILL: f32 = 3.0;
+/// At full focus: this much wider, and this much more of what it carries.
+pub const FOCUS_WIDER: f32 = 0.7;
+const FOCUS_HARDER: f32 = 1.0;
+/// Seconds to swell to its width, and to break up once let go.
+const SWELL: f32 = 0.18;
+const FADE: f32 = 0.22;
+
+/// The beams held now (each tick's), for drawing; each caster's hold; and
+/// the ones let go, breaking up.
 #[derive(Resource, Default)]
 pub struct Beams {
     pub lines: Vec<Line>,
+    holds: HashMap<Entity, Hold>,
+    fading: Vec<(Line, f32)>,
 }
 
 impl Beams {
-    pub fn add(&mut self, cast: &Cast, from: Vec2, to: Vec2, width: f32, tick: u64) {
-        self.lines.push(Line { from, to, width, color: cast.color, tick });
+    /// `caster` holds its beam this tick, its tip at `tip`: how long it's
+    /// been held (s) and its focus (`ramps`: it focuses on one spot).
+    pub fn held(&mut self, caster: Entity, tip: Vec2, tick: u64, ramps: bool) -> (f32, f32) {
+        let dt = 1.0 / crate::world::TICK_HZ as f32;
+        let h = self.holds.entry(caster).or_insert(Hold { since: tick, last: tick, focus: 0.0, spot: tip });
+        if h.last + HOLD_GAP < tick {
+            *h = Hold { since: tick, last: tick, focus: 0.0, spot: tip };
+        }
+        let age = (tick - h.since) as f32 * dt;
+        if ramps && tick != h.last && age >= WINDUP {
+            let on = tip.distance(h.spot) <= STILL;
+            h.focus = (h.focus + if on { dt / FOCUS_IN } else { -dt / FOCUS_OUT }).clamp(0.0, 1.0);
+        }
+        h.spot = tip;
+        h.last = tick;
+        (age, h.focus)
     }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn add(&mut self, cast: &Cast, caster: Entity, from: Vec2, to: Vec2, width: f32, tick: u64, (age, focus): (f32, f32), hit: bool) {
+        self.lines.push(Line { from, to, width, color: cast.color, tick, look: Look::of(cast), age, focus, hit, caster });
+    }
+}
+
+/// `cast` as a focused beam carries it: its hurt, its heat and its bite
+/// that much more (`FOCUS_HARDER` at full focus), and what it eats a cell
+/// wider at full.
+pub fn focused(cast: &Cast, focus: f32) -> Cast {
+    let k = 1.0 + FOCUS_HARDER * focus;
+    let mut c = cast.clone();
+    for p in &mut c.payloads {
+        match p {
+            Payload::Damage(d) => *d *= k,
+            Payload::Heat { amount, .. } => *amount = (*amount as f32 * k).clamp(i16::MIN as f32, i16::MAX as f32) as i16,
+            Payload::Vaporise { radius, power, .. } => {
+                *power = (*power as f32 * k).min(255.0) as u8;
+                if focus >= 1.0 {
+                    *radius += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    c
+}
+
+/// Motes drawn in to the staff while a beam gathers; what a beam that eats
+/// throws back up itself; a full-focus beam's spray off what it's on.
+pub fn mote(color: (u8, u8, u8), speed: f32, life: f32) -> Emitter {
+    Emitter { count: 1.0, life: (life * 0.7, life), colors: vec![(255, 255, 255), color], speed, spread: 0.12, gravity: 0.0, drag: 0.0, size: 1.0, jitter: 0.0, glow: true }
 }
 
 #[derive(Resource)]
@@ -88,7 +204,7 @@ impl Default for BeamCanvas {
 pub struct BeamLights(Vec<Entity>);
 
 /// Draw the beams held this tick or the last (a frame between two ticks
-/// still shows it); forget older ones.
+/// still shows it), and the ones let go, breaking up; forget older ones.
 #[allow(clippy::too_many_arguments)]
 pub fn draw(
     mut commands: Commands,
@@ -103,57 +219,203 @@ pub fn draw(
     mut glow: Query<(&mut LightSource, &mut Transform), Without<CanvasSprite>>,
 ) {
     let tick = sim.world.tick();
-    beams.lines.retain(|l| l.tick + 1 >= tick);
+    let beams = &mut *beams;
+    // (A beam let go: its last line breaks up.)
+    let stale = |l: &Line| l.tick + 1 < tick;
+    for l in beams.lines.iter().filter(|l| stale(l)) {
+        let newest = beams.lines.iter().filter(|m| m.caster == l.caster).all(|m| m.tick <= l.tick);
+        if newest && l.age >= WINDUP && !beams.fading.iter().any(|(f, _)| f.caster == l.caster && f.tick == l.tick) {
+            beams.fading.push((l.clone(), 0.0));
+        }
+    }
+    beams.lines.retain(|l| !stale(l));
+    beams.holds.retain(|_, h| h.last + HOLD_GAP >= tick);
+    for f in &mut beams.fading {
+        f.1 += time.delta_secs();
+    }
+    beams.fading.retain(|f| f.1 < FADE);
     // (Of each caster's beam, the latest: two ticks in a frame drew two.)
     let mut lines: Vec<&Line> = Vec::new();
     for l in beams.lines.iter().rev() {
-        if !lines.iter().any(|m| m.from.distance(l.from) < 9.0 && m.color == l.color) {
+        if !lines.iter().any(|m| m.caster == l.caster) {
             lines.push(l);
         }
     }
-    // A light at each tip.
+    // A light at each tip, brighter focused.
     while lights.0.len() < lines.len() {
         lights.0.push(commands.spawn((Name::new("Beam light"), LightSource { color: [0.0; 3], flicker: 0.2 }, Transform::default())).id());
     }
     for (i, &e) in lights.0.iter().enumerate() {
         let Ok((mut light, mut tf)) = glow.get_mut(e) else { continue };
         match lines.get(i) {
-            Some(l) => {
+            Some(l) if l.age >= WINDUP => {
                 let (r, g, b) = l.color;
-                light.color = [r as f32 / 255.0 * 2.2, g as f32 / 255.0 * 2.2, b as f32 / 255.0 * 2.2];
+                let k = 2.2 * (1.0 + 0.8 * l.focus) / 255.0;
+                light.color = [r as f32 * k, g as f32 * k, b as f32 * k];
                 tf.translation = l.to.extend(0.0);
             }
-            None => light.color = [0.0; 3],
+            _ => light.color = [0.0; 3],
         }
     }
     let Ok((cam, loader)) = camera.single() else { return };
-    let Some(mut px) = canvas.0.frame(&mut commands, &mut images, &mut sprites, cam.translation().truncate(), loader.half_extent, !lines.is_empty()) else { return };
-    // (It shimmers: each cell's brightness changes every frame.)
-    let frame = (time.elapsed_secs() * 60.0) as u32;
+    let any = !lines.is_empty() || !beams.fading.is_empty();
+    let Some(mut px) = canvas.0.frame(&mut commands, &mut images, &mut sprites, cam.translation().truncate(), loader.half_extent, any) else { return };
+    let t = time.elapsed_secs();
+    for (l, gone) in &beams.fading {
+        paint(&mut px, l, t, Some(gone / FADE));
+    }
     for l in &lines {
-        let d = l.to - l.from;
-        let len = d.length();
-        if len < 0.5 {
-            continue;
+        paint(&mut px, l, t, None);
+    }
+}
+
+fn hash(a: u32, b: u32, c: u32) -> u32 {
+    let mut h = a.wrapping_mul(73856093) ^ b.wrapping_mul(19349663) ^ c.wrapping_mul(83492791);
+    h ^= h >> 13;
+    h = h.wrapping_mul(0x5bd1e995);
+    h ^ (h >> 15)
+}
+
+fn unit(a: u32, b: u32, c: u32) -> f32 {
+    (hash(a, b, c) % 10_000) as f32 / 10_000.0
+}
+
+fn disc(px: &mut crate::canvas::Pixels, at: Vec2, r: f32, c: [u8; 4]) {
+    let n = r.ceil() as i32;
+    for dy in -n..=n {
+        for dx in -n..=n {
+            if (dx * dx + dy * dy) as f32 <= r * r + 0.3 {
+                px.put(at.x.floor() as i32 + dx, at.y.floor() as i32 + dy, c);
+            }
         }
-        let dir = d / len;
-        let side = dir.perp();
-        let (r, g, b) = l.color;
-        let core = [(r as u16 + 510) / 3, (g as u16 + 510) / 3, (b as u16 + 510) / 3].map(|c| c.min(255) as u8);
-        let half = l.width / 2.0;
-        let steps = (len * 2.0) as i32;
-        for s in 0..=steps {
-            let at = l.from + dir * (s as f32 * 0.5);
-            let mut o = -half;
-            while o <= half + 0.01 {
+    }
+}
+
+/// One beam, a cell at a time: its halo, its sheath, its core, in that
+/// order (each over the last); then what its element adds, its bloom where
+/// it plays on something, and the glow at the staff. `gone`: let go, this
+/// far (0 to 1) through breaking up.
+fn paint(px: &mut crate::canvas::Pixels, l: &Line, t: f32, gone: Option<f32>) {
+    let d = l.to - l.from;
+    let len = d.length();
+    if len < 0.5 {
+        return;
+    }
+    let (dir, side) = (d / len, (d / len).perp());
+    let frame = (t * 60.0) as u32;
+    let id = l.caster.to_bits() as u32;
+    let (r, g, b) = l.color;
+    let core = [(r as u16 + 510) / 3, (g as u16 + 510) / 3, (b as u16 + 510) / 3].map(|c| c.min(255) as u8);
+    let gathering = l.age < WINDUP;
+    let swell = {
+        let k = ((l.age - WINDUP) / SWELL).clamp(0.0, 1.0);
+        k * k * (3.0 - 2.0 * k)
+    };
+    let thin = gone.map_or(1.0, |f| 1.0 - f);
+    let full = l.width * (1.0 + FOCUS_WIDER * l.focus) / 2.0;
+    let half = if gathering { 0.5 } else { (full * (0.3 + 0.7 * swell) * thin).max(0.5) };
+    // How far off its line it is, a way along it: fire writhes, frost
+    // jags (anew every few frames), light is straight. None at its ends.
+    let off = |s: f32| -> f32 {
+        let ends = ((s / len) * (1.0 - s / len) * 4.0).clamp(0.0, 1.0).sqrt().min((s / 10.0).min(1.0));
+        ends * match l.look {
+            Look::Fire => (s * 0.13 - t * 11.0).sin() * 1.1 + (s * 0.047 + t * 6.3).sin() * 0.8,
+            Look::Frost => {
+                let (a, k) = ((s / 6.0).floor(), (s / 6.0).fract());
+                let jag = |i: f32| (unit(i as u32, frame / 4, id) - 0.5) * 2.2;
+                jag(a) * (1.0 - k) + jag(a + 1.0) * k
+            }
+            Look::Light => 0.0,
+        }
+    };
+    // (Let go, it breaks into pieces: more of them gone as it goes.)
+    let broken = |s: f32| gone.is_some_and(|f| unit((s / 5.0) as u32, id, 7) < f * 1.3);
+    let steps = (len * 2.0) as i32;
+    let passes: &[u8] = if gathering { &[1] } else { &[0, 1, 2] };
+    for &pass in passes {
+        for i in 0..=steps {
+            let s = i as f32 * 0.5;
+            if broken(s) {
+                continue;
+            }
+            let at = l.from + dir * s + side * off(s);
+            // (Light: a pulse running down it, its core fatter there.)
+            let pulse = l.look == Look::Light && (s - t * 300.0).rem_euclid(46.0) < 7.0;
+            let reach = match pass {
+                0 => half + if l.look == Look::Light { 2.5 } else { 1.5 } + l.focus,
+                1 => half,
+                _ => (half * 0.45).max(if half >= 1.0 { 0.5 } else { 0.0 }) + if pulse { 0.6 } else { 0.0 },
+            };
+            let mut o = -reach;
+            while o <= reach + 0.01 {
                 let p = (at + side * o).floor().as_ivec2();
-                let edge = o.abs() / half.max(0.5);
-                let h = (p.x as u32).wrapping_mul(73856093) ^ (p.y as u32).wrapping_mul(19349663) ^ frame.wrapping_mul(83492791);
-                let flicker = 170 + (h % 86) as u8;
-                let c = if edge < 0.45 { [core[0], core[1], core[2], 255] } else { [r, g, b, flicker] };
+                let h = hash(p.x as u32, p.y as u32, frame);
+                let c = match pass {
+                    0 => [r, g, b, (38.0 + 40.0 * l.focus + (h % 24) as f32) as u8],
+                    1 if gathering => [r, g, b, 90 + (h % 60) as u8],
+                    1 => [r, g, b, 170 + (h % 86) as u8],
+                    _ => [core[0], core[1], core[2], 255],
+                };
                 px.put(p.x, p.y, c);
                 o += 0.5;
             }
         }
     }
+    if gathering || gone.is_some() {
+        if gathering {
+            disc(px, l.from, 1.0 + (t * 40.0).sin().abs(), [r, g, b, 200]);
+        }
+        return;
+    }
+    match l.look {
+        // Licks of flame peeling off it, leaning back.
+        Look::Fire => {
+            for i in 0..(len / 11.0) as u32 {
+                let s = unit(i, frame / 5, id) * len;
+                let way = if hash(i, frame / 5, id ^ 9) & 1 == 0 { 1.0 } else { -1.0 };
+                let tall = 2 + (hash(i, frame / 5, id ^ 5) % 3) as i32 + (2.0 * l.focus) as i32;
+                let grow = ((frame % 5) as f32 + 1.0) / 5.0;
+                for k in 0..(tall as f32 * grow).ceil() as i32 {
+                    let p = l.from + dir * (s - k as f32 * 0.8) + side * (off(s) + way * (half + k as f32));
+                    let a = 230 - (k * 190 / tall.max(1)).min(200);
+                    px.put(p.x.floor() as i32, p.y.floor() as i32, [255, (190 - k * 28).max(70) as u8, 40, a as u8]);
+                }
+            }
+        }
+        // Crystals hanging by it, glinting.
+        Look::Frost => {
+            for i in 0..(len / 7.0) as u32 {
+                let s = unit(i, frame / 6, id) * len;
+                let out = (unit(i, frame / 6, id ^ 3) - 0.5) * 2.0 * (half + 3.5);
+                let p = (l.from + dir * s + side * (off(s) + out)).floor().as_ivec2();
+                px.put(p.x, p.y, [255, 255, 255, 235]);
+                if hash(i, frame / 6, id ^ 11) % 3 == 0 {
+                    for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                        px.put(p.x + dx, p.y + dy, [200, 235, 255, 150]);
+                    }
+                }
+            }
+        }
+        Look::Light => {}
+    }
+    // Where it plays on something: a bloom, rays out of it.
+    if l.hit {
+        let bloom = 1.6 + half * 0.9 + unit(frame, id, 1) * 1.2;
+        for i in 0..6 + (4.0 * l.focus) as u32 {
+            let a = unit(i, frame / 2, id) * std::f32::consts::TAU;
+            let far = bloom * (1.6 + 1.8 * unit(i, frame / 2, id ^ 2));
+            let ray = Vec2::from_angle(a);
+            let mut k = bloom * 0.6;
+            while k < far {
+                let p = (l.to + ray * k).floor().as_ivec2();
+                px.put(p.x, p.y, [r, g, b, (230.0 * (1.0 - k / far)) as u8 + 20]);
+                k += 0.5;
+            }
+        }
+        disc(px, l.to, bloom, [r, g, b, 235]);
+        disc(px, l.to, bloom * 0.55, [255, 255, 255, 255]);
+    }
+    // At the staff: a glow, bigger focused.
+    disc(px, l.from, 1.2 + 1.0 * l.focus + 0.4 * unit(frame, id, 3), [r, g, b, 220]);
+    disc(px, l.from, 0.5 + 0.5 * l.focus, [255, 255, 255, 255]);
 }
