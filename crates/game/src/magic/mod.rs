@@ -253,6 +253,8 @@ const SEEK_PASS: f32 = 24.0;
 pub struct Spell {
     cast: Arc<Cast>,
     caster: Entity,
+    /// Where it was cast from.
+    from: Vec2,
     pos: Vec2,
     prev: Vec2,
     vel: Vec2,
@@ -529,6 +531,15 @@ fn fire(
         if kick > 0.0 {
             recoils.write(crate::drift::Recoil { who: f.caster, from: f.from, push: -f.dir * kick * f.pace, turns: !f.gun });
         }
+        // What's shot leaves the wand in a flash of its colour: a jet of
+        // sparks the way it goes, a puff round the tip.
+        if matches!(cast.carrier, Carrier::Bolt { .. } | Carrier::Orb { .. }) && !f.gun {
+            let look = flash(cast.color);
+            // (At the wand's tip: the cast comes from the arm behind it.)
+            let tip = f.from + f.dir * MUZZLE;
+            sparks.emit(&look.0, look.0.count as usize, tip, f.dir, Vec2::ZERO);
+            sparks.emit(&look.1, look.1.count as usize, tip, f.dir, Vec2::ZERO);
+        }
         match &cast.carrier {
             &Carrier::Bolt { speed, life } => spawn_spell(&mut commands, &f, speed, life, 0, 0.0, halo.clone()),
             &Carrier::Orb { speed, life, bounces } => spawn_spell(&mut commands, &f, speed, life, bounces, ORB_FALL, halo.clone()),
@@ -772,6 +783,7 @@ fn spawn_spell(commands: &mut Commands, f: &Fire, speed: f32, life: f32, bounces
         Spell {
             cast: c.clone(),
             caster: f.caster,
+            from: f.from,
             pos: f.from,
             prev: f.from,
             vel,
@@ -1150,6 +1162,10 @@ fn fly(
                 for e in &s.cast.trails {
                     sparks.trail(e, 1.0, s.pos, -s.vel, s.vel * 0.15);
                 }
+                // (And a streak of its colour behind it, whatever it is.)
+                if s.pos.distance(s.from) > MUZZLE {
+                    sparks.trail(&streak(s.cast.color), 1.0, s.pos, -s.vel, Vec2::ZERO);
+                }
                 let (caster, age) = (s.caster, if s.back { SELF_SAFE + 1.0 } else { s.age });
                 // (Its body, one of its parts (a leg, a segment), or its
                 // picture (a head drawn above its box: a bolt through a
@@ -1245,6 +1261,9 @@ fn fly(
             for b in &cast.bursts {
                 sparks.emit(b, b.count as usize, at, off, Vec2::ZERO);
             }
+            // (And a ring of its colour popping out from where it hit.)
+            let pop = pop(cast.color);
+            sparks.emit(&pop, pop.count as usize, at, off, Vec2::ZERO);
         }
         // (A blast not of fire flashes its own colour: `fx::FlashTints`.)
         if !cast.fiery() && cast.payloads.iter().any(|p| matches!(p, Payload::Blast { .. })) {
@@ -1299,6 +1318,28 @@ static CALL_CLOUD: std::sync::LazyLock<runes::Emitter> = std::sync::LazyLock::ne
     jitter: 0.0,
     glow: false,
 });
+
+/// How far ahead of where a cast starts (the arm) the wand's tip is (cells).
+const MUZZLE: f32 = 18.0;
+
+/// A shot leaving the wand: a jet of sparks ahead, and a puff round it.
+fn flash(color: (u8, u8, u8)) -> (runes::Emitter, runes::Emitter) {
+    let jet = runes::Emitter { count: 9.0, life: (0.05, 0.16), colors: vec![(255, 255, 255), color], speed: 260.0, spread: 0.4, gravity: 0.0, drag: 7.0, size: 1.2, jitter: 0.0, glow: true };
+    let puff = runes::Emitter { count: 7.0, life: (0.08, 0.2), colors: vec![(255, 255, 255), color], speed: 70.0, spread: std::f32::consts::PI, gravity: 0.0, drag: 6.0, size: 1.6, jitter: 0.0, glow: true };
+    (jet, puff)
+}
+
+/// What a bolt leaves behind it as it flies: a streak, a mote a cell.
+fn streak(color: (u8, u8, u8)) -> runes::Emitter {
+    let (r, g, b) = color;
+    let dim = (r / 3, g / 3, b / 3);
+    runes::Emitter { count: 1.2, life: (0.09, 0.2), colors: vec![(255, 255, 255), color, dim], speed: 5.0, spread: std::f32::consts::PI, gravity: 0.0, drag: 0.0, size: 1.5, jitter: 0.0, glow: true }
+}
+
+/// Where a spell lands: a ring popping out, all round.
+fn pop(color: (u8, u8, u8)) -> runes::Emitter {
+    runes::Emitter { count: 20.0, life: (0.1, 0.2), colors: vec![(255, 255, 255), color], speed: 170.0, spread: std::f32::consts::PI, gravity: 0.0, drag: 7.0, size: 1.3, jitter: 0.0, glow: true }
+}
 
 /// A called spell with no sky to come from: a puff from the hand (visual).
 static FIZZLE_PUFF: std::sync::LazyLock<runes::Emitter> = std::sync::LazyLock::new(|| runes::Emitter {

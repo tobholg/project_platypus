@@ -480,7 +480,7 @@ impl Plugin for ScenarioPlugin {
             .add_systems(PreUpdate, murk_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(PreUpdate, cavemurk_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(PreUpdate, (hands_script, chest_script, drop_script, chestfall_script, zoom_script, shroom_script, magic_script, shock_script, inventory_script, well_script, force_script, wellwater_script, splash_script, airjump_script, critters_script, arena_script, wands_script, melee_script, fight_script, archery_script).after(InputSystems).before(crate::camera::track_cursor))
-            .add_systems(PreUpdate, (pits_script, waves_script, trickle_script, lance_script, probe_script, wallfight_script).after(InputSystems).before(crate::camera::track_cursor));
+            .add_systems(PreUpdate, (pits_script, waves_script, trickle_script, lance_script, bolts_script, probe_script, wallfight_script).after(InputSystems).before(crate::camera::track_cursor));
     }
 }
 
@@ -2302,6 +2302,35 @@ fn lance_script(s: Res<Scenario>, mut sim: ResMut<SimWorld>, mut commands: Comma
         cursor.0 = Some(Vec2::new(900.0, fl as f32 - 8.0));
         t < 7.0
     };
+    if on && !mouse.pressed(MouseButton::Left) {
+        mouse.press(MouseButton::Left);
+    } else if !on && mouse.pressed(MouseButton::Left) {
+        mouse.release(MouseButton::Left);
+    }
+}
+
+/// `bolts`: each plain wand shot at the ground ahead in turn, a second
+/// apart from 1 s (oak, frost, storm, acid, fire). To film: the flash at
+/// the wand, the streak, where it lands.
+fn bolts_script(s: Res<Scenario>, mut hand: ResMut<crate::hands::Hand>, mut player: Query<&mut Kinematics, With<LocalPlayer>>, mut cursor: ResMut<CursorOverride>, mut mouse: ResMut<ButtonInput<MouseButton>>, (inv, items): (Query<&crate::hands::items::Inventory, With<LocalPlayer>>, Option<Res<crate::hands::items::Items>>), mut placed: Local<bool>) {
+    if s.name != "bolts" {
+        return;
+    }
+    let t = s.elapsed;
+    let fl = platypus_worldgen::arena::FLOOR as f32;
+    let Ok(mut k) = player.single_mut() else { return };
+    if !*placed && t > 0.5 {
+        *placed = true;
+        k.body.pos = Vec2::new(700.0, fl + k.body.half.y + 0.5);
+        k.prev_pos = k.body.pos;
+    }
+    let wands = ["oak_wand", "frost_wand", "storm_wand", "acid_wand", "fire_wand"];
+    let n = ((t - 1.0).max(0.0) as usize).min(wands.len() - 1);
+    if let Ok(inv) = inv.single() {
+        take_up(&mut hand, inv, items.as_deref(), wands[n]);
+    }
+    cursor.0 = Some(Vec2::new(800.0, fl - 2.0));
+    let on = t > 1.0 && (t - 1.0).fract() > 0.3 && (t - 1.0).fract() < 0.36;
     if on && !mouse.pressed(MouseButton::Left) {
         mouse.press(MouseButton::Left);
     } else if !on && mouse.pressed(MouseButton::Left) {
