@@ -498,12 +498,6 @@ fn ignite_behind(world: &mut platypus_sim::World, from: Vec2, dir: Vec2, len: f3
     }
 }
 
-/// A beam from `from` that stopped at `tip` plays on something: short of
-/// its range, or on a body.
-fn len_or_hit(tip: Vec2, from: Vec2, range: f32, hit: Option<Entity>) -> bool {
-    tip.distance(from) < range - 0.5 || hit.is_some()
-}
-
 #[allow(clippy::too_many_arguments)]
 fn fire(
     mut commands: Commands,
@@ -652,7 +646,15 @@ fn fire(
                 let side = teams.get(f.caster).ok().copied();
                 let ours = |e: Entity| teams.get(e).ok().zip(side).is_some_and(|(t, me)| t.allied(me));
                 let touch = |e: Entity, p: Vec2| parts.get(e).is_ok_and(|pp| pp.touch(p, 1.0).is_some());
-                let (mut tip, hit) = beam::trace(&sim.world, bodies.iter().filter(|(e, ..)| !ours(*e)).map(|(e, k, ..)| (e, k.body.pos, k.body.half)), f.caster, f.from, f.dir, range, touch);
+                // (Light turns: off mirrors, through what's clear.)
+                let (mut path, hit, dir) = if beam::is_light(&cast) {
+                    beam::trace_light(&sim.world, bodies.iter().filter(|(e, ..)| !ours(*e)).map(|(e, k, ..)| (e, k.body.pos, k.body.half)), f.caster, f.from, f.dir, range, touch)
+                } else {
+                    let (tip, hit) = beam::trace(&sim.world, bodies.iter().filter(|(e, ..)| !ours(*e)).map(|(e, k, ..)| (e, k.body.pos, k.body.half)), f.caster, f.from, f.dir, range, touch);
+                    (vec![f.from, tip], hit, f.dir)
+                };
+                let length = |path: &[Vec2]| path.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>();
+                let mut tip = *path.last().unwrap_or(&f.from);
                 let tick = sim.world.tick();
                 let mut rng = Rng::seeded(&[tick, f.caster.to_bits(), 0xBEA3]);
                 let mut unit = || rng.next_u32() as f32 / u32::MAX as f32;
@@ -660,9 +662,9 @@ fn fire(
                 // in, nothing landing), and a player's focuses on one spot.
                 let held = beams.held(f.caster, tip, tick, players.contains(f.caster));
                 let (age, focus) = held;
-                let lands = len_or_hit(tip, f.from, range, hit);
+                let lands = length(&path) < range - 1.0 || hit.is_some();
                 if age < beam::WINDUP {
-                    beams.add(&cast, f.caster, f.from, tip, width, tick, held, false);
+                    beams.add(&cast, f.caster, path, width, tick, held, false);
                     for _ in 0..3 {
                         let out = Vec2::from_angle(unit() * std::f32::consts::TAU) * (7.0 + 9.0 * unit());
                         sparks.emit(&beam::mote(cast.color, 150.0, 0.1), 1, f.from + out, -out, Vec2::ZERO);
@@ -677,29 +679,32 @@ fn fire(
                 }
                 if lands {
                     for e in &cast.bursts {
-                        sparks.emit(e, (e.count * (1.0 + 2.0 * focus)) as usize, tip, -f.dir, Vec2::ZERO);
+                        sparks.emit(e, (e.count * (1.0 + 2.0 * focus)) as usize, tip, -dir, Vec2::ZERO);
                     }
                     // (What eats, throws what it ate back up itself, to the
                     // staff.)
                     if cast.payloads.iter().any(|p| matches!(p, Payload::Vaporise { .. })) && hit.is_none() {
-                        let back = tip.distance(f.from);
+                        let back = path[path.len().saturating_sub(2)].distance(tip);
                         for _ in 0..2 + (3.0 * focus) as usize {
-                            sparks.emit(&beam::mote(cast.color, 520.0, back / 400.0), 1, tip + f.dir.perp() * (unit() - 0.5) * width, -f.dir, Vec2::ZERO);
+                            sparks.emit(&beam::mote(cast.color, 520.0, back / 400.0), 1, tip + dir.perp() * (unit() - 0.5) * width, -dir, Vec2::ZERO);
                         }
                     }
-                    land(&mut commands, &mut sim.world, &coatings, &mut bodies, carried, tip, hit, f.dir, false, true, &mut booms, &drinkers);
+                    land(&mut commands, &mut sim.world, &coatings, &mut bodies, carried, tip, hit, dir, false, true, &mut booms, &drinkers);
                     // At full focus it's through the body it's on, into the
                     // next (two more at most), and it shakes the ground.
                     if focus >= 1.0 {
                         trauma.0 = trauma.0.max(0.12);
                         let mut through: Vec<Entity> = hit.into_iter().collect();
                         while !through.is_empty() && through.len() < 3 {
-                            let left = range - tip.distance(f.from);
-                            let (next, more) = beam::trace(&sim.world, bodies.iter().filter(|(e, ..)| !ours(*e) && !through.contains(e)).map(|(e, k, ..)| (e, k.body.pos, k.body.half)), f.caster, tip, f.dir, left, touch);
+                            let left = range - length(&path);
+                            let (next, more) = beam::trace(&sim.world, bodies.iter().filter(|(e, ..)| !ours(*e) && !through.contains(e)).map(|(e, k, ..)| (e, k.body.pos, k.body.half)), f.caster, tip, dir, left, touch);
                             let went = next.distance(tip);
                             tip = next;
+                            if let Some(end) = path.last_mut() {
+                                *end = tip;
+                            }
                             if went < left - 0.5 || more.is_some() {
-                                land(&mut commands, &mut sim.world, &coatings, &mut bodies, carried, tip, more, f.dir, false, true, &mut booms, &drinkers);
+                                land(&mut commands, &mut sim.world, &coatings, &mut bodies, carried, tip, more, dir, false, true, &mut booms, &drinkers);
                             }
                             match more {
                                 Some(e) => through.push(e),
@@ -708,18 +713,18 @@ fn fire(
                         }
                     }
                 }
-                beams.add(&cast, f.caster, f.from, tip, width, tick, held, lands);
                 // Sparks along it.
-                let len = tip.distance(f.from);
+                let len = length(&path);
                 for e in &cast.trails {
                     let n = e.count * len * (1.0 + focus);
                     let whole = n as usize + (unit() < n.fract()) as usize;
                     for _ in 0..whole {
-                        let at = f.from + f.dir * len * unit();
+                        let at = beam::along(&path, len * unit());
                         let side = if unit() < 0.5 { 1.0 } else { -1.0 };
                         sparks.emit(e, 1, at, f.dir.perp() * side, Vec2::ZERO);
                     }
                 }
+                beams.add(&cast, f.caster, path, width, tick, held, lands);
             }
             // (Its hurt is the sim's: `elements::zapped`.)
             &Carrier::Lightning { range, targets } => {

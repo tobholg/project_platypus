@@ -480,7 +480,7 @@ impl Plugin for ScenarioPlugin {
             .add_systems(PreUpdate, murk_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(PreUpdate, cavemurk_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(PreUpdate, (hands_script, chest_script, drop_script, chestfall_script, zoom_script, shroom_script, magic_script, shock_script, inventory_script, well_script, force_script, wellwater_script, splash_script, airjump_script, critters_script, arena_script, wands_script, melee_script, fight_script, archery_script).after(InputSystems).before(crate::camera::track_cursor))
-            .add_systems(PreUpdate, (pits_script, waves_script, trickle_script, probe_script, wallfight_script).after(InputSystems).before(crate::camera::track_cursor));
+            .add_systems(PreUpdate, (pits_script, waves_script, trickle_script, lance_script, probe_script, wallfight_script).after(InputSystems).before(crate::camera::track_cursor));
     }
 }
 
@@ -2253,6 +2253,59 @@ fn trickle_script(s: Res<Scenario>, mut sim: ResMut<SimWorld>, mut commands: Com
         if let Ok(k) = player.single() {
             info!("trickle: t {t:.1} player {:.0} past the stream, {:.1} up", k.body.pos.x - at as f32, k.body.pos.y - k.body.half.y - fl as f32);
         }
+    }
+}
+
+/// `lance`: the vaporiser at a pane of glass with a slanted crystal mirror
+/// behind it (through the pane, off the mirror, up), from 1 s; then down
+/// into a pool at a slant from 4 s (bent going in). To film.
+fn lance_script(s: Res<Scenario>, mut sim: ResMut<SimWorld>, mut commands: Commands, mut hand: ResMut<crate::hands::Hand>, mut player: Query<&mut Kinematics, With<LocalPlayer>>, them: Query<(Entity, &crate::creatures::Creature), Without<LocalPlayer>>, mut cursor: ResMut<CursorOverride>, mut mouse: ResMut<ButtonInput<MouseButton>>, (inv, items): (Query<&crate::hands::items::Inventory, With<LocalPlayer>>, Option<Res<crate::hands::items::Items>>), mut done: Local<bool>) {
+    if s.name != "lance" {
+        return;
+    }
+    let t = s.elapsed;
+    let fl = platypus_worldgen::arena::FLOOR;
+    let Ok(mut k) = player.single_mut() else { return };
+    if !*done && t > 0.5 {
+        *done = true;
+        for (e, _) in &them {
+            commands.entity(e).despawn();
+        }
+        let cell = |name: &str| platypus_sim::Cell::new(sim.materials().expect_id(name), 128);
+        let (glass, crystal, water) = (cell("glass"), cell("crystal"), cell("water"));
+        for y in fl..fl + 40 {
+            for x in 1000..1004 {
+                sim.world.set(CellPos::new(x, y), glass);
+            }
+        }
+        // (The mirror: a slab leaning back, its face up and to the left.)
+        for i in 0..44 {
+            for w in 0..7 {
+                sim.world.set(CellPos::new(1040 + i + w, fl + i), crystal);
+            }
+        }
+        for y in fl - 30..fl {
+            for x in 820..930 {
+                sim.world.set(CellPos::new(x, y), water);
+            }
+        }
+        k.body.pos = Vec2::new(960.0, fl as f32 + k.body.half.y + 0.5);
+        k.prev_pos = k.body.pos;
+    }
+    if let Ok(inv) = inv.single() {
+        take_up(&mut hand, inv, items.as_deref(), "radiant_staff");
+    }
+    let on = if t < 4.0 {
+        cursor.0 = Some(Vec2::new(1060.0, fl as f32 + 18.0));
+        t > 1.0 && t < 3.6
+    } else {
+        cursor.0 = Some(Vec2::new(900.0, fl as f32 - 8.0));
+        t < 7.0
+    };
+    if on && !mouse.pressed(MouseButton::Left) {
+        mouse.press(MouseButton::Left);
+    } else if !on && mouse.pressed(MouseButton::Left) {
+        mouse.release(MouseButton::Left);
     }
 }
 

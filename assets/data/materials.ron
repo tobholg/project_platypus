@@ -249,7 +249,7 @@
         (name: "glowworm_silk", kind: Plant, hangs: true, density: 20, hardness: 1, flammability: 40, ignites_at: 250, burn_time: 6, opacity: 6, glow: (4, 24, 28), pulse: 140,
             colors: [(40, 60, 62), (70, 150, 146), (110, 220, 210), (180, 255, 246)]),
         // Crystal caves: crystals grow into the chambers and stud the walls.
-        (name: "crystal", loot: Gem,     kind: Static, density: 2650, hardness: 70, crumbles_into: "gravel", glow: (18, 30, 42), opacity: 10, optics: (ior: 1.55, disperse: 0.45, reflect: 0.05, tint: (230, 238, 255)), shimmer: 255,
+        (name: "crystal", loot: Gem,     kind: Static, density: 2650, hardness: 70, crumbles_into: "gravel", glow: (18, 30, 42), opacity: 10, optics: (ior: 1.55, disperse: 0.45, reflect: 0.05, tint: (230, 238, 255), mirror: true), shimmer: 255,
             colors: [(140, 200, 240), (180, 230, 255), (225, 245, 255), (205, 185, 250)]),
         // Toxic grottos: a glowing crust over the rock (acid in the pools). What
         // the acid has already left: it eats no further (inert), so the pools stay.
@@ -262,7 +262,7 @@
         (name: "spikes", kind: Static, density: 7800, hardness: 70, corrosive: 40,
             colors: [(58, 58, 64), (104, 104, 114), (150, 150, 162), (190, 190, 200)]),
         (name: "glass",    kind: Static, density: 2500, hardness: 30, inert: true,  above: (1500, "magma"), opacity: 5, optics: (ior: 1.5, disperse: 0.2, reflect: 0.04, tint: (232, 250, 246)), colors: [(170, 200, 205), (196, 222, 226)]),
-        (name: "ice",      kind: Static, slippery: true, density: 900,  hardness: 30,  heat: -30, above: (1, "water"), coats: "wet", opacity: 14, optics: (ior: 1.31, reflect: 0.04, tint: (205, 232, 255)), latent: 60, colors: [(170, 210, 240), (200, 230, 250)]),
+        (name: "ice",      kind: Static, slippery: true, density: 900,  hardness: 30,  heat: -30, above: (1, "water"), coats: "wet", opacity: 14, optics: (ior: 1.31, reflect: 0.04, tint: (205, 232, 255), mirror: true), latent: 60, colors: [(170, 210, 240), (200, 230, 250)]),
         (name: "frozen_blood", kind: Static, slippery: true, density: 950, hardness: 28, heat: -30, above: (-1, "blood"), coats: "bloody", latent: 60, colors: [(112, 22, 30), (138, 40, 48), (96, 16, 24)]),
 
         // ---- plants: don't block creatures, burn readily, sway in the wind ----

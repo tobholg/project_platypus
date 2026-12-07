@@ -60,6 +60,11 @@ pub struct Optics {
     /// The colour light comes out after `TINT_DEPTH` cells of it.
     #[serde(default = "Optics::clear")]
     pub tint: (u8, u8, u8),
+    /// A beam of light (a cutting ray) glances off its face whole, as off
+    /// a mirror, where through other clear things it goes on, bent
+    /// (crystal, ice). The game's beams only.
+    #[serde(default)]
+    pub mirror: bool,
 }
 
 impl Optics {
