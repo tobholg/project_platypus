@@ -59,7 +59,7 @@
         (id: "blink_bolt", name: "Blink", runes: ["void_bolt", "blink"], delay: 0.6, recharge: 0.6, element: Void,
             about: "You are where it lands (beside the wall, if it hits one), moving as you were."),
         (id: "portal", name: "Rift", runes: ["rift"], delay: 0.35, recharge: 0.35, tier: 2, element: Void,
-            about: "Tears a rift in the air where you aim: cast twice for a pair. The first pulls in what's near it (creatures, arrows, spells, rubble, water); it all comes out of the second, going the way it was and faster. Walk in yourself."),
+            about: "Tears a rift in the air where you aim: cast twice for a pair. The first pulls in what's near it (creatures, arrows, spells, rubble, water); it all comes out of the second, going the way it was and faster. Step into either yourself to come out of the other."),
         (id: "swap", name: "Swap", runes: ["void_bolt", "swap"], delay: 0.5, recharge: 0.5, tier: 2, element: Void,
             about: "You and what it hits change places."),
         (id: "stasis", name: "Stasis", runes: ["stasis_orb", "stasis"], delay: 2.0, recharge: 2.0, tier: 2, element: Void,

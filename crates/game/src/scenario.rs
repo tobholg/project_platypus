@@ -15153,7 +15153,14 @@ fn void_script(
                 state.2 = k.body.pos;
                 info!("void: the player, dropped into the way in, came out at ({:.0}, {:.0}) moving ({:.0}, {:.0})", k.body.pos.x, k.body.pos.y - fl, k.body.vel.x, k.body.vel.y);
             }
-            if t - state.1 > 1.5 {
+            // (And back: dropped into the way out, 2 s on.)
+            if (2.0..2.03).contains(&(t - state.1)) {
+                put(&mut k, Vec2::new(1300.0, fl + 125.0));
+            }
+            if (2.5..2.53).contains(&(t - state.1)) {
+                info!("void: dropped into the second rift at x 1300, half a second on the player is at ({:.0}, {:.0})", k.body.pos.x, k.body.pos.y - fl);
+            }
+            if t - state.1 > 3.0 {
                 info!("void: 1.5 s later the player is at ({:.0}, {:.0})", k.body.pos.x, k.body.pos.y - fl);
                 for o in &orcs {
                     commands.entity(o.0).despawn();

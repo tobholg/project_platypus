@@ -3,10 +3,11 @@
 //! - Blink (`Payload::Blink`): the caster is where the spell lands (beside
 //!   the wall, if it hit one), moving as they were.
 //! - Rifts (`Carrier::Rift`): a tear in the air where you aim, in pairs.
-//!   The first of a caster's pair is the way in: it pulls what's near
-//!   into it (creatures, by their heft; spells and arrows; drops, rubble
-//!   in flight; the water and sand at its mouth). The second is the way
-//!   out: what goes in comes out of it, going the way it was and faster.
+//!   The first of a caster's pair pulls what's near into it (creatures,
+//!   by their heft; spells and arrows; drops, rubble in flight; the water
+//!   and sand at its mouth). What goes into either comes out of the
+//!   other, going the way it was and faster, and isn't pulled again till
+//!   it's clear.
 //!   Cast again, the older is replaced. One alone only pulls. A rift
 //!   closes after twenty seconds.
 //! - Swap (`Payload::Swap`): the caster and the body the spell hit change
@@ -32,17 +33,18 @@ use crate::world::{ChunkLoader, SimWorld, TICK_HZ};
 
 const DT: f32 = (1.0 / TICK_HZ) as f32;
 /// A rift's radius (cells), and how near its heart a body's middle goes in.
-const RIFT: f32 = 11.0;
-const RIFT_IN: f32 = 7.0;
+const RIFT: f32 = 18.0;
+const RIFT_IN: f32 = 12.0;
 /// Seconds a rift stays open, and to open and to close.
 const PORTAL_LIFE: f32 = 20.0;
 const RIFT_OPENS: f32 = 0.25;
-/// Seconds before something that went through can go through again.
-const COOLDOWN: f32 = 0.6;
+/// Seconds before something that went through can go through again (or
+/// be pulled: it's thrown clear first).
+const COOLDOWN: f32 = 1.5;
 /// How far the way in pulls from (cells), and how hard at its heart
 /// (cells/s², a body of heft 1; spells and arrows as hard again), less the
 /// further off.
-const PULL_REACH: f32 = 84.0;
+const PULL_REACH: f32 = 110.0;
 const PULL: f32 = 3200.0;
 /// The share of its speed something dragged keeps, a tick.
 const DRAG_KEPT: f32 = 0.985;
@@ -255,9 +257,11 @@ pub fn through(
     let recent = &mut *recent;
     let mut seen = Vec::new();
     for (pe, a) in &portals {
-        if a.which != 0 || a.radius() < RIFT * 0.9 {
+        if a.radius() < RIFT * 0.9 {
             continue;
         }
+        // (Either is a way through to the other; only the first pulls.)
+        let pulls = a.which == 0;
         let out = twin(pairs, &portals, a).filter(|b| b.radius() >= RIFT * 0.9).map(|b| b.at);
         // Bodies: dragged in (not its caster, who walks in), and through.
         for (e, mut k, held, anim) in &mut bodies {
@@ -280,7 +284,7 @@ pub fn through(
                 k.prev_pos = pos;
                 k.loco.knock(&mut k.body, vel, 0.25);
                 recent.0.insert(e, COOLDOWN);
-            } else if e != a.owner {
+            } else if pulls && e != a.owner {
                 let heft = anim.map_or(1.0, |an| an.def.heft.max(0.5).sqrt());
                 let acc = pull(a.at, k.body.pos) / heft;
                 // (Hard enough to move it: it's off its feet and dragged,
@@ -309,7 +313,7 @@ pub fn through(
                 s.prev = pos;
                 s.vel = vel;
                 recent.0.insert(e, COOLDOWN);
-            } else {
+            } else if pulls {
                 let acc = pull(a.at, s.pos) * 2.0;
                 s.vel += acc * DT;
             }
@@ -325,12 +329,16 @@ pub fn through(
                 tf.translation = pos.extend(tf.translation.z);
                 arrow.vel = vel;
                 recent.0.insert(e, COOLDOWN);
-            } else {
+            } else if pulls {
                 let acc = pull(a.at, p) * 2.0;
                 arrow.vel += acc * DT;
             }
         }
-        // What's flying (drops, rubble, sparks of the world): the same.
+        // What's flying (drops, rubble, sparks of the world): the same,
+        // the first's way only (as the liquid and sand at its mouth).
+        if !pulls {
+            continue;
+        }
         let world = &mut sim.world;
         let mut rng = Rng::seeded(&[world.tick(), pe.to_bits(), 0x9087]);
         let mut any = || rng.next_u32() as f32 / u32::MAX as f32;
@@ -569,7 +577,7 @@ mod tests {
     #[test]
     fn a_rift_pulls_what_is_near_it() {
         let at = Vec2::new(0.0, 0.0);
-        let (near, far) = (pull(at, Vec2::new(20.0, 0.0)), pull(at, Vec2::new(60.0, 0.0)));
+        let (near, far) = (pull(at, Vec2::new(PULL_REACH * 0.25, 0.0)), pull(at, Vec2::new(PULL_REACH * 0.75, 0.0)));
         assert!(near.x < 0.0 && far.x < 0.0 && near.length() > far.length() * 2.0, "near {near}, far {far}");
         assert_eq!(pull(at, Vec2::new(PULL_REACH + 1.0, 0.0)), Vec2::ZERO);
     }
