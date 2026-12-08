@@ -383,6 +383,9 @@ pub fn draw(
     }
 }
 
+/// A spent beam's end: the stretch it dies away over (cells, at most).
+const SPENT: f32 = 70.0;
+
 fn hash(a: u32, b: u32, c: u32) -> u32 {
     let mut h = a.wrapping_mul(73856093) ^ b.wrapping_mul(19349663) ^ c.wrapping_mul(83492791);
     h ^= h >> 13;
@@ -455,10 +458,20 @@ fn leg(px: &mut crate::canvas::Pixels, l: &Line, (from, to): (Vec2, Vec2), (firs
     let broken = |s: f32| gone.is_some_and(|f| unit((s / 5.0) as u32, id, 7) < f * 1.3);
     let steps = (len * 2.0) as i32;
     let passes: &[u8] = if gathering { &[1] } else { &[0, 1, 2] };
+    // Spent (at the end of its reach, on nothing): it doesn't stop dead.
+    // Over its last stretch it narrows to nothing, thins and breaks up,
+    // the end of it never quite the same length twice.
+    let spent = last && !l.hit && !gathering && gone.is_none();
+    let tail = (len * 0.4).min(SPENT) * (0.85 + 0.15 * unit(frame / 3, id, 31));
+    let left = |s: f32| if spent { ((len - s) / tail.max(1.0)).clamp(0.0, 1.0) } else { 1.0 };
     for &pass in passes {
         for i in 0..=steps {
             let s = i as f32 * 0.5;
             if broken(s) {
+                continue;
+            }
+            let k = left(s);
+            if k < 1.0 && unit(i as u32 / 3, frame / 2, id ^ 21) > k * 1.7 + 0.08 {
                 continue;
             }
             let at = from + dir * s + side * off(s);
@@ -468,7 +481,7 @@ fn leg(px: &mut crate::canvas::Pixels, l: &Line, (from, to): (Vec2, Vec2), (firs
                 0 => half + if l.look == Look::Light { 2.5 } else { 1.5 } + l.focus,
                 1 => half,
                 _ => (half * 0.45).max(if half >= 1.0 { 0.5 } else { 0.0 }) + if pulse { 0.6 } else { 0.0 },
-            };
+            } * k.powf(0.6);
             let mut o = -reach;
             while o <= reach + 0.01 {
                 let p = (at + side * o).floor().as_ivec2();
@@ -479,6 +492,7 @@ fn leg(px: &mut crate::canvas::Pixels, l: &Line, (from, to): (Vec2, Vec2), (firs
                     1 => [r, g, b, 170 + (h % 86) as u8],
                     _ => [core[0], core[1], core[2], 255],
                 };
+                let c = [c[0], c[1], c[2], (c[3] as f32 * k.sqrt()) as u8];
                 px.put(p.x, p.y, c);
                 o += 0.5;
             }

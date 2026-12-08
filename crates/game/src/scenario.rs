@@ -2336,8 +2336,11 @@ fn bolts_script(s: Res<Scenario>, mut hand: ResMut<crate::hands::Hand>, mut play
     if let Ok(inv) = inv.single() {
         take_up(&mut hand, inv, items.as_deref(), wands[n]);
     }
-    cursor.0 = Some(Vec2::new(800.0, fl - 2.0));
-    let on = t > 1.0 && (t - 1.0).fract() > 0.3 && (t - 1.0).fract() < 0.36;
+    // (`PLATYPUS_BOLTS_HOLD=1`: held, aimed into the open air ahead: a
+    // ray at its full reach.)
+    let held = std::env::var("PLATYPUS_BOLTS_HOLD").is_ok();
+    cursor.0 = Some(if held { Vec2::new(900.0, fl + 34.0) } else { Vec2::new(800.0, fl - 2.0) });
+    let on = t > 1.0 && (held || (t - 1.0).fract() > 0.3 && (t - 1.0).fract() < 0.36);
     if on && !mouse.pressed(MouseButton::Left) {
         mouse.press(MouseButton::Left);
     } else if !on && mouse.pressed(MouseButton::Left) {
