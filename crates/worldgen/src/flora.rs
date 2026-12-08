@@ -97,6 +97,33 @@ pub enum Species {
     Conifer,
     /// Old growth: broadleaf giants with dark, thick crowns (the deep forest).
     Elder,
+    /// Forks low and spreads wide on thick crooked limbs.
+    Oak,
+    /// Slender and pale-barked, its crown narrow and airy; in groves.
+    Birch,
+    /// By water: a short thick bole, limbs arching out, curtains of
+    /// leaves hanging from them.
+    Willow,
+    /// A tall bare bole under a flat crown of needle clumps (the cold,
+    /// with the conifers).
+    Pine,
+}
+
+impl Species {
+    /// Bears needles (grows in the cold; snow lies on it).
+    pub fn needled(self) -> bool {
+        matches!(self, Species::Conifer | Species::Pine)
+    }
+
+    /// What it's in leaf with.
+    pub fn foliage(self) -> Foliage {
+        match self {
+            Species::Conifer | Species::Pine => Foliage::Needles,
+            Species::Elder => Foliage::Dark,
+            Species::Birch => Foliage::Birch,
+            Species::Broadleaf | Species::Oak | Species::Willow => Foliage::Leaves,
+        }
+    }
 }
 
 /// Which foliage material a tree grows.
@@ -105,6 +132,7 @@ pub enum Foliage {
     Leaves = 0,
     Needles = 1,
     Dark = 2,
+    Birch = 3,
 }
 
 fn unit(rng: &mut Rng) -> f32 {
@@ -146,6 +174,41 @@ struct Habit {
     kink: f32,
     up: f32,
     wide: f32,
+    /// How many times its limbs fork at the most.
+    deep: u32,
+}
+
+/// A kind of tree's shape: how tall and thick against a plain broadleaf,
+/// how much of it is bole, how far the bole leans, the ranges its trees'
+/// habits are drawn from (`Habit`; `wide` and `first`, its first limbs'
+/// length, as shares of its height), how big and how flat its clumps of
+/// leaves are.
+struct Form {
+    tall: f32,
+    thick: f32,
+    stem: (f32, f32),
+    lean: f32,
+    spread: (f32, f32),
+    kink: (f32, f32),
+    up: (f32, f32),
+    wide: (f32, f32),
+    first: (f32, f32),
+    clump: f32,
+    flat: f32,
+    deep: u32,
+}
+
+impl Form {
+    fn of(species: Species) -> Form {
+        let plain = Form { tall: 1.0, thick: 1.0, stem: (0.26, 0.55), lean: 0.16, spread: (0.45, 1.0), kink: (0.12, 0.38), up: (0.25, 0.6), wide: (0.42, 0.7), first: (0.22, 0.32), clump: 1.0, flat: 1.15, deep: 6 };
+        match species {
+            Species::Oak => Form { tall: 0.9, thick: 1.3, stem: (0.2, 0.36), lean: 0.12, spread: (0.75, 1.15), kink: (0.22, 0.42), up: (0.18, 0.4), wide: (0.6, 0.85), first: (0.26, 0.36), clump: 1.1, ..plain },
+            Species::Birch => Form { tall: 1.15, thick: 0.55, stem: (0.4, 0.6), lean: 0.1, spread: (0.28, 0.5), kink: (0.08, 0.2), up: (0.6, 0.9), wide: (0.16, 0.26), first: (0.16, 0.24), clump: 0.7, ..plain },
+            Species::Willow => Form { tall: 0.75, thick: 1.2, stem: (0.28, 0.42), spread: (0.8, 1.2), kink: (0.15, 0.3), up: (0.1, 0.25), wide: (0.55, 0.8), first: (0.22, 0.3), clump: 0.75, ..plain },
+            Species::Pine => Form { tall: 1.35, thick: 0.8, stem: (0.55, 0.72), lean: 0.08, spread: (0.8, 1.2), kink: (0.15, 0.3), up: (0.12, 0.3), wide: (0.3, 0.45), first: (0.12, 0.18), clump: 0.9, flat: 1.7, deep: 3, ..plain },
+            _ => plain,
+        }
+    }
 }
 
 struct Grower<'a> {
@@ -196,7 +259,7 @@ impl Grower<'_> {
             }
             at = to;
         }
-        if end_thick <= TWIG || depth >= 6 {
+        if end_thick <= TWIG || depth >= self.habit.deep {
             self.tips.push((at.0, at.1, (0.8 + 0.12 * end_thick).min(1.3)));
             return;
         }
@@ -229,7 +292,7 @@ impl Tree {
     pub fn plan(x: i32, base: i32, rng: &mut Rng, species: Species, snowy: bool, grow: f32) -> Tree {
         match species {
             Species::Conifer => Tree::conifer(x, base, rng, snowy, grow),
-            Species::Broadleaf | Species::Elder => Tree::broadleaf(x, base, rng, species, grow),
+            _ => Tree::broadleaf(x, base, rng, species, snowy, grow),
         }
     }
 
@@ -331,7 +394,8 @@ impl Tree {
         self
     }
 
-    fn broadleaf(x: i32, base: i32, rng: &mut Rng, species: Species, grow: f32) -> Tree {
+    fn broadleaf(x: i32, base: i32, rng: &mut Rng, species: Species, snowy: bool, grow: f32) -> Tree {
+        let form = Form::of(species);
         // Mostly medium trees, some saplings, big ones, and one in eight a
         // giant (up to ~240 cells tall); elders run bigger.
         let size = if species == Species::Elder {
@@ -341,9 +405,9 @@ impl Tree {
         } else {
             ((0.55 + 1.35 * unit(rng).powf(1.7)) * grow).min(2.75)
         };
-        let height = (range(rng, 69.0, 99.0) * size) as i32;
+        let height = (range(rng, 69.0, 99.0) * size * form.tall).min(268.0) as i32;
         let h = height as f32;
-        let girth = (range(rng, 4.5, 6.6) * size.powf(0.9)).max(3.0);
+        let girth = (range(rng, 4.5, 6.6) * size.powf(0.9) * form.thick).max(2.2);
         // Grown, not assembled. A bole, leaning, up to where it first
         // forks; from there limbs, each a few kinked lengths reaching up
         // and out, forking in turn into thinner ones (the thicker child
@@ -351,13 +415,14 @@ impl Tree {
         // of leaves at each twig's end. Its habit is its own: how low it
         // forks, how wide it spreads, how crooked it is.
         let habit = Habit {
-            spread: range(rng, 0.45, 1.0),
-            kink: range(rng, 0.12, 0.38),
-            up: range(rng, 0.25, 0.6),
-            wide: h * range(rng, 0.42, 0.7),
+            spread: range(rng, form.spread.0, form.spread.1),
+            kink: range(rng, form.kink.0, form.kink.1),
+            up: range(rng, form.up.0, form.up.1),
+            wide: h * range(rng, form.wide.0, form.wide.1),
+            deep: form.deep,
         };
-        let stem = range(rng, 0.26, 0.55);
-        let lean = range(rng, -0.16, 0.16) * h * stem;
+        let stem = range(rng, form.stem.0, form.stem.1);
+        let lean = range(rng, -form.lean, form.lean) * h * stem;
         let top = (x as f32 + 0.5 + lean, base as f32 + h * stem);
         let width = (girth * (1.0 - BOLE_TAPER) * 2.0).max(2.4);
 
@@ -365,14 +430,14 @@ impl Tree {
         let mut tips: Vec<(f32, f32, f32)> = Vec::new();
         // (The bole runs on the way it leans as it ends.)
         let heading = (2.0 * lean / (h * stem)).atan() + range(rng, -0.12, 0.12);
-        let first = h * range(rng, 0.22, 0.32);
+        let first = h * range(rng, form.first.0, form.first.1);
         Grower { rng, branches: &mut branches, tips: &mut tips, habit, root: x as f32 + 0.5, h }.fork(top, heading, first, width, 0);
 
         // Leaves: a clump at each tip, bigger on a big tree. Lit by where
         // it is in the crown: the top ones and the ones with nothing over
         // them bright, the ones under others dark.
         let mut blobs = Vec::new();
-        let clump = (h * 0.105).clamp(10.0, 30.0);
+        let clump = (h * 0.105).clamp(10.0, 30.0) * form.clump;
         let crown_top = tips.iter().map(|t| t.1).fold(top.1, f32::max);
         let crown_low = tips.iter().map(|t| t.1).fold(crown_top, f32::min);
         for k in 0..tips.len() {
@@ -385,10 +450,34 @@ impl Tree {
             foliage(&mut blobs, rng, tx, ty + r * 0.25, r);
             for b in &mut blobs[first..] {
                 b.lit = lit;
+                b.flat = form.flat;
+            }
+        }
+        // A willow: from each limb's end, curtains of leaves hanging, the
+        // longer the bigger the tree, swaying off a little as they fall.
+        if species == Species::Willow {
+            for k in 0..tips.len() {
+                let (tx, ty, _) = tips[k];
+                for _ in 0..2 {
+                    let mut sx = tx + range(rng, -clump, clump);
+                    let long = h * range(rng, 0.22, 0.5);
+                    let r = range(rng, 3.2, 4.8);
+                    let near = unit(rng);
+                    let mut down = 0.0;
+                    while down < long {
+                        sx += range(rng, -1.2, 1.2);
+                        blobs.push(Blob { x: sx, y: ty - down, r, lit: -0.12 * down / long, near, flat: 0.42 });
+                        down += r * 1.7;
+                    }
+                }
             }
         }
 
-        Tree::built(Tree { x, base, height, girth, lean, stem, bare: 0.0, branches, blobs, species, snowy: false, grow, bbox: (0, 0, 0, 0), bands: Vec::new() })
+        Tree::built(Tree { x, base, height, girth, lean, stem, bare: 0.0, branches, blobs, species, snowy: snowy && species.needled(), grow, bbox: (0, 0, 0, 0), bands: Vec::new() })
+    }
+
+    fn bark(&self, u: f32, x: i32, y: i32) -> u8 {
+        if self.species == Species::Birch { birch_bark(u, x, y) } else { bark(u, x, y) }
     }
 
     /// Horizontal extent.
@@ -423,9 +512,9 @@ impl Tree {
             if u.abs() <= 1.0 {
                 // (In a conifer's boughs its needles hide it, where they're near.)
                 if self.species != Species::Conifer || yf <= self.bare {
-                    return Some(TreePart::Wood(bark(u, x, y)));
+                    return Some(TreePart::Wood(self.bark(u, x, y)));
                 }
-                stem_bark = Some(bark(u, x, y));
+                stem_bark = Some(self.bark(u, x, y));
             }
         }
         // (A twig in the leaves is hidden by them: `twig`.)
@@ -450,10 +539,10 @@ impl Tree {
                 let u = ((yf - (b.from.1 + (b.to.1 - b.from.1) * t)) / half).clamp(-1.0, 1.0);
                 // (The thick ones are never hidden.)
                 if half >= LIMB_SHOWN {
-                    return Some(TreePart::Wood(bark(u, x, y)));
+                    return Some(TreePart::Wood(self.bark(u, x, y)));
                 }
                 limb = true;
-                limb_bark = bark(u, x, y);
+                limb_bark = self.bark(u, x, y);
                 break;
             }
         }
@@ -491,7 +580,7 @@ impl Tree {
         let best = best.map(|(depth, light, _)| (depth, light));
         // (A twig shows where its leaves are thin, and where there are none.)
         if twig && best.is_none_or(|(depth, _)| depth < 0.3) {
-            return Some(TreePart::Wood(bark(0.0, x, y)));
+            return Some(TreePart::Wood(self.bark(0.0, x, y)));
         }
         let leaves = best.map(|(_, light)| {
             let jitter = edge.get([x as f64 * 0.9, y as f64 * 0.9]) as f32 * 0.12;
@@ -499,10 +588,9 @@ impl Tree {
                 // Snow lies on the top of each spray where it freezes (the
                 // needles' greens are the lower part of their ramp; its top
                 // is snow).
-                Species::Conifer if self.snowy && light > 0.8 => TreePart::Leaves(Foliage::Needles, 245),
-                Species::Conifer => TreePart::Leaves(Foliage::Needles, ((light * 0.9 + jitter).clamp(0.0, 1.0) * 150.0) as u8),
-                Species::Elder => TreePart::Leaves(Foliage::Dark, ((light + jitter).clamp(0.0, 1.0) * 255.0) as u8),
-                Species::Broadleaf => TreePart::Leaves(Foliage::Leaves, ((light + jitter).clamp(0.0, 1.0) * 255.0) as u8),
+                s if s.needled() && self.snowy && light > 0.8 => TreePart::Leaves(Foliage::Needles, 245),
+                s if s.needled() => TreePart::Leaves(Foliage::Needles, ((light * 0.9 + jitter).clamp(0.0, 1.0) * 150.0) as u8),
+                s => TreePart::Leaves(s.foliage(), ((light + jitter).clamp(0.0, 1.0) * 255.0) as u8),
             }
         });
         // (Wood hidden in them is still wood: a tree's limbs join up from
@@ -520,6 +608,12 @@ impl Tree {
 const TWIG_HIDDEN: f32 = 1.7;
 /// One this thick (half its width) or thicker shows through any leaves.
 const LIMB_SHOWN: f32 = 3.4;
+
+/// A birch's bark: pale, lit from the right, with dark dashes across it.
+fn birch_bark(u: f32, x: i32, y: i32) -> u8 {
+    let dash = (x.div_euclid(3).wrapping_mul(7919) ^ y.wrapping_mul(104_729)).rem_euclid(13) == 0;
+    if dash { 20 } else { ((0.6 + 0.36 * u).clamp(0.3, 1.0) * 255.0) as u8 }
+}
 
 /// Bark shade across a trunk or branch: dark on the left/bottom, lit on the
 /// right/top, with vertical grain.
@@ -611,6 +705,10 @@ mod tests {
         let species = match std::env::var("PLATYPUS_TREE_KIND").as_deref() {
             Ok("elder") => Species::Elder,
             Ok("conifer") => Species::Conifer,
+            Ok("oak") => Species::Oak,
+            Ok("birch") => Species::Birch,
+            Ok("willow") => Species::Willow,
+            Ok("pine") => Species::Pine,
             _ => Species::Broadleaf,
         };
         let edge = Perlin::new(7);
@@ -618,10 +716,11 @@ mod tests {
         let (cols, rows, cw, ch) = (5, 3, 400, 340);
         let (w, h) = (cols * cw, rows * ch);
         let mut px = vec![[0u8; 3]; (w * h) as usize];
-        let wood = [(58, 36, 20), (88, 58, 30), (118, 80, 42), (138, 96, 54)];
+        let wood = if species == Species::Birch { [(52, 48, 44), (168, 166, 156), (212, 212, 202), (238, 238, 230)] } else { [(58, 36, 20), (88, 58, 30), (118, 80, 42), (138, 96, 54)] };
         let leaves: &[(u8, u8, u8)] = match species {
             Species::Elder => &[(10, 30, 22), (16, 44, 30), (24, 60, 38), (34, 76, 46)],
-            Species::Conifer => &[(12, 30, 20), (20, 46, 28), (28, 60, 34), (36, 74, 40), (42, 84, 46), (206, 218, 230), (238, 242, 248)],
+            Species::Birch => &[(58, 96, 30), (86, 128, 40), (118, 160, 52), (156, 190, 70)],
+            Species::Conifer | Species::Pine => &[(12, 30, 20), (20, 46, 28), (28, 60, 34), (36, 74, 40), (42, 84, 46), (206, 218, 230), (238, 242, 248)],
             _ => &[(24, 64, 26), (36, 92, 34), (52, 122, 42), (76, 150, 54)],
         };
         let snowy = std::env::var("PLATYPUS_TREE_SNOW").is_ok();
@@ -658,8 +757,9 @@ mod tests {
     fn every_tree_fits_its_reach_and_some_are_giants() {
         let mut rng = Rng::seeded(&[9, 9]);
         let mut tallest = 0;
-        for _ in 0..4000 {
-            let t = Tree::plan(0, 0, &mut rng, Species::Broadleaf, false, 1.0);
+        for k in 0..8000 {
+            let kind = [Species::Broadleaf, Species::Oak, Species::Birch, Species::Willow, Species::Pine, Species::Elder, Species::Conifer][k % 7];
+            let t = Tree::plan(0, 0, &mut rng, if k < 4000 { Species::Broadleaf } else { kind }, false, if k < 4000 { 1.0 } else { 1.6 });
             let (l, r) = t.span();
             assert!(-l <= TREE_REACH && r <= TREE_REACH, "tree {} tall spans {l}..{r}", t.height);
             tallest = tallest.max(t.height);

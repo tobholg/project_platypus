@@ -175,6 +175,8 @@ const WARMER_AT_CAVERNS_FLOOR: i32 = 18;
 /// Broadleaf trees grow where the ground is at least this warm (°C);
 /// conifers down to `CONIFER_LINE`, snowy where it freezes.
 const TREE_LINE: i32 = 4;
+/// How wide a stand of one kind of tree runs (cells).
+const STAND: i32 = 1_300;
 const CONIFER_LINE: i32 = -18;
 
 // Reference-world sizes (`Scale`: smaller worlds scale them down; bigger ones
@@ -827,14 +829,35 @@ impl WorldPlan {
                 |x| {
                     let t = climate.ambient(x, surface[i(x)]);
                     let deep = heart[i(x)];
+                    // Woods are stands: a stretch mostly of one kind (a
+                    // birch grove, an oak wood, pines among the spruce),
+                    // then a mixed one; each tree its own draw in it.
+                    let stand = hash(&[seed, 0x57A9E, x.div_euclid(STAND) as u64]) % 100;
+                    let draw = hash(&[seed, 0x57A9D, x as u64]) % 100;
                     if t < TREE_LINE {
-                        // Pines where it's cold: the taiga, the mountainsides.
-                        (Species::Conifer, t <= 0, 1.0)
+                        // Needles where it's cold: the taiga, the mountainsides.
+                        let pine = if stand < 30 { 70 } else { 14 };
+                        (if draw < pine { Species::Pine } else { Species::Conifer }, t <= 0, 1.0)
                     } else if deep > 0.3 {
                         // The heart of the deep forest: old giants.
                         (Species::Elder, false, 1.0 + deep * 0.45)
                     } else {
-                        (Species::Broadleaf, false, 1.0 + deep * 0.6)
+                        // Willows by water.
+                        let wet = (-10..=10).any(|k| water[i(x + k * 20)] > surface[i(x + k * 20)]);
+                        let species = if wet && draw < 55 {
+                            Species::Willow
+                        } else if stand < 18 {
+                            if draw < 78 { Species::Birch } else { Species::Broadleaf }
+                        } else if stand < 40 {
+                            if draw < 66 { Species::Oak } else { Species::Broadleaf }
+                        } else if draw < 12 {
+                            Species::Birch
+                        } else if draw < 32 {
+                            Species::Oak
+                        } else {
+                            Species::Broadleaf
+                        };
+                        (species, false, 1.0 + deep * 0.6)
                     }
                 },
             )

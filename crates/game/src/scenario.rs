@@ -4060,7 +4060,7 @@ fn forestfire_script(s: Res<Scenario>, mut sim: ResMut<SimWorld>, mut clock: Res
     let t = s.elapsed;
     let Ok(k) = player.single() else { return };
     let mats = sim.materials().clone();
-    let forest = ["leaves", "needles", "dark_leaves", "wood"].map(|n| mats.id(n));
+    let forest = ["leaves", "needles", "dark_leaves", "wood", "leafy_wood", "needle_wood", "dark_leafy_wood", "birch_wood", "birch_leaves", "birch_leafy_wood"].map(|n| mats.id(n));
     let count = |sim: &SimWorld, at: Vec2| {
         let mut n = 0;
         for y in (at.y as i32 - 90)..(at.y as i32 + 390) {
@@ -4117,7 +4117,7 @@ fn regrow_script(
     let Ok(mut k) = player.single_mut() else { return };
     let mats = sim.materials().clone();
     let id = |n: &str| mats.id(n);
-    let tree = ["leaves", "needles", "dark_leaves", "wood"].map(id);
+    let tree = ["leaves", "needles", "dark_leaves", "wood", "leafy_wood", "needle_wood", "dark_leafy_wood", "birch_wood", "birch_leaves", "birch_leafy_wood"].map(id);
     let tally = |sim: &SimWorld, at: Vec2| {
         let (mut forest, mut grass, mut soil, mut ash) = (0, 0, 0, 0);
         for y in (at.y as i32 - 120)..(at.y as i32 + 390) {
@@ -4237,7 +4237,7 @@ fn wildfire_script(
         3 if t > 8.0 => {
             let mats = sim.materials();
             let (soil, ash, grass) = (mats.id("soil"), mats.id("ash"), mats.id("grass"));
-            let tree = ["wood", "leaves", "needles", "dark_leaves"].map(|n| mats.id(n));
+            let tree = ["wood", "leaves", "needles", "dark_leaves", "leafy_wood", "needle_wood", "dark_leafy_wood", "birch_wood", "birch_leaves", "birch_leafy_wood"].map(|n| mats.id(n));
             let at = k.body.pos;
             let (mut n_soil, mut n_ash, mut n_grass, mut n_tree) = (0, 0, 0, 0);
             for y in (at.y as i32 - 120)..(at.y as i32 + 330) {

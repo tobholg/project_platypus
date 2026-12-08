@@ -421,7 +421,9 @@ struct Ids {
     needles: MaterialId,
     dark_leaves: MaterialId,
     /// Wood hidden in leaves, by the leaves (`Foliage`'s order).
-    hidden_wood: [MaterialId; 3],
+    hidden_wood: [MaterialId; 4],
+    birch_wood: MaterialId,
+    birch_leaves: MaterialId,
     aerolite: MaterialId,
     fulgurite: MaterialId,
     spring: MaterialId,
@@ -578,7 +580,9 @@ impl TerrainGen {
             leaves: mats.expect_id("leaves"),
             needles: mats.expect_id("needles"),
             dark_leaves: mats.expect_id("dark_leaves"),
-            hidden_wood: ["leafy_wood", "needle_wood", "dark_leafy_wood"].map(|n| mats.expect_id(n)),
+            hidden_wood: ["leafy_wood", "needle_wood", "dark_leafy_wood", "birch_leafy_wood"].map(|n| mats.expect_id(n)),
+            birch_wood: mats.expect_id("birch_wood"),
+            birch_leaves: mats.expect_id("birch_leaves"),
             aerolite: mats.expect_id("aerolite_ore"),
             fulgurite: mats.expect_id("fulgurite"),
             spring: mats.expect_id("spring"),
@@ -951,7 +955,7 @@ impl TerrainGen {
                 (grown >= SAPLING).then(|| flora::Tree::plan(t.x, t.base, &mut Rng::seeded(&[self.plan.seed, 0x7EE6, t.x as u64, time as u64]), t.species, t.snowy, t.grow * grown))
             })
             .collect();
-        let is_tree = |m: MaterialId| m == i.wood || m == i.leaves || m == i.needles || m == i.dark_leaves || i.hidden_wood.contains(&m);
+        let is_tree = |m: MaterialId| m == i.wood || m == i.leaves || m == i.needles || m == i.dark_leaves || i.hidden_wood.contains(&m) || m == i.birch_wood || m == i.birch_leaves;
         let inside = |t: &flora::Tree| t.bbox.2 >= o.x && t.bbox.0 < o.x + CHUNK && t.bbox.3 >= o.y && t.bbox.1 < o.y + CHUNK;
         // Mostly gone, as it should stand: hurt (it regrows whole). (One
         // still growing is only drawn as it grows.)
@@ -1167,7 +1171,7 @@ impl TerrainGen {
         let mut hidden = None;
         for t in trees {
             match t.part_at(x, y, &self.leaf_edge) {
-                Some(TreePart::Wood(shade)) => return (i.wood, Some(shade)),
+                Some(TreePart::Wood(shade)) => return (if t.species == flora::Species::Birch { i.birch_wood } else { i.wood }, Some(shade)),
                 Some(TreePart::Hidden(kind, shade)) if hidden.is_none() => hidden = Some((kind, shade)),
                 Some(TreePart::Leaves(kind, shade)) if leaves.is_none() => leaves = Some((kind, shade)),
                 _ => {}
@@ -1181,6 +1185,7 @@ impl TerrainGen {
                 Foliage::Leaves => i.leaves,
                 Foliage::Needles => i.needles,
                 Foliage::Dark => i.dark_leaves,
+                Foliage::Birch => i.birch_leaves,
             };
             return (m, Some(shade));
         }
@@ -3783,7 +3788,7 @@ mod tests {
 
         // Burnt: the trees to charcoal, the grass to soil.
         let (charcoal, soil, grass) = (m.expect_id("charcoal"), m.expect_id("soil"), m.expect_id("grass"));
-        let trees = ["wood", "leaves", "needles", "dark_leaves", "leafy_wood", "needle_wood", "dark_leafy_wood"].map(|n| m.expect_id(n));
+        let trees = ["wood", "leaves", "needles", "dark_leaves", "leafy_wood", "needle_wood", "dark_leafy_wood", "birch_wood", "birch_leaves", "birch_leafy_wood"].map(|n| m.expect_id(n));
         let mut c = g.generate(pos);
         let mut burnt = 0;
         for ly in 0..CHUNK as usize {
@@ -4155,10 +4160,11 @@ mod tests {
             for seed in [1, 2, 3] {
                 let p = WorldPlan::new(seed, preset);
                 for (x0, x1, _) in p.regions().into_iter().filter(|r| r.2 == Biome::Tundra) {
-                    let trees = p.forest.near(x0 + 450, x1 - 450);
-                    pines += trees.iter().filter(|t| t.species == flora::Species::Conifer && t.snowy).count();
+                    // (Standing in it: a wide oak past its edge may reach over.)
+                    let trees: Vec<_> = p.forest.near(x0 + 450, x1 - 450).into_iter().filter(|t| t.x >= x0 + 450 && t.x <= x1 - 450).collect();
+                    pines += trees.iter().filter(|t| t.species.needled() && t.snowy).count();
                     across += (x1 - x0 - 900).max(0) as usize;
-                    assert!(trees.iter().all(|t| t.species == flora::Species::Conifer), "{}: no broadleaves in the cold at {x0}", preset.name());
+                    assert!(trees.iter().all(|t| t.species.needled()), "{}: no broadleaves in the cold at {x0}", preset.name());
                 }
             }
             assert!(across > 0, "{}: a tundra", preset.name());

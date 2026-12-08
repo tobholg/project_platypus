@@ -83,6 +83,9 @@
         // A tree's limbs where its leaves hide them: wood (it holds the
         // tree together, and is cut as wood), in its leaves' colours.
         (name: "leafy_wood", loot: Wood, kind: Static, object: true, living: true, grows: true, density: 700,  hardness: 25,  flammability: 6, ignites_at: 280, conductivity: 12, burn_time: 225, spread: 2, fizzles: 40, burns_into: "charcoal", burns_into_chance: 64, chars_into: "charcoal", colors: [(24, 64, 26), (36, 92, 34), (52, 122, 42), (76, 150, 54)]),
+        (name: "birch_leafy_wood", loot: Wood, kind: Static, object: true, living: true, grows: true, density: 700,  hardness: 25,  flammability: 6, ignites_at: 280, conductivity: 12, burn_time: 225, spread: 2, fizzles: 40, burns_into: "charcoal", burns_into_chance: 64, chars_into: "charcoal", colors: [(58, 96, 30), (86, 128, 40), (118, 160, 52), (156, 190, 70)]),
+        // A birch: pale bark with dark dashes, and leaves a lighter green.
+        (name: "birch_wood", loot: Wood, kind: Static, object: true, living: true, grows: true, density: 700,  hardness: 25,  flammability: 6, ignites_at: 280, conductivity: 12, burn_time: 225, spread: 2, fizzles: 40, burns_into: "charcoal", burns_into_chance: 64, chars_into: "charcoal", colors: [(52, 48, 44), (168, 166, 156), (212, 212, 202), (238, 238, 230)]),
         (name: "needle_wood", loot: Wood, kind: Static, object: true, living: true, grows: true, density: 700,  hardness: 25,  flammability: 6, ignites_at: 280, conductivity: 12, burn_time: 225, spread: 2, fizzles: 40, burns_into: "charcoal", burns_into_chance: 64, chars_into: "charcoal", colors: [(12, 30, 20), (20, 46, 28), (28, 60, 34), (36, 74, 40), (42, 84, 46), (206, 218, 230), (238, 242, 248)]),
         (name: "dark_leafy_wood", loot: Wood, kind: Static, object: true, living: true, grows: true, density: 700,  hardness: 25,  flammability: 6, ignites_at: 280, conductivity: 12, burn_time: 225, spread: 2, fizzles: 40, burns_into: "charcoal", burns_into_chance: 64, chars_into: "charcoal", colors: [(10, 30, 22), (16, 44, 30), (24, 60, 38), (34, 76, 46)]),
         (name: "obsidian", kind: Static, density: 2800, hardness: 120, crumbles_into: "gravel", above: (1600, "magma"), colors: [(34, 18, 52), (52, 30, 74)]),
@@ -272,6 +275,7 @@
 
         // ---- plants: don't block creatures, burn readily, sway in the wind ----
         (name: "leaves",     kind: Plant, living: true, density: 200, hardness: 2, flammability: 18, ignites_at: 260, burn_time: 40, chars_at: 1.0, opacity: 70, colors: [(24, 64, 26), (36, 92, 34), (52, 122, 42), (76, 150, 54)]),
+        (name: "birch_leaves", kind: Plant, living: true, density: 200, hardness: 2, flammability: 18, ignites_at: 260, burn_time: 40, chars_at: 1.0, opacity: 70, colors: [(58, 96, 30), (86, 128, 40), (118, 160, 52), (156, 190, 70)]),
         // Conifer needles; the white end of the ramp is snow lying on them (the
         // worldgen shades a snowy tree's tops from it).
         (name: "needles",    kind: Plant, living: true, density: 200, hardness: 2, flammability: 22, ignites_at: 250, burn_time: 36, chars_at: 1.0, opacity: 85,
