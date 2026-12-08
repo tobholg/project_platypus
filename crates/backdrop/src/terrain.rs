@@ -259,6 +259,11 @@ impl Shape {
                 let px = (gx as f32 + 0.15 + 0.7 * hash(gx, gz, s ^ 1)) * cell;
                 let pz = (gz as f32 + 0.15 + 0.7 * hash(gx, gz, s ^ 2)) * cell;
                 let ri = r * (0.6 + 0.8 * hash(gx, gz, s ^ 3));
+                // (None past the band's back: there's no ground drawn there
+                // for it to stand on, and it would hang in the sky.)
+                if pz > self.deep {
+                    continue;
+                }
                 if (x - px).abs() < ri * 1.8 {
                     out.push((px, pz, ri, (gx, gz, s)));
                 }
