@@ -138,6 +138,25 @@ const BRAKE_FROM: f32 = 60.0;
 /// Clip wanted for a movement state, with fallbacks so a creature only needs
 /// `idle`. Stepping up a bump (a tick off the ground) doesn't count as air;
 /// running starts and stops with some give, so it doesn't flicker.
+
+/// In water over its middle and off the bottom: swimming or treading.
+pub fn swims(k: &Kinematics) -> bool {
+    k.loco.contacts.submerged > 0.5 && !k.loco.contacts.ground && !k.loco.rocketing()
+}
+
+/// Swimming (not treading water): going somewhere, or just stroked.
+pub fn swimming(k: &Kinematics) -> bool {
+    // (Sinking or drifting with no stroke behind it isn't swimming.)
+    swims(k) && (k.loco.since_stroke() < 0.45 || (k.loco.since_stroke() < STROKED && k.body.vel.length() > SWIM_FROM))
+}
+
+/// Slower than this (cells/s) in water it's treading it; a glide's feet
+/// flutter this often (a second).
+const SWIM_FROM: f32 = 38.0;
+/// A stroke carries it this long (seconds): after, it's only drifting.
+const STROKED: f32 = 0.6;
+const GLIDE_KICKS: f32 = 5.0;
+
 fn wanted(k: &Kinematics, anim: &mut Animator, dt: f32) -> &'static [&'static str] {
     let v = k.body.vel;
     anim.air = if k.loco.state == MoveState::Air { anim.air + dt } else { 0.0 };
@@ -153,6 +172,12 @@ fn wanted(k: &Kinematics, anim: &mut Animator, dt: f32) -> &'static [&'static st
     let c = k.loco.contacts;
     if !busy && k.loco.floating() && !(c.ground || c.ceiling || c.wall_left || c.wall_right) {
         return &["float", "fall", "idle"];
+    }
+    // In water, off the bottom, one that swims (has the clips; the rest
+    // do as on land): swimming while it strokes or still glides, else
+    // treading water.
+    if !busy && swims(k) && anim.def.animations.contains_key("swim") {
+        return if swimming(k) { &["swim", "fall", "idle"] } else { &["tread", "swim", "fall", "idle"] };
     }
     match k.loco.state {
         MoveState::Dash => &["dash", "run", "idle"],
@@ -237,6 +262,13 @@ pub fn animate(
                     anim.frame
                 };
             }
+        }
+        // A swim's frame is how long since its stroke: the pull, the
+        // gathering, then the glide, its feet fluttering.
+        if anim.clip == "swim" {
+            let n = clip.frames.len();
+            let at = (k.loco.since_stroke() * clip.fps) as usize;
+            anim.frame = if n < 3 || at < n - 2 { at.min(n.saturating_sub(1)) } else { n - 2 + ((k.loco.since_stroke() * GLIDE_KICKS) as usize & 1) };
         }
         // In step with its feet (`legs::in_step`): the run's frame is where
         // its gait is, whatever the clock says.

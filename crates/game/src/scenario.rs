@@ -2360,7 +2360,11 @@ fn waves_script(s: Res<Scenario>, mut sim: ResMut<SimWorld>, mut commands: Comma
     }
     let t = s.elapsed;
     let fl = platypus_worldgen::arena::FLOOR;
-    let (x0, x1) = (920, 1080);
+    // (`PLATYPUS_WAVES_DEEP=1`: a pool to swim in, 260 across and 100
+    // deep; from 5 s he's swum right, from 6.5 s up and right, let go at 8.)
+    let deep = std::env::var("PLATYPUS_WAVES_DEEP").is_ok();
+    let (x0, x1) = if deep { (860, 1120) } else { (920, 1080) };
+    let depth = if deep { 100 } else { 24 };
     if *done == 0 && t > 0.5 {
         *done = 1;
         for (e, c) in &them {
@@ -2371,7 +2375,7 @@ fn waves_script(s: Res<Scenario>, mut sim: ResMut<SimWorld>, mut commands: Comma
         let of = std::env::var("PLATYPUS_WAVES_OF").unwrap_or_else(|_| "water".into());
         let liquid = sim.materials().expect_id(&of);
         for x in x0..x1 {
-            for y in fl - 24..fl {
+            for y in fl - depth..fl {
                 sim.queue(WorldEdit::Paint { center: CellPos::new(x, y), radius: 0, material: liquid, overwrite: true });
             }
         }
@@ -2383,7 +2387,7 @@ fn waves_script(s: Res<Scenario>, mut sim: ResMut<SimWorld>, mut commands: Comma
     if *done == 1 && t > 3.0 {
         *done = 2;
         if let Ok(mut k) = player.single_mut() {
-            k.body.pos = Vec2::new((x0 + x1) as f32 / 2.0, fl as f32 + 70.0);
+            k.body.pos = Vec2::new(if deep { x0 as f32 + 50.0 } else { (x0 + x1) as f32 / 2.0 }, fl as f32 + if deep { -30.0 } else { 70.0 });
             k.body.vel = Vec2::ZERO;
             k.prev_pos = k.body.pos;
         }
@@ -2393,7 +2397,8 @@ fn waves_script(s: Res<Scenario>, mut sim: ResMut<SimWorld>, mut commands: Comma
         let water = sim.materials().expect_id("water");
         sim.world.splash([(x0 + 35) as f32, fl as f32 + 30.0], water, 40, 1.5);
     }
-    if t > 5.0 { keys.press(KeyCode::KeyD) } else { keys.release(KeyCode::KeyD) }
+    if t > 5.0 && (!deep || t < 8.0) { keys.press(KeyCode::KeyD) } else { keys.release(KeyCode::KeyD) }
+    if deep && ((t > 5.0 && t < 5.5) || (t > 6.5 && t < 8.0)) { keys.press(KeyCode::KeyW) } else if deep { keys.release(KeyCode::KeyW) }
 }
 
 /// Rabbits in pits: one they can leap out of (9 deep: over a hop, under

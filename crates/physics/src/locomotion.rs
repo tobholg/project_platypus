@@ -35,6 +35,11 @@ pub struct Intent {
     pub crouch: bool,
 }
 
+/// A stroke swum by holding a way (`swim_hold`), of one kicked with jump:
+/// how hard, and how long till the next.
+const HELD_STROKE: f32 = 0.85;
+const HELD_WAIT: f32 = 1.2;
+
 /// A crouch's pace on the ground, of the run.
 pub const CROUCH_PACE: f32 = 0.25;
 
@@ -198,6 +203,11 @@ pub struct MovementStats {
     pub swim_stroke: f32,
     /// Seconds between strokes while jump is held in water.
     pub swim_stroke_every: f32,
+    /// Under water and off the ground, holding a direction strokes that
+    /// way by itself (`HELD_STROKE` of a stroke, a little slower): no need
+    /// to hold jump (which stays the harder kick). The player's.
+    #[serde(default)]
+    pub swim_hold: bool,
     /// Flyers (birds, bats): 0 = can't fly. A flyer in the air (or steering
     /// up off the ground) flies: its velocity steers toward (move_x,
     /// move_y) × this, at `fly_accel`, sinking slowly when it isn't steering
@@ -311,6 +321,7 @@ impl Default for MovementStats {
             swim_max_fall: 142.0,
             swim_stroke: 225.0,
             swim_stroke_every: 0.35,
+            swim_hold: false,
             rocket_time: 0.0,
             rocket_thrust: 3900.0,
             rocket_speed: 345.0,
@@ -406,6 +417,8 @@ pub struct Locomotion {
     leap: f32,
     /// Seconds to the next swim stroke, while jump is held in water.
     stroke_left: f32,
+    /// Seconds since its last swim stroke.
+    since_stroke: f32,
     /// Rocket boots' fuel left (seconds).
     pub rocket_left: f32,
     /// Seconds since the rocket boots last fired (or were held on empty).
@@ -468,6 +481,7 @@ impl Default for Locomotion {
             prev_jump: false,
             prev_dash: false,
             stroke_left: 0.0,
+            since_stroke: 60.0,
             rocket_left: 0.0,
             rocket_rest: 0.0,
             rocket_hold: false,
@@ -524,6 +538,11 @@ impl Locomotion {
     /// Weightless, floating (not flying, not swimming) last tick.
     pub fn floating(&self) -> bool {
         self.floating
+    }
+
+    /// Seconds since its last swim stroke (long, if it never has).
+    pub fn since_stroke(&self) -> f32 {
+        self.since_stroke
     }
 
     /// Its rocket boots' fuel left, a share of all of it (1 without any).
@@ -622,7 +641,9 @@ impl Locomotion {
 
         let wet = self.contacts.submerged;
         // Swimming (jump held in water) you tread water: no sinking.
-        let treading = intent.jump && wet > 0.3;
+        // (Or, one that swims by holding a way, a way held, off the bottom.)
+        let swum = s.swim_hold && !grounded && (intent.move_x != 0.0 || intent.move_y > 0.0);
+        let treading = (intent.jump || swum) && wet > 0.3;
         let gravity_scale = if treading { 1.0 - wet } else { 1.0 - wet * (1.0 - s.swim_gravity) };
 
         // Knocked back: physics only.
@@ -863,19 +884,26 @@ impl Locomotion {
         // strokes.)
         let rocket_ready = s.rocket_time > 0.0 && self.rocket_left > 0.0;
         self.stroke_left -= dt;
+        self.since_stroke += dt;
+        // (Holding a way under water, off the ground: strokes of its own.)
+        let steer = Vec2::new(intent.move_x, intent.move_y);
+        // (On the bottom it walks, till it holds a way up: then it's off.)
+        let held = s.swim_hold && !intent.jump && (!grounded || intent.move_y > 0.3) && self.contacts.submerged > 0.6 && steer.length_squared() > 0.09;
         // At the surface (its head out), a jump is a real jump: out of the
         // water, onto the bank.
         if swimming && jump_pressed && self.contacts.submerged < BREACH {
             body.vel.y = s.jump_speed() * BREACH_SPEED;
             self.stroke_left = s.swim_stroke_every;
+            self.since_stroke = 0.0;
             self.buffer = 0.0;
             self.rising_from_jump = true;
             ev.jumped = true;
-        } else if swimming && intent.jump && (jump_pressed || (self.stroke_left <= 0.0 && !rocket_ready)) {
-            let steer = Vec2::new(intent.move_x, intent.move_y);
+        } else if swimming && (intent.jump || held) && (jump_pressed || (self.stroke_left <= 0.0 && (held || !rocket_ready))) {
             let dir = if steer.length_squared() > 0.01 { steer.normalize() } else { Vec2::Y };
-            body.vel = body.vel * 0.35 + dir * s.swim_stroke;
-            self.stroke_left = s.swim_stroke_every;
+            let (push, wait) = if held { (HELD_STROKE, HELD_WAIT) } else { (1.0, 1.0) };
+            body.vel = body.vel * 0.35 + dir * s.swim_stroke * push;
+            self.stroke_left = s.swim_stroke_every * wait;
+            self.since_stroke = 0.0;
             self.buffer = 0.0;
             ev.jumped = true;
         }

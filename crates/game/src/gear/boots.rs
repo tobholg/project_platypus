@@ -77,16 +77,24 @@ fn wrap(a: f32) -> f32 {
 
 /// Turned as its boots push: see the module notes. (Recoil's spin,
 /// `zerog::Turning`, gives way to them.)
-pub fn lean(mut commands: Commands, time: Res<Time>, mut q: Query<(Entity, &Kinematics, Option<&mut Lean>, Has<crate::zerog::Turning>, &mut Transform)>) {
+pub fn lean(mut commands: Commands, time: Res<Time>, mut q: Query<(Entity, &Kinematics, Option<&mut Lean>, Has<crate::zerog::Turning>, &mut Transform, &crate::creatures::body::animation::Animator)>) {
     let dt = time.delta_secs();
-    for (e, k, lean, turning, mut tf) in &mut q {
-        let firing = k.loco.rocketing();
+    for (e, k, lean, turning, mut tf, anim) in &mut q {
+        // (Swimming, one that has a swim drawn lies the way it goes, as
+        // one whose boots fire does the way they push.)
+        let swim = anim.def.animations.contains_key("swim") && crate::creatures::body::animation::swimming(k) && k.body.vel.length() > 20.0;
+        let firing = k.loco.rocketing() || swim;
         if lean.is_none() && !firing {
             continue;
         }
         let t = k.loco.thrust();
         let target = if !firing {
             0.0
+        } else if swim {
+            // (Going all but straight down it stays upright: dropping back
+            // from the surface isn't a dive.)
+            let v = k.body.vel;
+            if v.y < 0.0 && v.x.abs() < -v.y * 0.6 { 0.0 } else { -v.x.atan2(v.y) }
         } else if k.loco.floating() || k.loco.contacts.submerged > 0.5 {
             -t.x.atan2(t.y)
         } else {

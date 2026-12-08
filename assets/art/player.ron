@@ -893,6 +893,68 @@
         // gear/boots.rs). Braking (pushing against the way it's going):
         // the knees up, the arms out ahead. Weightless, touching nothing:
         // adrift, the arms floating up and down, the body bobbing.
+        // Swimming, drawn upright: the game turns him to lie the way he
+        // goes (`gear/boots.rs`, `lean`). A stroke: the arms pulled down
+        // from ahead of him to his sides, his knees drawn up; gathered at
+        // his chest; then reached out ahead again, legs straight, and the
+        // glide, his feet fluttering. Treading water: arms out, sculling,
+        // legs working under him.
+        "swim_pull_1": [
+            (part: "pack", at: (17, 19), tag: "pack"),
+            (part: "arm_far", at: (27, 21), turn: 105, shade: 0.72, tag: "back_arm"),
+            (part: "legs_straight", at: (16, 34)),
+            (part: "hero_torso", at: (17, 19)),
+            (part: "hero_head", at: (17, 8)),
+            (part: "arm_near", at: (19, 23), turn: 95, outline: true, tag: "front_arm"),
+        ],
+        "swim_pull_2": [
+            (part: "pack", at: (17, 19), tag: "pack"),
+            (part: "arm_far", at: (26, 22), turn: 25, shade: 0.72, tag: "back_arm"),
+            (part: "legs_rise", at: (16, 33)),
+            (part: "hero_torso", at: (17, 19)),
+            (part: "hero_head", at: (17, 8)),
+            (part: "arm_near", at: (18, 22), turn: 15, outline: true, tag: "front_arm"),
+        ],
+        "swim_recover": [
+            (part: "pack", at: (17, 19), tag: "pack"),
+            (part: "arm_pump_fwd", at: (28, 22), shade: 0.72, tag: "back_arm"),
+            (part: "legs_rise", at: (16, 33)),
+            (part: "hero_torso", at: (17, 19)),
+            (part: "hero_head", at: (17, 8)),
+            (part: "arm_pump_fwd", at: (19, 21), outline: true, tag: "front_arm"),
+        ],
+        "swim_reach_a": [
+            (part: "pack", at: (17, 19), tag: "pack"),
+            (part: "arm_far", at: (26, 20), turn: 172, shade: 0.72, tag: "back_arm"),
+            (part: "legs_straight", at: (16, 34)),
+            (part: "hero_torso", at: (17, 19)),
+            (part: "hero_head", at: (17, 8)),
+            (part: "arm_near", at: (20, 22), turn: 164, outline: true, tag: "front_arm"),
+        ],
+        "swim_reach_b": [
+            (part: "pack", at: (17, 19), tag: "pack"),
+            (part: "arm_far", at: (26, 20), turn: 172, shade: 0.72, tag: "back_arm"),
+            (part: "legs_drop", at: (15, 33)),
+            (part: "hero_torso", at: (17, 19)),
+            (part: "hero_head", at: (17, 8)),
+            (part: "arm_near", at: (20, 22), turn: 164, outline: true, tag: "front_arm"),
+        ],
+        "tread_a": [
+            (part: "pack", at: (17, 19), tag: "pack"),
+            (part: "arm_far", at: (26, 22), turn: 75, shade: 0.72, tag: "back_arm"),
+            (part: "legs_rise", at: (16, 33)),
+            (part: "hero_torso", at: (17, 19)),
+            (part: "hero_head", at: (17, 8)),
+            (part: "arm_near", at: (18, 23), turn: 50, outline: true, tag: "front_arm"),
+        ],
+        "tread_b": [
+            (part: "pack", at: (17, 19), tag: "pack"),
+            (part: "arm_far", at: (26, 22), turn: 50, shade: 0.72, tag: "back_arm"),
+            (part: "legs_drop", at: (15, 33)),
+            (part: "hero_torso", at: (17, 19)),
+            (part: "hero_head", at: (17, 8)),
+            (part: "arm_near", at: (18, 23), turn: 78, outline: true, tag: "front_arm"),
+        ],
         "fly": [
             (part: "pack", at: (17, 19), tag: "pack"),
             (part: "arm_far", at: (26, 22), turn: -25, shade: 0.72, tag: "back_arm"),
@@ -1055,6 +1117,11 @@
         "rocket": (frames: ["fly"], fps: 5),
         "brake": (frames: ["brake"], fps: 5),
         "float": (frames: ["float_a", "float_b", "float_b_up", "float_c_up", "float_c", "float_b"], fps: 3),
+        // In water, off the ground. `swim`: a stroke's frames, then the
+        // glide's two (animation.rs picks the frame by how long since
+        // the stroke). `tread`: staying where he is.
+        "swim": (frames: ["swim_pull_1", "swim_pull_2", "swim_recover", "swim_reach_a", "swim_reach_b"], fps: 10, looping: false),
+        "tread": (frames: ["tread_a", "tread_b"], fps: 3),
         "dash": (frames: ["dash"], fps: 5),
         "wall": (frames: ["wall"], fps: 5),
         "hurt": (frames: ["hurt"], fps: 5),

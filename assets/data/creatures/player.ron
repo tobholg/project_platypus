@@ -24,6 +24,8 @@
         // (It turns the moment you do: the creatures' hold, against their
         // flipping round in tight places, isn't for you.)
         turn_hold: 0,
+        // (Under water, holding a way swims that way: strokes of its own.)
+        swim_hold: true,
         run_speed: 143,
         ground_accel: 2100,
         ground_decel: 2700,

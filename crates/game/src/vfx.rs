@@ -141,7 +141,7 @@ impl Plugin for VfxPlugin {
         app.init_resource::<Sparks>()
             .init_resource::<SparkMeshes>()
             .add_systems(Startup, make_halo)
-            .add_systems(Update, (step_sparks, air_puffs, dash_puffs, sprint_dust, falling_leaves))
+            .add_systems(Update, (step_sparks, air_puffs, dash_puffs, sprint_dust, falling_leaves, stroke_bubbles))
             .add_systems(PostUpdate, draw_sparks);
     }
 }
@@ -315,6 +315,32 @@ fn sprint_dust(time: Res<Time>, bodies: Query<&crate::creatures::Kinematics>, mu
         sparks.emit(&DASH_DUST, 5, heels, Vec2::new(-way, 0.35), Vec2::ZERO);
     }
 }
+
+/// A swimmer's stroke: a few bubbles off its hands, rising.
+fn stroke_bubbles(bodies: Query<(Entity, &crate::creatures::Kinematics)>, mut sparks: ResMut<Sparks>, mut last: Local<std::collections::HashMap<Entity, f32>>) {
+    last.retain(|e, _| bodies.contains(*e));
+    for (e, k) in &bodies {
+        let now = k.loco.since_stroke();
+        let before = last.insert(e, now).unwrap_or(now);
+        if now < before && k.loco.contacts.submerged > 0.5 {
+            let back = -k.body.vel.normalize_or(Vec2::Y);
+            sparks.emit(&BUBBLES, 6, k.body.pos + back * 4.0, back, k.body.vel * 0.15);
+        }
+    }
+}
+
+static BUBBLES: std::sync::LazyLock<Emitter> = std::sync::LazyLock::new(|| Emitter {
+    count: 6.0,
+    life: (0.5, 1.2),
+    colors: vec![(230, 244, 255), (176, 214, 246), (140, 190, 236)],
+    speed: 46.0,
+    spread: 1.3,
+    gravity: -55.0,
+    drag: 2.4,
+    size: 1.2,
+    jitter: 7.0,
+    glow: false,
+});
 
 /// Leaves coming down off the trees in view, one now and then, more in a
 /// wind: each from a leaf of a crown, its colour, fluttering down and
