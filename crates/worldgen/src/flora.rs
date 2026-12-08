@@ -29,6 +29,12 @@ pub struct Blob {
     pub x: f32,
     pub y: f32,
     pub r: f32,
+    /// How lit it is against the rest of its crown (about -0.3 under
+    /// others … 0.2 on top, in the open).
+    pub lit: f32,
+    /// How near the eye it is against the others (0 back … 1 front): the
+    /// nearest at a cell is the one seen, and the near ones hide limbs.
+    pub near: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -41,6 +47,9 @@ pub struct Tree {
     pub girth: f32,
     /// Sideways drift of the trunk at the top (cells).
     pub lean: f32,
+    /// The share of its height that's bole: the trunk up to where it
+    /// first forks (1: a trunk all the way up, a conifer's).
+    pub stem: f32,
     pub branches: Vec<Branch>,
     pub blobs: Vec<Blob>,
     /// Conifers: needle tiers, bottom first.
@@ -53,7 +62,13 @@ pub struct Tree {
     pub grow: f32,
     /// Bounding box (min x, min y, max x, max y) for quick rejects.
     pub bbox: (i32, i32, i32, i32),
+    /// Which branches and blobs reach each band of rows (`BAND` cells
+    /// high, from the box's foot), in their order: a cell asks only those.
+    bands: Vec<(Vec<u16>, Vec<u16>)>,
 }
+
+/// Rows a band (`Tree::bands`).
+const BAND: i32 = 12;
 
 /// What a tree puts at a cell, and a shade (0 dark … 255 light) for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,11 +120,104 @@ const CLUSTER_MAX: f32 = 45.0;
 /// A cluster of foliage: one big blob and several smaller ones around it.
 fn foliage(blobs: &mut Vec<Blob>, rng: &mut Rng, cx: f32, cy: f32, r: f32) {
     let r = r.min(CLUSTER_MAX);
-    blobs.push(Blob { x: cx, y: cy, r });
+    let near = unit(rng) * 0.9;
+    blobs.push(Blob { x: cx, y: cy, r, lit: 0.0, near });
     for _ in 0..(3 + rng.next_u32() % 3) {
         let a = unit(rng) * std::f32::consts::TAU;
         let d = r * range(rng, 0.45, 0.8);
-        blobs.push(Blob { x: cx + a.cos() * d, y: cy + a.sin() * d * 0.7 + r * 0.15, r: r * range(rng, 0.55, 0.8) });
+        blobs.push(Blob { x: cx + a.cos() * d, y: cy + a.sin() * d * 0.7 + r * 0.15, r: r * range(rng, 0.55, 0.8), lit: 0.0, near: near + unit(rng) * 0.1 });
+    }
+}
+
+/// How much thinner a bole is at its top than at its foot.
+const BOLE_TAPER: f32 = 0.38;
+/// A limb this thin (cells across) or thinner ends in leaves.
+const TWIG: f32 = 1.6;
+
+/// A broadleaf's way of growing, its own: how wide its limbs fork
+/// (radians), how crooked they are (radians a length), how hard they turn
+/// up toward the light, and how far out from its foot its crown reaches
+/// before its limbs turn up (cells).
+#[derive(Clone, Copy)]
+struct Habit {
+    spread: f32,
+    kink: f32,
+    up: f32,
+    wide: f32,
+}
+
+struct Grower<'a> {
+    rng: &'a mut Rng,
+    branches: &'a mut Vec<Branch>,
+    /// Where twigs end: x, y, how big a clump (about 1).
+    tips: &'a mut Vec<(f32, f32, f32)>,
+    habit: Habit,
+    /// The tree's foot (x) and its height.
+    root: f32,
+    h: f32,
+}
+
+impl Grower<'_> {
+    /// A limb from `from`, heading `angle` (radians from straight up, to
+    /// the right positive), `len` long, `thick` across where it starts:
+    /// two or three kinked lengths, a shoot off its side now and then,
+    /// and at its end a fork, or leaves.
+    fn limb(&mut self, from: (f32, f32), mut angle: f32, len: f32, thick: f32, depth: u32) {
+        let parts = if len > 22.0 { 3 } else { 2 };
+        let end_thick = (thick * 0.86).max(1.3);
+        let mut at = from;
+        for k in 0..parts {
+            // Crooked; turning up toward the light, harder the further it
+            // leans over, and once it's as far out as this tree spreads.
+            let out = ((at.0 - self.root).abs() / self.habit.wide).min(1.5);
+            let turn = self.habit.up * (0.35 + out * out) * if depth == 0 { 1.4 } else { 1.0 };
+            angle += range(self.rng, -self.habit.kink, self.habit.kink) - angle * turn * 0.45;
+            // (Never down: a limb sags to level at the most.)
+            angle = angle.clamp(-1.45, 1.45);
+            let l = len / parts as f32 * range(self.rng, 0.8, 1.2);
+            let mut to = (at.0 + angle.sin() * l, at.1 + angle.cos() * l);
+            let most = (TREE_REACH - 30) as f32;
+            to.0 = to.0.clamp(self.root - most, self.root + most);
+            let t = |k: u32| thick + (end_thick - thick) * k as f32 / parts as f32;
+            self.branches.push(Branch { from: at, to, thick: (t(k), t(k + 1)) });
+            // A shoot off its side: thin, short, well out from it.
+            if k + 1 < parts && thick > 2.6 && self.rng.chance(70) {
+                let side = if self.rng.coin() { 1.0 } else { -1.0 };
+                let a = (angle + side * range(self.rng, 0.6, 1.1)).clamp(-1.4, 1.4);
+                let short = len * range(self.rng, 0.4, 0.6);
+                self.limb(to, a, short, (thick * 0.42).max(1.4), depth + 2);
+            }
+            // (Leaves along a thin limb too, so a crown's a mass with gaps
+            // in it, not tufts on sticks.)
+            if thick < 3.4 && k + 1 < parts {
+                self.tips.push((to.0, to.1, 0.75));
+            }
+            at = to;
+        }
+        if end_thick <= TWIG || depth >= 6 {
+            self.tips.push((at.0, at.1, (0.8 + 0.12 * end_thick).min(1.3)));
+            return;
+        }
+        let next = len * range(self.rng, 0.76, 0.92);
+        self.fork(at, angle, next, end_thick, depth + 1);
+    }
+
+    /// A limb's end forks in two (now and then three): the wood shared
+    /// out between them, the thicker keeping nearer the way it was going,
+    /// the thinner the shorter.
+    fn fork(&mut self, at: (f32, f32), angle: f32, len: f32, thick: f32, depth: u32) {
+        let share = range(self.rng, 0.3, 0.5);
+        let spread = self.habit.spread * range(self.rng, 0.75, 1.25);
+        let side = if self.rng.coin() { 1.0 } else { -1.0 };
+        // (A little more wood after a fork than before it, as trees have.)
+        let (big, small) = (thick * (1.0 - share).powf(0.42), (thick * share.powf(0.42)).max(1.3));
+        self.limb(at, angle - side * spread * share, len, big.max(1.3), depth);
+        self.limb(at, angle + side * spread * (1.0 - share), len * (0.6 + share * 0.7), small, depth);
+        if thick > 4.0 && self.rng.chance(60) {
+            let a = angle + range(self.rng, -0.25, 0.25);
+            self.limb(at, a, len * 0.7, (thick * 0.4).max(1.3), depth + 1);
+        }
+        let _ = self.h;
     }
 }
 
@@ -145,7 +253,7 @@ impl Tree {
             .collect();
         let reach = tiers.iter().map(|t| t.half).fold(0.0, f32::max) + 4.5;
         let bbox = ((x as f32 - reach - lean.abs()) as i32 - 3, base - ROOTS, (x as f32 + reach + lean.abs()) as i32 + 3, hi as i32 + 3);
-        Tree { x, base, height, girth, lean, branches: Vec::new(), blobs: Vec::new(), tiers, species: Species::Conifer, snowy, grow, bbox }
+        Tree { x, base, height, girth, lean, stem: 1.0, branches: Vec::new(), blobs: Vec::new(), tiers, species: Species::Conifer, snowy, grow, bbox, bands: Vec::new() }
     }
 
     fn broadleaf(x: i32, base: i32, rng: &mut Rng, species: Species, grow: f32) -> Tree {
@@ -161,45 +269,56 @@ impl Tree {
         let height = (range(rng, 69.0, 99.0) * size) as i32;
         let h = height as f32;
         let girth = (range(rng, 4.5, 6.6) * size.powf(0.9)).max(3.0);
-        let lean = range(rng, -0.08, 0.08) * h;
-        let trunk_x = |t: f32| x as f32 + 0.5 + lean * t * t;
+        // Grown, not assembled. A bole, leaning, up to where it first
+        // forks; from there limbs, each a few kinked lengths reaching up
+        // and out, forking in turn into thinner ones (the thicker child
+        // keeps nearer the way it was going) till they're twigs; a clump
+        // of leaves at each twig's end. Its habit is its own: how low it
+        // forks, how wide it spreads, how crooked it is.
+        let habit = Habit {
+            spread: range(rng, 0.45, 1.0),
+            kink: range(rng, 0.12, 0.38),
+            up: range(rng, 0.25, 0.6),
+            wide: h * range(rng, 0.42, 0.7),
+        };
+        let stem = range(rng, 0.26, 0.55);
+        let lean = range(rng, -0.16, 0.16) * h * stem;
+        let top = (x as f32 + 0.5 + lean, base as f32 + h * stem);
+        let width = (girth * (1.0 - BOLE_TAPER) * 2.0).max(2.4);
 
         let mut branches = Vec::new();
+        let mut tips: Vec<(f32, f32, f32)> = Vec::new();
+        // (The bole runs on the way it leans as it ends.)
+        let heading = (2.0 * lean / (h * stem)).atan() + range(rng, -0.12, 0.12);
+        let first = h * range(rng, 0.22, 0.32);
+        Grower { rng, branches: &mut branches, tips: &mut tips, habit, root: x as f32 + 0.5, h }.fork(top, heading, first, width, 0);
+
+        // Leaves: a clump at each tip, bigger on a big tree. Lit by where
+        // it is in the crown: the top ones and the ones with nothing over
+        // them bright, the ones under others dark.
         let mut blobs = Vec::new();
-
-        // Crown on top of the trunk.
-        let top = (trunk_x(1.0), base as f32 + h);
-        let r = h * range(rng, 0.22, 0.28);
-        foliage(&mut blobs, rng, top.0, top.1 + h * 0.02, r);
-
-        let n = 3 + (rng.next_u32() % 3) as usize + (size > 1.2) as usize * 2;
-        let mut side = if rng.coin() { 1.0 } else { -1.0 };
-        for k in 0..n {
-            side = -side;
-            let t = 0.38 + 0.52 * (k as f32 + unit(rng) * 0.6) / n as f32;
-            let from = (trunk_x(t), base as f32 + h * t);
-            let len = h * range(rng, 0.24, 0.4) * (1.2 - t * 0.55);
-            let angle = range(rng, 0.35, 0.95); // radians above horizontal
-            let to = (from.0 + side * len * angle.cos(), from.1 + len * angle.sin());
-            let thick0 = (girth * range(rng, 0.55, 0.75) * (1.25 - t * 0.6)).max(2.1);
-            branches.push(Branch { from, to, thick: (thick0, (thick0 * 0.45).max(1.35)) });
-            // A twig from the middle, angled further out.
-            if rng.chance(170) {
-                let m = (from.0 + (to.0 - from.0) * 0.55, from.1 + (to.1 - from.1) * 0.55);
-                let tl = len * range(rng, 0.35, 0.5);
-                let ta = angle + range(rng, 0.2, 0.5);
-                let tt = (m.0 + side * tl * ta.cos() * 0.6, m.1 + tl * ta.sin());
-                branches.push(Branch { from: m, to: tt, thick: ((thick0 * 0.5).max(1.35), 1.2) });
-                let r = h * range(rng, 0.11, 0.15);
-                foliage(&mut blobs, rng, tt.0, tt.1, r);
+        let clump = (h * 0.105).clamp(10.0, 30.0);
+        let crown_top = tips.iter().map(|t| t.1).fold(top.1, f32::max);
+        let crown_low = tips.iter().map(|t| t.1).fold(crown_top, f32::min);
+        for k in 0..tips.len() {
+            let (tx, ty, big) = tips[k];
+            let r = clump * big * range(rng, 0.85, 1.25);
+            let over = tips.iter().filter(|o| o.1 > ty + r * 0.6 && (o.0 - tx).abs() < r * 1.4).count() as f32;
+            let high = (ty - crown_low) / (crown_top - crown_low).max(1.0);
+            let lit = (0.16 * high - 0.06 * over.min(3.0)).clamp(-0.2, 0.16);
+            let first = blobs.len();
+            foliage(&mut blobs, rng, tx, ty + r * 0.25, r);
+            for b in &mut blobs[first..] {
+                b.lit = lit;
             }
-            let r = h * range(rng, 0.15, 0.2);
-            foliage(&mut blobs, rng, to.0, to.1 + 1.5, r);
-            // Leaves partway along the branch too, so the canopy reads as one mass.
-            let mid = (from.0 + (to.0 - from.0) * 0.6, from.1 + (to.1 - from.1) * 0.6 + h * 0.04);
-            blobs.push(Blob { x: mid.0, y: mid.1, r: h * range(rng, 0.1, 0.13) });
         }
 
+        // (Kept in its reach: `TREE_REACH`.)
+        let most = (TREE_REACH - 4) as f32;
+        for b in &mut blobs {
+            let room = most - b.r * 1.3;
+            b.x = b.x.clamp(x as f32 - room, x as f32 + room);
+        }
         let mut bbox = (x - (girth * 2.0) as i32 - 3, base - ROOTS, x + (girth * 2.0) as i32 + 3, base + height);
         for b in &blobs {
             bbox.0 = bbox.0.min((b.x - b.r * 1.3) as i32);
@@ -207,10 +326,25 @@ impl Tree {
             bbox.3 = bbox.3.max((b.y + b.r * 1.3) as i32 + 1);
         }
         for b in &branches {
-            bbox.0 = bbox.0.min(b.to.0 as i32 - 3);
-            bbox.2 = bbox.2.max(b.to.0 as i32 + 3);
+            bbox.0 = bbox.0.min(b.from.0.min(b.to.0) as i32 - 4);
+            bbox.2 = bbox.2.max(b.from.0.max(b.to.0) as i32 + 4);
+            bbox.3 = bbox.3.max(b.from.1.max(b.to.1) as i32 + 4);
         }
-        Tree { x, base, height, girth, lean, branches, blobs, tiers: Vec::new(), species, snowy: false, grow, bbox }
+        let mut bands = vec![(Vec::new(), Vec::new()); ((bbox.3 - bbox.1) / BAND + 1) as usize];
+        let band = |y: f32| (((y.floor() as i32).clamp(bbox.1, bbox.3) - bbox.1) / BAND) as usize;
+        for (i, b) in branches.iter().enumerate() {
+            let reach = b.thick.0 * 0.5 + 1.5;
+            for k in band(b.from.1.min(b.to.1) - reach)..=band(b.from.1.max(b.to.1) + reach) {
+                bands[k].0.push(i as u16);
+            }
+        }
+        for (i, b) in blobs.iter().enumerate() {
+            let reach = b.r * 1.25 / 1.15 + 1.5;
+            for k in band(b.y - reach)..=band(b.y + reach) {
+                bands[k].1.push(i as u16);
+            }
+        }
+        Tree { x, base, height, girth, lean, stem, branches, blobs, tiers: Vec::new(), species, snowy: false, grow, bbox, bands }
     }
 
     /// Is a cell inside a conifer's needles? (The ragged edge is noise.)
@@ -252,10 +386,14 @@ impl Tree {
         let (xf, yf) = (x as f32 + 0.5, y as f32 + 0.5);
 
         // Trunk: flared roots, taper, a gentle lean.
-        if y <= self.base + self.height {
-            let t = ((yf - self.base as f32) / self.height as f32).clamp(0.0, 1.0);
-            let flare = if t < 0.1 { 1.0 + 0.9 * (1.0 - t / 0.1).powi(2) } else { 1.0 };
-            let mut half = (self.girth * (1.0 - 0.55 * t) * flare).max(1.35);
+        let bole = self.height as f32 * self.stem;
+        if yf <= self.base as f32 + bole + 0.5 {
+            let t = ((yf - self.base as f32) / bole).clamp(0.0, 1.0);
+            // (As far up it as a whole trunk's flare went.)
+            let low = t * self.stem;
+            let flare = if low < 0.1 { 1.0 + 0.9 * (1.0 - low / 0.1).powi(2) } else { 1.0 };
+            let taper = if self.stem < 1.0 { BOLE_TAPER } else { 0.55 };
+            let mut half = (self.girth * (1.0 - taper * t) * flare).max(1.35);
             // A conifer's trunk is a thin line through its needles.
             if self.species == Species::Conifer && self.tiers.first().is_some_and(|t| yf > t.bottom) {
                 half = half.min(1.5);
@@ -266,15 +404,33 @@ impl Tree {
                 return Some(TreePart::Wood(bark(u, x, y)));
             }
         }
-        for b in &self.branches {
+        // (A twig in the leaves is hidden by them: `twig`.)
+        let mut twig = false;
+        let (mut limb, mut limb_bark) = (false, 0u8);
+        let band = self.bands.get(((y - y0) / BAND) as usize);
+        for b in band.iter().flat_map(|b| &b.0).map(|&i| &self.branches[i as usize]) {
+            let reach = b.thick.0 * 0.5 + 1.0;
+            if xf < b.from.0.min(b.to.0) - reach || xf > b.from.0.max(b.to.0) + reach || yf < b.from.1.min(b.to.1) - reach || yf > b.from.1.max(b.to.1) + reach {
+                continue;
+            }
             let (d, t) = segment_distance((xf, yf), b.from, b.to);
             // At least ~0.75 so a diagonal branch stays edge-connected
             // (corner-only pixels break off as floating specks).
             let half = ((b.thick.0 + (b.thick.1 - b.thick.0) * t) * 0.5 + 0.15).max(0.75);
             if d <= half {
+                if half < TWIG_HIDDEN {
+                    twig = true;
+                    continue;
+                }
                 // Branches: lit from above.
                 let u = ((yf - (b.from.1 + (b.to.1 - b.from.1) * t)) / half).clamp(-1.0, 1.0);
-                return Some(TreePart::Wood(bark(u, x, y)));
+                // (The thick ones are never hidden.)
+                if half >= LIMB_SHOWN {
+                    return Some(TreePart::Wood(bark(u, x, y)));
+                }
+                limb = true;
+                limb_bark = bark(u, x, y);
+                break;
             }
         }
         if self.species == Species::Conifer {
@@ -288,9 +444,10 @@ impl Tree {
             let light = (0.62 - 0.4 * u + 0.12 * across).clamp(0.0, 1.0);
             return Some(TreePart::Leaves(Foliage::Needles, (light * 150.0) as u8));
         }
-        // Leaves: take the blob this cell is deepest inside, for its lighting.
-        let mut best: Option<(f32, f32)> = None; // (depth, light)
-        for b in &self.blobs {
+        // Leaves: the clump nearest the eye here is the one seen, lit from
+        // above: bright on its top, dark under, so each clump reads as one.
+        let mut best: Option<(f32, f32, f32)> = None; // (near, depth, light)
+        for b in band.iter().flat_map(|b| &b.1).map(|&i| &self.blobs[i as usize]) {
             let (dx, dy) = (xf - b.x, (yf - b.y) * 1.15);
             let d2 = dx * dx + dy * dy;
             let outer = b.r * 1.25;
@@ -303,22 +460,39 @@ impl Tree {
             let d = d2.sqrt().max(1e-3);
             let dir = [(dx / d) as f64 * 1.6 + b.x as f64 * 0.37, (dy / d) as f64 * 1.6 + b.y as f64 * 0.37];
             let ragged = b.r * (1.0 + 0.25 * edge.get(dir) as f32);
-            if d <= ragged {
+            if d <= ragged && best.is_none_or(|(near, ..)| b.near > near) {
                 let depth = 1.0 - d / ragged;
-                if best.is_none_or(|(v, _)| depth > v) {
-                    // Lighter towards the top-right of each blob, darker deep inside.
-                    let light = (0.55 + 0.4 * (yf - b.y) / b.r + 0.2 * (xf - b.x) / b.r - 0.25 * depth).clamp(0.0, 1.0);
-                    best = Some((depth, light));
-                }
+                let light = (0.5 + 0.62 * (yf - b.y) / b.r + 0.14 * (xf - b.x) / b.r + b.lit).clamp(0.0, 1.0);
+                best = Some((b.near, depth, light));
             }
         }
+        let best = best.map(|(near, depth, light)| (depth, light, near));
+        // (A limb behind a near clump is hidden by it.)
+        if limb && best.is_some_and(|(depth, _, near)| near > 0.3 && depth > 0.12) {
+            limb = false;
+            twig = true;
+        }
+        if limb {
+            return Some(TreePart::Wood(limb_bark));
+        }
+        let best = best.map(|(depth, light, _)| (depth, light));
+        // (A twig shows where its leaves are thin, and where there are none.)
+        if twig && best.is_none_or(|(depth, _)| depth < 0.3) {
+            return Some(TreePart::Wood(bark(0.0, x, y)));
+        }
         best.map(|(_, light)| {
-            let jitter = edge.get([x as f64 * 0.9, y as f64 * 0.9]) as f32 * 0.25;
+            let jitter = edge.get([x as f64 * 0.9, y as f64 * 0.9]) as f32 * 0.12;
             let foliage = if self.species == Species::Elder { Foliage::Dark } else { Foliage::Leaves };
             TreePart::Leaves(foliage, ((light + jitter).clamp(0.0, 1.0) * 255.0) as u8)
         })
     }
 }
+
+/// A branch thinner than this (half its width, cells) is hidden by the
+/// leaves it's in.
+const TWIG_HIDDEN: f32 = 1.7;
+/// One this thick (half its width) or thicker shows through any leaves.
+const LIMB_SHOWN: f32 = 3.4;
 
 /// Bark shade across a trunk or branch: dark on the left/bottom, lit on the
 /// right/top, with vertical grain.
@@ -372,7 +546,9 @@ impl Forest {
                 continue;
             }
             let (species, snowy, grow) = kind(x);
-            trees.push(Tree::plan(x, surface(x), &mut rng, species, snowy, grow));
+            // (Each grown from its own seed: how one grows doesn't turn on
+            // how many twigs the last one had.)
+            trees.push(Tree::plan(x, surface(x), &mut Rng::seeded(&[seed, 0x7EE7, x as u64]), species, snowy, grow));
         }
         trees.sort_by_key(|t| t.span().0);
         Forest { trees }
@@ -398,6 +574,53 @@ impl Forest {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `PLATYPUS_TREE_SHEET=file.ppm` (and `PLATYPUS_TREE_SEED`): a sheet of
+    /// trees as they'd stand in the world, to look at.
+    #[test]
+    fn a_sheet_of_trees() {
+        let Ok(path) = std::env::var("PLATYPUS_TREE_SHEET") else { return };
+        let seed = std::env::var("PLATYPUS_TREE_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(1u64);
+        let species = match std::env::var("PLATYPUS_TREE_KIND").as_deref() {
+            Ok("elder") => Species::Elder,
+            Ok("conifer") => Species::Conifer,
+            _ => Species::Broadleaf,
+        };
+        let edge = Perlin::new(7);
+        let mut rng = Rng::seeded(&[seed, 0x7EE5]);
+        let (cols, rows, cw, ch) = (5, 3, 400, 340);
+        let (w, h) = (cols * cw, rows * ch);
+        let mut px = vec![[0u8; 3]; (w * h) as usize];
+        let wood = [(58, 36, 20), (88, 58, 30), (118, 80, 42), (138, 96, 54)];
+        let leaves = match species {
+            Species::Elder => [(14, 44, 24), (20, 62, 30), (30, 84, 36), (44, 104, 44)],
+            _ => [(24, 64, 26), (36, 92, 34), (52, 122, 42), (76, 150, 54)],
+        };
+        for r in 0..rows {
+            for c in 0..cols {
+                let t = Tree::plan(0, 0, &mut rng, species, false, 1.0);
+                for y in 0..ch {
+                    for x in 0..cw {
+                        let (wx, wy) = (x - cw / 2, ch - 22 - y);
+                        let sky = (150 - (y * 40 / ch) as u8, 190 - (y * 30 / ch) as u8, 235);
+                        let col = if wy < 0 {
+                            (70, 52, 36)
+                        } else {
+                            match t.part_at(wx, wy, &edge) {
+                                Some(TreePart::Wood(s)) => wood[(s as usize * 4 / 256).min(3)],
+                                Some(TreePart::Leaves(_, s)) => leaves[(s as usize * 4 / 256).min(3)],
+                                None => sky,
+                            }
+                        };
+                        px[((r * ch + y) * w + c * cw + x) as usize] = [col.0, col.1, col.2];
+                    }
+                }
+            }
+        }
+        let mut out = format!("P6\n{w} {h}\n255\n").into_bytes();
+        out.extend(px.iter().flatten());
+        std::fs::write(path, out).expect("the sheet");
+    }
 
     /// `Forest::near` relies on this bound; giants are the ones that test it.
     #[test]

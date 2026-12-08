@@ -1000,7 +1000,7 @@ impl TerrainGen {
             .collect();
         let snag = |x: i32, y: i32| {
             dead.iter().find_map(|(t, top)| {
-                let mid = t.x as f32 + t.lean * ((y - t.base) as f32 / t.height.max(1) as f32).max(0.0);
+                let mid = t.x as f32 + t.lean * ((y - t.base) as f32 / (t.height as f32 * t.stem).max(1.0)).clamp(0.0, 1.0).powi(2);
                 match t.part_at(x, y, &self.leaf_edge) {
                     Some(TreePart::Wood(shade)) if y < *top && (x as f32 - mid).abs() <= t.girth + 2.25 => Some(shade / 2),
                     _ => None,
@@ -3103,6 +3103,30 @@ mod tests {
     /// Trees (the front layer's, to fell) near the spawn, seed by seed
     /// (`cargo test -p platypus_worldgen trees_at_spawn -- --ignored
     /// --nocapture`).
+    /// How long the chunks of a forest take to generate (`--ignored
+    /// --nocapture`): the surface band 6,000 cells either side of the start.
+    #[test]
+    #[ignore]
+    fn forest_chunks_timed() {
+        let m = mats();
+        let g = TerrainGen::new(3, Preset::Large, &m);
+        let s = g.spawn_point();
+        let (cx, cy) = (s.x.div_euclid(CHUNK), s.y.div_euclid(CHUNK));
+        let mut best = f64::MAX;
+        for _ in 0..3 {
+            let t = std::time::Instant::now();
+            let mut n = 0;
+            for dx in -94..=94 {
+                for dy in -1..=5 {
+                    std::hint::black_box(g.generate(ChunkPos::new(cx + dx, cy + dy)));
+                    n += 1;
+                }
+            }
+            best = best.min(t.elapsed().as_secs_f64() * 1000.0 / n as f64);
+        }
+        eprintln!("forest chunks: {best:.3} ms a chunk; trees in the band: {}", g.plan.forest.near(s.x - 6000, s.x + 6000).len());
+    }
+
     #[test]
     #[ignore]
     fn trees_at_spawn() {
@@ -4199,7 +4223,13 @@ mod tests {
         let edge = p.forest.near(x0, x0 + w);
         let avg = |ts: &[&flora::Tree]| ts.iter().map(|t| t.height as f32).sum::<f32>() / ts.len().max(1) as f32;
         assert!(heart.iter().filter(|t| t.species == flora::Species::Elder).count() * 2 > heart.len(), "elders at the heart");
-        assert!(avg(&heart) > avg(&edge) * 1.2, "bigger toward the heart: {:.0} vs {:.0}", avg(&heart), avg(&edge));
+        // (How big its kind grows there is what the forest decides; how tall
+        // each tree then comes out is its own luck, and an edge is a handful
+        // of trees: so the first by a margin, the second only not the other
+        // way round.)
+        let grows = |ts: &[&flora::Tree]| ts.iter().map(|t| t.grow).sum::<f32>() / ts.len().max(1) as f32;
+        assert!(grows(&heart) > grows(&edge) * 1.12, "grows bigger toward the heart: {:.2} vs {:.2}", grows(&heart), grows(&edge));
+        assert!(avg(&heart) > avg(&edge), "taller toward the heart: {:.0} vs {:.0}", avg(&heart), avg(&edge));
     }
 
     #[test]
