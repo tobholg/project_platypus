@@ -465,6 +465,8 @@ pub(crate) fn background(h: &mut Hood, x: i32, y: i32, mut b: Cell) {
             h.set_bg(x, y, Cell::AIR);
             if carries {
                 h.note_broken_bg(x, y);
+            } else {
+                h.note_scorched_bg(x, y);
             }
             crumble_scraps(h, x, y);
             // Some of what's left (charcoal from wood) drops out in front, a

@@ -4483,7 +4483,152 @@ mod tests {
     }
 
 
-
+    /// Burning real generated trees, two of each kind: when the fire's out
+    /// nothing of it is left hanging in the air, behind or in the
+    /// playfield. Minutes long: run by name (`-- --ignored`).
+    /// (`PLATYPUS_BURN_SHEET=dir` writes what's left of each, the hanging
+    /// cells red, the playfield's pink; `PLATYPUS_BURN_ONLY=Oak` burns
+    /// only those.)
+    #[test]
+    #[ignore]
+    fn burnt_generated_trees_leave_nothing_hanging() {
+        use platypus_sim::{Kind, World, WorldEdit};
+        use std::sync::Arc;
+        let m = Arc::new(mats());
+        let g = TerrainGen::new(3, Preset::Large, &m);
+        let near = g.plan.forest.near(0, g.plan.width);
+        let mut picks: Vec<&&flora::Tree> = Vec::new();
+        for t in near.iter().filter(|t| t.height > 80) {
+            if picks.iter().filter(|p| p.species == t.species).count() < 2 {
+                picks.push(t);
+            }
+        }
+        let only = std::env::var("PLATYPUS_BURN_ONLY").ok();
+        let trees: Vec<(i32, i32, flora::Species)> = picks.iter().map(|t| (t.x, t.base, t.species)).filter(|t| only.as_ref().is_none_or(|o| format!("{:?}_{}", t.2, t.0).contains(o.as_str()))).collect();
+        let mut bad = Vec::new();
+        for (x, base, species) in trees {
+            let mut w = World::new(3, m.clone());
+            w.set_climate(g.climate());
+            let (cx, cy) = (x.div_euclid(CHUNK), base.div_euclid(CHUNK));
+            for dy in -3..=6 {
+                for dx in -6..=6 {
+                    w.insert_chunk(g.generate(ChunkPos::new(cx + dx, cy + dy)));
+                }
+            }
+            let (x0, y0) = ((cx - 6) * CHUNK, (cy - 3) * CHUNK);
+            let (x1, y1) = ((cx + 7) * CHUNK, (cy + 7) * CHUNK);
+            let hanging = |w: &World| -> Vec<CellPos> {
+                let bg = |p: CellPos| w.get_bg(p).is_some_and(|b| !b.is_air());
+                let anchor = |p: CellPos| w.get(p).is_some_and(|f| !f.is_air() && matches!(m.phys(f.material).kind, Kind::Static | Kind::Powder));
+                let mut held = std::collections::HashSet::new();
+                let mut stack: Vec<CellPos> = (x0..x1).flat_map(|x| (y0..y1).map(move |y| CellPos::new(x, y))).filter(|&p| bg(p) && (anchor(p) || p.x == x0 || p.x == x1 - 1 || p.y == y0 || p.y == y1 - 1)).collect();
+                while let Some(p) = stack.pop() {
+                    if !held.insert(p) {
+                        continue;
+                    }
+                    for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                        let q = CellPos::new(p.x + dx, p.y + dy);
+                        if q.x >= x0 && q.x < x1 && q.y >= y0 && q.y < y1 && bg(q) && !held.contains(&q) {
+                            stack.push(q);
+                        }
+                    }
+                }
+                (x0..x1).flat_map(|x| (y0..y1).map(move |y| CellPos::new(x, y))).filter(|&p| bg(p) && !held.contains(&p)).collect()
+            };
+            let alight = |w: &World| (x0..x1).flat_map(|x| (y0..y1).map(move |y| CellPos::new(x, y))).filter(|&p| [w.get(p), w.get_bg(p)].iter().flatten().any(|c| c.flags & platypus_sim::cell::flags::BURNING != 0)).count();
+            for dy in [14, 40] {
+                w.apply_edit(&WorldEdit::Ignite { center: CellPos::new(x, base + dy), radius: 7 });
+            }
+            let mut ticks = 0;
+            for t in 0..40_000 {
+                w.step();
+                ticks = t;
+                if t > 600 && t % 60 == 0 && alight(&w) == 0 && w.bodies().is_empty() {
+                    break;
+                }
+            }
+            // (And what came to rest is looked at again (`RELOOK`), and
+            // specks swept for, as the game does about the player.)
+            for _ in 0..2_700 {
+                w.sweep_specks(CellPos::new(x, base + 100), (380, 280));
+                w.step();
+            }
+            // The playfield's solids, the same: joined to the region's edge.
+            let adrift = |w: &World| -> Vec<CellPos> {
+                // (Liquid too: a log afloat on a pond is where it should be.)
+                let solid = |p: CellPos| w.get(p).is_some_and(|f| !f.is_air() && matches!(m.phys(f.material).kind, Kind::Static | Kind::Powder | Kind::Liquid));
+                let mut held = std::collections::HashSet::new();
+                let mut stack: Vec<CellPos> = (x0..x1).flat_map(|x| (y0..y1).map(move |y| CellPos::new(x, y))).filter(|&p| solid(p) && (p.x == x0 || p.x == x1 - 1 || p.y == y0 || p.y == y1 - 1)).collect();
+                while let Some(p) = stack.pop() {
+                    if !held.insert(p) {
+                        continue;
+                    }
+                    for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                        let q = CellPos::new(p.x + dx, p.y + dy);
+                        if q.x >= x0 && q.x < x1 && q.y >= y0 && q.y < y1 && solid(q) && !held.contains(&q) {
+                            stack.push(q);
+                        }
+                    }
+                }
+                (x0..x1).flat_map(|x| (y0..y1).map(move |y| CellPos::new(x, y))).filter(|&p| solid(p) && !held.contains(&p) && w.get(p).is_some_and(|f| m.phys(f.material).kind != Kind::Liquid)).collect()
+            };
+            let front = adrift(&w);
+            if !front.is_empty() {
+                let mut kinds: std::collections::BTreeMap<String, usize> = Default::default();
+                for &p in &front {
+                    let c = w.get(p).unwrap();
+                    *kinds.entry(format!("{}{}", m.def(c.material).name, if c.flags & platypus_sim::cell::flags::LOOSE != 0 { "(loose)" } else { "" })).or_default() += 1;
+                }
+                println!("  playfield adrift: {kinds:?}, bodies {}", w.bodies().len());
+                if std::env::var("PLATYPUS_BURN_WHY").is_ok() {
+                    let firm: std::collections::HashSet<CellPos> = front.iter().copied().filter(|&p| w.get(p).unwrap().flags & platypus_sim::cell::flags::LOOSE == 0 && m.def(w.get(p).unwrap().material).name.contains("wood")).collect();
+                    let mut under: std::collections::BTreeMap<String, usize> = Default::default();
+                    for &p in &firm {
+                        for (dx, dy) in [(0, -1), (1, 0), (-1, 0), (0, 1)] {
+                            let q = CellPos::new(p.x + dx, p.y + dy);
+                            if firm.contains(&q) { continue; }
+                            let c = w.get(q).unwrap();
+                            if c.is_air() { continue; }
+                            *under.entry(format!("{}{}{}@{},{} life{}", m.def(c.material).name, if c.flags & platypus_sim::cell::flags::LOOSE != 0 { "(loose)" } else { "" }, if c.flags & platypus_sim::cell::flags::BURNING != 0 { "*" } else { "" }, dx, dy, c.life / 64)).or_default() += 1;
+                        }
+                    }
+                    let (lo, hi) = (firm.iter().map(|p| p.y).min(), firm.iter().map(|p| p.y).max());
+                    println!("  touching the wood adrift (y {lo:?}..{hi:?}, base {base}): {under:?}");
+                }
+                let wood: usize = kinds.iter().filter(|(k, _)| k.contains("wood") && !k.contains("(loose)")).map(|(_, n)| n).sum();
+                if wood > 0 {
+                    bad.push(format!("{species:?} at {x}: {wood} cells of wood adrift in the playfield"));
+                }
+            }
+            let left = hanging(&w);
+            println!("burnt {species:?} at {x}: out after {ticks} ticks, {} cells hanging", left.len());
+            if let Ok(dir) = std::env::var("PLATYPUS_BURN_SHEET") {
+                let (lo, hi, l, r) = (base - 60, base + 260, x - 300, x + 300);
+                let mut out = format!("P6\n{} {}\n255\n", r - l, hi - lo).into_bytes();
+                let red: std::collections::HashSet<CellPos> = left.iter().copied().collect();
+                let pink: std::collections::HashSet<CellPos> = front.iter().copied().collect();
+                for y in (lo..hi).rev() {
+                    for x in l..r {
+                        let p = CellPos::new(x, y);
+                        let c = match (w.get(p), w.get_bg(p)) {
+                            _ if red.contains(&p) => [255, 30, 30, 255],
+                            _ if pink.contains(&p) => [255, 0, 255, 255],
+                            (Some(f), _) if !f.is_air() => m.color(f),
+                            (_, Some(b)) if !b.is_air() => m.color(b),
+                            _ => [140, 180, 232, 255],
+                        };
+                        out.extend_from_slice(&c[..3]);
+                    }
+                }
+                std::fs::write(format!("{dir}/burnt_{species:?}_{x}.ppm"), out).unwrap();
+            }
+            if !left.is_empty() {
+                let what: Vec<String> = left.iter().map(|&p| { let b = w.get_bg(p).unwrap(); format!("{}{}@{},{}", m.def(b.material).name, if b.flags & platypus_sim::cell::flags::BURNING != 0 { "*" } else { "" }, p.x - x, p.y - base) }).collect();
+                bad.push(format!("{species:?} at {x}: {what:?}"));
+            }
+        }
+        assert!(bad.is_empty(), "left hanging: {bad:#?}");
+    }
 
     /// Lairs take some chambers (the same ones every time), line them, and
     /// report their keepers once, from the chunk of the chamber's middle.

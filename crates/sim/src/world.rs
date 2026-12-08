@@ -49,6 +49,25 @@ const MAX_FRAGMENT_CHECKS_PER_TICK: usize = 24;
 /// so dug straight down the whole width goes together and you drop into it.
 const REACH_RIM: f32 = 0.3;
 const MAX_BG_CHECKS_PER_TICK: usize = 8;
+/// A tile where background burnt is looked over again this many ticks
+/// after its last loss, this many tiles at a time (every fourth tick).
+const SCORCHED_WAIT: u64 = 150;
+const MAX_SCORCHED_CHECKS: usize = 3;
+/// A late look floods a piece no further than this many cells.
+const LATE_BUDGET: usize = 2_500;
+/// A body come to rest in the playfield is looked at again after these
+/// many ticks, each from the look before.
+const RELOOK: [u64; 4] = [150, 600, 1_800, 3_600];
+/// A heap of rubble under a fallen piece is followed down this far to
+/// what it lies on.
+const RUBBLE_DEEP: i32 = 48;
+/// Solid playfield in front of a growth holds it up if it's joined to
+/// this many cells of solid (or to bedrock, or the unloaded world): more
+/// than a fallen trunk with what's piled on it.
+const FRONT_HELD: usize = 4_000;
+/// What a falling piece of a growth leaves is looked at again this many
+/// times over (what it alone held, by a corner).
+const AGAIN: usize = 3;
 /// Destroyed cells are grouped into tiles of this size, one check per tile.
 const FRAGMENT_TILE_BITS: i32 = 4;
 /// Most explosions applied per tick; nearby requests merge into one.
@@ -83,6 +102,26 @@ pub struct World {
     speck_sweep: u64,
     /// Same, for the background layer.
     pending_bg_tiles: Vec<CellPos>,
+    /// Tiles where background burnt, and the tick each is looked over
+    /// again (`SCORCHED_WAIT` after its last loss): leaves burning away
+    /// ask for no check, and what a fire's last flames leave (a tuft
+    /// that didn't catch, its twig gone) hung there.
+    scorched: FxHashMap<CellPos, u64>,
+    /// Which playfield solids are on the ground (`loosen_pass`,
+    /// `front_held`), kept through one tick's background checks (the
+    /// playfield doesn't change under them): a burning wood asks about
+    /// the same ground many times over.
+    fronts: FxHashMap<CellPos, bool>,
+    fronts_kept: bool,
+    /// A late look (`check_scorched`): after what a fire left, not whole
+    /// trees (theirs is the look when they lose something): a piece past
+    /// `LATE_BUDGET` cells counts as held, unflooded.
+    late_look: bool,
+    /// Bodies come to rest in the playfield, looked at again (when, a cell
+    /// of it, which look this is: `RELOOK`): what one lay on may go with
+    /// no word of it (snow melting under a log, a heap of ash sliding
+    /// away, rubble burning out), and it hung where it was.
+    relook: Vec<(u64, CellPos, u8)>,
     particles: Vec<Particle>,
     /// Pieces that broke off whole and fly as rigid bodies.
     bodies: Vec<Body>,
@@ -175,6 +214,11 @@ impl World {
             afloat: Vec::new(),
             speck_sweep: 0,
             pending_bg_tiles: Vec::new(),
+            scorched: FxHashMap::default(),
+            fronts: FxHashMap::default(),
+            fronts_kept: false,
+            late_look: false,
+            relook: Vec::new(),
             particles: Vec::new(),
             bodies: Vec::new(),
             next_body: 0,
@@ -1610,8 +1654,29 @@ impl World {
                     n += k;
                     removed.extend(more);
                 }
-                // Leaves left without wood, near the cut or around what fell.
-                let (m, _) = self.loosen_pass(center, reach, &mut FxHashSet::default(), Pass::Leaves, &removed);
+                // What came away may have been all that held a twig touching
+                // it only by a corner: those go too.
+                let mut last = removed.clone();
+                for _ in 0..AGAIN {
+                    if last.is_empty() {
+                        break;
+                    }
+                    let (k, more) = self.loosen_pass(center, -4, anchored, Pass::Wood, &last);
+                    n += k;
+                    removed.extend(more.iter().copied());
+                    last = more;
+                }
+                // Leaves left without wood, near the cut or around what fell
+                // (and around the leaves that then fall).
+                let (mut m, mut last) = self.loosen_pass(center, reach, &mut FxHashSet::default(), Pass::Leaves, &removed);
+                for _ in 0..AGAIN {
+                    if last.is_empty() {
+                        break;
+                    }
+                    let (k, more) = self.loosen_pass(center, -4, &mut FxHashSet::default(), Pass::Leaves, &last);
+                    m += k;
+                    last = more;
+                }
                 n + m
             }
         }
@@ -1632,13 +1697,18 @@ impl World {
             Solid,
             Anchor,
             Open,
+            /// Background with solid playfield in front: an anchor, if
+            /// that's on the ground itself (`front_held`).
+            Front,
         }
         let front_solid = |c: Cell| {
             let ph = mats.phys(c.material);
             matches!(ph.kind, Kind::Static | Kind::Powder) && c.flags & flags::LOOSE == 0 && mats.bears_load(c)
         };
         let plant = |c: Cell| mats.phys(c.material).kind == Kind::Plant;
-        let probe = |w: &World, p: CellPos| match pass {
+        // (`fronted`: solid playfield in front of it counts; not, once
+        // that's found to be adrift itself.)
+        let probe = |w: &World, p: CellPos, fronted: bool| match pass {
             Pass::Front => match w.get(p) {
                 None => Probe::Anchor, // world edge / unloaded
                 Some(c) => {
@@ -1663,7 +1733,7 @@ impl World {
                 // (Cut through: the buried side of the trunk above the cut
                 // isn't rooted, it comes away with the rest.)
                 (Some(b), Some(f)) if pass == Pass::Wood && front_solid(f) && w.felling.is_some_and(|(_, _, floor)| floor.is_some()) && mats.phys(b.material).grows && !plant(b) => Probe::Solid,
-                (Some(_), Some(f)) if front_solid(f) => Probe::Anchor,
+                (Some(_), Some(f)) if fronted && front_solid(f) => Probe::Front,
                 // Charred wood carries nothing (it hangs on until it burns away).
                 (Some(b), _) if pass == Pass::Wood && !mats.bears_load(b) => Probe::Open,
                 // Walls (rock behind a cave) neither fall nor hold growths up.
@@ -1678,7 +1748,58 @@ impl World {
             },
         };
 
-        let budget = if pass == Pass::Front { ANCHOR_BUDGET } else { ANCHOR_BUDGET_BG };
+        // Solid playfield in front of a growth holds it up only if it's on
+        // the ground itself: melt water frozen in a burning crown (ice, in
+        // the air) held the whole tree up when its trunk had burnt through.
+        // Held: it reaches bedrock, the unloaded world or `FRONT_HELD` cells
+        // of solid, or it floats by right (aerolite). Each lump is looked at
+        // once a pass (`fronts`); one that isn't held is left to the
+        // playfield's own check (`adrift`).
+        // (A tick's background checks share what they find: `fronts_kept`.)
+        let mut fronts: FxHashMap<CellPos, bool> = if pass != Pass::Front && self.fronts_kept { std::mem::take(&mut self.fronts) } else { FxHashMap::default() };
+        let mut adrift: Vec<CellPos> = Vec::new();
+        let front_held = |w: &World, at: CellPos, fronts: &mut FxHashMap<CellPos, bool>, adrift: &mut Vec<CellPos>| -> bool {
+            if let Some(&held) = fronts.get(&at) {
+                return held;
+            }
+            let mut lump = vec![at];
+            let mut seen: FxHashSet<CellPos> = FxHashSet::default();
+            seen.insert(at);
+            let mut held = false;
+            let mut i = 0;
+            'flood: while i < lump.len() {
+                let p = lump[i];
+                i += 1;
+                if lump.len() > FRONT_HELD || w.get(p).is_some_and(|c| mats.phys(c.material).lifts || mats.phys(c.material).hardness == u8::MAX) {
+                    held = true;
+                    break;
+                }
+                for (ox, oy) in [(0, -1), (1, 0), (-1, 0), (0, 1)] {
+                    let q = p.offset(ox, oy);
+                    match w.get(q) {
+                        None => {
+                            held = true;
+                            break 'flood;
+                        }
+                        Some(c) if front_solid(c) && seen.insert(q) => lump.push(q),
+                        _ => {}
+                    }
+                }
+            }
+            if !held {
+                adrift.push(at);
+            }
+            fronts.extend(lump.into_iter().map(|p| (p, held)));
+            held
+        };
+
+        let budget = if pass == Pass::Front {
+            ANCHOR_BUDGET
+        } else if self.late_look {
+            LATE_BUDGET
+        } else {
+            ANCHOR_BUDGET_BG
+        };
         let mut removed: Vec<CellPos> = Vec::new();
         let mut loosened = 0;
         let mut piece: Vec<CellPos> = Vec::new();
@@ -1693,8 +1814,13 @@ impl World {
         }
         while let Some(start) = seeds.pop() {
             {
-                if anchored.contains(&start) || seen.contains(&start) || !matches!(probe(self, start), Probe::Solid) {
+                if anchored.contains(&start) || seen.contains(&start) {
                     continue;
+                }
+                match probe(self, start, true) {
+                    Probe::Solid => {}
+                    Probe::Front if !front_held(self, start, &mut fronts, &mut adrift) && matches!(probe(self, start, false), Probe::Solid) => {}
+                    _ => continue,
                 }
                 piece.clear();
                 stack.clear();
@@ -1721,8 +1847,13 @@ impl World {
                         if seen.contains(&q) {
                             continue;
                         }
-                        match probe(self, q) {
-                            Probe::Anchor => grounded = true,
+                        let found = match probe(self, q, true) {
+                            Probe::Front if front_held(self, q, &mut fronts, &mut adrift) => Probe::Anchor,
+                            Probe::Front => probe(self, q, false),
+                            found => found,
+                        };
+                        match found {
+                            Probe::Anchor | Probe::Front => grounded = true,
                             Probe::Solid => {
                                 seen.insert(q);
                                 stack.push(q);
@@ -1805,15 +1936,33 @@ impl World {
                         let q = p.offset(0, -1);
                         let Some(c) = self.get(q).filter(|c| !inside.contains(&q) && !c.is_air()) else { return false };
                         // (Not on rubble that's falling itself: on a heap
-                        // of it, lying on something, it rests.)
-                        if c.flags & flags::LOOSE != 0 && self.get(q.offset(0, -1)).is_none_or(|u| u.is_air()) {
-                            return false;
+                        // of it, lying on something, it rests. Not on
+                        // itself, though: rubble caught in a fork of it,
+                        // under another limb, held it up in the air.)
+                        if c.flags & flags::LOOSE != 0 {
+                            let under = (1..=RUBBLE_DEEP).map(|d| q.offset(0, -d)).find(|&u| self.get(u).is_none_or(|c| c.flags & flags::LOOSE == 0));
+                            let Some(u) = under else { return true };
+                            if inside.contains(&u) || self.get(u).is_some_and(|c| c.is_air()) {
+                                return false;
+                            }
                         }
                         let ph = mats.phys(c.material);
                         match ph.kind {
-                            Kind::Powder | Kind::Static => true,
+                            // (Rubble lying on something: as above.)
+                            Kind::Powder | Kind::Static if c.flags & flags::LOOSE != 0 => true,
+                            // (What it lies on is on the ground itself: a
+                            // flake of ash in the air under it, a charred
+                            // twig, ice frozen in a burning crown held a
+                            // length of trunk up there for good.)
+                            Kind::Powder | Kind::Static => front_held(self, q, &mut fronts, &mut adrift),
                             // (Afloat if it's no heavier than the liquid.)
+                            // (Not on a puddle in its own fork, a limb of it
+                            // over that: water it carries doesn't carry it.)
                             Kind::Liquid if weight <= ph.density as u32 => {
+                                let bed = (1..=RUBBLE_DEEP).map(|d| q.offset(0, -d)).find(|&u| self.get(u).is_none_or(|c| c.is_air() || mats.phys(c.material).kind != Kind::Liquid));
+                                if bed.is_some_and(|u| inside.contains(&u)) {
+                                    return false;
+                                }
                                 on_liquid = true;
                                 true
                             }
@@ -1843,6 +1992,10 @@ impl World {
                     }
                 }
             }
+        }
+        self.pending_fragment_tiles.extend(adrift.into_iter().map(|p| CellPos::new(p.x >> FRAGMENT_TILE_BITS, p.y >> FRAGMENT_TILE_BITS)));
+        if pass != Pass::Front && self.fronts_kept {
+            self.fronts = fronts;
         }
         (loosened, removed)
     }
@@ -2088,7 +2241,11 @@ impl World {
         stats.flashed = flashed;
         self.pending_explosions.extend(stats.explosions.iter().copied());
         self.check_broken(&stats.broken, Layer::Front);
+        self.fronts_kept = true;
         self.check_broken(&stats.broken_bg, Layer::Back);
+        self.check_scorched(&stats.broken_bg, &stats.scorched_bg);
+        self.fronts_kept = false;
+        self.fronts.clear();
         let broken = lap();
         self.particles.extend(stats.particles.iter().copied());
         let mut flying = std::mem::take(&mut self.particles);
@@ -2841,6 +2998,7 @@ impl World {
         body.square_up();
         let cells: Vec<(CellPos, Cell)> = body.world_cells().collect();
         let mut spilt: Vec<(CellPos, Cell)> = Vec::new();
+        let mut first = None;
         for (p, c) in cells {
             if front {
                 // (Sunk a little into what it rests on: a cell that meets
@@ -2853,6 +3011,7 @@ impl World {
                 let mut c = c;
                 c.flags &= !flags::LOOSE;
                 self.set(p, c);
+                first.get_or_insert(p);
             } else if self.get_bg(p).is_some_and(|b| b.is_air()) {
                 self.set_bg(p, c);
             }
@@ -2872,6 +3031,9 @@ impl World {
         let reach = body.radius.ceil() as i32;
         let layer = if front { Layer::Front } else { Layer::Back };
         self.loosen_around(center, reach, &mut FxHashSet::default(), layer);
+        if let Some(p) = first.filter(|_| self.relook.len() < MAX_AFLOAT) {
+            self.relook.push((self.tick + RELOOK[0], p, 0));
+        }
     }
 
     /// Specks: a few tiles a call about `center` (cycling through the
@@ -2947,6 +3109,26 @@ impl World {
             if lone {
                 self.pending_fragment_tiles.push(CellPos::new(x0 >> FRAGMENT_TILE_BITS, y0 >> FRAGMENT_TILE_BITS));
             }
+            // The same behind: a cell or two of a growth alone in the air
+            // (what a fire or a fall left of a tree) is looked at as if
+            // what held it had gone.
+            let growth = |w: &World, p: CellPos| w.get_bg(p).is_some_and(|b| !b.is_air() && (mats.phys(b.material).grows || mats.phys(b.material).kind == Kind::Plant));
+            let behind = |w: &World, p: CellPos| [(1, 0), (-1, 0), (0, 1), (0, -1)].into_iter().filter(|&(dx, dy)| w.get_bg(p.offset(dx, dy)).is_none_or(|b| !b.is_air())).count();
+            let lone_behind = (0..t).flat_map(|dy| (0..t).map(move |dx| CellPos::new(x0 + dx, y0 + dy))).any(|p| {
+                // (Not what's burning: it'll be gone by itself.)
+                if !growth(self, p) || solid(self, p) || self.get_bg(p).is_some_and(|b| b.flags & flags::BURNING != 0) {
+                    return false;
+                }
+                match behind(self, p) {
+                    0 => true,
+                    1 => [(1, 0), (-1, 0), (0, 1), (0, -1)].into_iter().map(|(dx, dy)| p.offset(dx, dy)).find(|&q| self.get_bg(q).is_some_and(|b| !b.is_air())).is_some_and(|q| growth(self, q) && !solid(self, q) && behind(self, q) == 1),
+                    _ => false,
+                }
+            });
+            if lone_behind {
+                let tile = CellPos::new(x0 >> FRAGMENT_TILE_BITS, y0 >> FRAGMENT_TILE_BITS);
+                self.scorched.entry(tile).or_insert(tick);
+            }
         }
         self.speck_sweep = self.speck_sweep.wrapping_add(TILES_A_CALL as u64);
     }
@@ -2958,6 +3140,31 @@ impl World {
         self.pending_fragment_tiles.push(CellPos::new(p.x >> FRAGMENT_TILE_BITS, p.y >> FRAGMENT_TILE_BITS));
     }
 
+    /// Where background burnt (`lost`: wood, leaves), a last look once the
+    /// fire there is done, a few tiles a tick.
+    fn check_scorched(&mut self, wood: &[CellPos], leaves: &[CellPos]) {
+        let due = self.tick + SCORCHED_WAIT;
+        for p in wood.iter().chain(leaves) {
+            self.scorched.insert(CellPos::new(p.x >> FRAGMENT_TILE_BITS, p.y >> FRAGMENT_TILE_BITS), due);
+        }
+        if self.scorched.is_empty() || !self.tick.is_multiple_of(4) {
+            return;
+        }
+        let now = self.tick;
+        let mut ready: Vec<CellPos> = self.scorched.iter().filter(|&(_, &at)| at <= now).map(|(&t, _)| t).collect();
+        ready.sort();
+        ready.truncate(MAX_SCORCHED_CHECKS);
+        let half = 1 << (FRAGMENT_TILE_BITS - 1);
+        let mut anchored = FxHashSet::default();
+        self.late_look = true;
+        for t in ready {
+            self.scorched.remove(&t);
+            let center = CellPos::new((t.x << FRAGMENT_TILE_BITS) + half, (t.y << FRAGMENT_TILE_BITS) + half);
+            self.loosen_around(center, half + 2, &mut anchored, Layer::Back);
+        }
+        self.late_look = false;
+    }
+
     /// Fire, melting and acid destroy solids inside the step; afterwards,
     /// loosen whatever those losses left hanging (same rule as for edits).
     fn check_broken(&mut self, broken: &[CellPos], layer: Layer) {
@@ -2967,6 +3174,18 @@ impl World {
             let (due, wait): (Vec<_>, Vec<_>) = std::mem::take(&mut self.afloat).into_iter().partition(|&(at, _)| at <= now);
             self.afloat = wait;
             self.pending_fragment_tiles.extend(due.into_iter().map(|(_, p)| CellPos::new(p.x >> FRAGMENT_TILE_BITS, p.y >> FRAGMENT_TILE_BITS)));
+        }
+        // (And what came to rest a while ago.)
+        if layer == Layer::Front && !self.relook.is_empty() {
+            let now = self.tick;
+            let (due, mut wait): (Vec<_>, Vec<_>) = std::mem::take(&mut self.relook).into_iter().partition(|&(at, ..)| at <= now);
+            for (_, p, n) in due {
+                self.pending_fragment_tiles.push(CellPos::new(p.x >> FRAGMENT_TILE_BITS, p.y >> FRAGMENT_TILE_BITS));
+                if let Some(&later) = RELOOK.get(n as usize + 1) {
+                    wait.push((now + later, p, n + 1));
+                }
+            }
+            self.relook = wait;
         }
         let tiles = broken.iter().map(|p| CellPos::new(p.x >> FRAGMENT_TILE_BITS, p.y >> FRAGMENT_TILE_BITS));
         let pending = match layer {

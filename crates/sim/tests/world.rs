@@ -1156,6 +1156,50 @@ fn plant_tree(w: &mut World, x: i32) {
     fill_bg(w, "leaves", x - 16, x + 16, 46, 58);
 }
 
+/// Melt water frozen in a burning crown (ice in the playfield, in the
+/// air) held the whole tree up once its trunk had burnt through: solid
+/// in front of a growth holds it only if it's on the ground itself.
+#[test]
+fn ice_in_its_crown_doesnt_hold_a_cut_tree_up() {
+    let mut w = boxed_world(2, 2, 50);
+    plant_tree(&mut w, 64);
+    // (Its trunk whole, up through its crown.)
+    fill_bg(&mut w, "wood", 62, 66, 0, 60);
+    fill(&mut w, "ice", 60, 66, 48, 52);
+    for y in 10..14 {
+        for x in 60..68 {
+            w.set_bg(CellPos::new(x, y), Cell::AIR);
+        }
+    }
+    w.loosen_background(CellPos::new(64, 12), 6);
+    assert!(!w.bodies().is_empty(), "it comes down");
+    for _ in 0..900 {
+        w.step();
+    }
+    let hanging = floating_background(&w);
+    assert!(hanging.is_empty(), "{} background cells left hanging", hanging.len());
+    let ice = w.materials().expect_id("ice");
+    let up = (0..128).flat_map(|x| (30..128).map(move |y| CellPos::new(x, y))).filter(|&p| w.get(p).is_some_and(|c| c.material == ice)).count();
+    assert_eq!(up, 0, "nor the ice");
+}
+
+/// A length of trunk in the playfield, in the air, with a flake of ash
+/// under it (or a crumb of rubble caught in its fork): not resting.
+#[test]
+fn a_log_in_the_air_isnt_resting_on_a_flake_under_it() {
+    let mut w = boxed_world(2, 2, 51);
+    fill(&mut w, "wood", 40, 80, 60, 66);
+    fill(&mut w, "wood", 40, 46, 50, 60);
+    fill(&mut w, "ash", 60, 61, 59, 60);
+    let wood = w.materials().expect_id("wood");
+    w.loosen_fragments(CellPos::new(60, 62), 8);
+    for _ in 0..600 {
+        w.step();
+    }
+    let up = (0..128).flat_map(|x| (30..128).map(move |y| CellPos::new(x, y))).filter(|&p| w.get(p).is_some_and(|c| c.material == wood)).count();
+    assert_eq!(up, 0, "it fell");
+}
+
 #[test]
 fn a_background_tree_stands_on_its_own() {
     let mut w = boxed_world(2, 2, 50);
