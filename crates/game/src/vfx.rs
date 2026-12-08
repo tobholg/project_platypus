@@ -141,7 +141,7 @@ impl Plugin for VfxPlugin {
         app.init_resource::<Sparks>()
             .init_resource::<SparkMeshes>()
             .add_systems(Startup, make_halo)
-            .add_systems(Update, (step_sparks, air_puffs, dash_puffs, sprint_dust))
+            .add_systems(Update, (step_sparks, air_puffs, dash_puffs, sprint_dust, falling_leaves))
             .add_systems(PostUpdate, draw_sparks);
     }
 }
@@ -315,6 +315,65 @@ fn sprint_dust(time: Res<Time>, bodies: Query<&crate::creatures::Kinematics>, mu
         sparks.emit(&DASH_DUST, 5, heels, Vec2::new(-way, 0.35), Vec2::ZERO);
     }
 }
+
+/// Leaves coming down off the trees in view, one now and then, more in a
+/// wind: each from a leaf of a crown, its colour, fluttering down and
+/// along the wind to the ground under it (behind the creatures, as the
+/// trees are). Looks only: no leaf leaves its tree.
+fn falling_leaves(
+    time: Res<Time>,
+    sim: Res<crate::world::SimWorld>,
+    camera: Query<&Transform, With<crate::camera::MainCamera>>,
+    mut sparks: ResMut<Sparks>,
+    mut wait: Local<f32>,
+) {
+    *wait -= time.delta_secs();
+    if *wait > 0.0 {
+        return;
+    }
+    *wait = LEAF_EVERY;
+    let Ok(cam) = camera.single() else { return };
+    let (mats, wind) = (sim.materials().clone(), sim.world.wind());
+    let unit = |rng: &mut Rng| rng.next_u32() as f32 / u32::MAX as f32;
+    for _ in 0..(LEAF_TRIES + wind.abs() * 10.0) as usize {
+        let at = cam.translation.truncate() + Vec2::new((unit(&mut sparks.rng) - 0.5) * 2.0 * LEAF_VIEW.x, (unit(&mut sparks.rng) - 0.5) * 2.0 * LEAF_VIEW.y);
+        let p = platypus_sim::CellPos::from_world(at.x, at.y);
+        let Some(leaf) = sim.world.get_bg(p).filter(|c| !c.is_air() && mats.def(c.material).name.ends_with("leaves")) else { continue };
+        // (As far as the ground under it, no further.)
+        let open = |q: platypus_sim::CellPos| sim.world.get(q).is_some_and(|c| c.is_air() || mats.phys(c.material).kind == platypus_sim::Kind::Plant);
+        let fall = (0..LEAF_FALL as i32).take_while(|d| open(p.offset(0, -d))).count() as f32;
+        if fall < 6.0 {
+            continue;
+        }
+        let [r, g, b, _] = mats.color(leaf);
+        let life = fall / (LEAF.gravity / LEAF.drag);
+        let e = Emitter { colors: vec![(r, g, b)], life: (life * 0.85, life), ..LEAF.clone() };
+        sparks.emit_behind(&e, 1, at, Vec2::NEG_Y, Vec2::new(wind * LEAF_WIND, 0.0));
+    }
+}
+
+/// Seconds between looks for leaves to drop, how many spots are tried each
+/// time (a spot in a crown drops one), and how far from the camera (cells).
+const LEAF_EVERY: f32 = 0.2;
+const LEAF_TRIES: f32 = 5.0;
+const LEAF_VIEW: Vec2 = Vec2::new(480.0, 280.0);
+/// The furthest a leaf falls (cells), and how fast the wind carries it
+/// (cells/s at a wind of 1).
+const LEAF_FALL: f32 = 110.0;
+const LEAF_WIND: f32 = 26.0;
+
+static LEAF: std::sync::LazyLock<Emitter> = std::sync::LazyLock::new(|| Emitter {
+    count: 1.0,
+    life: (4.0, 6.0),
+    colors: Vec::new(),
+    speed: 3.0,
+    spread: 1.2,
+    gravity: 13.0,
+    drag: 1.1,
+    size: 1.4,
+    jitter: 9.0,
+    glow: false,
+});
 
 /// Seconds between a sprint's puffs of dust (about a footfall).
 const SPRINT_STEP: f32 = 0.17;
