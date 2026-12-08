@@ -26,6 +26,10 @@ pub enum Make {
     Drip { pitch: f32, #[serde(default = "half")] rise: f32, length: f32 },
     /// A blast: a crack falling to a rumble, and a sub drop.
     Boom { length: f32, #[serde(default = "one")] sub: f32 },
+    /// A blast heard as through earth: a deep thump (a sub drop, `sub`
+    /// loud), a muffled body of noise closing down to a rumble that rolls
+    /// on, and only `crack` (0..1) of a dull knock at its start. No hiss.
+    Thump { length: f32, #[serde(default = "one")] sub: f32, #[serde(default)] crack: f32 },
     /// Electric: a buzz jumping in pitch, crackling.
     Zap { pitch: f32, length: f32 },
     /// A throat: a low buzz (`pitch` Hz, sagging by `sag` of it over its
@@ -293,6 +297,7 @@ pub fn render(make: &Make, sr: f32, seed: u64, loops: f32) -> Buf {
         Make::Burst { cutoff, length, q, body, grit } => Buf::mono(burst(*cutoff, *length, *q, *body, *grit, sr, rng)),
         Make::Drip { pitch, rise, length } => Buf::mono(drip(*pitch, *rise, *length, sr, rng)),
         Make::Boom { length, sub } => Buf::mono(boom(*length, *sub, sr, rng)),
+        Make::Thump { length, sub, crack } => Buf::mono(thump(*length, *sub, *crack, sr, rng)),
         Make::Zap { pitch, length } => Buf::mono(zap(*pitch, *length, sr, rng)),
         Make::Groan { pitch, length, sag, rasp } => Buf::mono(groan(*pitch, *length, *sag, *rasp, sr, rng)),
         Make::Chime { pitch, notes, length } => Buf::mono(chime(*pitch, notes, *length, sr, rng)),
@@ -490,6 +495,33 @@ fn boom(length: f32, sub: f32, sr: f32, rng: &mut Rng) -> Vec<f32> {
             ph += (32.0 + 55.0 * (-t / 0.15).exp()) / sr;
             let low = (TAU * ph).sin() * env(t, 0.004, length * 0.6) * sub;
             (1.8 * (crack * 1.5 + low)).tanh()
+        })
+        .collect()
+}
+
+fn thump(length: f32, sub: f32, crack: f32, sr: f32, rng: &mut Rng) -> Vec<f32> {
+    let n = frames(length, sr);
+    let (mut body, mut knock, mut roll) = (Filter::new(Pass::Low, 0.7, sr), Filter::new(Pass::Low, 0.7, sr), Filter::new(Pass::Low, 0.9, sr));
+    let (mut ph, mut ph2) = (0.0f32, 0.0f32);
+    let mut swell = Wander::new(rng, 5.0);
+    (0..n)
+        .map(|i| {
+            let t = i as f32 / sr;
+            let x = rng.noise();
+            // The thump: a sub falling from a punch to a hum, and its
+            // octave under it for weight.
+            let hz = 34.0 + 70.0 * (-t / 0.07).exp();
+            ph += hz / sr;
+            ph2 += hz * 0.5 / sr;
+            let low = ((TAU * ph).sin() * env(t, 0.006, length * 0.5) + 0.5 * (TAU * ph2).sin() * env(t, 0.02, length * 0.7)) * sub;
+            // Its body: noise shut down fast from a dull roar to a rumble.
+            let shut = 700.0 * (90.0f32 / 700.0).powf((t / (length * 0.25)).min(1.0));
+            let roar = body.tick(x, shut) * env(t, 0.004, length * 0.45);
+            // The knock at its start, dull.
+            let hit = knock.tick(x, 1400.0) * env(t, 0.001, 0.035) * crack;
+            // And the rumble rolling on after, uneven.
+            let rumble = roll.tick(x, 70.0) * env(t, 0.08, length) * (0.5 + swell.tick(rng, 1.0 / sr)) * 3.0;
+            (1.6 * (low * 1.3 + roar * 1.6 + hit + rumble)).tanh()
         })
         .collect()
 }
