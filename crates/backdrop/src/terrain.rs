@@ -205,10 +205,13 @@ impl Shape {
                 if pz < 0.0 {
                     continue;
                 }
-                let ri = r * (0.6 + 0.8 * hash(gx, gz, s ^ 3));
+                let ri = r * (0.45 + 0.95 * hash(gx, gz, s ^ 3).powf(1.4));
                 // (Lifted on its trunk: under it, the trunk, the shade, the
                 // undergrowth, drawn in `strip`.)
-                let lift = floor + ri * if open { self.stand } else { CROWN_LIFT };
+                // (Some trunks short, a few tall: the wood's top ragged, a
+                // tree here and there standing over the rest.)
+                let tall = 0.6 + 1.5 * hash(gx, gz, s ^ 4).powi(3);
+                let lift = floor + ri * if open { self.stand } else { CROWN_LIFT * tall };
                 let u2 = ((x - px).powi(2) + (z - pz).powi(2)) / (ri * ri);
                 // (Its dome: round, as a ball's top.)
                 let (dome, dk) = if u2 < 1.0 { (ri * 0.9 * (1.0 - u2).sqrt(), -0.9 / (1.0 - u2).max(0.06).sqrt()) } else { (0.0, 0.0) };
