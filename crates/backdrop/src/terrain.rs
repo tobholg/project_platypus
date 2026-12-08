@@ -391,6 +391,58 @@ fn under_crown(shape: &Shape, x: f32, below: f32, row: f32, px: f32, ri: f32) ->
     Texel { n: normalize([0.0, 0.15, -0.99]), mat: ROCK, crest: false, stroke: far, up: 0.05 + 0.3 * k }
 }
 
+/// A tree standing apart, grown: its trunk's height and how far its top
+/// leans; its limbs (from, to, how thick against the trunk); its clumps of
+/// leaves (across from its foot, up, size, how near you). All of it within
+/// 1.8 crown sizes across of its foot and 2.2 over its trunk's top.
+struct Grown {
+    trunk: f32,
+    lean: f32,
+    limbs: Vec<((f32, f32), (f32, f32), f32)>,
+    balls: Vec<(f32, f32, f32, f32)>,
+}
+
+/// The tree of `key` (its own numbers), its crown about `ri`. No two
+/// alike: most fork into two or three limbs reaching up and out, a clump
+/// of leaves at each one's end, one along it and one over the fork (wide
+/// and lopsided, or tall); one in five is slender, a tall leaning trunk
+/// with small clumps up its top half; a few are young.
+fn grown(shape: &Shape, ri: f32, key: (i64, i64, u64)) -> Grown {
+    let rnd = |n: u64| hash(key.0, key.1, key.2 ^ (0x60 + n));
+    let young = if rnd(1) < 0.15 { 0.55 } else { 1.0 };
+    let ri = ri * young;
+    let (mut limbs, mut balls) = (Vec::new(), Vec::new());
+    if rnd(2) < 0.2 {
+        let trunk = ri * shape.stand * (1.3 + 0.4 * rnd(3));
+        let lean = ri * (rnd(4) - 0.5) * 0.7;
+        for k in 0..8u64 {
+            let t = 0.48 + 0.085 * k as f32;
+            let side = if k % 2 == 0 { 1.0 } else { -1.0 } * (0.05 + 0.2 * rnd(10 + k));
+            balls.push((lean * t.min(1.0).powf(1.5) + side * ri, trunk * t, ri * (0.22 + 0.12 * rnd(20 + k)) * (1.2 - 0.6 * (t - 0.48)), rnd(30 + k)));
+        }
+        return Grown { trunk, lean, limbs, balls };
+    }
+    let trunk = ri * shape.stand * (0.55 + 0.6 * rnd(3));
+    let lean = ri * (rnd(4) - 0.5) * 0.5;
+    let n = if rnd(5) < 0.45 { 2 } else { 3 };
+    let turn = (rnd(6) - 0.5) * 0.5;
+    for k in 0..n {
+        // (From upright: fanned out, each a little off its place.)
+        let a = turn + (k as f32 / (n - 1) as f32 - 0.5) * (1.3 + 0.4 * rnd(7)) + (rnd(40 + k) - 0.5) * 0.35;
+        let len = ri * (0.5 + 0.4 * rnd(50 + k));
+        let from = (lean, trunk * (0.82 + 0.18 * rnd(60 + k)));
+        let to = (lean + a.sin() * len, trunk + a.cos() * len * 0.8);
+        limbs.push((from, to, 0.55));
+        balls.push((to.0, to.1 + ri * 0.1, ri * (0.34 + 0.16 * rnd(70 + k)), rnd(80 + k)));
+        // (And one hanging off its end, out and down.)
+        balls.push((to.0 + a.sin() * ri * 0.3, to.1 - ri * (0.1 + 0.2 * rnd(130 + k)), ri * (0.24 + 0.12 * rnd(140 + k)), rnd(150 + k)));
+        let mid = 0.45 + 0.2 * rnd(90 + k);
+        balls.push((from.0 + (to.0 - from.0) * mid + (rnd(100 + k) - 0.5) * ri * 0.4, from.1 + (to.1 - from.1) * mid + ri * 0.2, ri * (0.28 + 0.14 * rnd(110 + k)), rnd(120 + k)));
+    }
+    balls.push((lean + (rnd(8) - 0.5) * ri * 0.3, trunk + ri * (0.45 + 0.3 * rnd(9)), ri * (0.42 + 0.16 * rnd(11)), 0.5));
+    Grown { trunk, lean, limbs, balls }
+}
+
 /// The range's body below its feet: facing you, tilted up a little, its
 /// lowest.
 const BODY: Texel = Texel { n: [0.0, 0.45, -0.893], mat: SCRUB, crest: false, stroke: false, up: 0.0 };
@@ -402,7 +454,9 @@ const BODY: Texel = Texel { n: [0.0, 0.45, -0.893], mat: SCRUB, crest: false, st
 pub fn strip(shape: &Shape, x0: i64, w: usize, h: usize, foot: f32, detail: f32) -> Vec<u8> {
     let mut out = vec![0u8; w * h * 4];
     let dz = 0.6 / detail;
+    let mut treed: Vec<bool> = Vec::new();
     for xi in 0..w {
+        treed.clear();
         let xf = (x0 + xi as i64) as f32 / detail + 0.5 / detail;
         // Rows from `top` down are drawn.
         let mut top = h;
@@ -472,10 +526,13 @@ pub fn strip(shape: &Shape, x0: i64, w: usize, h: usize, foot: f32, detail: f32)
         // bunches round it), over whatever's behind.
         if shape.stand > 0.0 && shape.crowns > 0.0 {
             let mut trees = shape.standing(xf);
+            treed.clear();
+            treed.resize(h, false);
             trees.sort_by(|a, b| b.1.total_cmp(&a.1));
             for (px, pz, ri, key) in trees {
                 let base = foot - (shape.height(px, pz) + pz * shape.tilt);
-                let trunk = ri * shape.stand;
+                let g = grown(shape, ri, key);
+                let trunk = g.trunk;
                 let dx = xf - px;
                 let tw = 0.5 + ri * 0.08;
                 for y in 0..h {
@@ -484,33 +541,46 @@ pub fn strip(shape: &Shape, x0: i64, w: usize, h: usize, foot: f32, detail: f32)
                     if up < 0.0 || up > trunk + ri * 2.2 {
                         continue;
                     }
-                    // Its crown: the ball, and three bunches round it.
+                    // Its crown: clumps of leaves, the nearest to you of
+                    // those over this pixel.
                     let mut leaf: Option<[f32; 3]> = None;
-                    let balls = (0..4u64).map(|b| {
-                        if b == 0 {
-                            (0.0, trunk + ri * 0.75, ri)
-                        } else {
-                            let a = (hash(key.0, key.1, key.2 ^ (10 + b)) + b as f32 * 0.33) * std::f32::consts::TAU;
-                            (a.cos() * ri * 0.6, trunk + ri * (0.8 + a.sin() * 0.45), ri * (0.45 + 0.2 * hash(key.0, key.1, key.2 ^ (20 + b))))
-                        }
-                    });
-                    for (bx, by, br) in balls {
-                        let (ux, uy) = ((dx - bx) / br, (up - by) / (br * 0.9));
-                        let d2 = ux * ux + uy * uy;
-                        if d2 < 1.0 && leaf.is_none_or(|n: [f32; 3]| n[2] > -(1.0 - d2).sqrt()) {
-                            leaf = Some([ux, uy, -(1.0 - d2).sqrt()]);
+                    // (Their edges ragged: leaves, not balls.)
+                    let ragged = 1.0 + 0.5 * (noise2(xf / 1.4, (y as f32 / detail) / 1.4, shape.seed ^ 0xe5) - 0.5);
+                    for &(bx, by, br, near) in &g.balls {
+                        let (ux, uy) = ((dx - bx) / br, (up - by) / (br * 0.85));
+                        let d2 = (ux * ux + uy * uy) / ragged;
+                        if d2 < 1.0 {
+                            let z = -(1.0 - d2).sqrt() * br - near;
+                            if leaf.is_none_or(|n: [f32; 3]| n[2] > z) {
+                                leaf = Some([ux, uy, z]);
+                            }
                         }
                     }
                     let i = (y * w + xi) * 4;
+                    // Its wood: the trunk, leaning as it rises and thinner,
+                    // and its limbs out to the clumps.
+                    let lean = g.lean * (up / trunk).clamp(0.0, 1.0).powf(1.5);
+                    let half = tw * (1.25 - 0.55 * (up / trunk).min(1.0));
+                    let mut wood = (up <= trunk && (dx - lean).abs() < half).then(|| (dx - lean) / half);
+                    for &(a, b, thick) in &g.limbs {
+                        let (vx, vy) = (b.0 - a.0, b.1 - a.1);
+                        let t = (((dx - a.0) * vx + (up - a.1) * vy) / (vx * vx + vy * vy).max(0.001)).clamp(0.0, 1.0);
+                        let (ox, oy) = (dx - a.0 - vx * t, up - a.1 - vy * t);
+                        let wide = tw * thick * (1.0 - 0.45 * t);
+                        if ox * ox + oy * oy < wide * wide {
+                            wood = Some(ox / wide);
+                        }
+                    }
+                    treed[y] |= leaf.is_some() || wood.is_some();
                     if let Some(n) = leaf {
                         let row = y as f32 / detail;
                         let ruffle = |k: u64| noise2(xf / 1.9, row / 1.6, shape.seed ^ k) - 0.5;
-                        let rim = n[2] > -0.3 && n[1] > 0.0;
-                        let t = Texel { n: normalize([n[0] + ruffle(0xe1) * 0.9, n[1] + 0.25, n[2] + ruffle(0xe2) * 0.6]), mat: SCRUB, crest: rim, stroke: false, up: 0.6 };
+                        let face = -(1.0 - (n[0] * n[0] + n[1] * n[1]).min(1.0)).sqrt();
+                        let rim = face > -0.3 && n[1] > 0.0;
+                        let t = Texel { n: normalize([n[0] + ruffle(0xe1) * 0.9, n[1] + 0.25, face + ruffle(0xe2) * 0.6]), mat: SCRUB, crest: rim, stroke: false, up: 0.6 };
                         out[i..i + 4].copy_from_slice(&encode(&t));
-                    } else if dx.abs() < tw && up < trunk + ri * 0.4 {
-                        let u = (dx / tw).clamp(-1.0, 1.0);
-                        let t = Texel { n: normalize([u * 0.85, 0.1, -0.6]), mat: SNOW, crest: false, stroke: noise2(xf * 2.0, y as f32 / detail / 1.5, shape.seed ^ 0xd8) > 0.78, up: 0.55 };
+                    } else if let Some(u) = wood {
+                        let t = Texel { n: normalize([u.clamp(-1.0, 1.0) * 0.85, 0.1, -0.6]), mat: SNOW, crest: false, stroke: noise2(xf * 2.0, y as f32 / detail / 1.5, shape.seed ^ 0xd8) > 0.78, up: 0.55 };
                         out[i..i + 4].copy_from_slice(&encode(&t));
                     }
                 }
@@ -523,7 +593,7 @@ pub fn strip(shape: &Shape, x0: i64, w: usize, h: usize, foot: f32, detail: f32)
             for y in 0..h {
                 let i = (y * w + xi) * 4;
                 let Some(t) = decode(&out[i..i + 4]) else { continue };
-                if t.mat == WATER || t.mat == SNOW || decor_of(&t).is_some() {
+                if t.mat == WATER || t.mat == SNOW || decor_of(&t).is_some() || treed.get(y).copied().unwrap_or(false) {
                     continue;
                 }
                 let yy = y as i64;

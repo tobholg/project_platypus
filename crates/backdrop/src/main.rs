@@ -11,9 +11,10 @@ fn main() {
     // `platypus-backdrop lit <out dir>`: the surface's looks lit at dawn,
     // noon, dusk and night (`lit-<look>.png`, four up), and dusk alone, 3x.
     // `platypus-backdrop bench`: how long a range's tile takes, each layer
-    // of the first look, at the game's size.
+    // of the first look (or the one named), at the game's size.
     if args.get(1).map(String::as_str) == Some("bench") {
-        let look = &platypus_backdrop::peaks::looks()[0];
+        let looks = platypus_backdrop::peaks::looks();
+        let look = args.get(2).and_then(|n| looks.iter().find(|l| &l.name == n)).unwrap_or(&looks[0]);
         for k in 0..look.layers.len() {
             let t = std::time::Instant::now();
             let px = platypus_backdrop::peaks::layer_data(look, k, 0, 384, 570, 1.5, 11);
