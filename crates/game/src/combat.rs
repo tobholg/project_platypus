@@ -507,6 +507,15 @@ impl Weapons {
         self.pointers.iter().position(|p| p.0.id == id)
     }
 
+    /// Where a held pointer's tip (a staff's gem) is, held in a hand at
+    /// `hand` and pointed at `toward` (as it's drawn: `hold_weapons`).
+    pub fn pointer_tip(&self, id: &str, hand: Vec2, toward: Vec2, facing: f32) -> Option<Vec2> {
+        let tip = self.pointers[self.pointer_index(id)?].0.tip?;
+        let d = toward - hand;
+        let r = Vec2::from_angle(d.y.atan2(d.x.abs())).rotate(tip);
+        Some(hand + Vec2::new(r.x * facing, r.y))
+    }
+
     /// Anything held by this id (a blade, a bow, a tool, a wand...).
     pub fn knows(&self, id: &str) -> bool {
         self.index(id).is_some() || self.bow_index(id).is_some() || self.pointer_index(id).is_some()

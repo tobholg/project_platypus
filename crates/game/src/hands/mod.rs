@@ -309,6 +309,10 @@ fn select(keys: Res<ButtonInput<KeyCode>>, scroll: Res<AccumulatedMouseScroll>, 
     }
 }
 
+/// A spell leaves a staff's head for the cursor when the cursor's this
+/// far past the head (cells); nearer, it goes the way the staff points.
+const HEAD_CLEAR: f32 = 6.0;
+
 /// Where swings (and spells) come from: a little above the body's centre.
 pub fn hand_at(k: &Kinematics) -> Vec2 {
     k.body.pos + Vec2::new(0.0, k.body.half.y * 0.4)
@@ -577,7 +581,7 @@ fn use_hands(
     creatures: Query<&Kinematics, With<Creature>>,
     mut found: Query<(Entity, &mut chests::Chest, &Kinematics), Without<LocalPlayer>>,
     (crafting, mut stations): (Res<crate::craft::Crafting>, Query<StationHit, (Without<LocalPlayer>, Without<chests::Chest>)>),
-    book: Res<crate::magic::Spellbook>,
+    (book, weapons): (Res<crate::magic::Spellbook>, Option<Res<crate::combat::Weapons>>),
     (mut casts, mut swings, mut draws, mut sounds, mut drinks, mut dug, mut outs, mut recoils): (MessageWriter<crate::magic::CastRequest>, MessageWriter<crate::combat::MeleeRequest>, MessageWriter<crate::archery::DrawBow>, MessageWriter<crate::sound::PlaySound>, MessageWriter<crate::potion::Drink>, MessageWriter<crate::gold::Dug>, MessageWriter<lights::LightOut>, MessageWriter<crate::drift::Recoil>),
     (mut toasts, mut shots): (MessageWriter<crate::progress::Toast>, MessageWriter<crate::guns::Shoot>),
 ) {
@@ -859,7 +863,18 @@ fn use_hands(
             let Some(&spell) = pick else { return };
             commands.entity(me).insert(crate::creatures::body::animation::Aiming { at: cursor, left: AIM_HOLD });
             let from = hand_pos.and_then(|h| h.at).unwrap_or(from);
-            casts.write(crate::magic::CastRequest { caster: me, spell, from, toward: cursor, alt: !input.primary });
+            // Out of the staff's head (its gem), not the hand that holds
+            // it: unless that's through a wall, or the cursor's nearer
+            // than the gem is (then the way the staff points, from it).
+            let mats = sim.world.materials();
+            let open = |p: Vec2| sim.world.get(CellPos::from_world(p.x, p.y)).is_some_and(|c| c.is_air() || !matches!(mats.phys(c.material).kind, Kind::Static | Kind::Powder));
+            let head = weapons.as_ref().and_then(|w| w.pointer_tip(&items.def(stack.item).id, from, cursor, k.loco.facing)).filter(|&head| (0..=6).all(|i| open(from.lerp(head, i as f32 / 6.0))));
+            let (from, toward) = match head {
+                Some(head) if cursor.distance(from) > head.distance(from) + HEAD_CLEAR => (head, cursor),
+                Some(head) => (head, head + (head - from).normalize_or(Vec2::X) * HEAD_CLEAR),
+                None => (from, cursor),
+            };
+            casts.write(crate::magic::CastRequest { caster: me, spell, from, toward, alt: !input.primary });
         }
         Use::Melee(_) if input.primary => {
             swings.write(crate::combat::MeleeRequest { attacker: me, at: cursor, fresh: clicked });
