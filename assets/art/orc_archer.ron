@@ -18,6 +18,8 @@
     size: (49, 45),
     feet: (20.5, 45),
     outline: (17, 18, 9),
+    // (Its parts draw their own dark edge: no second one round it.)
+    ring: false,
     palette: {
         'x': (17, 18, 9),           // the deepest shade
         'y': (43, 35, 19),          // shade, brown-black

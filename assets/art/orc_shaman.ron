@@ -20,6 +20,8 @@
     size: (54, 52),
     feet: (17.0, 52),
     outline: (14, 13, 8),
+    // (Its parts draw their own dark edge: no second one round it.)
+    ring: false,
     palette: {
         'x': (14, 13, 8),           // the deepest shade
         'y': (36, 33, 22),          // shade

@@ -204,6 +204,7 @@ pub fn cut(file: &platypus_art::ArtFile, frame: &str) -> Vec<Cut> {
             size: file.size,
             feet: file.feet,
             outline: file.outline,
+            ring: file.ring,
             palette: file.palette.clone(),
             frames: Default::default(),
             derived: Default::default(),

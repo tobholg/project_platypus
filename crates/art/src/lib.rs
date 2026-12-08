@@ -8,6 +8,7 @@
 //!     size: (10, 8),            // every frame, in pixels (1 px = 1 cell)
 //!     feet: (5, 7),             // the pixel standing on the ground
 //!     outline: (24, 18, 16),    // drawn round every frame (optional)
+//!     ring: false,              // ... or not: only where layers ask (optional)
 //!     palette: { 'b': (150, 110, 80), 'w': (230, 225, 215) },
 //!     frames: {
 //!         "sit": [".....bb...", ...],          // '.' is clear
@@ -56,6 +57,11 @@ pub struct ArtFile {
     pub feet: (f32, f32),
     #[serde(default)]
     pub outline: Option<(u8, u8, u8)>,
+    /// The outline is drawn round every frame (else it only edges the
+    /// layers that ask for it and pixels on their own: art that draws its
+    /// own edge).
+    #[serde(default = "yes")]
+    pub ring: bool,
     pub palette: BTreeMap<char, Color>,
     #[serde(default)]
     pub frames: BTreeMap<String, Vec<String>>,
@@ -279,6 +285,8 @@ struct Based {
     #[serde(default)]
     outline: Option<(u8, u8, u8)>,
     #[serde(default)]
+    ring: Option<bool>,
+    #[serde(default)]
     palette: BTreeMap<char, Color>,
     #[serde(default)]
     parts: BTreeMap<String, Part>,
@@ -300,6 +308,9 @@ pub fn parse_based(text: &str, read: &dyn Fn(&str) -> Result<String, String>) ->
     let mut file = parse_based(&read(&b.base)?, read).map_err(|e| format!("base `{}`: {e}", b.base))?;
     if b.outline.is_some() {
         file.outline = b.outline;
+    }
+    if let Some(ring) = b.ring {
+        file.ring = ring;
     }
     file.palette.extend(b.palette);
     file.parts.extend(b.parts);
@@ -335,11 +346,14 @@ fn draw(into: &mut Pixels, rows: &[String], palette: &BTreeMap<char, Color>, ove
 
 /// Outline every opaque shape: transparent pixels touching one (sideways or
 /// up and down) take the colour.
-fn outline(p: &Pixels, c: (u8, u8, u8)) -> Pixels {
+/// `ring` false: only round a pixel on its own (a spark, a speck: lost
+/// without an edge), for art that draws its own.
+fn outline(p: &Pixels, c: (u8, u8, u8), ring: bool) -> Pixels {
     let mut out = p.clone();
+    let alone = |x: i32, y: i32| (-1..=1).all(|dy| (-1..=1).all(|dx| (dx, dy) == (0, 0) || !p.opaque(x + dx, y + dy)));
     for y in 0..p.h as i32 {
         for x in 0..p.w as i32 {
-            if !p.opaque(x, y) && [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|&(dx, dy)| p.opaque(x + dx, y + dy)) {
+            if !p.opaque(x, y) && [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|&(dx, dy)| p.opaque(x + dx, y + dy) && (ring || alone(x + dx, y + dy))) {
                 out.set(x, y, [c.0, c.1, c.2, 255]);
             }
         }
@@ -532,8 +546,8 @@ pub fn compile(file: &ArtFile) -> Result<Art, String> {
     }
     let names: Vec<String> = drawn.keys().cloned().collect();
     let frames: Vec<Pixels> = names.iter().map(|n| match file.outline {
-        Some(c) => outline(&drawn[n], c),
-        None => drawn[n].clone(),
+        Some(c) => outline(&drawn[n], c, file.ring),
+        _ => drawn[n].clone(),
     }).collect();
     let index = |n: &str| names.iter().position(|m| m == n);
     let mut clips = BTreeMap::new();
