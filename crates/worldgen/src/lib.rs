@@ -1252,6 +1252,13 @@ impl TerrainGen {
         ((x - p0).min(p1 - x) as f64 / 300.0).clamp(0.0, 1.0)
     }
 
+    /// Trees stand within 110 columns of `x` (none with its trunk within
+    /// `clear` of it).
+    fn wooded(&self, x: i32, clear: i32) -> bool {
+        let near = self.plan.forest.near(x - 110, x + 110);
+        near.iter().any(|t| (t.x - x).abs() < 110) && near.iter().all(|t| (t.x - x).abs() > clear)
+    }
+
     /// What grows out of grassy ground into the open air at a cell: tall
     /// grass anywhere; in the start's meadow, flowers too (a head two
     /// cells high on a stalk of the grass, in drifts of a colour) and
@@ -1291,14 +1298,45 @@ impl TerrainGen {
                 }
             }
         }
+        // In the woods, what's left of trees: a stump (7 to 11 across, 4
+        // to 7 high) in one stretch of 300 columns in five, a fallen log
+        // in one in seven, where trees stand near.
+        if meadow < 1.0 {
+            let seed = self.plan.seed;
+            let slot = x.div_euclid(THING_EVERY);
+            let h = hash(&[seed, 0x7419, slot as u64]);
+            let cx = slot * THING_EVERY + 60 + ((h >> 8) % (THING_EVERY as u64 - 120)) as i32;
+            let what = h % 100;
+            if what < 34 && (x - cx).abs() <= 22 {
+                let s0 = self.surface_at(cx);
+                let (half, thick) = if what < 14 { (13 + ((h >> 24) % 10) as i32, 4 + ((h >> 32) % 2) as i32) } else { (3 + ((h >> 24) % 3) as i32, 4 + ((h >> 32) % 4) as i32) };
+                // (A stump's top is broken: a column lower, the next not.)
+                let broken = if what < 14 { 0 } else { (hash(&[seed, 0x741A, x as u64]) % 3) as i32 };
+                if (x - cx).abs() <= half && (0..thick - broken).contains(&(y - s0)) && self.wooded(cx, 16) && self.plan.water_at(cx).is_none() && self.material_at(cx, s0 - 1) == self.ids.grass {
+                    return Some(self.ids.wood);
+                }
+            }
+        }
         let grass = self.grass_height(x, surface);
-        if meadow > 0.0 && self.material_at(x, surface - 1) == self.ids.grass {
+        // (Bushes under the trees too, fewer than in the meadow.)
+        // (Asked cheapest first: this is every cell over the ground.)
+        let bushy = {
+            let slot = x.div_euclid(BUSH_EVERY);
+            if meadow > 0.0 {
+                meadow
+            } else if above < 14 && ((hash(&[self.plan.seed, 0xB054, slot as u64]) % 100) as f64) < BUSH_CHANCE * 0.7 && self.wooded(slot * BUSH_EVERY + BUSH_EVERY / 2, 0) {
+                0.7
+            } else {
+                0.0
+            }
+        };
+        if (meadow > 0.0 || bushy > 0.0) && self.material_at(x, surface - 1) == self.ids.grass {
             let seed = self.plan.seed;
             // A bush: one in five of the 40-column stretches has one,
             // 13 to 23 across and 8 to 13 high (over the grass).
             let slot = x.div_euclid(BUSH_EVERY);
             let h = hash(&[seed, 0xB054, slot as u64]);
-            if ((h % 100) as f64) < BUSH_CHANCE * meadow {
+            if ((h % 100) as f64) < BUSH_CHANCE * bushy {
                 let half = 6 + ((h >> 8) % 6) as i32;
                 let mid = slot * BUSH_EVERY + half + ((h >> 16) % (BUSH_EVERY - 2 * half) as u64) as i32;
                 let high = 8.0 + ((h >> 24) % 6) as f64;
@@ -4332,6 +4370,46 @@ mod tests {
             }
         }
         assert!(worst > 30 && worst < platypus_sim::LEAF_REACH, "farthest leaf from wood: {worst}");
+    }
+
+    /// `PLATYPUS_STRIP=file.ppm` (and `PLATYPUS_STRIP_SEED`, `PLATYPUS_STRIP_X`
+    /// its left edge, `PLATYPUS_STRIP_W` its width in cells): a strip of the
+    /// world's surface as generated, to look at (woods, mostly).
+    #[test]
+    fn a_strip_of_the_world() {
+        use platypus_sim::World;
+        use std::sync::Arc;
+        let Ok(path) = std::env::var("PLATYPUS_STRIP") else { return };
+        let num = |n: &str, d: i32| std::env::var(n).ok().and_then(|s| s.parse().ok()).unwrap_or(d);
+        let m = Arc::new(mats());
+        let g = TerrainGen::new(num("PLATYPUS_STRIP_SEED", 3) as u64, Preset::Large, &m);
+        let w = num("PLATYPUS_STRIP_W", 2400);
+        // (Unless told where: the nth most wooded stretch, `PLATYPUS_STRIP_N`.)
+        let mut stretches: Vec<(usize, i32)> = (0..g.plan.width / w - 1).map(|k| (g.plan.forest.near(k * w, k * w + w).len(), k * w)).collect();
+        stretches.sort_by_key(|s| std::cmp::Reverse(s.0));
+        let x0 = num("PLATYPUS_STRIP_X", stretches[num("PLATYPUS_STRIP_N", 0) as usize].1);
+        eprintln!("strip at {x0}");
+        let tops: Vec<i32> = (x0..x0 + w).map(|x| g.surface_at(x)).collect();
+        let (lo, hi) = (*tops.iter().min().unwrap() - 30, *tops.iter().max().unwrap() + 290);
+        let mut world = World::new(3, m.clone());
+        for cy in lo.div_euclid(CHUNK)..=hi.div_euclid(CHUNK) {
+            for cx in x0.div_euclid(CHUNK)..=(x0 + w).div_euclid(CHUNK) {
+                world.insert_chunk(g.generate(ChunkPos::new(cx, cy)));
+            }
+        }
+        let mut out = format!("P6\n{} {}\n255\n", w, hi - lo).into_bytes();
+        for y in (lo..hi).rev() {
+            for x in x0..x0 + w {
+                let p = CellPos::new(x, y);
+                let c = match (world.get(p), world.get_bg(p)) {
+                    (Some(f), _) if !f.is_air() => m.color(f),
+                    (_, Some(b)) if !b.is_air() => m.color(b),
+                    _ => [140, 180, 232, 255],
+                };
+                out.extend_from_slice(&c[..3]);
+            }
+        }
+        std::fs::write(path, out).unwrap();
     }
 
     /// Felling real generated trees: each comes down as one body, and no

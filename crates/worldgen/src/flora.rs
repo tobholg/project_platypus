@@ -205,7 +205,7 @@ impl Form {
             Species::Oak => Form { tall: 0.9, thick: 1.3, stem: (0.2, 0.36), lean: 0.12, spread: (0.75, 1.15), kink: (0.22, 0.42), up: (0.18, 0.4), wide: (0.6, 0.85), first: (0.26, 0.36), clump: 1.1, ..plain },
             Species::Birch => Form { tall: 1.15, thick: 0.55, stem: (0.4, 0.6), lean: 0.1, spread: (0.28, 0.5), kink: (0.08, 0.2), up: (0.6, 0.9), wide: (0.16, 0.26), first: (0.16, 0.24), clump: 0.7, ..plain },
             Species::Willow => Form { tall: 0.75, thick: 1.2, stem: (0.28, 0.42), spread: (0.8, 1.2), kink: (0.15, 0.3), up: (0.1, 0.25), wide: (0.55, 0.8), first: (0.22, 0.3), clump: 0.75, ..plain },
-            Species::Pine => Form { tall: 1.35, thick: 0.8, stem: (0.55, 0.72), lean: 0.08, spread: (0.8, 1.2), kink: (0.15, 0.3), up: (0.12, 0.3), wide: (0.3, 0.45), first: (0.12, 0.18), clump: 0.9, flat: 1.7, deep: 3, ..plain },
+            Species::Pine => Form { tall: 1.3, thick: 0.8, stem: (0.45, 0.62), lean: 0.1, spread: (0.6, 0.95), kink: (0.18, 0.34), up: (0.3, 0.55), wide: (0.2, 0.32), first: (0.14, 0.22), clump: 0.8, flat: 1.45, deep: 4, ..plain },
             _ => plain,
         }
     }
@@ -651,18 +651,33 @@ impl Forest {
         kind: impl Fn(i32) -> (Species, bool, f32),
     ) -> Forest {
         let density = Perlin::new((seed ^ 0xF0_4E57) as u32);
+        let clump = Perlin::new((seed ^ 0xC1_0E57) as u32);
         let mut rng = Rng::seeded(&[seed, 0x7EE5]);
         let mut trees: Vec<Tree> = Vec::new();
         let mut x = TREE_REACH;
+        let mut room = 26;
         while x < width - TREE_REACH {
-            let d = density.get([x as f64 / 1_650.0, 0.5]) + lush(x) * 0.6;
-            // Dense woods, open woodland, or meadow.
-            let gap = if d > 0.12 { 51 } else if d > -0.22 { 135 } else { 0 };
-            if gap == 0 {
+            let l = lush(x);
+            let d = density.get([x as f64 / 1_650.0, 0.5]) + l * 0.6;
+            // Meadow.
+            if d <= -0.22 {
                 x += 90;
                 continue;
             }
-            x += gap + (rng.next_u32() % (gap as u32 / 2 + 1)) as i32;
+            // Woods thicken from their edge (a tree here and there) to
+            // their heart, and aren't even: here a grove, its trees close,
+            // there a clearing (not where woods were asked for outright,
+            // as round the spawn).
+            let thick = ((d + 0.22) / 0.5).clamp(0.0, 1.0) as f32;
+            let c = clump.get([x as f64 / 240.0, 7.3]);
+            if l < 1.5 && thick > 0.4 && c < -0.4 {
+                x += 40;
+                continue;
+            }
+            let gap = (150.0 - 104.0 * thick) * if c > 0.2 { 0.72 } else { 1.0 };
+            // (No nearer the last than its trunk leaves room for: giants
+            // stand apart.)
+            x += ((gap * range(&mut rng, 0.55, 1.5)) as i32).max(room);
             if x >= width - TREE_REACH || !growable(x) {
                 continue;
             }
@@ -670,6 +685,7 @@ impl Forest {
             // (Each grown from its own seed: how one grows doesn't turn on
             // how many twigs the last one had.)
             trees.push(Tree::plan(x, surface(x), &mut Rng::seeded(&[seed, 0x7EE7, x as u64]), species, snowy, grow));
+            room = 14 + (trees.last().unwrap().girth * 4.5) as i32;
         }
         trees.sort_by_key(|t| t.span().0);
         Forest { trees }
