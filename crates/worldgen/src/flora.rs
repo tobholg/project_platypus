@@ -35,6 +35,9 @@ pub struct Blob {
     /// How near the eye it is against the others (0 back … 1 front): the
     /// nearest at a cell is the one seen, and the near ones hide limbs.
     pub near: f32,
+    /// How flat it is: its height is its width over this (1.15 a leaf
+    /// clump's; a bough's spray of needles is flatter, a spire taller).
+    pub flat: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -52,8 +55,9 @@ pub struct Tree {
     pub stem: f32,
     pub branches: Vec<Branch>,
     pub blobs: Vec<Blob>,
-    /// Conifers: needle tiers, bottom first.
-    pub tiers: Vec<Tier>,
+    /// A conifer: where up it (y) its boughs begin; its trunk is bare
+    /// under them and thin in them.
+    pub bare: f32,
     pub species: Species,
     /// Snow lies on it (conifers where it freezes).
     pub snowy: bool,
@@ -67,6 +71,10 @@ pub struct Tree {
     bands: Vec<(Vec<u16>, Vec<u16>)>,
 }
 
+/// Nothing of a tree but its trunk comes nearer the ground than this
+/// (cells over its foot).
+const CLEAR: f32 = 12.0;
+
 /// Rows a band (`Tree::bands`).
 const BAND: i32 = 12;
 
@@ -75,6 +83,8 @@ const BAND: i32 = 12;
 pub enum TreePart {
     Wood(u8),
     Leaves(Foliage, u8),
+    /// Wood its leaves hide: wood, looking as those leaves do there.
+    Hidden(Foliage, u8),
 }
 
 /// Kinds of tree.
@@ -92,17 +102,9 @@ pub enum Species {
 /// Which foliage material a tree grows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Foliage {
-    Leaves,
-    Needles,
-    Dark,
-}
-
-/// A conifer's skirt of needles: apex at `top`, widest (`half`) at `bottom`.
-#[derive(Clone, Copy, Debug)]
-pub struct Tier {
-    pub top: f32,
-    pub bottom: f32,
-    pub half: f32,
+    Leaves = 0,
+    Needles = 1,
+    Dark = 2,
 }
 
 fn unit(rng: &mut Rng) -> f32 {
@@ -121,11 +123,11 @@ const CLUSTER_MAX: f32 = 45.0;
 fn foliage(blobs: &mut Vec<Blob>, rng: &mut Rng, cx: f32, cy: f32, r: f32) {
     let r = r.min(CLUSTER_MAX);
     let near = unit(rng) * 0.9;
-    blobs.push(Blob { x: cx, y: cy, r, lit: 0.0, near });
+    blobs.push(Blob { x: cx, y: cy, r, lit: 0.0, near, flat: 1.15 });
     for _ in 0..(3 + rng.next_u32() % 3) {
         let a = unit(rng) * std::f32::consts::TAU;
         let d = r * range(rng, 0.45, 0.8);
-        blobs.push(Blob { x: cx + a.cos() * d, y: cy + a.sin() * d * 0.7 + r * 0.15, r: r * range(rng, 0.55, 0.8), lit: 0.0, near: near + unit(rng) * 0.1 });
+        blobs.push(Blob { x: cx + a.cos() * d, y: cy + a.sin() * d * 0.7 + r * 0.15, r: r * range(rng, 0.55, 0.8), lit: 0.0, near: near + unit(rng) * 0.1, flat: 1.15 });
     }
 }
 
@@ -237,23 +239,96 @@ impl Tree {
         let height = (range(rng, 87.0, 126.0) * size) as i32;
         let h = height as f32;
         let girth = (range(rng, 3.3, 4.8) * size.powf(0.8)).max(2.4);
-        let lean = range(rng, -0.03, 0.03) * h;
-        // Tiers from a fifth of the way up to a spire over the top, each one
-        // overlapping the next, narrowing upward.
-        let (lo, hi) = (base as f32 + h * range(rng, 0.14, 0.24), base as f32 + h + 4.5);
-        let n = 4 + (size * 2.6) as usize;
-        let widest = h * range(rng, 0.23, 0.29);
-        let tiers: Vec<Tier> = (0..n)
-            .map(|k| {
-                // Overlapping a little, so each tier's top shows (and holds snow).
-                let (t0, t1) = (k as f32 / n as f32, ((k as f32 + 1.3) / n as f32).min(1.0));
-                let half = (widest * (1.0 - t0).powf(0.9) * range(rng, 0.85, 1.1)).max(3.75);
-                Tier { bottom: lo + (hi - lo) * t0, top: lo + (hi - lo) * t1, half }
-            })
-            .collect();
-        let reach = tiers.iter().map(|t| t.half).fold(0.0, f32::max) + 4.5;
-        let bbox = ((x as f32 - reach - lean.abs()) as i32 - 3, base - ROOTS, (x as f32 + reach + lean.abs()) as i32 + 3, hi as i32 + 3);
-        Tree { x, base, height, girth, lean, stem: 1.0, branches: Vec::new(), blobs: Vec::new(), tiers, species: Species::Conifer, snowy, grow, bbox, bands: Vec::new() }
+        let lean = range(rng, -0.05, 0.05) * h;
+        let trunk_x = |y: f32| x as f32 + 0.5 + lean * ((y - base as f32) / h).clamp(0.0, 1.0).powi(2);
+        // Boughs, not tiers: whorl on whorl up the trunk from where it's
+        // bare to under its tip, shorter the higher, the low ones sagging,
+        // the high ones reaching up; here and there one's missing, or
+        // short. Along each, flat sprays of needles; a spire at the top.
+        let bare = base as f32 + h * if rng.chance(50) { range(rng, 0.34, 0.5) } else { range(rng, 0.12, 0.26) };
+        let top = base as f32 + h;
+        let widest = h * range(rng, 0.2, 0.3);
+        let whorls = 7 + (size * 6.0) as usize;
+        let mut branches = Vec::new();
+        let mut blobs = Vec::new();
+        for k in 0..whorls {
+            let t = (k as f32 + range(rng, -0.25, 0.25)).max(0.0) / whorls as f32;
+            let y = bare + (top - bare) * t * 0.94;
+            for side in [-1.0f32, 1.0] {
+                if k + 2 < whorls && k > 0 && rng.chance(34) {
+                    continue;
+                }
+                let len = (widest * (1.0 - t).powf(0.85) * range(rng, 0.7, 1.15)).max(4.5);
+                // (Radians over level: the low ones sag.)
+                let a = range(rng, -0.1, 0.3) - 0.45 * (1.0 - t);
+                let from = (trunk_x(y), y);
+                let mid = (from.0 + side * len * 0.55 * a.cos(), from.1 + len * 0.55 * a.sin());
+                let a2 = a - range(rng, 0.1, 0.4);
+                let to = (mid.0 + side * len * 0.45 * a2.cos(), mid.1 + len * 0.45 * a2.sin());
+                let thick = 1.5 + girth * 0.22 * (1.0 - t);
+                branches.push(Branch { from, to: mid, thick: (thick, thick * 0.8) });
+                branches.push(Branch { from: mid, to, thick: (thick * 0.8, 1.2) });
+                // (The higher boughs' sprays hang over the lower ones'.)
+                let near = t * 0.8 + unit(rng) * 0.15;
+                let r = (len * 0.4).clamp(4.5, CLUSTER_MAX);
+                for (along, big) in [(0.0, 0.85), (0.3, 0.9), (0.68, 1.0), (1.0, 0.7)] {
+                    let (px, py) = if along < 0.55 { (from.0 + (mid.0 - from.0) * along / 0.55, from.1 + (mid.1 - from.1) * along / 0.55) } else { (mid.0 + (to.0 - mid.0) * (along - 0.55) / 0.45, mid.1 + (to.1 - mid.1) * (along - 0.55) / 0.45) };
+                    blobs.push(Blob { x: px, y: py - r * 0.12, r: r * big * range(rng, 0.85, 1.15), lit: 0.0, near: near + unit(rng) * 0.04, flat: range(rng, 1.5, 2.0) });
+                }
+            }
+        }
+        // (Its tip: a spire.)
+        let tip = (h * 0.028).clamp(3.0, 5.0);
+        blobs.push(Blob { x: trunk_x(top), y: top - tip * 0.6, r: tip * 1.4, lit: 0.05, near: 0.98, flat: 0.7 });
+        blobs.push(Blob { x: trunk_x(top), y: top + tip, r: tip, lit: 0.1, near: 1.0, flat: 0.45 });
+        Tree::built(Tree { x, base, height, girth, lean, stem: 1.0, bare, branches, blobs, species: Species::Conifer, snowy, grow, bbox: (0, 0, 0, 0), bands: Vec::new() })
+    }
+
+    /// Its box and its bands, from what it's made of.
+    fn built(mut self) -> Tree {
+        let (x, girth) = (self.x, self.girth);
+        // (Kept in its reach: `TREE_REACH`.)
+        let most = (TREE_REACH - 4) as f32;
+        // (And off the ground: a bough lying on it would hold a felled
+        // tree up, and no slope is known here, so well off it.)
+        let floor = self.base as f32 + CLEAR;
+        for b in &mut self.blobs {
+            let room = most - b.r * 1.3;
+            b.x = b.x.clamp(x as f32 - room, x as f32 + room);
+            b.y = b.y.max(floor + b.r * 1.3 / b.flat.min(1.15));
+        }
+        for b in &mut self.branches {
+            b.from.1 = b.from.1.max(floor);
+            b.to.1 = b.to.1.max(floor);
+        }
+        let mut bbox = (x - (girth * 2.0) as i32 - 3, self.base - ROOTS, x + (girth * 2.0) as i32 + 3, self.base + self.height);
+        for b in &self.blobs {
+            bbox.0 = bbox.0.min((b.x - b.r * 1.3) as i32);
+            bbox.2 = bbox.2.max((b.x + b.r * 1.3) as i32 + 1);
+            bbox.3 = bbox.3.max((b.y + b.r * 1.3) as i32 + 1);
+        }
+        for b in &self.branches {
+            bbox.0 = bbox.0.min(b.from.0.min(b.to.0) as i32 - 4);
+            bbox.2 = bbox.2.max(b.from.0.max(b.to.0) as i32 + 4);
+            bbox.3 = bbox.3.max(b.from.1.max(b.to.1) as i32 + 4);
+        }
+        let mut bands = vec![(Vec::new(), Vec::new()); ((bbox.3 - bbox.1) / BAND + 1) as usize];
+        let band = |y: f32| (((y.floor() as i32).clamp(bbox.1, bbox.3) - bbox.1) / BAND) as usize;
+        for (i, b) in self.branches.iter().enumerate() {
+            let reach = b.thick.0 * 0.5 + 1.5;
+            for k in band(b.from.1.min(b.to.1) - reach)..=band(b.from.1.max(b.to.1) + reach) {
+                bands[k].0.push(i as u16);
+            }
+        }
+        for (i, b) in self.blobs.iter().enumerate() {
+            let reach = b.r * 1.25 / b.flat.min(1.0) + 1.5;
+            for k in band(b.y - reach)..=band(b.y + reach) {
+                bands[k].1.push(i as u16);
+            }
+        }
+        self.bbox = bbox;
+        self.bands = bands;
+        self
     }
 
     fn broadleaf(x: i32, base: i32, rng: &mut Rng, species: Species, grow: f32) -> Tree {
@@ -313,63 +388,7 @@ impl Tree {
             }
         }
 
-        // (Kept in its reach: `TREE_REACH`.)
-        let most = (TREE_REACH - 4) as f32;
-        for b in &mut blobs {
-            let room = most - b.r * 1.3;
-            b.x = b.x.clamp(x as f32 - room, x as f32 + room);
-        }
-        let mut bbox = (x - (girth * 2.0) as i32 - 3, base - ROOTS, x + (girth * 2.0) as i32 + 3, base + height);
-        for b in &blobs {
-            bbox.0 = bbox.0.min((b.x - b.r * 1.3) as i32);
-            bbox.2 = bbox.2.max((b.x + b.r * 1.3) as i32 + 1);
-            bbox.3 = bbox.3.max((b.y + b.r * 1.3) as i32 + 1);
-        }
-        for b in &branches {
-            bbox.0 = bbox.0.min(b.from.0.min(b.to.0) as i32 - 4);
-            bbox.2 = bbox.2.max(b.from.0.max(b.to.0) as i32 + 4);
-            bbox.3 = bbox.3.max(b.from.1.max(b.to.1) as i32 + 4);
-        }
-        let mut bands = vec![(Vec::new(), Vec::new()); ((bbox.3 - bbox.1) / BAND + 1) as usize];
-        let band = |y: f32| (((y.floor() as i32).clamp(bbox.1, bbox.3) - bbox.1) / BAND) as usize;
-        for (i, b) in branches.iter().enumerate() {
-            let reach = b.thick.0 * 0.5 + 1.5;
-            for k in band(b.from.1.min(b.to.1) - reach)..=band(b.from.1.max(b.to.1) + reach) {
-                bands[k].0.push(i as u16);
-            }
-        }
-        for (i, b) in blobs.iter().enumerate() {
-            let reach = b.r * 1.25 / 1.15 + 1.5;
-            for k in band(b.y - reach)..=band(b.y + reach) {
-                bands[k].1.push(i as u16);
-            }
-        }
-        Tree { x, base, height, girth, lean, stem, branches, blobs, tiers: Vec::new(), species, snowy: false, grow, bbox, bands }
-    }
-
-    /// Is a cell inside a conifer's needles? (The ragged edge is noise.)
-    fn in_tiers(&self, x: i32, y: i32, edge: &Perlin) -> Option<(f32, f32)> {
-        let (xf, yf) = (x as f32 + 0.5, y as f32 + 0.5);
-        let cx = self.x as f32 + 0.5 + self.lean * ((yf - self.base as f32) / self.height as f32).clamp(0.0, 1.0).powi(2);
-        // Ragged by row and side, not by cell: each row of needles is one
-        // span out from the trunk, so none float loose.
-        let side = if xf < cx { 7.3 } else { 1.1 };
-        let rag = edge.get([y as f64 * 0.31, side]) as f32 * 3.3;
-        for t in &self.tiers {
-            if yf < t.bottom || yf > t.top {
-                continue;
-            }
-            // 0 at the apex, 1 at the skirt's hem; the hem droops at the tips.
-            let u = (t.top - yf) / (t.top - t.bottom);
-            // (No raggedness at the apex, or a row could vanish and cut the
-            // tip off.)
-            let half = t.half * u.powf(0.85) + rag * u;
-            let dx = xf - cx;
-            if dx.abs() <= half {
-                return Some((u, dx / half.max(1.0)));
-            }
-        }
-        None
+        Tree::built(Tree { x, base, height, girth, lean, stem, bare: 0.0, branches, blobs, species, snowy: false, grow, bbox: (0, 0, 0, 0), bands: Vec::new() })
     }
 
     /// Horizontal extent.
@@ -386,6 +405,7 @@ impl Tree {
         let (xf, yf) = (x as f32 + 0.5, y as f32 + 0.5);
 
         // Trunk: flared roots, taper, a gentle lean.
+        let mut stem_bark = None;
         let bole = self.height as f32 * self.stem;
         if yf <= self.base as f32 + bole + 0.5 {
             let t = ((yf - self.base as f32) / bole).clamp(0.0, 1.0);
@@ -394,19 +414,23 @@ impl Tree {
             let flare = if low < 0.1 { 1.0 + 0.9 * (1.0 - low / 0.1).powi(2) } else { 1.0 };
             let taper = if self.stem < 1.0 { BOLE_TAPER } else { 0.55 };
             let mut half = (self.girth * (1.0 - taper * t) * flare).max(1.35);
-            // A conifer's trunk is a thin line through its needles.
-            if self.species == Species::Conifer && self.tiers.first().is_some_and(|t| yf > t.bottom) {
-                half = half.min(1.5);
+            // A conifer's trunk thins away through its boughs.
+            if self.species == Species::Conifer && yf > self.bare {
+                half = half.min(1.0 + self.girth * 0.45 * (1.0 - (yf - self.bare) / (self.base as f32 + self.height as f32 - self.bare).max(1.0)));
             }
             let cx = self.x as f32 + 0.5 + self.lean * t * t;
             let u = (xf - cx) / half; // -1 … 1 across the trunk
             if u.abs() <= 1.0 {
-                return Some(TreePart::Wood(bark(u, x, y)));
+                // (In a conifer's boughs its needles hide it, where they're near.)
+                if self.species != Species::Conifer || yf <= self.bare {
+                    return Some(TreePart::Wood(bark(u, x, y)));
+                }
+                stem_bark = Some(bark(u, x, y));
             }
         }
         // (A twig in the leaves is hidden by them: `twig`.)
         let mut twig = false;
-        let (mut limb, mut limb_bark) = (false, 0u8);
+        let (mut limb, mut limb_bark) = (stem_bark.is_some(), stem_bark.unwrap_or(0));
         let band = self.bands.get(((y - y0) / BAND) as usize);
         for b in band.iter().flat_map(|b| &b.0).map(|&i| &self.branches[i as usize]) {
             let reach = b.thick.0 * 0.5 + 1.0;
@@ -433,22 +457,11 @@ impl Tree {
                 break;
             }
         }
-        if self.species == Species::Conifer {
-            let (u, across) = self.in_tiers(x, y, edge)?;
-            // Snow lies along the top of each tier where it freezes.
-            if self.snowy && (1..=5).any(|d| self.in_tiers(x, y + d, edge).is_none()) {
-                return Some(TreePart::Leaves(Foliage::Needles, 245));
-            }
-            // Darker under each tier's hem and on the shaded side (greens are
-            // the lower part of the ramp; its top is snow).
-            let light = (0.62 - 0.4 * u + 0.12 * across).clamp(0.0, 1.0);
-            return Some(TreePart::Leaves(Foliage::Needles, (light * 150.0) as u8));
-        }
         // Leaves: the clump nearest the eye here is the one seen, lit from
         // above: bright on its top, dark under, so each clump reads as one.
         let mut best: Option<(f32, f32, f32)> = None; // (near, depth, light)
         for b in band.iter().flat_map(|b| &b.1).map(|&i| &self.blobs[i as usize]) {
-            let (dx, dy) = (xf - b.x, (yf - b.y) * 1.15);
+            let (dx, dy) = (xf - b.x, (yf - b.y) * b.flat);
             let d2 = dx * dx + dy * dy;
             let outer = b.r * 1.25;
             if d2 > outer * outer {
@@ -462,7 +475,7 @@ impl Tree {
             let ragged = b.r * (1.0 + 0.25 * edge.get(dir) as f32);
             if d <= ragged && best.is_none_or(|(near, ..)| b.near > near) {
                 let depth = 1.0 - d / ragged;
-                let light = (0.5 + 0.62 * (yf - b.y) / b.r + 0.14 * (xf - b.x) / b.r + b.lit).clamp(0.0, 1.0);
+                let light = (0.5 + 0.62 * dy / b.r + 0.14 * dx / b.r + b.lit).clamp(0.0, 1.0);
                 best = Some((b.near, depth, light));
             }
         }
@@ -480,11 +493,25 @@ impl Tree {
         if twig && best.is_none_or(|(depth, _)| depth < 0.3) {
             return Some(TreePart::Wood(bark(0.0, x, y)));
         }
-        best.map(|(_, light)| {
+        let leaves = best.map(|(_, light)| {
             let jitter = edge.get([x as f64 * 0.9, y as f64 * 0.9]) as f32 * 0.12;
-            let foliage = if self.species == Species::Elder { Foliage::Dark } else { Foliage::Leaves };
-            TreePart::Leaves(foliage, ((light + jitter).clamp(0.0, 1.0) * 255.0) as u8)
-        })
+            match self.species {
+                // Snow lies on the top of each spray where it freezes (the
+                // needles' greens are the lower part of their ramp; its top
+                // is snow).
+                Species::Conifer if self.snowy && light > 0.8 => TreePart::Leaves(Foliage::Needles, 245),
+                Species::Conifer => TreePart::Leaves(Foliage::Needles, ((light * 0.9 + jitter).clamp(0.0, 1.0) * 150.0) as u8),
+                Species::Elder => TreePart::Leaves(Foliage::Dark, ((light + jitter).clamp(0.0, 1.0) * 255.0) as u8),
+                Species::Broadleaf => TreePart::Leaves(Foliage::Leaves, ((light + jitter).clamp(0.0, 1.0) * 255.0) as u8),
+            }
+        });
+        // (Wood hidden in them is still wood: a tree's limbs join up from
+        // its foot to every twig, or felled, bits of it would be left in
+        // the air.)
+        match leaves {
+            Some(TreePart::Leaves(kind, shade)) if twig => Some(TreePart::Hidden(kind, shade)),
+            part => part,
+        }
     }
 }
 
@@ -592,13 +619,15 @@ mod tests {
         let (w, h) = (cols * cw, rows * ch);
         let mut px = vec![[0u8; 3]; (w * h) as usize];
         let wood = [(58, 36, 20), (88, 58, 30), (118, 80, 42), (138, 96, 54)];
-        let leaves = match species {
-            Species::Elder => [(14, 44, 24), (20, 62, 30), (30, 84, 36), (44, 104, 44)],
-            _ => [(24, 64, 26), (36, 92, 34), (52, 122, 42), (76, 150, 54)],
+        let leaves: &[(u8, u8, u8)] = match species {
+            Species::Elder => &[(10, 30, 22), (16, 44, 30), (24, 60, 38), (34, 76, 46)],
+            Species::Conifer => &[(12, 30, 20), (20, 46, 28), (28, 60, 34), (36, 74, 40), (42, 84, 46), (206, 218, 230), (238, 242, 248)],
+            _ => &[(24, 64, 26), (36, 92, 34), (52, 122, 42), (76, 150, 54)],
         };
+        let snowy = std::env::var("PLATYPUS_TREE_SNOW").is_ok();
         for r in 0..rows {
             for c in 0..cols {
-                let t = Tree::plan(0, 0, &mut rng, species, false, 1.0);
+                let t = Tree::plan(0, 0, &mut rng, species, snowy, 1.0);
                 for y in 0..ch {
                     for x in 0..cw {
                         let (wx, wy) = (x - cw / 2, ch - 22 - y);
@@ -608,8 +637,10 @@ mod tests {
                         } else {
                             match t.part_at(wx, wy, &edge) {
                                 Some(TreePart::Wood(s)) => wood[(s as usize * 4 / 256).min(3)],
-                                Some(TreePart::Leaves(_, s)) => leaves[(s as usize * 4 / 256).min(3)],
-                                None => sky,
+                                Some(TreePart::Leaves(_, s)) => leaves[(s as usize * leaves.len() / 256).min(leaves.len() - 1)],
+                                Some(TreePart::Hidden(_, s)) if std::env::var("PLATYPUS_TREE_BONES").is_ok() => (200 + s / 8, 60, 200),
+                    Some(TreePart::Hidden(_, s)) => leaves[(s as usize * leaves.len() / 256).min(leaves.len() - 1)],
+                    None => sky,
                             }
                         };
                         px[((r * ch + y) * w + c * cw + x) as usize] = [col.0, col.1, col.2];

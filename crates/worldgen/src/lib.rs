@@ -420,6 +420,8 @@ struct Ids {
     leaves: MaterialId,
     needles: MaterialId,
     dark_leaves: MaterialId,
+    /// Wood hidden in leaves, by the leaves (`Foliage`'s order).
+    hidden_wood: [MaterialId; 3],
     aerolite: MaterialId,
     fulgurite: MaterialId,
     spring: MaterialId,
@@ -576,6 +578,7 @@ impl TerrainGen {
             leaves: mats.expect_id("leaves"),
             needles: mats.expect_id("needles"),
             dark_leaves: mats.expect_id("dark_leaves"),
+            hidden_wood: ["leafy_wood", "needle_wood", "dark_leafy_wood"].map(|n| mats.expect_id(n)),
             aerolite: mats.expect_id("aerolite_ore"),
             fulgurite: mats.expect_id("fulgurite"),
             spring: mats.expect_id("spring"),
@@ -948,7 +951,7 @@ impl TerrainGen {
                 (grown >= SAPLING).then(|| flora::Tree::plan(t.x, t.base, &mut Rng::seeded(&[self.plan.seed, 0x7EE6, t.x as u64, time as u64]), t.species, t.snowy, t.grow * grown))
             })
             .collect();
-        let is_tree = |m: MaterialId| m == i.wood || m == i.leaves || m == i.needles || m == i.dark_leaves;
+        let is_tree = |m: MaterialId| m == i.wood || m == i.leaves || m == i.needles || m == i.dark_leaves || i.hidden_wood.contains(&m);
         let inside = |t: &flora::Tree| t.bbox.2 >= o.x && t.bbox.0 < o.x + CHUNK && t.bbox.3 >= o.y && t.bbox.1 < o.y + CHUNK;
         // Mostly gone, as it should stand: hurt (it regrows whole). (One
         // still growing is only drawn as it grows.)
@@ -1158,13 +1161,20 @@ impl TerrainGen {
         }
         // Wood before leaves, whichever tree they belong to: a neighbour's
         // crown must not hide a trunk (its own leaves would lose their wood).
+        // (And wood hidden in leaves before leaves, the same: it's what
+        // holds its tree together.)
         let mut leaves = None;
+        let mut hidden = None;
         for t in trees {
             match t.part_at(x, y, &self.leaf_edge) {
                 Some(TreePart::Wood(shade)) => return (i.wood, Some(shade)),
+                Some(TreePart::Hidden(kind, shade)) if hidden.is_none() => hidden = Some((kind, shade)),
                 Some(TreePart::Leaves(kind, shade)) if leaves.is_none() => leaves = Some((kind, shade)),
                 _ => {}
             }
+        }
+        if let Some((kind, shade)) = hidden {
+            return (i.hidden_wood[kind as usize], Some(shade));
         }
         if let Some((kind, shade)) = leaves {
             let m = match kind {
@@ -3773,7 +3783,7 @@ mod tests {
 
         // Burnt: the trees to charcoal, the grass to soil.
         let (charcoal, soil, grass) = (m.expect_id("charcoal"), m.expect_id("soil"), m.expect_id("grass"));
-        let trees = ["wood", "leaves", "needles", "dark_leaves"].map(|n| m.expect_id(n));
+        let trees = ["wood", "leaves", "needles", "dark_leaves", "leafy_wood", "needle_wood", "dark_leafy_wood"].map(|n| m.expect_id(n));
         let mut c = g.generate(pos);
         let mut burnt = 0;
         for ly in 0..CHUNK as usize {
@@ -4329,7 +4339,7 @@ mod tests {
         let near = g.plan.forest.near(0, g.plan.width);
         // No wood touching another tree's wood: interlocked branches hold each
         // other up, which is right, but not what this checks.
-        let wood = |t: &flora::Tree, x: i32, y: i32| matches!(t.part_at(x, y, &g.leaf_edge), Some(TreePart::Wood(_)));
+        let wood = |t: &flora::Tree, x: i32, y: i32| matches!(t.part_at(x, y, &g.leaf_edge), Some(TreePart::Wood(_) | TreePart::Hidden(..)));
         let alone = |t: &&&flora::Tree| {
             near.iter().filter(|n| n.x != t.x && n.bbox.2 >= t.bbox.0 && n.bbox.0 <= t.bbox.2).all(|n| {
                 let (x0, x1) = (t.bbox.0.max(n.bbox.0) - 1, t.bbox.2.min(n.bbox.2) + 1);
