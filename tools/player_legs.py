@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The player's run legs (assets/art/player.ron, `legs_run_1` .. `_8`), made:
 two-bone legs from the hips reaching where the feet go through a stride.
+And his swim: its legs (`legs_swim_*`) and its poses (`swim_*`).
 
     python3 tools/player_legs.py            print the parts and the poses' `at`
     python3 tools/player_legs.py --write    put them in assets/art/player.ron
@@ -105,6 +106,103 @@ def frame(k):
     return rows, (near[0] - left, near[1]), (far[0] - left, far[1]), (22 - MID + left, HIP_Y[k])
 
 
+# Swimming (a breaststroke, lying forward, the hips at SWIM_HIP in the frame):
+# the legs trailing straight in the glide, drawn up under him (heels to
+# his seat, knees down) before the kick, whipped out and apart in it.
+SWIM_HIP = (17, 31)
+SWIM = {
+    #            near ankle     far ankle   (from the hips: back is -x, down +y)
+    "glide": ((-13.2, 1.2), (-12.9, -0.4)),
+    "tuck": ((-6.5, -1.0), (-5.5, -2.4)),
+    "kick": ((-11.4, 4.4), (-12.6, -2.4)),
+}
+SW, SH, SOX, SOY = 28, 16, 22, 7
+
+
+def swim_leg(grid, hip, ankle, near):
+    global W, H
+    W, H = SW, SH
+    k = knee(hip, ankle)
+    lit, shade, boot, cuff = ("P", "p", "B", "U") if near else ("q", "Q", "C", "C")
+    # (Lit along its top: `stroke` lights the right of a limb going down.)
+    stroke(grid, hip, k, 4.2, lit, shade)
+    stroke(grid, k, ankle, 3.4, lit, shade)
+    mid = (k[0] + (ankle[0] - k[0]) * 0.5, k[1] + (ankle[1] - k[1]) * 0.5)
+    stroke(grid, mid, ankle, 3.6, boot, boot)
+    cx, cy = int(mid[0]), int(mid[1])
+    for dy in (-1, 0, 1):
+        if 0 <= cy + dy < H and 0 <= cx < W and grid[cy + dy][cx] == boot:
+            grid[cy + dy][cx] = cuff
+    # (Toes trailing.)
+    stroke(grid, (ankle[0] + 0.8, ankle[1]), (ankle[0] - 3.0, ankle[1] + 0.6), 2.4, boot, boot)
+    return int(ankle[0] - 2), int(ankle[1])
+
+
+def swim_frame(name):
+    near_at, far_at = SWIM[name]
+    grid = [["."] * SW for _ in range(SH)]
+    hip = (SOX + 0.5, SOY + 0.5)
+    far = swim_leg(grid, (hip[0], hip[1] - 0.8), (hip[0] + far_at[0], hip[1] + far_at[1]), False)
+    near = swim_leg(grid, (hip[0], hip[1] + 0.8), (hip[0] + near_at[0], hip[1] + near_at[1]), True)
+    rows = ["".join(r) for r in grid]
+    top = next(i for i, r in enumerate(rows) if set(r) != {"."})
+    while set(rows[-1]) == {"."}:
+        rows.pop()
+    rows = rows[top:]
+    left = min(len(r) - len(r.lstrip(".")) for r in rows)
+    right = max(len(r.rstrip(".")) for r in rows)
+    rows = [r[left:right] for r in rows]
+    at = (SWIM_HIP[0] - SOX + left, SWIM_HIP[1] - SOY + top)
+    body = "\n".join(f'            "{r}",' for r in rows)
+    part = f'        "legs_swim_{name}": (points: {{ "foot_near": ({near[0] - left}, {near[1] - top}), "foot_far": ({far[0] - left}, {far[1] - top}) }}, rows: [\n{body}\n        ]),\n'
+    return part, at
+
+
+# The swim's poses: (far arm, its turn, near arm, its turn, legs, the head's lift).
+LEAN = -68
+SWIM_POSES = [
+    ("swim_glide", "arm_far", 92, "arm_near", 97, "glide", 0),
+    ("swim_pull_1", "arm_far", 52, "arm_near", 58, "glide", 0),
+    ("swim_pull_2", "arm_far", 6, "arm_near", 12, "glide", 1),
+    ("swim_tuck", "arm_pump_fwd", None, "arm_pump_fwd", None, "tuck", 1),
+    ("swim_kick", "arm_far", 78, "arm_near", 84, "kick", 0),
+]
+
+
+def swim(s):
+    ats = {}
+    for name in SWIM:
+        part, ats[name] = swim_frame(name)
+        pat = rf'        "legs_swim_{name}": \(points: .*?\n        \]\),\n'
+        if re.search(pat, s, flags=re.S):
+            s = re.sub(pat, lambda _: part, s, count=1, flags=re.S)
+        else:
+            anchor = '        "legs_sprint_1": (points:'
+            assert anchor in s
+            s = s.replace(anchor, part + anchor, 1)
+    hx, hy = SWIM_HIP
+    poses = "        // SWIM (made: tools/player_legs.py). A breaststroke, lying forward,\n        // his head up, looking where he goes.\n"
+    for name, far, ft, near, nt, legs, lift in SWIM_POSES:
+        t = lambda v: "" if v is None else f" turn: {v},"
+        poses += f'''        "{name}": [
+            (part: "pack_hip", at: ({hx}, {hy}), turn: {LEAN}, tag: "pack"),
+            (part: "{far}", at: (31, {27 - lift}),{t(ft)} shade: 0.72, tag: "back_arm"),
+            (part: "legs_swim_{legs}", at: ({ats[legs][0]}, {ats[legs][1]})),
+            (part: "hero_torso_hip", at: ({hx}, {hy}), turn: {LEAN}),
+            (part: "hero_head", at: (27, {14 - lift})),
+            (part: "{near}", at: (28, {28 - lift}),{t(nt)} outline: true, tag: "front_arm"),
+        ],
+'''
+    poses += "        // END SWIM\n"
+    if "        // SWIM (made" in s:
+        s = re.sub(r"        // SWIM \(made.*?        // END SWIM\n", lambda _: poses, s, count=1, flags=re.S)
+    else:
+        anchor = '        "fly": [\n'
+        assert anchor in s
+        s = s.replace(anchor, poses + anchor, 1)
+    return s
+
+
 def main():
     parts, ats = [], []
     for k in range(FRAMES):
@@ -123,6 +221,7 @@ def main():
         assert n == 1, k
         s, n = re.subn(rf'\(part: "legs_run_{k + 1}", at: \(\d+, \d+\)\)', f'(part: "legs_run_{k + 1}", at: ({ats[k][0]}, {ats[k][1]}))', s, count=1)
         assert n == 1, k
+    s = swim(s)
     open(path, "w").write(s)
 
 

@@ -2360,10 +2360,11 @@ fn waves_script(s: Res<Scenario>, mut sim: ResMut<SimWorld>, mut commands: Comma
     }
     let t = s.elapsed;
     let fl = platypus_worldgen::arena::FLOOR;
-    // (`PLATYPUS_WAVES_DEEP=1`: a pool to swim in, 260 across and 100
-    // deep; from 5 s he's swum right, from 6.5 s up and right, let go at 8.)
+    // (`PLATYPUS_WAVES_DEEP=1`: a pool to swim in, 560 across and 100
+    // deep; from 5 s he's swum right (pushing off the bottom), from 8 s up
+    // and right, let go at 9.)
     let deep = std::env::var("PLATYPUS_WAVES_DEEP").is_ok();
-    let (x0, x1) = if deep { (860, 1120) } else { (920, 1080) };
+    let (x0, x1) = if deep { (720, 1280) } else { (920, 1080) };
     let depth = if deep { 100 } else { 24 };
     if *done == 0 && t > 0.5 {
         *done = 1;
@@ -2397,8 +2398,8 @@ fn waves_script(s: Res<Scenario>, mut sim: ResMut<SimWorld>, mut commands: Comma
         let water = sim.materials().expect_id("water");
         sim.world.splash([(x0 + 35) as f32, fl as f32 + 30.0], water, 40, 1.5);
     }
-    if t > 5.0 && (!deep || t < 8.0) { keys.press(KeyCode::KeyD) } else { keys.release(KeyCode::KeyD) }
-    if deep && ((t > 5.0 && t < 5.5) || (t > 6.5 && t < 8.0)) { keys.press(KeyCode::KeyW) } else if deep { keys.release(KeyCode::KeyW) }
+    if t > 5.0 && (!deep || t < 9.0) { keys.press(KeyCode::KeyD) } else { keys.release(KeyCode::KeyD) }
+    if deep && ((t > 5.0 && t < 5.25) || (t > 8.0 && t < 9.0)) { keys.press(KeyCode::KeyW) } else if deep { keys.release(KeyCode::KeyW) }
 }
 
 /// Rabbits in pits: one they can leap out of (9 deep: over a hop, under

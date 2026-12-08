@@ -80,9 +80,9 @@ fn wrap(a: f32) -> f32 {
 pub fn lean(mut commands: Commands, time: Res<Time>, mut q: Query<(Entity, &Kinematics, Option<&mut Lean>, Has<crate::zerog::Turning>, &mut Transform, &crate::creatures::body::animation::Animator)>) {
     let dt = time.delta_secs();
     for (e, k, lean, turning, mut tf, anim) in &mut q {
-        // (Swimming, one that has a swim drawn lies the way it goes, as
-        // one whose boots fire does the way they push.)
-        let swim = anim.def.animations.contains_key("swim") && crate::creatures::body::animation::swimming(k) && k.body.vel.length() > 20.0;
+        // (Swimming, one that has a swim drawn (lying forward) tips up or
+        // down the way it goes.)
+        let swim = anim.def.animations.contains_key("swim") && crate::creatures::body::animation::swimming(k);
         let firing = k.loco.rocketing() || swim;
         if lean.is_none() && !firing {
             continue;
@@ -91,10 +91,12 @@ pub fn lean(mut commands: Commands, time: Res<Time>, mut q: Query<(Entity, &Kine
         let target = if !firing {
             0.0
         } else if swim {
-            // (Going all but straight down it stays upright: dropping back
-            // from the surface isn't a dive.)
-            let v = k.body.vel;
-            if v.y < 0.0 && v.x.abs() < -v.y * 0.6 { 0.0 } else { -v.x.atan2(v.y) }
+            // (The way it strokes; gliding on after, as it was.)
+            if k.loco.stroke_phase().is_none() {
+                lean.as_ref().map_or(0.0, |l| l.angle)
+            } else {
+                t.y.atan2(t.x.abs()).clamp(-SWIM_TIP, SWIM_TIP) * k.loco.facing
+            }
         } else if k.loco.floating() || k.loco.contacts.submerged > 0.5 {
             -t.x.atan2(t.y)
         } else {
@@ -118,6 +120,10 @@ pub fn lean(mut commands: Commands, time: Res<Time>, mut q: Query<(Entity, &Kine
         tf.rotation = Quat::from_rotation_z(lean.angle);
     }
 }
+
+/// A swimmer tips up or down the way it strokes, this far at most
+/// (radians).
+const SWIM_TIP: f32 = 1.3;
 
 /// What a fuelled pack has in reserve (seconds of thrust): it tops the
 /// tank up from this, and burns another of its fuel (sunstone) from the

@@ -35,10 +35,24 @@ pub struct Intent {
     pub crouch: bool,
 }
 
-/// A stroke swum by holding a way (`swim_hold`), of one kicked with jump:
-/// how hard, and how long till the next.
-const HELD_STROKE: f32 = 0.85;
-const HELD_WAIT: f32 = 1.2;
+/// A breaststroke (`swim_hold`): seconds a stroke; the shares of it that
+/// are the arms' pull and the legs' kick, and how hard each pushes at its
+/// height (cells/s², for a `swim_stroke` of 225); no push past this speed
+/// the way it's going (cells/s).
+const STROKE: f32 = 1.25;
+const PULL: (f32, f32) = (0.06, 0.36);
+const KICK: (f32, f32) = (0.56, 0.74);
+const PULL_PUSH: f32 = 330.0;
+const KICK_PUSH: f32 = 1500.0;
+const STROKE_TOP: f32 = 240.0;
+/// A kick asked for with jump: this much harder, and no sooner after the
+/// last than this (seconds).
+const KICK_HARD: f32 = 1.25;
+const KICK_AGAIN: f32 = 0.55;
+/// A stroke's glide: the share of its speed the water leaves it a second,
+/// for this long after a kick (seconds; after, `swim_drag`).
+const GLIDE_DRAG: f32 = 0.16;
+const GLIDES: f32 = 1.6;
 
 /// A crouch's pace on the ground, of the run.
 pub const CROUCH_PACE: f32 = 0.25;
@@ -203,9 +217,11 @@ pub struct MovementStats {
     pub swim_stroke: f32,
     /// Seconds between strokes while jump is held in water.
     pub swim_stroke_every: f32,
-    /// Under water and off the ground, holding a direction strokes that
-    /// way by itself (`HELD_STROKE` of a stroke, a little slower): no need
-    /// to hold jump (which stays the harder kick). The player's.
+    /// It swims a breaststroke: under water and off the bottom, holding a
+    /// way (or jump: up) swims it in strokes `STROKE` seconds long, each a
+    /// pull, then a kick that drives it on, then a glide the water slows
+    /// gently (`GLIDE_DRAG`); nothing else moves it there. A press of jump
+    /// kicks at once, harder. The player's.
     #[serde(default)]
     pub swim_hold: bool,
     /// Flyers (birds, bats): 0 = can't fly. A flyer in the air (or steering
@@ -419,6 +435,11 @@ pub struct Locomotion {
     stroke_left: f32,
     /// Seconds since its last swim stroke.
     since_stroke: f32,
+    /// Where it is in its breaststroke (0 to 1; `swim_hold`), how hard
+    /// this one's kick is, and whether it's stroking now.
+    stroke_phase: f32,
+    kick_boost: f32,
+    stroking: bool,
     /// Rocket boots' fuel left (seconds).
     pub rocket_left: f32,
     /// Seconds since the rocket boots last fired (or were held on empty).
@@ -482,6 +503,9 @@ impl Default for Locomotion {
             prev_dash: false,
             stroke_left: 0.0,
             since_stroke: 60.0,
+            stroke_phase: 0.0,
+            kick_boost: 1.0,
+            stroking: false,
             rocket_left: 0.0,
             rocket_rest: 0.0,
             rocket_hold: false,
@@ -538,6 +562,13 @@ impl Locomotion {
     /// Weightless, floating (not flying, not swimming) last tick.
     pub fn floating(&self) -> bool {
         self.floating
+    }
+
+    /// Where it is in its breaststroke (0 to 1), while it's stroking: the
+    /// pull to `PULL.1`, gathered till `KICK.0`, the kick to `KICK.1`,
+    /// then the glide.
+    pub fn stroke_phase(&self) -> Option<f32> {
+        self.stroking.then_some(self.stroke_phase)
     }
 
     /// Seconds since its last swim stroke (long, if it never has).
@@ -641,10 +672,16 @@ impl Locomotion {
 
         let wet = self.contacts.submerged;
         // Swimming (jump held in water) you tread water: no sinking.
-        // (Or, one that swims by holding a way, a way held, off the bottom.)
+        // (Or, one that swims a breaststroke, a way held, off the bottom.)
         let swum = s.swim_hold && !grounded && (intent.move_x != 0.0 || intent.move_y > 0.0);
         let treading = (intent.jump || swum) && wet > 0.3;
-        let gravity_scale = if treading { 1.0 - wet } else { 1.0 - wet * (1.0 - s.swim_gravity) };
+        // (In the water and off the bottom, its strokes are all that move
+        // it, and it glides on a while after one.)
+        let breast = s.swim_hold && wet > 0.6 && !grounded;
+        let gliding = breast && (self.stroking || self.since_stroke < GLIDES);
+        // (Swimming a breaststroke under water, it neither sinks nor rises.)
+        let level = s.swim_hold && swum && wet > 0.6;
+        let gravity_scale = if level { 0.0 } else if treading { 1.0 - wet } else { 1.0 - wet * (1.0 - s.swim_gravity) };
 
         // Knocked back: physics only.
         if self.stun > 0.0 {
@@ -856,7 +893,7 @@ impl Locomotion {
         } else {
             // (Carried on from rocketing: not slowed while it steers on.)
             let carried = self.rocket_carry && !self.rocketing && target * body.vel.x > 0.0 && body.vel.x.abs() > target.abs();
-            if !carried {
+            if !carried && !breast {
                 body.vel.x = approach(body.vel.x, target, accel * dt);
             }
         }
@@ -885,24 +922,68 @@ impl Locomotion {
         let rocket_ready = s.rocket_time > 0.0 && self.rocket_left > 0.0;
         self.stroke_left -= dt;
         self.since_stroke += dt;
-        // (Holding a way under water, off the ground: strokes of its own.)
         let steer = Vec2::new(intent.move_x, intent.move_y);
-        // (On the bottom it walks, till it holds a way up: then it's off.)
-        let held = s.swim_hold && !intent.jump && (!grounded || intent.move_y > 0.3) && self.contacts.submerged > 0.6 && steer.length_squared() > 0.09;
+        // A breaststroke (`swim_hold`): on the bottom it walks, till a way
+        // up is held. (Held jump with rocket boots fuelled is theirs.)
+        let boots = rocket_ready && intent.jump && !jump_pressed;
+        let strokes = s.swim_hold && self.contacts.submerged > 0.6 && (!grounded || intent.move_y > 0.3 || intent.jump) && !boots && (steer.length_squared() > 0.09 || intent.jump);
+        let breach = swimming && jump_pressed && self.contacts.submerged < BREACH;
+        if strokes && !breach {
+            let dir = if steer.length_squared() > 0.01 { steer.normalize() } else { Vec2::Y };
+            if !self.stroking {
+                // (Its first: straight into the pull; off the bottom, the
+                // kick, pushing off.)
+                self.stroke_phase = if grounded { KICK.0 } else { PULL.0 };
+                self.kick_boost = 1.0;
+                if grounded {
+                    self.since_stroke = 0.0;
+                }
+            }
+            self.stroking = true;
+            let before = self.stroke_phase;
+            // (A press of jump: the kick now, and harder; not again till
+            // this one's done.)
+            if jump_pressed && !(KICK.0..KICK.1).contains(&before) && self.since_stroke > KICK_AGAIN {
+                self.stroke_phase = KICK.0;
+                self.kick_boost = KICK_HARD;
+                self.since_stroke = 0.0;
+                ev.jumped = true;
+            } else {
+                self.stroke_phase += dt / STROKE;
+                if before < KICK.0 && self.stroke_phase >= KICK.0 {
+                    self.since_stroke = 0.0;
+                    ev.jumped = true;
+                }
+                if self.stroke_phase >= 1.0 {
+                    self.stroke_phase -= 1.0;
+                    self.kick_boost = 1.0;
+                }
+            }
+            let ph = self.stroke_phase;
+            // (Each a swell: rising, then falling away.)
+            let swell = |(a, b): (f32, f32)| if (a..b).contains(&ph) { (std::f32::consts::PI * (ph - a) / (b - a)).sin() } else { 0.0 };
+            let push = (PULL_PUSH * swell(PULL) + KICK_PUSH * self.kick_boost * swell(KICK)) * s.swim_stroke / 225.0;
+            if body.vel.dot(dir) < STROKE_TOP * s.swim_stroke / 225.0 {
+                body.vel += dir * push * dt;
+            }
+            self.thrust = dir;
+            self.buffer = 0.0;
+        } else if !strokes {
+            self.stroking = false;
+        }
         // At the surface (its head out), a jump is a real jump: out of the
         // water, onto the bank.
-        if swimming && jump_pressed && self.contacts.submerged < BREACH {
+        if breach {
             body.vel.y = s.jump_speed() * BREACH_SPEED;
             self.stroke_left = s.swim_stroke_every;
             self.since_stroke = 0.0;
             self.buffer = 0.0;
             self.rising_from_jump = true;
             ev.jumped = true;
-        } else if swimming && (intent.jump || held) && (jump_pressed || (self.stroke_left <= 0.0 && (held || !rocket_ready))) {
+        } else if !s.swim_hold && swimming && intent.jump && (jump_pressed || (self.stroke_left <= 0.0 && !rocket_ready)) {
             let dir = if steer.length_squared() > 0.01 { steer.normalize() } else { Vec2::Y };
-            let (push, wait) = if held { (HELD_STROKE, HELD_WAIT) } else { (1.0, 1.0) };
-            body.vel = body.vel * 0.35 + dir * s.swim_stroke * push;
-            self.stroke_left = s.swim_stroke_every * wait;
+            body.vel = body.vel * 0.35 + dir * s.swim_stroke;
+            self.stroke_left = s.swim_stroke_every;
             self.since_stroke = 0.0;
             self.buffer = 0.0;
             ev.jumped = true;
@@ -1023,7 +1104,8 @@ impl Locomotion {
         let max_fall = if self.state == MoveState::WallSlide { s.wall_slide_speed } else { s.max_fall.max(self.dive) };
         body.vel.y = body.vel.y.max(-max_fall);
         if wet > 0.0 {
-            body.vel *= s.swim_drag.powf(dt * wet);
+            // (A breaststroke's glide: the water lets it run on.)
+            body.vel *= if gliding { GLIDE_DRAG } else { s.swim_drag }.powf(dt * wet);
             // Sink slowly, not at falling speed (unless swimming down).
             if !treading {
                 let max_sink = max_fall + (s.swim_max_fall - max_fall) * wet;
@@ -1748,6 +1830,43 @@ mod tests {
 
     fn default_intent() -> Intent {
         Intent::default()
+    }
+
+    #[test]
+    fn a_breaststroke_surges_on_the_kick_and_glides() {
+        // A pool 60 deep and 1200 across.
+        let wall = format!("#{}#", " ".repeat(1200));
+        let water = format!("#{}#", "~".repeat(1200));
+        let floor = "#".repeat(1202);
+        let mut rows = vec![wall.as_str(); 20];
+        rows.extend(vec![water.as_str(); 60]);
+        rows.push(floor.as_str());
+        let g = Ascii::new(&rows);
+        let (mut s, mut l, mut b) = player();
+        s.swim_hold = true;
+        b.pos = Vec2::new(30.0, 30.0);
+        let (mut y0, x0) = (b.pos.y, b.pos.x);
+        let (mut kicks, mut speeds, mut was) = (0, Vec::new(), 60.0);
+        let n = (STROKE * 4.0 * 60.0) as usize;
+        for i in 0..n {
+            tick(&g, &s, &mut l, &mut b, Intent { move_x: 1.0, ..default_intent() });
+            if l.since_stroke() < was {
+                kicks += 1;
+            }
+            was = l.since_stroke();
+            if i == n / 2 {
+                y0 = b.pos.y;
+            }
+            if i >= n / 2 {
+                speeds.push(b.vel.x);
+            }
+        }
+        let (most, least) = (speeds.iter().cloned().fold(0.0, f32::max), speeds.iter().cloned().fold(f32::MAX, f32::min));
+        let mean = speeds.iter().sum::<f32>() / speeds.len() as f32;
+        println!("breaststroke: {kicks} kicks, {:.0} cells in {:.1} s, speed {least:.0} to {most:.0}, mean {mean:.0}", b.pos.x - x0, STROKE * 4.0);
+        assert_eq!(kicks, 4, "a kick a stroke");
+        assert!(most > least * 2.2 && least > 15.0, "it surges and glides, never stopping: {least} to {most}");
+        assert!((b.pos.y - y0).abs() < 1.0, "held level, it keeps its depth: {} from {y0}", b.pos.y);
     }
 
     #[test]

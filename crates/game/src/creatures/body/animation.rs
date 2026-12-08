@@ -147,15 +147,17 @@ pub fn swims(k: &Kinematics) -> bool {
 /// Swimming (not treading water): going somewhere, or just stroked.
 pub fn swimming(k: &Kinematics) -> bool {
     // (Sinking or drifting with no stroke behind it isn't swimming.)
-    swims(k) && (k.loco.since_stroke() < 0.45 || (k.loco.since_stroke() < STROKED && k.body.vel.length() > SWIM_FROM))
+    swims(k) && (k.loco.stroke_phase().is_some() || (k.loco.since_stroke() < STROKED && k.body.vel.length() > SWIM_FROM))
 }
 
-/// Slower than this (cells/s) in water it's treading it; a glide's feet
-/// flutter this often (a second).
+/// Its strokes stopped, it's still swimming (gliding on) while it goes
+/// faster than this (cells/s), for this long (seconds); then it treads.
 const SWIM_FROM: f32 = 38.0;
-/// A stroke carries it this long (seconds): after, it's only drifting.
-const STROKED: f32 = 0.6;
-const GLIDE_KICKS: f32 = 5.0;
+const STROKED: f32 = 1.2;
+/// A `swim` clip's frames are the glide, then these: each from this far
+/// into the stroke (`Locomotion::stroke_phase`): the pull begun, the pull
+/// through, gathered, the kick; then the glide again.
+const SWIM_FRAMES: [f32; 5] = [0.07, 0.2, 0.38, 0.57, 0.76];
 
 fn wanted(k: &Kinematics, anim: &mut Animator, dt: f32) -> &'static [&'static str] {
     let v = k.body.vel;
@@ -263,12 +265,11 @@ pub fn animate(
                 };
             }
         }
-        // A swim's frame is how long since its stroke: the pull, the
-        // gathering, then the glide, its feet fluttering.
+        // A swim's frame is where its stroke is: the pull, gathered, the
+        // kick, the glide.
         if anim.clip == "swim" {
-            let n = clip.frames.len();
-            let at = (k.loco.since_stroke() * clip.fps) as usize;
-            anim.frame = if n < 3 || at < n - 2 { at.min(n.saturating_sub(1)) } else { n - 2 + ((k.loco.since_stroke() * GLIDE_KICKS) as usize & 1) };
+            let at = k.loco.stroke_phase().map_or(0, |ph| SWIM_FRAMES.iter().filter(|&&from| ph >= from).count() % SWIM_FRAMES.len());
+            anim.frame = at.min(clip.frames.len().saturating_sub(1));
         }
         // In step with its feet (`legs::in_step`): the run's frame is where
         // its gait is, whatever the clock says.
