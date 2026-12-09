@@ -64,6 +64,9 @@ pub struct Tree {
     /// How big its kind grows here (1 usual; the deep forest's heart
     /// grows giants): a tree regrowing in its place grows as big.
     pub grow: f32,
+    /// Which tree it is to the simulation (`marks::tree`, 1..=15: no two
+    /// near each other alike; 0 until the forest says), on its wood's cells.
+    pub tag: u8,
     /// Bounding box (min x, min y, max x, max y) for quick rejects.
     pub bbox: (i32, i32, i32, i32),
     /// Which branches and blobs reach each band of rows (`BAND` cells
@@ -344,7 +347,7 @@ impl Tree {
         let tip = (h * 0.028).clamp(3.0, 5.0);
         blobs.push(Blob { x: trunk_x(top), y: top - tip * 0.6, r: tip * 1.4, lit: 0.05, near: 0.98, flat: 0.7 });
         blobs.push(Blob { x: trunk_x(top), y: top + tip, r: tip, lit: 0.1, near: 1.0, flat: 0.45 });
-        Tree::built(Tree { x, base, height, girth, lean, stem: 1.0, bare, branches, blobs, species: Species::Conifer, snowy, grow, bbox: (0, 0, 0, 0), bands: Vec::new() })
+        Tree::built(Tree { x, base, height, girth, lean, stem: 1.0, bare, branches, blobs, species: Species::Conifer, snowy, grow, tag: 0, bbox: (0, 0, 0, 0), bands: Vec::new() })
     }
 
     /// Its box and its bands, from what it's made of.
@@ -473,11 +476,17 @@ impl Tree {
             }
         }
 
-        Tree::built(Tree { x, base, height, girth, lean, stem, bare: 0.0, branches, blobs, species, snowy: snowy && species.needled(), grow, bbox: (0, 0, 0, 0), bands: Vec::new() })
+        Tree::built(Tree { x, base, height, girth, lean, stem, bare: 0.0, branches, blobs, species, snowy: snowy && species.needled(), grow, tag: 0, bbox: (0, 0, 0, 0), bands: Vec::new() })
     }
 
     fn bark(&self, u: f32, x: i32, y: i32) -> u8 {
         if self.species == Species::Birch { birch_bark(u, x, y) } else { bark(u, x, y) }
+    }
+
+    /// The same tree, known to the simulation as `tag`.
+    pub fn tagged(mut self, tag: u8) -> Tree {
+        self.tag = tag;
+        self
     }
 
     /// Horizontal extent.
@@ -487,6 +496,13 @@ impl Tree {
 
     /// Wood or leaves at a cell, with a shade. `edge` is noise for ragged crowns.
     pub fn part_at(&self, x: i32, y: i32, edge: &Perlin) -> Option<TreePart> {
+        self.part_and_girth(x, y, edge).map(|(part, _)| part)
+    }
+
+    /// The same, and how thick its wood is there (half its width, cells;
+    /// 0 for leaves): where two trees' wood crosses, the thicker is seen
+    /// (and is whose the cells are: a limb doesn't cut a trunk in two).
+    pub fn part_and_girth(&self, x: i32, y: i32, edge: &Perlin) -> Option<(TreePart, f32)> {
         let (x0, y0, x1, y1) = self.bbox;
         if x < x0 || x > x1 || y < y0 || y > y1 {
             return None;
@@ -495,6 +511,8 @@ impl Tree {
 
         // Trunk: flared roots, taper, a gentle lean.
         let mut stem_bark = None;
+        // (Of the wood found here so far.)
+        let mut girth = 0.75f32;
         let bole = self.height as f32 * self.stem;
         if yf <= self.base as f32 + bole + 0.5 {
             let t = ((yf - self.base as f32) / bole).clamp(0.0, 1.0);
@@ -512,9 +530,10 @@ impl Tree {
             if u.abs() <= 1.0 {
                 // (In a conifer's boughs its needles hide it, where they're near.)
                 if self.species != Species::Conifer || yf <= self.bare {
-                    return Some(TreePart::Wood(self.bark(u, x, y)));
+                    return Some((TreePart::Wood(self.bark(u, x, y)), half));
                 }
                 stem_bark = Some(self.bark(u, x, y));
+                girth = half;
             }
         }
         // (A twig in the leaves is hidden by them: `twig`.)
@@ -539,8 +558,9 @@ impl Tree {
                 let u = ((yf - (b.from.1 + (b.to.1 - b.from.1) * t)) / half).clamp(-1.0, 1.0);
                 // (The thick ones are never hidden.)
                 if half >= LIMB_SHOWN {
-                    return Some(TreePart::Wood(self.bark(u, x, y)));
+                    return Some((TreePart::Wood(self.bark(u, x, y)), half));
                 }
+                girth = girth.max(half);
                 limb = true;
                 limb_bark = self.bark(u, x, y);
                 break;
@@ -575,12 +595,12 @@ impl Tree {
             twig = true;
         }
         if limb {
-            return Some(TreePart::Wood(limb_bark));
+            return Some((TreePart::Wood(limb_bark), girth));
         }
         let best = best.map(|(depth, light, _)| (depth, light));
         // (A twig shows where its leaves are thin, and where there are none.)
         if twig && best.is_none_or(|(depth, _)| depth < 0.3) {
-            return Some(TreePart::Wood(self.bark(0.0, x, y)));
+            return Some((TreePart::Wood(self.bark(0.0, x, y)), girth));
         }
         let leaves = best.map(|(_, light)| {
             let jitter = edge.get([x as f64 * 0.9, y as f64 * 0.9]) as f32 * 0.12;
@@ -597,8 +617,8 @@ impl Tree {
         // its foot to every twig, or felled, bits of it would be left in
         // the air.)
         match leaves {
-            Some(TreePart::Leaves(kind, shade)) if twig => Some(TreePart::Hidden(kind, shade)),
-            part => part,
+            Some(TreePart::Leaves(kind, shade)) if twig => Some((TreePart::Hidden(kind, shade), girth)),
+            part => part.map(|p| (p, 0.0)),
         }
     }
 }
@@ -686,6 +706,10 @@ impl Forest {
             // how many twigs the last one had.)
             trees.push(Tree::plan(x, surface(x), &mut Rng::seeded(&[seed, 0x7EE7, x as u64]), species, snowy, grow));
             room = 14 + (trees.last().unwrap().girth * 4.5) as i32;
+        }
+        // (As they stand, left to right: fifteen in a row all differ.)
+        for (k, t) in trees.iter_mut().enumerate() {
+            t.tag = (k % platypus_sim::cell::marks::TREES as usize) as u8 + 1;
         }
         trees.sort_by_key(|t| t.span().0);
         Forest { trees }

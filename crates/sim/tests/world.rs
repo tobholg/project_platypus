@@ -1200,6 +1200,111 @@ fn a_log_in_the_air_isnt_resting_on_a_flake_under_it() {
     assert_eq!(up, 0, "it fell");
 }
 
+/// Wood of tree `tag` (`marks::tree`) in the background.
+fn fill_tree(w: &mut World, tag: u8, x0: i32, x1: i32, y0: i32, y1: i32) {
+    let wood = w.materials().expect_id("wood");
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let mut c = Cell::new(wood, 128);
+            c.marks = platypus_sim::cell::marks::with_tree(0, tag);
+            w.set_bg(CellPos::new(x, y), c);
+        }
+    }
+}
+
+fn count_tree(w: &World, tag: u8) -> usize {
+    (0..128).flat_map(|x| (0..128).map(move |y| CellPos::new(x, y))).filter(|&p| w.get_bg(p).is_some_and(|c| !c.is_air() && platypus_sim::cell::marks::tree(c) == tag)).count()
+}
+
+/// Two trees whose limbs cross are one mass of wood, but each stands on
+/// its own roots: one cut through comes down, though its limb lies on
+/// the other's trunk (and runs on behind it); the other stands.
+#[test]
+fn a_cut_tree_isnt_held_up_by_the_tree_its_limb_crosses() {
+    let mut w = boxed_world(2, 2, 50);
+    // (One, its limb out to the right; the other's trunk over that.)
+    fill_tree(&mut w, 1, 38, 43, 0, 60);
+    fill_tree(&mut w, 1, 26, 92, 44, 47);
+    fill_tree(&mut w, 2, 68, 73, 0, 70);
+    let (one, other) = (count_tree(&w, 1), count_tree(&w, 2));
+    // Whole, a look at them finds nothing loose: the limb's far end is
+    // held, through the trunk it runs behind.
+    w.loosen_background(CellPos::new(80, 45), 6);
+    assert!(w.bodies().is_empty(), "nothing comes away from two whole trees");
+    assert_eq!((count_tree(&w, 1), count_tree(&w, 2)), (one, other));
+    for y in 10..14 {
+        for x in 36..45 {
+            w.set_bg(CellPos::new(x, y), Cell::AIR);
+        }
+    }
+    w.loosen_background(CellPos::new(40, 12), 6);
+    assert_eq!(w.bodies().len(), 1, "the cut one comes down");
+    assert_eq!(count_tree(&w, 2), other, "the other stands, whole");
+    // (All of it over the cut: its far end too. Its stump stays.)
+    assert_eq!(count_tree(&w, 1), 5 * 10, "only its stump is left");
+}
+
+/// A tree cut through comes down whole (no axe: no logs), and where its
+/// thin limbs strike the ground they snap off it; its trunk doesn't
+/// break, and next to none of its wood is lost (the splinters).
+#[test]
+fn a_falling_trees_thin_limbs_snap_and_its_trunk_holds() {
+    let mut w = boxed_world(4, 3, 52);
+    let wood = w.materials().expect_id("wood");
+    // A trunk ten wide, leaning a little (it falls to the right), thin
+    // limbs out from it up its length.
+    fill_bg(&mut w, "wood", 60, 70, 0, 90);
+    fill_bg(&mut w, "wood", 70, 74, 60, 90);
+    for y in [40, 55, 70, 85] {
+        fill_bg(&mut w, "wood", 70, 110, y, y + 2);
+        fill_bg(&mut w, "wood", 108, 110, y - 14, y);
+    }
+    let all = |w: &World| count_bg(w, wood) + w.chunks().flat_map(|c| c.cells()).filter(|c| c.material == wood).count();
+    let before = all(&w);
+    for y in 6..10 {
+        for x in 56..80 {
+            w.set_bg(CellPos::new(x, y), Cell::AIR);
+        }
+    }
+    w.loosen_background(CellPos::new(65, 8), 8);
+    assert_eq!(w.bodies().len(), 1, "it comes down, in one piece");
+    let mut most = 0;
+    for _ in 0..900 {
+        w.step();
+        most = most.max(w.bodies().len());
+    }
+    assert!(w.bodies().is_empty(), "and comes to rest");
+    assert!(w.snapped >= 1, "a limb snapped: {}", w.snapped);
+    assert!(most >= 2, "and flew on as pieces of their own");
+    let after = all(&w);
+    assert!(after * 100 >= before * 93, "next to no wood is lost: {before} -> {after}");
+    // Its trunk is whole, however it lies: one piece of wood as big.
+    let is_wood = |p: CellPos| [w.get(p), w.get_bg(p)].iter().flatten().any(|c| c.material == wood);
+    let mut seen = std::collections::HashSet::new();
+    let mut biggest = 0;
+    for y in 10..3 * 64 {
+        for x in 0..4 * 64 {
+            let start = CellPos::new(x, y);
+            if !is_wood(start) || !seen.insert(start) {
+                continue;
+            }
+            let (mut stack, mut n) = (vec![start], 0);
+            while let Some(p) = stack.pop() {
+                n += 1;
+                for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    let q = p.offset(dx, dy);
+                    if q.y >= 10 && is_wood(q) && seen.insert(q) {
+                        stack.push(q);
+                    }
+                }
+            }
+            biggest = biggest.max(n);
+        }
+    }
+    let lies = biggest >= 10 * 80 * 9 / 10;
+    assert!(lies, "its trunk is whole: its biggest piece {biggest} cells");
+}
+
 #[test]
 fn a_background_tree_stands_on_its_own() {
     let mut w = boxed_world(2, 2, 50);

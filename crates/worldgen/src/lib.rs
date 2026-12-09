@@ -952,7 +952,7 @@ impl TerrainGen {
             .zip(&regrown)
             .map(|(t, r)| {
                 let &(grown, time) = r.as_ref()?;
-                (grown >= SAPLING).then(|| flora::Tree::plan(t.x, t.base, &mut Rng::seeded(&[self.plan.seed, 0x7EE6, t.x as u64, time as u64]), t.species, t.snowy, t.grow * grown))
+                (grown >= SAPLING).then(|| flora::Tree::plan(t.x, t.base, &mut Rng::seeded(&[self.plan.seed, 0x7EE6, t.x as u64, time as u64]), t.species, t.snowy, t.grow * grown).tagged(t.tag))
             })
             .collect();
         let is_tree = |m: MaterialId| m == i.wood || m == i.leaves || m == i.needles || m == i.dark_leaves || i.hidden_wood.contains(&m) || m == i.birch_wood || m == i.birch_leaves;
@@ -1022,7 +1022,12 @@ impl TerrainGen {
                 if !natural(c.material) {
                     continue;
                 }
-                let (want, shade) = self.background_at(x, y, &standing);
+                let mut tag = 0;
+                let (want, shade) = self.background_of(x, y, &standing, &mut tag);
+                // (Wood from before trees were told apart: told now.)
+                if tag != 0 && c.material == want && platypus_sim::cell::marks::tree(c) != tag {
+                    out.sudden.push((CellPos::new(x, y), Cell { marks: platypus_sim::cell::marks::with_tree(c.marks, tag), ..c }));
+                }
                 let charred = if is_tree(want) || dead.is_empty() { None } else { snag(x, y) };
                 let fix = if is_tree(want) {
                     c.material != want
@@ -1047,7 +1052,7 @@ impl TerrainGen {
                     false
                 };
                 if fix {
-                    let cell = if want == i.air { Cell::AIR } else { Cell { heat: self.heat[want.0 as usize], ..Cell::new(want, shade.unwrap_or(128)) } };
+                    let cell = if want == i.air { Cell::AIR } else { Cell { heat: self.heat[want.0 as usize], marks: platypus_sim::cell::marks::with_tree(0, tag), ..Cell::new(want, shade.unwrap_or(128)) } };
                     out.edits.push((CellPos::new(x, y), true, cell));
                 }
             }
@@ -1158,6 +1163,13 @@ impl TerrainGen {
     }
 
     fn background_at(&self, x: i32, y: i32, trees: &[&flora::Tree]) -> (MaterialId, Option<u8>) {
+        self.background_of(x, y, trees, &mut 0)
+    }
+
+    /// The background at a cell: what, its shade if it has one of its own,
+    /// and into `tag`, which tree's it is (`Tree::tag`; left alone if it's
+    /// not a tree's wood or leaves).
+    fn background_of(&self, x: i32, y: i32, trees: &[&flora::Tree], tag: &mut u8) -> (MaterialId, Option<u8>) {
         let i = &self.ids;
         // (Behind a chest, whatever would be there.)
         if let Some((g, kind)) = self.plan.structures.glyph_at(x, y).filter(|(g, _)| *g != Glyph::Chest) {
@@ -1167,20 +1179,29 @@ impl TerrainGen {
         // crown must not hide a trunk (its own leaves would lose their wood).
         // (And wood hidden in leaves before leaves, the same: it's what
         // holds its tree together.)
+        // Where two trees' wood crosses, the thicker's: a trunk is whole,
+        // the limb that crosses it runs on behind it.
         let mut leaves = None;
-        let mut hidden = None;
+        let mut hidden: Option<(Foliage, u8, u8)> = None;
+        let mut wood: Option<(MaterialId, u8, u8, f32)> = None;
         for t in trees {
-            match t.part_at(x, y, &self.leaf_edge) {
-                Some(TreePart::Wood(shade)) => return (if t.species == flora::Species::Birch { i.birch_wood } else { i.wood }, Some(shade)),
-                Some(TreePart::Hidden(kind, shade)) if hidden.is_none() => hidden = Some((kind, shade)),
-                Some(TreePart::Leaves(kind, shade)) if leaves.is_none() => leaves = Some((kind, shade)),
+            match t.part_and_girth(x, y, &self.leaf_edge) {
+                Some((TreePart::Wood(shade), girth)) if wood.is_none_or(|(.., g)| girth > g) => wood = Some((if t.species == flora::Species::Birch { i.birch_wood } else { i.wood }, shade, t.tag, girth)),
+                Some((TreePart::Hidden(kind, shade), _)) if hidden.is_none() => hidden = Some((kind, shade, t.tag)),
+                Some((TreePart::Leaves(kind, shade), _)) if leaves.is_none() => leaves = Some((kind, shade, t.tag)),
                 _ => {}
             }
         }
-        if let Some((kind, shade)) = hidden {
+        if let Some((m, shade, of, _)) = wood {
+            *tag = of;
+            return (m, Some(shade));
+        }
+        if let Some((kind, shade, of)) = hidden {
+            *tag = of;
             return (i.hidden_wood[kind as usize], Some(shade));
         }
-        if let Some((kind, shade)) = leaves {
+        if let Some((kind, shade, of)) = leaves {
+            *tag = of;
             let m = match kind {
                 Foliage::Leaves => i.leaves,
                 Foliage::Needles => i.needles,
@@ -2641,11 +2662,13 @@ impl ChunkGenerator for TerrainGen {
                     front = self.structure_cell(front, x, y, kind, false, a).unwrap_or(Cell::AIR);
                 }
                 cells.push(front);
-                let (b, shade) = self.background_at(x, y, &trees);
+                let mut tag = 0;
+                let (b, shade) = self.background_of(x, y, &trees, &mut tag);
                 let mut back = make(b, &mut rng, lx, ly);
                 if let Some(shade) = shade {
                     back.shade = shade;
                 }
+                back.marks = platypus_sim::cell::marks::with_tree(back.marks, tag);
                 if let Some(kind) = structure
                     && self.tiles[b.0 as usize].is_some()
                 {
@@ -4628,6 +4651,102 @@ mod tests {
             }
         }
         assert!(bad.is_empty(), "left hanging: {bad:#?}");
+    }
+
+    /// `PLATYPUS_TOPPLE_FILM=dir`: real generated trees cut through at the
+    /// foot (not felled with an axe: they come down whole), filmed as they
+    /// fall, a frame every third tick (`topple_<kind>_<x>_<frame>.ppm`).
+    /// (`PLATYPUS_TOPPLE_ONLY=Oak` for those only; `PLATYPUS_TOPPLE_PAIRS=1`
+    /// picks trees whose wood touches a neighbour's.)
+    #[test]
+    fn a_film_of_trees_toppling() {
+        use platypus_sim::{Kind, World};
+        use std::sync::Arc;
+        let Ok(dir) = std::env::var("PLATYPUS_TOPPLE_FILM") else { return };
+        let m = Arc::new(mats());
+        let g = TerrainGen::new(3, Preset::Large, &m);
+        let near = g.plan.forest.near(0, g.plan.width);
+        let pairs = std::env::var("PLATYPUS_TOPPLE_PAIRS").is_ok();
+        let wood = |t: &flora::Tree, x: i32, y: i32| matches!(t.part_at(x, y, &g.leaf_edge), Some(TreePart::Wood(_) | TreePart::Hidden(..)));
+        // (Their wood touching: a cell of the one beside a cell of the other.)
+        let touch = |a: &flora::Tree, b: &flora::Tree| {
+            let (x0, x1) = (a.bbox.0.max(b.bbox.0), a.bbox.2.min(b.bbox.2));
+            let (y0, y1) = (a.bbox.1.max(b.bbox.1), a.bbox.3.min(b.bbox.3));
+            (x0..=x1).any(|x| (y0..=y1).any(|y| wood(a, x, y) && (wood(b, x, y) || wood(b, x + 1, y) || wood(b, x - 1, y) || wood(b, x, y + 1) || wood(b, x, y - 1))))
+        };
+        let mut picks: Vec<&&flora::Tree> = Vec::new();
+        for (k, t) in near.iter().enumerate().filter(|(_, t)| t.height > 90) {
+            if pairs && !near.iter().enumerate().any(|(j, o)| j != k && (o.x - t.x).abs() < 200 && touch(t, o)) {
+                continue;
+            }
+            if picks.iter().filter(|p| p.species == t.species).count() < 2 {
+                picks.push(t);
+            }
+        }
+        let only = std::env::var("PLATYPUS_TOPPLE_ONLY").ok();
+        for t in picks.iter().filter(|t| only.as_ref().is_none_or(|o| format!("{:?}_{}", t.species, t.x).contains(o.as_str()))) {
+            let (x, base, species) = (t.x, t.base, t.species);
+            let mut w = World::new(3, m.clone());
+            w.set_climate(g.climate());
+            let (cx, cy) = (x.div_euclid(CHUNK), base.div_euclid(CHUNK));
+            for dy in -3..=6 {
+                for dx in -6..=6 {
+                    w.insert_chunk(g.generate(ChunkPos::new(cx + dx, cy + dy)));
+                }
+            }
+            let grown = |w: &World| -> usize {
+                let (x0, y0, x1, y1) = ((cx - 6) * CHUNK, (cy - 3) * CHUNK, (cx + 7) * CHUNK, (cy + 7) * CHUNK);
+                (x0..x1).flat_map(|x| (y0..y1).map(move |y| CellPos::new(x, y))).filter(|&p| w.get_bg(p).is_some_and(|b| !b.is_air() && m.phys(b.material).grows && m.phys(b.material).kind != Kind::Plant)).count()
+            };
+            let stood = grown(&w);
+            let half = t.girth as i32 * 2 + 8;
+            for y in base + 8..base + 13 {
+                for dx in -half..=half {
+                    w.set_bg(CellPos::new(x + dx, y), Cell::AIR);
+                }
+            }
+            w.loosen_background(CellPos::new(x, base + 10), half);
+            let down: usize = w.bodies().iter().map(|b| b.loot(&m).iter().map(|(_, n)| *n as usize).sum::<usize>()).sum();
+            println!("{species:?} at {x}: {} bodies, {down} cells of wood coming down of {stood} standing round it", w.bodies().len());
+            let (lo, hi, l, r) = (base - 40, base + 240, x - 280, x + 280);
+            let (mut most, mut worst) = (0, std::time::Duration::ZERO);
+            for tick in 0..720 {
+                let t0 = std::time::Instant::now();
+                w.step();
+                worst = worst.max(t0.elapsed());
+                most = most.max(w.bodies().len());
+                if tick % 3 != 0 {
+                    continue;
+                }
+                let mut out = format!("P6\n{} {}\n255\n", r - l, hi - lo).into_bytes();
+                for y in (lo..hi).rev() {
+                    for x in l..r {
+                        let p = CellPos::new(x, y);
+                        let at = [x as f32 + 0.5, y as f32 + 0.5];
+                        let body = w.bodies().iter().find_map(|b| b.sample(at));
+                        let c = match (w.get(p), body, w.get_bg(p)) {
+                            (Some(f), _, _) if !f.is_air() => m.color(f),
+                            (_, Some(b), _) => m.color(b),
+                            (_, _, Some(b)) if !b.is_air() => {
+                                let c = m.color(b);
+                                [(c[0] as u16 * 3 / 4) as u8, (c[1] as u16 * 3 / 4) as u8, (c[2] as u16 * 3 / 4) as u8, 255]
+                            }
+                            _ => [140, 180, 232, 255],
+                        };
+                        out.extend_from_slice(&c[..3]);
+                    }
+                }
+                for d in w.particles() {
+                    let (px, py) = (d.pos[0].floor() as i32, d.pos[1].floor() as i32);
+                    if px >= l && px < r && py >= lo && py < hi {
+                        let i = out.len() - ((py - lo + 1) * (r - l) * 3) as usize + ((px - l) * 3) as usize;
+                        out[i..i + 3].copy_from_slice(&m.color(d.cell)[..3]);
+                    }
+                }
+                std::fs::write(format!("{dir}/topple_{species:?}_{x}_{:03}.ppm", tick / 3), out).unwrap();
+            }
+            println!("  limbs snapped {}, most bodies {most}, worst tick {:.2} ms, {} bodies still in flight", w.snapped, worst.as_secs_f64() * 1e3, w.bodies().len());
+        }
     }
 
     /// Lairs take some chambers (the same ones every time), line them, and

@@ -31,6 +31,25 @@ pub mod marks {
     pub const KEPT: u8 = 1 << 0;
     /// Fell as rain: dries in view where it's hot (`World::sweep_specks`).
     pub const RAIN: u8 = 1 << 1;
+    /// A tree's wood: which tree it is (1..=15, bits 2..=5; 0: not known).
+    /// Trees standing next to each other differ, so where their limbs
+    /// cross, one isn't held up by the other's roots (`World::loosen_pass`).
+    pub const TREE_SHIFT: u8 = 2;
+    pub const TREE_MASK: u8 = 0b1111 << TREE_SHIFT;
+    /// How many trees in a row differ.
+    pub const TREES: u8 = 15;
+
+    /// The tree a cell is of (0: none known).
+    #[inline]
+    pub fn tree(c: crate::cell::Cell) -> u8 {
+        (c.marks & TREE_MASK) >> TREE_SHIFT
+    }
+
+    /// The marks with tree `tag` (1..=`TREES`) in them.
+    #[inline]
+    pub fn with_tree(marks: u8, tag: u8) -> u8 {
+        marks & !TREE_MASK | (tag << TREE_SHIFT) & TREE_MASK
+    }
 }
 
 pub mod flags {

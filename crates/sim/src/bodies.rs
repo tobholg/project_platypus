@@ -107,6 +107,12 @@ pub struct Body {
     pub log: bool,
     /// A felled tree cracking into logs, up from its cut (`World::crack`).
     pub(crate) crack: Option<Crack>,
+    /// Most of what's solid in it is growth (a tree's wood).
+    pub(crate) wood: bool,
+    /// It fell off a standing growth (a tree, a limb of one; or snapped
+    /// off one that did): a knock snaps its limbs (`Body::snap`). Not a
+    /// log lying in the playfield, kicked or dug out: that lands whole.
+    pub(crate) limbs: bool,
 }
 
 /// A felled tree cracking into logs: the next row of its grid to break
@@ -135,7 +141,27 @@ pub(crate) struct BodyEvents {
     /// The hardest knock it took this tick: the speed (cells/tick) the ground
     /// took out of it in one substep. A brittle body breaks past its limit.
     pub impact: f32,
+    /// The hardest knock the playfield gave one spot of it this tick: the
+    /// cell of its grid there, and the push (mass × cells/tick; with what
+    /// landed close by it).
+    pub knock: Option<([i32; 2], f32)>,
 }
+
+/// A limb snapped off a body (`Body::snap`).
+pub(crate) struct Snap {
+    /// What came off, if it's big enough to fly on whole.
+    pub piece: Option<Body>,
+    /// Too small for that: its cells (where, what, how fast).
+    pub crumbs: Vec<([f32; 2], Cell, [f32; 2])>,
+    /// The break itself: splinters.
+    pub chips: Vec<([f32; 2], Cell, [f32; 2])>,
+}
+
+/// A knock no nearer than this to where the limb gives (cells along it)
+/// snaps it: nearer, it only bruises (no end of crumbs off every corner).
+const SNAP_LEVER: usize = 3;
+/// Knocks landing within this of the hardest (cells) push with it.
+const KNOCK_NEAR: f32 = 6.0;
 
 #[inline]
 fn cross(a: [f32; 2], b: [f32; 2]) -> f32 {
@@ -212,6 +238,8 @@ impl Body {
             hinge: None,
             log: false,
             crack: None,
+            wood: false,
+            limbs: false,
         };
         body.recompute(mats);
         // Unrotated: the local grid's origin sits at (x0, y0).
@@ -278,6 +306,7 @@ impl Body {
         let solid: Vec<(i32, i32, Cell)> = (0..self.h).flat_map(|ly| (0..self.w).map(move |lx| (lx, ly))).filter_map(|(lx, ly)| self.local(lx, ly).filter(|&c| Self::collides(mats, c)).map(|c| (lx, ly, c))).collect();
         let every = solid.len().div_ceil(BULK_SAMPLES).max(1);
         self.bulk = solid.iter().step_by(every).map(|&(lx, ly, _)| [lx as f32 + 0.5 - self.com[0], ly as f32 + 0.5 - self.com[1]]).collect();
+        self.wood = solid.iter().filter(|&&(_, _, c)| mats.phys(c.material).grows).count() * 2 > solid.len();
         self.density = if solid.is_empty() { 1000.0 } else { solid.iter().map(|&(_, _, c)| mats.phys(c.material).density as f32).sum::<f32>() / solid.len() as f32 };
     }
 
@@ -424,6 +453,111 @@ impl Body {
         out
     }
 
+    /// A knock of `push` (mass × cells/tick) on its cell `at` (of its
+    /// grid) snaps it where it's weakest between there and the rest of
+    /// it, if anywhere gives: a limb comes off at its neck, a twig near
+    /// its end, a trunk hardly ever.
+    ///
+    /// Out from the knock, a step at a time through what's solid, each
+    /// ring of cells is a section across it: so many cells wide (`w`), so
+    /// far along (`k`, the lever: or as far as the body goes on beyond
+    /// it, if that's less), with so much of the body beyond it still to
+    /// be stopped (`rest`: the knock bends a section only by what it must
+    /// drag after it). It's a beam: it bears `strength × w³`, and the
+    /// knock asks `push × rest × lever` of it. The section asked the most
+    /// beyond what it bears breaks.
+    ///
+    /// `whole`: what comes off may fly on as a body (else it's crumbs).
+    pub(crate) fn snap(&mut self, at: [i32; 2], push: f32, strength: f32, whole: bool, mats: &MaterialTable, next_id: &mut u32) -> Option<Snap> {
+        let solid = |b: &Body, lx: i32, ly: i32| b.local(lx, ly).is_some_and(|c| Self::collides(mats, c));
+        if !solid(self, at[0], at[1]) {
+            return None;
+        }
+        const FAR: u16 = u16::MAX;
+        let mut far = vec![FAR; (self.w * self.h) as usize];
+        let mut ring: Vec<(i32, i32)> = vec![(at[0], at[1])];
+        far[(at[1] * self.w + at[0]) as usize] = 0;
+        // How many cells each ring has.
+        let mut wide: Vec<u32> = Vec::new();
+        while !ring.is_empty() && wide.len() < FAR as usize - 1 {
+            wide.push(ring.len() as u32);
+            let k = wide.len() as u16;
+            let mut next = Vec::with_capacity(ring.len() + 4);
+            for &(lx, ly) in &ring {
+                for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    let (qx, qy) = (lx + dx, ly + dy);
+                    if solid(self, qx, qy) && far[(qy * self.w + qx) as usize] == FAR {
+                        far[(qy * self.w + qx) as usize] = k;
+                        next.push((qx, qy));
+                    }
+                }
+            }
+            ring = next;
+        }
+        let all = self.cells.iter().filter(|&&c| Self::collides(mats, c)).count() as f32;
+        // The section asked the most of what it bears.
+        let mut worst: Option<(usize, f32)> = None;
+        let mut near = 0u32;
+        for k in 0..wide.len() {
+            near += wide[k];
+            // (Nothing beyond it: that's its far end, not a neck.)
+            let rest = all - near as f32;
+            if k < SNAP_LEVER || rest < 1.0 {
+                continue;
+            }
+            let w = wide[k] as f32;
+            // (Its lever: from the knock, or what's beyond it if that's
+            // the shorter: a far twig is bent by its own length only.)
+            let lever = k.min(wide.len() - k) as f32;
+            let asked = push * (rest / all) * lever / (strength * w * w * w);
+            if asked > 1.0 && worst.is_none_or(|(_, a)| asked > a) {
+                worst = Some((k, asked));
+            }
+        }
+        let (cut, _) = worst?;
+        let (mut piece, mut line) = (Vec::new(), Vec::new());
+        for ly in 0..self.h {
+            for lx in 0..self.w {
+                let i = (ly * self.w + lx) as usize;
+                let k = far[i] as usize;
+                if far[i] == FAR || k > cut {
+                    continue;
+                }
+                let c = self.cells[i];
+                self.cells[i] = Cell::AIR;
+                if k == cut { line.push((CellPos::new(lx, ly), c)) } else { piece.push((CellPos::new(lx, ly), c)) }
+            }
+        }
+        // (Where each is in the world now, and how it moves, before the
+        // body's centre shifts to what's left of it.)
+        let flying = |b: &Body, cells: Vec<(CellPos, Cell)>| -> Vec<([f32; 2], Cell, [f32; 2])> {
+            cells
+                .into_iter()
+                .map(|(p, c)| {
+                    let at = b.world_of([p.x as f32 + 0.5 - b.com[0], p.y as f32 + 0.5 - b.com[1]]);
+                    (at, c, b.velocity_at(at))
+                })
+                .collect()
+        };
+        let mut out = Snap { piece: None, crumbs: Vec::new(), chips: flying(self, line) };
+        if whole && piece.len() >= OBJECT_MIN_CELLS {
+            let mut part = Body::new(*next_id, &piece, mats);
+            *next_id = next_id.wrapping_add(1);
+            let r = [part.pos[0] - self.com[0], part.pos[1] - self.com[1]];
+            part.pos = self.world_of(r);
+            part.rot = self.rot;
+            part.vel = self.velocity_at(part.pos);
+            part.omega = self.omega;
+            part.rests_on_front = true;
+            part.limbs = true;
+            out.piece = Some(part);
+        } else {
+            out.crumbs = flying(self, piece);
+        }
+        self.recompute(mats);
+        Some(out)
+    }
+
     /// Break along a line through its centre of mass at `angle` (given as
     /// (cos, sin)): its cells on each side, as world cells.
     pub(crate) fn split(&self, dir: [f32; 2]) -> [Vec<(CellPos, Cell)>; 2] {
@@ -447,6 +581,40 @@ impl Body {
         } else if c.abs() < NEAR {
             self.rot = [0.0, s.signum()];
         }
+    }
+
+    /// The spin (radians/tick) that carries it, standing on a foot
+    /// `foot` cells to each side at height `low`, over the edge of that
+    /// foot and down (half as much again as it takes: its centre of mass
+    /// must rise as it pivots on the edge), at least a nudge.
+    pub(crate) fn tip_spin(&self, low: f32, foot: f32) -> f32 {
+        let up = (self.pos[1] - low).max(1.0);
+        let arm2 = up * up + foot * foot;
+        let rise = arm2.sqrt() - up;
+        // (About the edge: its own turning, and its mass out on the arm.)
+        let about = self.inv_mass / self.inv_inertia.max(1e-9) + arm2;
+        (1.5 * (2.0 * GRAVITY * rise / about).sqrt()).clamp(0.004, 0.03)
+    }
+
+    /// Come to rest standing on its stump (as it stood, within a quarter
+    /// of a right angle; not yet given up on, `MAX_AGE`): a cut tree
+    /// doesn't stay so. Which way to push it over (-1, 1: the side its
+    /// weight is on, or by its id), and how hard (`tip_spin`, harder the
+    /// longer it has stood).
+    pub(crate) fn stands(&self) -> Option<f32> {
+        let (at, half) = self.hinge?;
+        if self.rot[0] < 0.92 || self.age >= MAX_AGE || self.pos[1] < at.y as f32 {
+            return None;
+        }
+        let lean = self.pos[0] - (at.x as f32 + 0.5);
+        let side = if lean.abs() > 0.5 { lean.signum() } else if self.id % 2 == 0 { 1.0 } else { -1.0 };
+        let hard = 1.0 + self.age as f32 / 120.0;
+        Some(-side * (self.tip_spin(at.y as f32, (half - 5).max(1) as f32) * hard).min(0.05))
+    }
+
+    /// Not at rest any more (its age runs on).
+    pub(crate) fn wake(&mut self) {
+        self.still = 0;
     }
 
     /// Its mass (cells; leaves count less).
@@ -535,7 +703,7 @@ impl Body {
                     // How far inside the cell, measured from its open side.
                     let from_center = [p[0] - (cell.x as f32 + 0.5), p[1] - (cell.y as f32 + 0.5)];
                     deepest = deepest.max((0.5 - dot(from_center, n)).clamp(0.0, 1.0));
-                    contacts.push(Contact { arm, n, other: None });
+                    contacts.push(Contact { arm, n, other: None, front: s == Surface::Front });
                     on_front |= s == Surface::Front;
                     continue;
                 }
@@ -552,7 +720,7 @@ impl Body {
                     let n = surface_normal(&inside, cell, [rel[0] - vo[0], rel[1] - vo[1]]);
                     let arm = [p[0] - self.pos[0], p[1] - self.pos[1]];
                     deepest = deepest.max(0.35);
-                    contacts.push(Contact { arm, n, other: Some((i, [p[0] - o.pos[0], p[1] - o.pos[1]])) });
+                    contacts.push(Contact { arm, n, other: Some((i, [p[0] - o.pos[0], p[1] - o.pos[1]])), front: false });
                     on_front = true;
                     break;
                 }
@@ -566,8 +734,22 @@ impl Body {
             touched = true;
             self.rests_on_front = on_front;
             let before = self.vel;
-            self.solve(&contacts, others);
+            let pushes = self.solve(&contacts, others);
             ev.impact = ev.impact.max(len([self.vel[0] - before[0], self.vel[1] - before[1]]));
+            // The hardest knock from the ground (not its own stump: that
+            // bears it as it tips), with what landed round it.
+            if self.wood
+                && self.limbs
+                && let Some(i) = (0..contacts.len()).filter(|&i| contacts[i].front && pushes[i] > 0.0).max_by(|&a, &b| pushes[a].total_cmp(&pushes[b]))
+            {
+                let at = contacts[i].arm;
+                let push: f32 = (0..contacts.len()).filter(|&k| contacts[k].front && len([contacts[k].arm[0] - at[0], contacts[k].arm[1] - at[1]]) <= KNOCK_NEAR).map(|k| pushes[k]).sum();
+                if ev.knock.is_none_or(|(_, j)| push > j) {
+                    // (Back into its grid: the inverse turn.)
+                    let l = [self.rot[0] * at[0] + self.rot[1] * at[1], -self.rot[1] * at[0] + self.rot[0] * at[1]];
+                    ev.knock = Some(([(l[0] + self.com[0]).floor() as i32, (l[1] + self.com[1]).floor() as i32], push));
+                }
+            }
             // Out of the ground, along the average normal.
             let mut push = [0.0f32; 2];
             for c in &contacts {
@@ -607,7 +789,7 @@ impl Body {
 
     /// Sequential impulses: stop motion into the ground (and into other
     /// bodies: each takes the push by its own weight), with friction.
-    fn solve(&mut self, contacts: &[Contact], others: &mut [Option<Body>]) {
+    fn solve(&mut self, contacts: &[Contact], others: &mut [Option<Body>]) -> Vec<f32> {
         let mut jn = vec![0.0f32; contacts.len()];
         let mut jt = vec![0.0f32; contacts.len()];
         for _ in 0..SOLVER_ITERATIONS {
@@ -643,6 +825,7 @@ impl Body {
                 }
             }
         }
+        jn
     }
 
     #[inline]
@@ -659,6 +842,8 @@ struct Contact {
     arm: [f32; 2],
     n: [f32; 2],
     other: Option<(usize, [f32; 2])>,
+    /// It's the playfield it touches (not its stump, nor another body).
+    front: bool,
 }
 
 /// Outward normal of the solid around `cell`: towards the open cells nearby.

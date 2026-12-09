@@ -34,6 +34,14 @@ const CHUNK_MIN_CELLS: usize = 20;
 /// Bodies in flight past which what comes loose is rubble (a blast
 /// through a wall asks for hundreds).
 const MAX_CHUNK_BODIES: usize = 40;
+/// What a section of wood one cell wide bears before it snaps (mass ×
+/// cells/tick × cells of lever; it bears as the cube of its width:
+/// `Body::snap`).
+const SNAP_STRENGTH: f32 = 1_500.0;
+/// A body just broken off doesn't snap for this long (ticks).
+const SNAP_AFTER: u32 = 6;
+/// With this many bodies made in a tick already, what snaps off is crumbs.
+const MAX_SNAPPED: usize = 60;
 /// A thing afloat is looked at again this often (ticks), at most this many
 /// at once.
 const AFLOAT_EVERY: u64 = 30;
@@ -41,6 +49,9 @@ const MAX_AFLOAT: usize = 256;
 /// The same for the background, where a whole tree with its crown must fit
 /// (a giant is ~45k cells): anything bigger isn't a tree and counts as held.
 const ANCHOR_BUDGET_BG: usize = 90_000;
+/// A tree's wood runs on behind another's (a limb behind a neighbour's
+/// trunk) at most this far (cells, either way) from where it went in.
+const THROUGH: i32 = 40;
 /// Fragment checks run per tick for cells the simulation destroyed (a forest
 /// fire can break thousands); the rest wait for the next tick.
 const MAX_FRAGMENT_CHECKS_PER_TICK: usize = 24;
@@ -137,6 +148,8 @@ pub struct World {
     /// branches touch its neighbours' still falls, and, cut through as far
     /// as an axe reaches, the height it snaps at (`tree_share`, `severed`).
     felling: Option<(i32, i32, Option<i32>)>,
+    /// Limbs snapped off falling bodies so far (`Body::snap`).
+    pub snapped: u64,
     /// Clouds, rain and snow (SPEC §3.13); `None` in tests and sandboxes.
     weather: Option<Weather>,
     /// Lightning since the last step reported it.
@@ -225,6 +238,7 @@ impl World {
             logged: Vec::new(),
             cutting: false,
             felling: None,
+            snapped: 0,
             weather: None,
             strikes: Vec::new(),
             grounds: FxHashMap::default(),
@@ -1804,7 +1818,14 @@ impl World {
         let mut loosened = 0;
         let mut piece: Vec<CellPos> = Vec::new();
         let mut seen: FxHashSet<CellPos> = FxHashSet::default();
-        let mut stack: Vec<CellPos> = Vec::new();
+        // (With each: whether it's the piece's own, and if not, where the
+        // flood left the piece's own wood for another tree's.)
+        let mut stack: Vec<(CellPos, Option<CellPos>)> = Vec::new();
+        // Another tree's wood the flood has been through, this piece.
+        let mut through: FxHashSet<CellPos> = FxHashSet::default();
+        // Which tree a cell of wood is of (`marks::tree`; 0: not known, or
+        // not asked: only a growth's wood is held by its own tree alone).
+        let tree = |w: &World, p: CellPos| if pass == Pass::Wood { w.get_bg(p).map_or(0, crate::cell::marks::tree) } else { 0 };
         // Start from the damaged area and its rim: what was attached through it.
         let reach = reach + 3;
         let mut seeds: Vec<CellPos> =
@@ -1824,12 +1845,22 @@ impl World {
                 }
                 piece.clear();
                 stack.clear();
-                stack.push(start);
+                through.clear();
+                stack.push((start, None));
                 seen.insert(start);
+                // Where trees cross, the wood is one mass, but each stands on
+                // its own roots: the flood goes on through another tree's
+                // wood (a limb runs on behind a neighbour's trunk, a little
+                // way: `THROUGH`), and what holds this piece up is ground
+                // reached from its own wood, never the other's.
+                let mine = tree(self, start);
+                let own = |t: u8| mine == 0 || t == 0 || t == mine;
                 let mut grounded = false;
-                while let Some(p) = stack.pop() {
-                    piece.push(p);
-                    if piece.len() > budget {
+                while let Some((p, left)) = stack.pop() {
+                    if left.is_none() {
+                        piece.push(p);
+                    }
+                    if piece.len() + through.len() > budget {
                         grounded = true;
                         break;
                     }
@@ -1837,14 +1868,16 @@ impl World {
                     // reaches its roots without flooding the crown.
                     for (ox, oy) in [(0, 1), (1, 0), (-1, 0), (0, -1)] {
                         let q = p.offset(ox, oy);
+                        let theirs = !own(tree(self, q));
                         // Ground first: cells an earlier flood proved grounded
                         // are also `seen`, and skipping them as explored made
                         // a piece still standing on them look detached.
-                        if anchored.contains(&q) {
+                        // (Another tree's, grounded, is no ground of ours.)
+                        if !theirs && anchored.contains(&q) {
                             grounded = true;
                             break;
                         }
-                        if seen.contains(&q) {
+                        if if theirs { through.contains(&q) } else { seen.contains(&q) } {
                             continue;
                         }
                         let found = match probe(self, q, true) {
@@ -1853,10 +1886,20 @@ impl World {
                             found => found,
                         };
                         match found {
-                            Probe::Anchor | Probe::Front => grounded = true,
+                            // (Its own wood on the ground, or ground under
+                            // its own wood: not the other tree's foot, nor
+                            // the ground under that.)
+                            Probe::Anchor | Probe::Front => grounded |= !theirs && (left.is_none() || tree(self, q) == mine && mine != 0),
+                            Probe::Solid if theirs => {
+                                let from = left.unwrap_or(p);
+                                if (q.x - from.x).abs().max((q.y - from.y).abs()) <= THROUGH {
+                                    through.insert(q);
+                                    stack.push((q, Some(from)));
+                                }
+                            }
                             Probe::Solid => {
                                 seen.insert(q);
-                                stack.push(q);
+                                stack.push((q, None));
                             }
                             Probe::Open => {}
                         }
@@ -1867,7 +1910,7 @@ impl World {
                 }
                 if grounded {
                     anchored.extend(piece.iter().copied());
-                    anchored.extend(stack.iter().copied());
+                    anchored.extend(stack.iter().filter(|(_, left)| left.is_none()).map(|&(p, _)| p));
                     continue;
                 }
                 // Held up by its aerolite: it floats free (the game's to
@@ -2008,6 +2051,15 @@ impl World {
         let mats = &self.materials;
         let leaf = |p: CellPos| self.get_bg(p).is_some_and(|b| !b.is_air() && mats.phys(b.material).kind == Kind::Plant);
         let own: FxHashSet<CellPos> = piece.iter().copied().collect();
+        // Which tree the piece is of (`marks::tree`; 0: not known): its
+        // leaves are that tree's, and only that tree's other wood has a
+        // claim on them (crowns run into each other, and a leaf is its own
+        // tree's however near the neighbour's bough).
+        let mine = piece.iter().filter_map(|&p| self.get_bg(p)).map(crate::cell::marks::tree).find(|&t| t != 0).unwrap_or(0);
+        let ours = |p: CellPos| {
+            let t = self.get_bg(p).map_or(0, crate::cell::marks::tree);
+            mine == 0 || t == 0 || t == mine
+        };
         const N4: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
         // Distance from the felled wood, out to twice the reach: far enough to
         // see every other wood that could hold a leaf within reach of it.
@@ -2031,7 +2083,7 @@ impl World {
         let holds = |p: CellPos| -> bool {
             N4.iter().any(|&(dx, dy)| {
                 let q = p.offset(dx, dy);
-                !own.contains(&q) && self.get_bg(q).is_none_or(|b| !b.is_air() && mats.phys(b.material).kind != Kind::Plant)
+                !own.contains(&q) && self.get_bg(q).is_none_or(|b| !b.is_air() && mats.phys(b.material).kind != Kind::Plant) && ours(q)
             }) || self.get(p).is_some_and(|f| !f.is_air() && matches!(mats.phys(f.material).kind, Kind::Static | Kind::Powder))
         };
         let mut keys: Vec<CellPos> = from_piece.keys().copied().collect();
@@ -2057,6 +2109,10 @@ impl World {
         let mut taken = piece.to_vec();
         let mut orphans = Vec::new();
         for p in keys {
+            // (Another tree's leaves stay where they are: its own.)
+            if !ours(p) {
+                continue;
+            }
             let a = from_piece[&p];
             let b = from_other.get(&p).copied().unwrap_or(u32::MAX);
             if a <= LEAF_REACH && a < b {
@@ -2165,10 +2221,15 @@ impl World {
                 let band = ((body.rows() + LOG_BANDS - 1) / LOG_BANDS).max(LOG_BAND_LEAST);
                 body.crack = Some(Crack { next: 0, band, tile: (band * 3 / 2).max(LOG_TILE_LEAST) });
             }
-            body.omega = -side * if woody { TIP_SPIN } else { 0.004 };
+            // (Dropped on its stump it would stand there, square on the cut,
+            // if it were only nudged: over the edge of it, by its height
+            // and how broad its foot is.)
+            let foot = (base.iter().max().unwrap_or(&0) - base.iter().min().unwrap_or(&0)) as f32 / 2.0 + 1.0;
+            body.omega = -side * if woody { TIP_SPIN } else { body.tip_spin(low as f32, foot) };
             // It pivots on its stump but passes through other trees.
             let half = (base.iter().max().unwrap_or(&0) - base.iter().min().unwrap_or(&0)) / 2 + 6;
             body.hinge = Some((CellPos::new(base_x.floor() as i32, low), half));
+            body.limbs = true;
             self.bodies.push(body);
             let mut removed: Vec<CellPos> = cells.into_iter().map(|(p, _)| p).collect();
             // Leaves no wood holds any more: a flurry.
@@ -2765,6 +2826,32 @@ impl World {
             if body.crack.is_some() {
                 self.crack(&mut body, &mats);
             }
+            // A limb the ground knocked harder than it bears snaps off: it
+            // flies on as a piece of its own, in a puff of splinters.
+            if let Some((at, push)) = ev.knock.filter(|_| !body.logging() && body.age >= SNAP_AFTER) {
+                let mut next = self.next_body;
+                let whole = self.bodies.len() < MAX_SNAPPED;
+                if let Some(snap) = body.snap(at, push, SNAP_STRENGTH, whole, &mats, &mut next) {
+                    self.next_body = next;
+                    let mut rng = self.rng_for(0x54A9, CellPos::new(body.id as i32, body.age as i32));
+                    for (p, mut c, v) in snap.chips {
+                        c.flags = 0;
+                        let v = [v[0] * 0.5 + (rng.next_u8() as f32 / 255.0 - 0.5) * 1.6, v[1] * 0.3 + rng.next_u8() as f32 / 255.0 * 1.1];
+                        let mut d = Particle::new(p, v, c, 16 + rng.next_u8() as u16 / 10, Landing::Vanish);
+                        d.gravity = 0.6;
+                        self.particles.push(d);
+                    }
+                    for (p, mut c, v) in snap.crumbs {
+                        c.flags |= flags::LOOSE;
+                        let jig = |r: &mut Rng| (r.next_u8() as f32 / 255.0 - 0.5) * 0.5;
+                        self.particles.push(Particle::new(p, [v[0] * 0.6 + jig(&mut rng), v[1] * 0.4 + jig(&mut rng).abs()], c, 150, Landing::Settle));
+                    }
+                    self.snapped += 1;
+                    if let Some(piece) = snap.piece {
+                        self.bodies.push(piece);
+                    }
+                }
+            }
             if body.is_empty() {
                 continue;
             }
@@ -2774,6 +2861,15 @@ impl World {
             }
             if self.fractures(&body, ev.impact) {
                 self.fracture(body);
+                continue;
+            }
+            // (A cut tree come to rest square on its stump is pushed over.)
+            if ev.settled
+                && let Some(spin) = body.stands()
+            {
+                body.omega = spin;
+                body.wake();
+                flying.push(body);
                 continue;
             }
             if ev.settled { settled.push(body) } else { flying.push(body) }
