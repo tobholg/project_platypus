@@ -86,6 +86,13 @@ const MAX_EXPLOSIONS_PER_TICK: usize = 6;
 /// Heat (°C) a blast leaves in the rock at its centre, fading to its rim.
 const BLAST_HEAT: f32 = 700.0;
 
+/// What the trees behind have where a tree left the background: asked with
+/// the cells it left and whose they were (`marks::tree`), answers with what
+/// the other trees there would have in them (each cell marked as its tree's).
+/// The world has one background layer, so a tree in front of another is all
+/// that's stored where they cross; whoever made the world knows the rest.
+pub type Behind = Arc<dyn Fn(&[(CellPos, u8)]) -> Vec<(CellPos, Cell)> + Send + Sync>;
+
 /// The loaded part of the cell world. Unloaded chunks behave as solid walls.
 pub struct World {
     chunks: FxHashMap<ChunkPos, Box<Chunk>>,
@@ -150,6 +157,12 @@ pub struct World {
     felling: Option<(i32, i32, Option<i32>)>,
     /// Limbs snapped off falling bodies so far (`Body::snap`).
     pub snapped: u64,
+    /// What stands behind a tree that comes away (`Behind`, `fill_behind`);
+    /// none: nothing's known to (tests, the sandboxes).
+    behind: Option<Behind>,
+    /// Background cells filled in behind what came away, this pass
+    /// (`fill_behind`; `loosen_pass` looks at them afresh).
+    filled: Vec<CellPos>,
     /// Clouds, rain and snow (SPEC §3.13); `None` in tests and sandboxes.
     weather: Option<Weather>,
     /// Lightning since the last step reported it.
@@ -239,6 +252,8 @@ impl World {
             cutting: false,
             felling: None,
             snapped: 0,
+            behind: None,
+            filled: Vec::new(),
             weather: None,
             strikes: Vec::new(),
             grounds: FxHashMap::default(),
@@ -1856,11 +1871,22 @@ impl World {
                 let mine = tree(self, start);
                 let own = |t: u8| mine == 0 || t == 0 || t == mine;
                 let mut grounded = false;
+                // (Playfield: how much of the piece is a growth's wood, a
+                // tree come to rest. That's no ground, however much of it:
+                // a fallen tree whose prop burns away falls again. What
+                // counts is the rest, and a tree's size in all.)
+                let mut grown = 0;
                 while let Some((p, left)) = stack.pop() {
                     if left.is_none() {
                         piece.push(p);
                     }
-                    if piece.len() + through.len() > budget {
+                    if pass == Pass::Front {
+                        grown += self.get(p).is_some_and(|c| mats.phys(c.material).grows) as usize;
+                        if piece.len() - grown > budget || piece.len() > ANCHOR_BUDGET_BG {
+                            grounded = true;
+                            break;
+                        }
+                    } else if piece.len() + through.len() > budget {
                         grounded = true;
                         break;
                     }
@@ -1922,6 +1948,11 @@ impl World {
                 }
                 if pass != Pass::Front {
                     removed.extend(self.drop_background(&piece));
+                    // (What was filled in behind it is another tree's, there
+                    // now: not the piece that was looked at.)
+                    for p in self.filled.drain(..) {
+                        seen.remove(&p);
+                    }
                 }
                 // Weightless (out in space), what comes away doesn't hang
                 // there as rubble: a chunk (not too big: bigger, it's an
@@ -1971,10 +2002,50 @@ impl World {
                 // past what the tick's bodies can carry. (Weightless,
                 // nothing falls: what isn't cut loose hangs where it is.)
                 let chunk = pass == Pass::Front && piece.len() >= CHUNK_MIN_CELLS && self.bodies.len() < MAX_CHUNK_BODIES && self.climate.gravity(piece[0].y) >= crate::climate::WEIGHTLESS;
-                if (object || chunk) && piece.len() <= OBJECT_MAX {
+                // (A tree come to rest, however big: it lies there while
+                // something under it holds it, and falls whole when not;
+                // never rubble for its size.)
+                let wooden = pass == Pass::Front && grown * 2 > piece.len();
+                if (object || chunk) && (piece.len() <= OBJECT_MAX || wooden) {
                     let inside: FxHashSet<CellPos> = piece.iter().copied().collect();
                     let weight = piece.iter().filter_map(|&p| self.get(p)).map(|c| mats.phys(c.material).density as u32).sum::<u32>() / piece.len() as u32;
                     let mut on_liquid = false;
+                    // (A tree's own size holds nothing of it up: what it
+                    // lies on is held if it's on the ground without the
+                    // tree. Ash in its fork, a charred twig of its own,
+                    // joined to it, would be held by the tree they hold.)
+                    let mut apart: FxHashMap<CellPos, bool> = FxHashMap::default();
+                    let mut held_apart = |w: &World, at: CellPos| -> bool {
+                        if let Some(&held) = apart.get(&at) {
+                            return held;
+                        }
+                        let mut lump = vec![at];
+                        let mut seen: FxHashSet<CellPos> = FxHashSet::default();
+                        seen.insert(at);
+                        let mut held = false;
+                        let mut i = 0;
+                        'flood: while i < lump.len() {
+                            let p = lump[i];
+                            i += 1;
+                            if lump.len() > FRONT_HELD || w.get(p).is_some_and(|c| mats.phys(c.material).lifts || mats.phys(c.material).hardness == u8::MAX) {
+                                held = true;
+                                break;
+                            }
+                            for (ox, oy) in [(0, -1), (1, 0), (-1, 0), (0, 1)] {
+                                let q = p.offset(ox, oy);
+                                match w.get(q) {
+                                    None => {
+                                        held = true;
+                                        break 'flood;
+                                    }
+                                    Some(c) if front_solid(c) && !inside.contains(&q) && seen.insert(q) => lump.push(q),
+                                    _ => {}
+                                }
+                            }
+                        }
+                        apart.extend(lump.into_iter().map(|p| (p, held)));
+                        held
+                    };
                     let resting = piece.iter().any(|p| {
                         let q = p.offset(0, -1);
                         let Some(c) = self.get(q).filter(|c| !inside.contains(&q) && !c.is_air()) else { return false };
@@ -1997,6 +2068,7 @@ impl World {
                             // flake of ash in the air under it, a charred
                             // twig, ice frozen in a burning crown held a
                             // length of trunk up there for good.)
+                            Kind::Powder | Kind::Static if wooden => held_apart(self, q),
                             Kind::Powder | Kind::Static => front_held(self, q, &mut fronts, &mut adrift),
                             // (Afloat if it's no heavier than the liquid.)
                             // (Not on a puddle in its own fork, a limb of it
@@ -2063,17 +2135,32 @@ impl World {
         const N4: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
         // Distance from the felled wood, out to twice the reach: far enough to
         // see every other wood that could hold a leaf within reach of it.
+        // (On through another tree's wood and leaves, a little way
+        // (`THROUGH`): in front of ours, they cut our leaves off from us
+        // only to the eye. No further: the neighbour's crown isn't ours
+        // to look through.)
         let mut from_piece: FxHashMap<CellPos, u32> = FxHashMap::default();
-        let mut frontier: Vec<CellPos> = piece.to_vec();
+        let mut frontier: Vec<(CellPos, i32)> = piece.iter().map(|&p| (p, 0)).collect();
         for d in 1..=2 * LEAF_REACH {
             let mut next = Vec::new();
-            for p in frontier {
+            for (p, run) in frontier {
                 for (dx, dy) in N4 {
                     let q = p.offset(dx, dy);
-                    if !own.contains(&q) && !from_piece.contains_key(&q) && leaf(q) {
-                        from_piece.insert(q, d);
-                        next.push(q);
+                    if own.contains(&q) || from_piece.contains_key(&q) {
+                        continue;
                     }
+                    let run = if ours(q) {
+                        if !leaf(q) {
+                            continue;
+                        }
+                        0
+                    } else if run < THROUGH && self.get_bg(q).is_some_and(|b| !b.is_air()) {
+                        run + 1
+                    } else {
+                        continue;
+                    };
+                    from_piece.insert(q, d);
+                    next.push((q, run));
                 }
             }
             frontier = next;
@@ -2109,8 +2196,9 @@ impl World {
         let mut taken = piece.to_vec();
         let mut orphans = Vec::new();
         for p in keys {
-            // (Another tree's leaves stay where they are: its own.)
-            if !ours(p) {
+            // (Another tree's leaves stay where they are: its own. And its
+            // wood, come through.)
+            if !ours(p) || !leaf(p) {
                 continue;
             }
             let a = from_piece[&p];
@@ -2200,6 +2288,7 @@ impl World {
             for &(p, _) in &cells {
                 self.set_bg(p, Cell::AIR);
             }
+            self.fill_behind(&cells);
             let mut body = Body::new(self.next_body, &cells, &mats);
             self.next_body = self.next_body.wrapping_add(1);
             // A tree standing on its cut balances forever; nudge it over the
@@ -2239,9 +2328,11 @@ impl World {
             }
             return removed;
         }
+        let mut gone: Vec<(CellPos, Cell)> = Vec::new();
         for &p in piece {
             let Some(b) = self.get_bg(p) else { continue };
             self.set_bg(p, Cell::AIR);
+            gone.push((p, b));
             let open = self.get(p).is_some_and(|f| {
                 f.is_air() || matches!(mats.phys(f.material).kind, Kind::Gas | Kind::Fire | Kind::Plant)
             });
@@ -2264,7 +2355,65 @@ impl World {
                 self.set(p, c);
             }
         }
+        self.fill_behind(&gone);
         piece.to_vec()
+    }
+
+    /// Who knows what stands behind a tree that comes away (`Behind`).
+    pub fn set_behind(&mut self, behind: Option<Behind>) {
+        self.behind = behind;
+    }
+
+    pub fn has_behind(&self) -> bool {
+        self.behind.is_some()
+    }
+
+    /// A tree's cells just left the background (`gone`, as they were): the
+    /// trees it stood in front of show whole where it was (`Behind`). Only
+    /// what joins on to a tree still standing there: each cell through its
+    /// own tree's cells to one in the world (a neighbour felled or burnt
+    /// long ago isn't drawn back in pieces).
+    fn fill_behind(&mut self, gone: &[(CellPos, Cell)]) {
+        let Some(behind) = self.behind.clone() else { return };
+        let asked: Vec<(CellPos, u8)> = gone.iter().map(|&(p, c)| (p, crate::cell::marks::tree(c))).filter(|&(_, t)| t != 0).collect();
+        if asked.is_empty() {
+            return;
+        }
+        let want: FxHashMap<CellPos, Cell> = behind(&asked).into_iter().filter(|(_, c)| crate::cell::marks::tree(*c) != 0).collect();
+        if want.is_empty() {
+            return;
+        }
+        const N4: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+        let mut keys: Vec<CellPos> = want.keys().copied().collect();
+        keys.sort_by_key(|p| (p.y, p.x));
+        let mut joined: FxHashSet<CellPos> = FxHashSet::default();
+        let mut frontier: Vec<CellPos> = Vec::new();
+        for &p in &keys {
+            let tag = crate::cell::marks::tree(want[&p]);
+            let stands = N4.iter().any(|&(dx, dy)| {
+                let q = p.offset(dx, dy);
+                !want.contains_key(&q) && self.get_bg(q).is_some_and(|b| !b.is_air() && crate::cell::marks::tree(b) == tag)
+            });
+            if stands && self.get_bg(p).is_some_and(|b| b.is_air()) {
+                joined.insert(p);
+                frontier.push(p);
+            }
+        }
+        while let Some(p) = frontier.pop() {
+            let tag = crate::cell::marks::tree(want[&p]);
+            for (dx, dy) in N4 {
+                let q = p.offset(dx, dy);
+                if want.get(&q).is_some_and(|c| crate::cell::marks::tree(*c) == tag) && self.get_bg(q).is_some_and(|b| b.is_air()) && joined.insert(q) {
+                    frontier.push(q);
+                }
+            }
+        }
+        for p in keys {
+            if joined.contains(&p) {
+                self.set_bg(p, want[&p]);
+                self.filled.push(p);
+            }
+        }
     }
 
     // ---- time -------------------------------------------------------------

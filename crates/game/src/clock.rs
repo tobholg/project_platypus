@@ -59,7 +59,7 @@ impl Plugin for ClockPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<WorldClock>()
             .add_systems(PostStartup, start)
-            .add_systems(Update, (run, wildfires, regrow, lairs).chain().in_set(ClockSet).after(crate::light::update_daylight));
+            .add_systems(Update, (run, wildfires, behind, regrow, lairs).chain().in_set(ClockSet).after(crate::light::update_daylight));
     }
 }
 
@@ -420,6 +420,32 @@ fn moisture(clock: &mut WorldClock, sim: &SimWorld, seed: u64, tick: u64, t: f64
         };
         clock.wet[i] = next.clamp(0.0, 1.0) as f32;
     }
+}
+
+/// Who the simulation asks what stands behind a tree that comes away.
+#[derive(Default)]
+struct Hidden {
+    /// The trees lost (`WorldClock::trees`), by x.
+    lost: std::sync::Arc<Vec<i32>>,
+    /// The generator it asks.
+    of: Option<std::sync::Arc<dyn platypus_worldgen::ChunkGenerator>>,
+}
+
+/// The trees behind a tree that falls show whole where it was: the
+/// simulation asks the generator what they have there (`World::set_behind`;
+/// one background layer holds only the tree in front). Not for trees lost
+/// before (grown back another shape: they mend in their own time).
+fn behind(mut sim: ResMut<SimWorld>, clock: Res<WorldClock>, mut known: Local<Hidden>) {
+    if !known.lost.iter().copied().eq(clock.trees.keys().copied()) {
+        known.lost = std::sync::Arc::new(clock.trees.keys().copied().collect());
+        known.of = None;
+    }
+    if sim.world.has_behind() && known.of.as_ref().is_some_and(|g| std::sync::Arc::ptr_eq(g, &sim.generator)) {
+        return;
+    }
+    let (generator, lost) = (sim.generator.clone(), known.lost.clone());
+    known.of = Some(generator.clone());
+    sim.world.set_behind(Some(std::sync::Arc::new(move |gone: &[(platypus_sim::CellPos, u8)]| generator.behind(gone, &|x| lost.binary_search(&x).is_ok()))));
 }
 
 /// Regrowth: the chunks just loaded heal at once (catching up), and every

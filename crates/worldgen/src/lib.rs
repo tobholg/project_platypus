@@ -138,6 +138,14 @@ pub trait ChunkGenerator: Send + Sync {
         Vec::new()
     }
 
+    /// What the other trees have where one left the background
+    /// (`platypus_sim::Behind`): `gone`, the cells it left and whose they
+    /// were. `lost`: the trees (by x) that don't stand as the seed made
+    /// them (nothing is said for those).
+    fn behind(&self, _gone: &[(CellPos, u8)], _lost: &dyn Fn(i32) -> bool) -> Vec<(CellPos, Cell)> {
+        Vec::new()
+    }
+
     /// A chunk and what it starts with besides cells (see `Spawn`), each
     /// reported by exactly one chunk; the game makes each once (an
     /// unmodified chunk is generated again when it comes back into view).
@@ -970,8 +978,15 @@ impl TerrainGen {
             for ly in 0..CHUNK {
                 for lx in 0..CHUNK {
                     if e.part_at(o.x + lx, o.y + ly, &self.leaf_edge).is_some() {
+                        // (Not where another tree's stands: in front of
+                        // it, or shown behind it once it's gone.)
+                        let c = chunk.get_bg(lx as usize, ly as usize);
+                        let of = platypus_sim::cell::marks::tree(c);
+                        if is_tree(c.material) && of != 0 && of != e.tag {
+                            continue;
+                        }
                         all += 1;
-                        standing += is_tree(chunk.get_bg(lx as usize, ly as usize).material) as u32;
+                        standing += is_tree(c.material) as u32;
                     }
                 }
             }
@@ -1025,7 +1040,7 @@ impl TerrainGen {
                 let mut tag = 0;
                 let (want, shade) = self.background_of(x, y, &standing, &mut tag);
                 // (Wood from before trees were told apart: told now.)
-                if tag != 0 && c.material == want && platypus_sim::cell::marks::tree(c) != tag {
+                if tag != 0 && c.material == want && platypus_sim::cell::marks::tree(c) == 0 {
                     out.sudden.push((CellPos::new(x, y), Cell { marks: platypus_sim::cell::marks::with_tree(c.marks, tag), ..c }));
                 }
                 let charred = if is_tree(want) || dead.is_empty() { None } else { snag(x, y) };
@@ -1058,6 +1073,41 @@ impl TerrainGen {
             }
         }
         out
+    }
+
+    /// What the trees behind have in the cells one left (`gone`, with its
+    /// tag): the background there as it would be without that tree. Only
+    /// trees as the seed made them (not `lost`: one grown back is another
+    /// shape, and mends in its own time).
+    fn behind_trees(&self, gone: &[(CellPos, u8)], lost: &dyn Fn(i32) -> bool) -> Vec<(CellPos, Cell)> {
+        let Some(x0) = gone.iter().map(|(p, _)| p.x).min() else { return Vec::new() };
+        let x1 = gone.iter().map(|(p, _)| p.x).max().unwrap_or(x0);
+        let near: Vec<&flora::Tree> = self.trees_near(x0, x1).into_iter().filter(|t| !lost(t.x)).collect();
+        if near.is_empty() {
+            return Vec::new();
+        }
+        // (A big tree is tens of thousands of cells, each asked of every
+        // tree over it: shared out, it's in the tick it falls in.)
+        use rayon::prelude::*;
+        gone.par_chunks(1024)
+            .flat_map_iter(|part| {
+                let mut others: Vec<&flora::Tree> = Vec::with_capacity(near.len());
+                let mut out = Vec::new();
+                for &(p, of) in part {
+                    others.clear();
+                    others.extend(near.iter().copied().filter(|t| t.tag != of && t.bbox.0 <= p.x && p.x <= t.bbox.2 && t.bbox.1 <= p.y && p.y <= t.bbox.3));
+                    if others.is_empty() {
+                        continue;
+                    }
+                    let mut tag = 0;
+                    let (want, shade) = self.background_of(p.x, p.y, &others, &mut tag);
+                    if tag != 0 {
+                        out.push((p, Cell { heat: self.heat[want.0 as usize], marks: platypus_sim::cell::marks::with_tree(0, tag), ..Cell::new(want, shade.unwrap_or(128)) }));
+                    }
+                }
+                out
+            })
+            .collect()
     }
 
     /// A chunk's fires burnt out (its cells into `out`): flames and smoke
@@ -2535,6 +2585,10 @@ impl ChunkGenerator for TerrainGen {
 
     fn heal(&self, chunk: &Chunk, how: &Healing) -> Option<Healed> {
         Some(self.heal_chunk(chunk, how))
+    }
+
+    fn behind(&self, gone: &[(CellPos, u8)], lost: &dyn Fn(i32) -> bool) -> Vec<(CellPos, Cell)> {
+        self.behind_trees(gone, lost)
     }
 
     fn trees_between(&self, x0: i32, x1: i32) -> Vec<i32> {
@@ -4563,7 +4617,7 @@ mod tests {
                 w.apply_edit(&WorldEdit::Ignite { center: CellPos::new(x, base + dy), radius: 7 });
             }
             let mut ticks = 0;
-            for t in 0..40_000 {
+            for t in 0..90_000 {
                 w.step();
                 ticks = t;
                 if t > 600 && t % 60 == 0 && alight(&w) == 0 && w.bodies().is_empty() {
@@ -4658,13 +4712,78 @@ mod tests {
     /// fall, a frame every third tick (`topple_<kind>_<x>_<frame>.ppm`).
     /// (`PLATYPUS_TOPPLE_ONLY=Oak` for those only; `PLATYPUS_TOPPLE_PAIRS=1`
     /// picks trees whose wood touches a neighbour's.)
+    /// The world has one background layer: where a tree stands in front of
+    /// another, only it is stored. When it falls, the trees behind it show
+    /// whole where it was (`World::set_behind`), nothing of theirs coming
+    /// down with it.
+    #[test]
+    fn a_tree_that_falls_leaves_the_trees_behind_it_whole() {
+        use platypus_sim::World;
+        use std::sync::Arc;
+        let m = Arc::new(mats());
+        let g = Arc::new(TerrainGen::new(3, Preset::Large, &m));
+        let near = g.plan.forest.near(0, g.plan.width);
+        // Trees with a good deal of another behind them.
+        let behind = |t: &flora::Tree, o: &flora::Tree| {
+            let (x0, x1) = (t.bbox.0.max(o.bbox.0), t.bbox.2.min(o.bbox.2));
+            let (y0, y1) = (t.bbox.1.max(o.bbox.1), t.bbox.3.min(o.bbox.3));
+            (x0..=x1).flat_map(|x| (y0..=y1).map(move |y| (x, y))).filter(|&(x, y)| t.part_at(x, y, &g.leaf_edge).is_some() && o.part_at(x, y, &g.leaf_edge).is_some()).count()
+        };
+        let picks: Vec<&&flora::Tree> = near.iter().enumerate().filter(|(k, t)| t.height > 90 && near.iter().enumerate().any(|(j, o)| j != *k && (o.x - t.x).abs() < 200 && behind(t, o) > 400)).map(|(_, t)| t).take(6).collect();
+        let mut felled = 0;
+        for t in picks {
+            let mut w = World::new(3, m.clone());
+            w.set_climate(g.climate());
+            let hook = g.clone();
+            w.set_behind(Some(Arc::new(move |gone: &[(CellPos, u8)]| hook.behind(gone, &|_| false))));
+            let (cx, cy) = (t.x.div_euclid(CHUNK), t.base.div_euclid(CHUNK));
+            for dy in -2..=5 {
+                for dx in -5..=5 {
+                    w.insert_chunk(g.generate(ChunkPos::new(cx + dx, cy + dy)));
+                }
+            }
+            let half = t.girth as i32 * 2 + 8;
+            let cut = t.base + 8..t.base + 13;
+            for y in cut.clone() {
+                for dx in -half..=half {
+                    w.set_bg(CellPos::new(t.x + dx, y), Cell::AIR);
+                }
+            }
+            w.loosen_background(CellPos::new(t.x, t.base + 10), half);
+            // (One this cut doesn't fell, its foot deep in a slope: the next.)
+            if w.bodies().is_empty() {
+                continue;
+            }
+            felled += 1;
+            assert_eq!(w.bodies().len(), 1, "the tree at {} comes down, and only it", t.x);
+            // Without it: what the others have, they have in the world.
+            let others: Vec<&flora::Tree> = g.trees_near(t.bbox.0, t.bbox.2).into_iter().filter(|o| o.x != t.x).collect();
+            let (mut theirs, mut missing) = (0, 0);
+            for x in t.bbox.0..=t.bbox.2 {
+                for y in (t.bbox.1..=t.bbox.3).filter(|y| !cut.contains(y)) {
+                    let mut tag = 0;
+                    let (want, _) = g.background_of(x, y, &others, &mut tag);
+                    if tag == 0 {
+                        continue;
+                    }
+                    theirs += 1;
+                    let b = w.get_bg(CellPos::new(x, y)).unwrap();
+                    missing += (b.material != want || platypus_sim::cell::marks::tree(b) != tag) as u32;
+                }
+            }
+            assert!(theirs > 400, "the tree at {} had trees behind it: {theirs} cells", t.x);
+            assert_eq!(missing, 0, "the tree at {}: of {theirs} cells of the trees behind it, {missing} aren't there", t.x);
+        }
+        assert!(felled >= 3, "trees felled in front of others: {felled}");
+    }
+
     #[test]
     fn a_film_of_trees_toppling() {
         use platypus_sim::{Kind, World};
         use std::sync::Arc;
         let Ok(dir) = std::env::var("PLATYPUS_TOPPLE_FILM") else { return };
         let m = Arc::new(mats());
-        let g = TerrainGen::new(3, Preset::Large, &m);
+        let g = Arc::new(TerrainGen::new(3, Preset::Large, &m));
         let near = g.plan.forest.near(0, g.plan.width);
         let pairs = std::env::var("PLATYPUS_TOPPLE_PAIRS").is_ok();
         let wood = |t: &flora::Tree, x: i32, y: i32| matches!(t.part_at(x, y, &g.leaf_edge), Some(TreePart::Wood(_) | TreePart::Hidden(..)));
@@ -4688,6 +4807,12 @@ mod tests {
             let (x, base, species) = (t.x, t.base, t.species);
             let mut w = World::new(3, m.clone());
             w.set_climate(g.climate());
+            // (The trees behind it shown whole, as in the game; not, to
+            // see it without.)
+            if std::env::var("PLATYPUS_TOPPLE_BARE").is_err() {
+                let g = g.clone();
+                w.set_behind(Some(Arc::new(move |gone: &[(CellPos, u8)]| g.behind(gone, &|_| false))));
+            }
             let (cx, cy) = (x.div_euclid(CHUNK), base.div_euclid(CHUNK));
             for dy in -3..=6 {
                 for dx in -6..=6 {
@@ -4705,7 +4830,9 @@ mod tests {
                     w.set_bg(CellPos::new(x + dx, y), Cell::AIR);
                 }
             }
+            let t0 = std::time::Instant::now();
             w.loosen_background(CellPos::new(x, base + 10), half);
+            println!("{species:?} at {x}: the cut looked at in {:?}", t0.elapsed());
             let down: usize = w.bodies().iter().map(|b| b.loot(&m).iter().map(|(_, n)| *n as usize).sum::<usize>()).sum();
             println!("{species:?} at {x}: {} bodies, {down} cells of wood coming down of {stood} standing round it", w.bodies().len());
             let (lo, hi, l, r) = (base - 40, base + 240, x - 280, x + 280);
