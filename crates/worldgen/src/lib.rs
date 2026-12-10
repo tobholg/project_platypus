@@ -4821,6 +4821,62 @@ mod tests {
         }
     }
 
+    /// A big tree that comes down whole does so in its stem and its larger
+    /// limbs, joined at their necks: where it lands they fold, some snap,
+    /// and it comes to rest as cells again, all its wood still there (but
+    /// for splinters).
+    #[test]
+    fn a_falling_tree_bends_at_its_limbs() {
+        use platypus_sim::World;
+        use std::sync::Arc;
+        let m = Arc::new(mats());
+        let g = Arc::new(TerrainGen::new(3, Preset::Large, &m));
+        let near = g.plan.forest.near(0, g.plan.width);
+        let t = near.iter().find(|t| t.species == flora::Species::Elder && t.height > 80).expect("an elder");
+        let mut w = World::new(3, m.clone());
+        w.set_climate(g.climate());
+        let hook = g.clone();
+        w.set_behind(Some(Arc::new(move |gone: &[(CellPos, u16)]| hook.behind(gone, &|_| false))));
+        let (cx, cy) = (t.x.div_euclid(CHUNK), t.base.div_euclid(CHUNK));
+        for dy in -3..=6 {
+            for dx in -6..=6 {
+                w.insert_chunk(g.generate(ChunkPos::new(cx + dx, cy + dy)));
+            }
+        }
+        // (Wood anywhere: standing, lying, in flight.)
+        let wood = |w: &World| -> usize {
+            let (x0, y0, x1, y1) = ((cx - 6) * CHUNK, (cy - 3) * CHUNK, (cx + 7) * CHUNK, (cy + 7) * CHUNK);
+            let is = |c: Cell| !c.is_air() && m.phys(c.material).grows && m.phys(c.material).kind != platypus_sim::Kind::Plant;
+            let cells = (x0..x1).flat_map(|x| (y0..y1).map(move |y| CellPos::new(x, y))).map(|p| w.get(p).is_some_and(is) as usize + w.get_bg(p).is_some_and(is) as usize).sum::<usize>();
+            cells + w.bodies().iter().map(|b| b.loot(&m).iter().map(|(_, n)| *n as usize).sum::<usize>()).sum::<usize>()
+        };
+        let half = t.girth as i32 * 2 + 8;
+        for y in t.base + 8..t.base + 13 {
+            for dx in -half..=half {
+                w.set_bg(CellPos::new(t.x + dx, y), Cell::AIR);
+            }
+        }
+        let stood = wood(&w);
+        w.loosen_background(CellPos::new(t.x, t.base + 10), half);
+        let limbs = w.bodies().iter().filter(|b| b.jointed()).count();
+        assert_eq!(w.bodies().len() - limbs, 1, "one stem");
+        assert!(limbs >= 3, "an elder has big limbs: {limbs} jointed");
+        assert_eq!(wood(&w), stood, "in pieces, it's the same wood");
+        let (mut folded, mut most) = (0.0f32, 0);
+        let mut ticks = 0;
+        while !w.bodies().is_empty() && ticks < 2_000 {
+            w.step();
+            ticks += 1;
+            most = most.max(w.bodies().len());
+            folded = w.bodies().iter().filter_map(|b| b.folded()).fold(folded, f32::max);
+        }
+        assert!(w.bodies().is_empty(), "it came to rest ({} bodies still in flight after {ticks} ticks)", w.bodies().len());
+        assert!(folded > 0.15, "a limb folded where it landed: the most, {folded:.2} radians");
+        let lies = wood(&w);
+        println!("an elder of {stood} cells of wood round it: {limbs} jointed limbs, most bodies {most}, folded up to {folded:.2} rad, {} limbs snapped, at rest after {ticks} ticks with {lies} cells", w.snapped);
+        assert!(lies * 100 >= stood * 97 && lies * 100 <= stood * 101, "its wood is still there: {lies} cells of {stood}");
+    }
+
     /// `PLATYPUS_TOPPLE_FILM=dir`: real generated trees cut through at the
     /// foot (not felled with an axe: they come down whole), filmed as they
     /// fall, a frame every third tick (`topple_<kind>_<x>_<frame>.ppm`).
@@ -4869,7 +4925,8 @@ mod tests {
                 continue;
             }
             felled += 1;
-            assert_eq!(w.bodies().len(), 1, "the tree at {} comes down, and only it", t.x);
+            // (Its limbs are bodies joined to its stem.)
+            assert_eq!(w.bodies().iter().filter(|b| !b.jointed()).count(), 1, "the tree at {} comes down, and only it", t.x);
             // Without it: what the others have, they have in the world.
             let others: Vec<&flora::Tree> = g.trees_near(t.bbox.0, t.bbox.2).into_iter().filter(|o| o.x != t.x).collect();
             let (mut theirs, mut missing) = (0, 0);
@@ -4948,7 +5005,7 @@ mod tests {
             w.loosen_background(CellPos::new(x, base + 10), half);
             println!("{species:?} at {x}: the cut looked at in {:?}", t0.elapsed());
             let down: usize = w.bodies().iter().map(|b| b.loot(&m).iter().map(|(_, n)| *n as usize).sum::<usize>()).sum();
-            println!("{species:?} at {x}: {} bodies, {down} cells of wood coming down of {stood} standing round it", w.bodies().len());
+            println!("{species:?} at {x}: {} bodies ({} of them jointed limbs), {down} cells of wood coming down of {stood} standing round it", w.bodies().len(), w.bodies().iter().filter(|b| b.jointed()).count());
             let (lo, hi, l, r) = (base - 40, base + 240, x - 280, x + 280);
             let (mut most, mut worst) = (0, std::time::Duration::ZERO);
             for tick in 0..720 {

@@ -113,6 +113,263 @@ pub struct Body {
     /// off one that did): a knock snaps its limbs (`Body::snap`). Not a
     /// log lying in the playfield, kicked or dug out: that lands whole.
     pub(crate) limbs: bool,
+    /// A limb's hold on the body it grew from (`parts`, `step_group`): it
+    /// bends there, and past what it bears it snaps off.
+    pub(crate) joint: Option<Joint>,
+}
+
+/// Where a limb is joined to the body it grew from: a pin at its neck, and
+/// a spring that holds it at the angle it grew at.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Joint {
+    /// The body it's joined to (its id).
+    pub parent: u32,
+    /// The neck, in that body's grid (cells) and in its own.
+    pub at: [f32; 2],
+    pub own: [f32; 2],
+    /// The turning force it answers a radian of bend with, and what it
+    /// takes out of a radian a tick of bending.
+    pub stiff: f32,
+    pub damp: f32,
+    /// The most turning force it bears: asked more, it folds (its `rest`
+    /// goes with it).
+    pub bears: f32,
+    /// The bend it's at rest at (radians): as it grew it bore its own
+    /// weight, so standing as it stood it hangs unbent. And that as it
+    /// grew (`grew`): folded `FOLD_MOST` from it, it snaps.
+    pub rest: f32,
+    pub grew: f32,
+}
+
+/// A falling tree's wood is looked at in bands this many cells deep, up
+/// from its foot: where a band's cells part in two, a limb leaves.
+const LIMB_BAND: u32 = 4;
+/// A limb is jointed if it has this much wood, runs this far (cells, along
+/// it); the biggest so many of a tree, limbs of limbs this deep.
+const LIMB_MIN: u32 = 120;
+const LIMB_LONG: u32 = 20;
+const LIMBS_MOST: usize = 8;
+const LIMB_DEEP: u8 = 2;
+/// A limb's joint is a spring: stiff enough that the limb's own weight,
+/// held out level, bends it `BEND_SAG` (radians), losing this share of
+/// critical damping. It bears a turning force of `NECK_BEARS` for each
+/// cell across its neck, cubed (a beam), or `BEARS_OWN` times what its
+/// own weight asks held out level, if that's more (it grew to carry
+/// itself). Asked more it folds, green wood, and stays folded; folded
+/// `FOLD_MOST` (radians) from how it grew, it snaps off.
+const BEND_SAG: f32 = 0.07;
+const BEND_DAMP: f32 = 0.8;
+const NECK_BEARS: f32 = 60.0;
+const BEARS_OWN: f32 = 2.5;
+const FOLD_MOST: f32 = 0.9;
+/// Leaves this near another piece's cells (cells, straight across or up)
+/// are that piece's too: where a limb bends away, its crown opens on
+/// leaves, not on sky. (They weigh next to nothing, and are shed, never
+/// set down: twice is no more.)
+const LEAF_LAP: i32 = 3;
+/// A jointed tree is at rest when no part of it moves faster than this
+/// (its joints keep it creeping a little where a lone body lies dead still).
+const GROUP_REST_SPEED: f32 = REST_SPEED * 3.0;
+/// Rounds of impulses a substep for a jointed tree (more than a lone
+/// body's: its weight goes to the ground through its joints).
+const GROUP_ITERATIONS: usize = 10;
+
+/// A piece of a falling tree (`parts`): its cells, the piece it grew from
+/// (an index; the first is the stem, of nothing), and its neck (world,
+/// cells; how many across).
+pub(crate) struct Part {
+    pub cells: Vec<(CellPos, Cell)>,
+    pub parent: usize,
+    pub at: [f32; 2],
+    pub wide: u32,
+}
+
+/// A tree's cells (world positions, as it stood) as its stem and its
+/// larger limbs, each with the leaves nearest it. Out from its foot
+/// through its wood, a band of cells at a time: a band in two pieces is a
+/// fork, the heavier side the stem going on, the other a limb if there's
+/// enough of it (`LIMB_MIN`, `LIMB_LONG`).
+pub(crate) fn parts(cells: &[(CellPos, Cell)], mats: &MaterialTable) -> Vec<Part> {
+    const NONE: u32 = u32::MAX;
+    let whole = |cells: &[(CellPos, Cell)]| vec![Part { cells: cells.to_vec(), parent: 0, at: [0.0; 2], wide: 0 }];
+    let (mut x0, mut y0, mut x1, mut y1) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
+    for (p, _) in cells {
+        x0 = x0.min(p.x);
+        y0 = y0.min(p.y);
+        x1 = x1.max(p.x);
+        y1 = y1.max(p.y);
+    }
+    if cells.is_empty() {
+        return whole(cells);
+    }
+    let (w, h) = ((x1 - x0 + 1) as usize, (y1 - y0 + 1) as usize);
+    let at = |p: CellPos| (p.y - y0) as usize * w + (p.x - x0) as usize;
+    // 0: nothing, 1: leaves, 2: wood.
+    let mut what = vec![0u8; w * h];
+    for &(p, c) in cells {
+        what[at(p)] = if Body::collides(mats, c) { 2 } else { 1 };
+    }
+    let around = |i: usize| {
+        let (x, y) = (i % w, i / w);
+        [(x > 0).then(|| i - 1), (x + 1 < w).then(|| i + 1), (y > 0).then(|| i - w), (y + 1 < h).then(|| i + w)].into_iter().flatten()
+    };
+    // How far each cell of wood is from the foot, through the wood, and
+    // the cell it was reached from.
+    let Some(low) = (0..w * h).find(|&i| what[i] == 2).map(|i| i / w) else { return whole(cells) };
+    let mut far = vec![NONE; w * h];
+    let mut from = vec![NONE; w * h];
+    let mut order: Vec<usize> = (low * w..((low + 2).min(h)) * w).filter(|&i| what[i] == 2).collect();
+    for &i in &order {
+        far[i] = 0;
+    }
+    let mut k = 0;
+    while k < order.len() {
+        let i = order[k];
+        k += 1;
+        for q in around(i) {
+            if what[q] == 2 && far[q] == NONE {
+                far[q] = far[i] + 1;
+                from[q] = i as u32;
+                order.push(q);
+            }
+        }
+    }
+    // The pieces of each band (`nodes`): the band, the node it grew from,
+    // the wood on it and beyond, how far that runs, its first cells.
+    struct Node {
+        band: u32,
+        parent: u32,
+        mass: u32,
+        reach: u32,
+        neck: Vec<usize>,
+    }
+    let mut node = vec![NONE; w * h];
+    let mut nodes: Vec<Node> = Vec::new();
+    let mut flood: Vec<usize> = Vec::new();
+    for &start in &order {
+        if node[start] != NONE {
+            continue;
+        }
+        let band = far[start] / LIMB_BAND;
+        let id = nodes.len() as u32;
+        let mut n = Node { band, parent: NONE, mass: 0, reach: 0, neck: Vec::new() };
+        node[start] = id;
+        flood.clear();
+        flood.push(start);
+        while let Some(i) = flood.pop() {
+            n.mass += 1;
+            n.reach = n.reach.max(far[i]);
+            if far[i] == band * LIMB_BAND {
+                n.neck.push(i);
+                if n.parent == NONE && from[i] != NONE {
+                    n.parent = node[from[i] as usize];
+                }
+            }
+            for q in around(i) {
+                if what[q] == 2 && node[q] == NONE && far[q] != NONE && far[q] / LIMB_BAND == band {
+                    node[q] = id;
+                    flood.push(q);
+                }
+            }
+        }
+        nodes.push(n);
+    }
+    // (A node's parent is of the band before: made before it.)
+    for i in (0..nodes.len()).rev() {
+        let p = nodes[i].parent;
+        if p != NONE {
+            let (mass, reach) = (nodes[i].mass, nodes[i].reach);
+            nodes[p as usize].mass += mass;
+            nodes[p as usize].reach = nodes[p as usize].reach.max(reach);
+        }
+    }
+    // At each fork the heaviest goes on as what forked; the others are limbs.
+    let mut heaviest = vec![NONE; nodes.len()];
+    for i in 0..nodes.len() {
+        let p = nodes[i].parent;
+        if p != NONE && (heaviest[p as usize] == NONE || nodes[i].mass > nodes[heaviest[p as usize] as usize].mass) {
+            heaviest[p as usize] = i as u32;
+        }
+    }
+    let mut limbs: Vec<usize> = (0..nodes.len())
+        .filter(|&i| {
+            let n = &nodes[i];
+            n.parent != NONE && heaviest[n.parent as usize] != i as u32 && n.mass >= LIMB_MIN && n.reach - n.band * LIMB_BAND >= LIMB_LONG && !n.neck.is_empty()
+        })
+        .collect();
+    limbs.sort_by_key(|&i| (std::cmp::Reverse(nodes[i].mass), i));
+    limbs.truncate(LIMBS_MOST);
+    limbs.sort();
+    if limbs.is_empty() {
+        return whole(cells);
+    }
+    // Which part each node is of: its own if it's a limb's first, else
+    // what it grew from is of.
+    let mut part_of = vec![0usize; nodes.len()];
+    let mut deep = vec![0u8];
+    let mut out = vec![Part { cells: Vec::new(), parent: 0, at: [0.0; 2], wide: 0 }];
+    for i in 0..nodes.len() {
+        let grew = if nodes[i].parent == NONE { 0 } else { part_of[nodes[i].parent as usize] };
+        if limbs.binary_search(&i).is_ok() && deep[grew] < LIMB_DEEP {
+            let neck = &nodes[i].neck;
+            let sum = neck.iter().fold([0.0f32; 2], |a, &c| [a[0] + (c % w) as f32 + 0.5, a[1] + (c / w) as f32 + 0.5]);
+            let n = neck.len() as f32;
+            part_of[i] = out.len();
+            deep.push(deep[grew] + 1);
+            out.push(Part { cells: Vec::new(), parent: grew, at: [x0 as f32 + sum[0] / n, y0 as f32 + sum[1] / n], wide: neck.len() as u32 });
+        } else {
+            part_of[i] = grew;
+        }
+    }
+    // Each cell to its part: wood by its node, leaves by the wood nearest
+    // (through leaves).
+    let mut of = vec![NONE; w * h];
+    let mut reached: Vec<usize> = Vec::new();
+    for i in 0..w * h {
+        if what[i] == 2 {
+            of[i] = if node[i] == NONE { 0 } else { part_of[node[i] as usize] as u32 };
+            reached.push(i);
+        }
+    }
+    let mut k = 0;
+    while k < reached.len() {
+        let i = reached[k];
+        k += 1;
+        for q in around(i) {
+            if what[q] == 1 && of[q] == NONE {
+                of[q] = of[i];
+                reached.push(q);
+            }
+        }
+    }
+    for &(p, c) in cells {
+        let i = at(p);
+        let part = if of[i] == NONE { 0 } else { of[i] as usize };
+        out[part].cells.push((p, c));
+        if what[i] != 1 {
+            continue;
+        }
+        let mut also = [usize::MAX; 4];
+        for (k, (dx, dy)) in [(1, 0), (-1, 0), (0, 1), (0, -1)].into_iter().enumerate() {
+            for d in 1..=LEAF_LAP {
+                let (x, y) = (p.x - x0 + dx * d, p.y - y0 + dy * d);
+                if x < 0 || y < 0 || x >= w as i32 || y >= h as i32 {
+                    break;
+                }
+                let q = y as usize * w + x as usize;
+                if what[q] != 0 && of[q] != NONE && of[q] as usize != part {
+                    also[k] = of[q] as usize;
+                    break;
+                }
+            }
+        }
+        for k in 0..4 {
+            if also[k] != usize::MAX && !also[..k].contains(&also[k]) {
+                out[also[k]].cells.push((p, c));
+            }
+        }
+    }
+    out
 }
 
 /// A felled tree cracking into logs: the next row of its grid to break
@@ -240,6 +497,7 @@ impl Body {
             crack: None,
             wood: false,
             limbs: false,
+            joint: None,
         };
         body.recompute(mats);
         // Unrotated: the local grid's origin sits at (x0, y0).
@@ -468,7 +726,10 @@ impl Body {
     /// beyond what it bears breaks.
     ///
     /// `whole`: what comes off may fly on as a body (else it's crumbs).
-    pub(crate) fn snap(&mut self, at: [i32; 2], push: f32, strength: f32, whole: bool, mats: &MaterialTable, next_id: &mut u32) -> Option<Snap> {
+    /// `keep`: points of its grid that must stay on it (the necks of
+    /// limbs jointed to it, and its own: `Joint`): it gives only short
+    /// of the nearest, a twig off it and not what its joints hold.
+    pub(crate) fn snap(&mut self, at: [i32; 2], push: f32, strength: f32, whole: bool, keep: &[[f32; 2]], mats: &MaterialTable, next_id: &mut u32) -> Option<Snap> {
         let solid = |b: &Body, lx: i32, ly: i32| b.local(lx, ly).is_some_and(|c| Self::collides(mats, c));
         if !solid(self, at[0], at[1]) {
             return None;
@@ -495,10 +756,22 @@ impl Body {
             ring = next;
         }
         let all = self.cells.iter().filter(|&&c| Self::collides(mats, c)).count() as f32;
+        let mut short = wide.len();
+        for p in keep {
+            let (cx, cy) = (p[0].floor() as i32, p[1].floor() as i32);
+            for ly in (cy - 2).max(0)..=(cy + 2).min(self.h - 1) {
+                for lx in (cx - 2).max(0)..=(cx + 2).min(self.w - 1) {
+                    let f = far[(ly * self.w + lx) as usize];
+                    if f != FAR {
+                        short = short.min(f as usize);
+                    }
+                }
+            }
+        }
         // The section asked the most of what it bears.
         let mut worst: Option<(usize, f32)> = None;
         let mut near = 0u32;
-        for k in 0..wide.len() {
+        for k in 0..wide.len().min(short) {
             near += wide[k];
             // (Nothing beyond it: that's its far end, not a neck.)
             let rest = all - near as f32;
@@ -645,19 +918,9 @@ impl Body {
         self.still = 0;
     }
 
-    /// One tick. `solid` says what a world cell is to the body; `g`, how
-    /// much gravity there is where it is (1: the ground's).
-    /// `liquid`: how dense the liquid at a world cell is, if it's one.
-    /// `others`: the other bodies in flight (none where this one is, in
-    /// the list): it doesn't pass through those that are loose things as
-    /// it is (`bumps`), and they knock each other about by their weight.
-    pub(crate) fn step(&mut self, solid: &impl Fn(CellPos) -> Option<Surface>, liquid: &impl Fn(CellPos) -> Option<f32>, others: &mut [Option<Body>], g: f32) -> BodyEvents {
-        let mut ev = BodyEvents::default();
-        self.age += 1;
-        // In a liquid: borne up by what it pushes aside (each point under,
-        // its share of the body's weight, by the liquid's density against
-        // its own: lighter, it rises and floats; heavier, it sinks slower),
-        // and slowed. At each point: one end under, it's turned level.
+    /// In a liquid: borne up and slowed (see `step`). How many of its
+    /// points are under.
+    fn float(&mut self, liquid: &impl Fn(CellPos) -> Option<f32>, g: f32) -> usize {
         let mut wet = 0;
         if !self.bulk.is_empty() {
             let share = self.mass() / self.bulk.len() as f32;
@@ -672,6 +935,41 @@ impl Body {
                 self.apply(r, [-v[0] * drag * share, (lift - v[1] * drag) * share]);
             }
         }
+        wet
+    }
+
+    /// The hardest knock from the ground this substep (not its own stump:
+    /// that bears it as it tips), with what landed round it: into `ev`, if
+    /// it's the tick's hardest.
+    fn knocked(&self, contacts: &[Contact], pushes: &[f32], ev: &mut BodyEvents) {
+        if self.wood
+            && self.limbs
+            && let Some(i) = (0..contacts.len()).filter(|&i| contacts[i].front && pushes[i] > 0.0).max_by(|&a, &b| pushes[a].total_cmp(&pushes[b]))
+        {
+            let at = contacts[i].arm;
+            let push: f32 = (0..contacts.len()).filter(|&k| contacts[k].front && len([contacts[k].arm[0] - at[0], contacts[k].arm[1] - at[1]]) <= KNOCK_NEAR).map(|k| pushes[k]).sum();
+            if ev.knock.is_none_or(|(_, j)| push > j) {
+                // (Back into its grid: the inverse turn.)
+                let l = [self.rot[0] * at[0] + self.rot[1] * at[1], -self.rot[1] * at[0] + self.rot[0] * at[1]];
+                ev.knock = Some(([(l[0] + self.com[0]).floor() as i32, (l[1] + self.com[1]).floor() as i32], push));
+            }
+        }
+    }
+
+    /// One tick. `solid` says what a world cell is to the body; `g`, how
+    /// much gravity there is where it is (1: the ground's).
+    /// `liquid`: how dense the liquid at a world cell is, if it's one.
+    /// `others`: the other bodies in flight (none where this one is, in
+    /// the list): it doesn't pass through those that are loose things as
+    /// it is (`bumps`), and they knock each other about by their weight.
+    pub(crate) fn step(&mut self, solid: &impl Fn(CellPos) -> Option<Surface>, liquid: &impl Fn(CellPos) -> Option<f32>, others: &mut [Option<Body>], g: f32) -> BodyEvents {
+        let mut ev = BodyEvents::default();
+        self.age += 1;
+        // In a liquid: borne up by what it pushes aside (each point under,
+        // its share of the body's weight, by the liquid's density against
+        // its own: lighter, it rises and floats; heavier, it sinks slower),
+        // and slowed. At each point: one end under, it's turned level.
+        let wet = self.float(liquid, g);
         self.dry = if wet > 0 { 0 } else { self.dry.saturating_add(1) };
         let n = ((self.top_speed() + GRAVITY) / MAX_SUBSTEP_TRAVEL).ceil().clamp(1.0, MAX_SUBSTEPS as f32) as u32;
         let h = 1.0 / n as f32;
@@ -736,20 +1034,7 @@ impl Body {
             let before = self.vel;
             let pushes = self.solve(&contacts, others);
             ev.impact = ev.impact.max(len([self.vel[0] - before[0], self.vel[1] - before[1]]));
-            // The hardest knock from the ground (not its own stump: that
-            // bears it as it tips), with what landed round it.
-            if self.wood
-                && self.limbs
-                && let Some(i) = (0..contacts.len()).filter(|&i| contacts[i].front && pushes[i] > 0.0).max_by(|&a, &b| pushes[a].total_cmp(&pushes[b]))
-            {
-                let at = contacts[i].arm;
-                let push: f32 = (0..contacts.len()).filter(|&k| contacts[k].front && len([contacts[k].arm[0] - at[0], contacts[k].arm[1] - at[1]]) <= KNOCK_NEAR).map(|k| pushes[k]).sum();
-                if ev.knock.is_none_or(|(_, j)| push > j) {
-                    // (Back into its grid: the inverse turn.)
-                    let l = [self.rot[0] * at[0] + self.rot[1] * at[1], -self.rot[1] * at[0] + self.rot[0] * at[1]];
-                    ev.knock = Some(([(l[0] + self.com[0]).floor() as i32, (l[1] + self.com[1]).floor() as i32], push));
-                }
-            }
+            self.knocked(&contacts, &pushes, &mut ev);
             // Out of the ground, along the average normal.
             let mut push = [0.0f32; 2];
             for c in &contacts {
@@ -784,7 +1069,92 @@ impl Body {
     /// knocked free): these don't pass through each other. A felled tree
     /// and its logs do (they fall behind things, and come apart in place).
     pub fn bumps(&self) -> bool {
-        self.hinge.is_none() && !self.logging()
+        self.hinge.is_none() && !self.logging() && self.joint.is_none()
+    }
+
+    /// A limb still joined to what it grew from.
+    pub fn jointed(&self) -> bool {
+        self.joint.is_some()
+    }
+
+    /// How far a jointed limb has folded for good from how it grew
+    /// (radians).
+    pub fn folded(&self) -> Option<f32> {
+        self.joint.map(|j| (j.rest - j.grew).abs())
+    }
+
+    /// Join it, a limb, to `parent` at its neck (`at`: world; both as they
+    /// stood, unturned): stiff by its weight and how far out it hangs.
+    pub(crate) fn join(&mut self, parent: &Body, at: [f32; 2], wide: u32) {
+        let arm = len([self.pos[0] - at[0], self.pos[1] - at[1]]).max(2.0);
+        let mass = self.mass();
+        let w = wide.max(1) as f32;
+        let own = mass * GRAVITY * arm;
+        let stiff = own / BEND_SAG;
+        let about = 1.0 / self.inv_inertia.max(1e-9) + mass * arm * arm;
+        let rest = mass * GRAVITY * (self.pos[0] - at[0]) / stiff;
+        self.joint = Some(Joint {
+            parent: parent.id,
+            at: [at[0] - parent.pos[0] + parent.com[0], at[1] - parent.pos[1] + parent.com[1]],
+            own: [at[0] - self.pos[0] + self.com[0], at[1] - self.pos[1] + self.com[1]],
+            stiff,
+            damp: 2.0 * BEND_DAMP * (stiff * about).sqrt(),
+            bears: (NECK_BEARS * w * w * w).max(BEARS_OWN * own),
+            rest,
+            grew: rest,
+        });
+    }
+
+    /// Whether there's wood of it at (or right by) a point of its grid: a
+    /// joint there still has something to hold.
+    pub(crate) fn holds(&self, at: [f32; 2], mats: &MaterialTable) -> bool {
+        let (cx, cy) = (at[0].floor() as i32, at[1].floor() as i32);
+        (-2..=2).any(|dy| (-2..=2).any(|dx| self.local(cx + dx, cy + dy).is_some_and(|c| Self::collides(mats, c))))
+    }
+
+    /// Its joint: the body it's joined to (its id), and the neck in that
+    /// body's grid and in its own.
+    pub(crate) fn neck_of(&self) -> Option<(u32, [f32; 2], [f32; 2])> {
+        self.joint.map(|j| (j.parent, j.at, j.own))
+    }
+
+    /// Its joint gives: a piece of its own from here, landing in the
+    /// playfield.
+    pub(crate) fn let_go(&mut self) {
+        self.joint = None;
+        self.rests_on_front = true;
+    }
+
+    /// Where its joint's neck is in the world, by its own reckoning.
+    pub(crate) fn neck(&self) -> Option<[f32; 2]> {
+        self.joint.map(|j| self.world_of([j.own[0] - self.com[0], j.own[1] - self.com[1]]))
+    }
+
+    /// One round of impulses at its contacts with the ground (`solve`,
+    /// a round at a time: `step_group` takes turns with the joints).
+    fn solve_once(&mut self, contacts: &[Contact], jn: &mut [f32], jt: &mut [f32]) {
+        for (i, c) in contacts.iter().enumerate() {
+            let (r, n) = (c.arm, c.n);
+            let t = [-n[1], n[0]];
+            for (dir, along) in [(n, true), (t, false)] {
+                let v = [self.vel[0] - self.omega * r[1], self.vel[1] + self.omega * r[0]];
+                let rd = cross(r, dir);
+                let k = self.inv_mass + rd * rd * self.inv_inertia;
+                let d = if along {
+                    let new = (jn[i] - dot(v, dir) / k).max(0.0);
+                    let d = new - jn[i];
+                    jn[i] = new;
+                    d
+                } else {
+                    let limit = FRICTION * jn[i];
+                    let new = (jt[i] - dot(v, dir) / k).clamp(-limit, limit);
+                    let d = new - jt[i];
+                    jt[i] = new;
+                    d
+                };
+                self.apply(r, [dir[0] * d, dir[1] * d]);
+            }
+        }
     }
 
     /// Sequential impulses: stop motion into the ground (and into other
@@ -833,6 +1203,223 @@ impl Body {
         self.vel = [self.vel[0] + j[0] * self.inv_mass, self.vel[1] + j[1] * self.inv_mass];
         self.omega += cross(r, j) * self.inv_inertia;
     }
+}
+
+/// How far a limb is bent from how it grew (radians, counter-clockwise),
+/// from the two orientations; past a right angle, just that it is.
+fn bend(parent: [f32; 2], child: [f32; 2]) -> f32 {
+    let (s, c) = (cross(parent, child), dot(parent, child));
+    if c <= 0.0 {
+        return 2.0 * s.signum();
+    }
+    let s2 = s * s;
+    s * (1.0 + s2 / 6.0 + s2 * s2 * 3.0 / 40.0)
+}
+
+/// One round at a limb's joint: the pin (its neck stays on its parent's),
+/// then the spring (`acc`: what it has pushed this substep, `h` of a tick).
+fn joint_once(parent: &mut Body, child: &mut Body, h: f32, acc: &mut f32) {
+    let Some(j) = child.joint else { return };
+    let rp = rotate(parent.rot, [j.at[0] - parent.com[0], j.at[1] - parent.com[1]]);
+    let rc = rotate(child.rot, [j.own[0] - child.com[0], j.own[1] - child.com[1]]);
+    for dir in [[1.0f32, 0.0], [0.0, 1.0]] {
+        let vc = [child.vel[0] - child.omega * rc[1], child.vel[1] + child.omega * rc[0]];
+        let vp = [parent.vel[0] - parent.omega * rp[1], parent.vel[1] + parent.omega * rp[0]];
+        let (cd, pd) = (cross(rc, dir), cross(rp, dir));
+        let k = child.inv_mass + cd * cd * child.inv_inertia + parent.inv_mass + pd * pd * parent.inv_inertia;
+        let d = -dot([vc[0] - vp[0], vc[1] - vp[1]], dir) / k;
+        child.apply(rc, [dir[0] * d, dir[1] * d]);
+        parent.apply(rp, [-dir[0] * d, -dir[1] * d]);
+    }
+    // (A soft constraint: stable however stiff.)
+    let k = parent.inv_inertia + child.inv_inertia;
+    let give = j.damp + h * j.stiff;
+    let soft = 1.0 / (h * give);
+    let d = -(child.omega - parent.omega + j.stiff * (bend(parent.rot, child.rot) - j.rest) / give + soft * *acc) / (k + soft);
+    // (No more than it bears, for this long.)
+    let most = j.bears * h;
+    let d = (*acc + d).clamp(-most, most) - *acc;
+    *acc += d;
+    child.omega += d * child.inv_inertia;
+    parent.omega -= d * parent.inv_inertia;
+}
+
+/// One tick of a tree falling in jointed pieces (`members`: a stem and the
+/// limbs joined to it, and to each other; all of them, and no others).
+/// As `Body::step` for each, but their contacts and joints are settled
+/// together, so a limb that lands bears what's behind it: it bends, and
+/// springs back or snaps. They pass through each other and through other
+/// bodies, and come to rest together.
+/// `surface`: what a world cell is to a body with that hinge.
+/// Returns what happened to each, and whose joints snapped (where).
+pub(crate) fn step_group(
+    members: &mut [Body],
+    surface: &impl Fn(CellPos, Option<(CellPos, i32)>) -> Option<Surface>,
+    liquid: &impl Fn(CellPos) -> Option<f32>,
+    g: f32,
+) -> (Vec<BodyEvents>, Vec<(usize, [f32; 2])>) {
+    let n = members.len();
+    let parent: Vec<Option<usize>> = (0..n).map(|i| members[i].joint.and_then(|j| members.iter().position(|b| b.id == j.parent))).collect();
+    // (Parents before their limbs.)
+    let deep = |mut i: usize| {
+        let mut d = 0;
+        while let Some(p) = parent[i].filter(|_| d < 8) {
+            i = p;
+            d += 1;
+        }
+        d
+    };
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by_key(|&i| (deep(i), i));
+    let mut evs: Vec<BodyEvents> = (0..n).map(|_| BodyEvents::default()).collect();
+    let mut wet = vec![0usize; n];
+    for (i, b) in members.iter_mut().enumerate() {
+        b.age += 1;
+        wet[i] = b.float(liquid, g);
+        b.dry = if wet[i] > 0 { 0 } else { b.dry.saturating_add(1) };
+    }
+    let subs = members.iter().map(|b| ((b.top_speed() + GRAVITY) / MAX_SUBSTEP_TRAVEL).ceil().clamp(1.0, MAX_SUBSTEPS as f32) as u32).max().unwrap_or(1);
+    let h = 1.0 / subs as f32;
+    let mut touched = vec![false; n];
+    let mut snapped: Vec<(usize, [f32; 2])> = Vec::new();
+    let mut contacts: Vec<Vec<Contact>> = (0..n).map(|_| Vec::new()).collect();
+    let mut jn: Vec<Vec<f32>> = vec![Vec::new(); n];
+    let mut jt: Vec<Vec<f32>> = vec![Vec::new(); n];
+    let two = |members: &mut [Body], a: usize, b: usize| -> (*mut Body, *mut Body) { (&mut members[a] as *mut Body, &mut members[b] as *mut Body) };
+    for _ in 0..subs {
+        let mut deepest = vec![0.0f32; n];
+        for (i, b) in members.iter_mut().enumerate() {
+            b.vel[1] -= GRAVITY * g * h;
+            b.pos = [b.pos[0] + b.vel[0] * h, b.pos[1] + b.vel[1] * h];
+            b.rot = turn(b.rot, b.omega * h);
+            let hinge = b.hinge;
+            let solid = |p: CellPos| surface(p, hinge);
+            contacts[i].clear();
+            let mut on_front = false;
+            for &r in &b.hull {
+                let p = b.world_of(r);
+                let cell = floor_cell(p);
+                let Some(s) = solid(cell) else { continue };
+                let arm = [p[0] - b.pos[0], p[1] - b.pos[1]];
+                let normal = surface_normal(&solid, cell, b.velocity_at(p));
+                let from_center = [p[0] - (cell.x as f32 + 0.5), p[1] - (cell.y as f32 + 0.5)];
+                deepest[i] = deepest[i].max((0.5 - dot(from_center, normal)).clamp(0.0, 1.0));
+                contacts[i].push(Contact { arm, n: normal, other: None, front: s == Surface::Front });
+                on_front |= s == Surface::Front;
+            }
+            if !evs[i].shed && !b.foliage.is_empty() {
+                evs[i].shed = b.foliage.iter().any(|&r| solid(floor_cell(b.world_of(r))) == Some(Surface::Front));
+            }
+            if !contacts[i].is_empty() {
+                touched[i] = true;
+                b.rests_on_front = on_front;
+            }
+            jn[i].clear();
+            jn[i].resize(contacts[i].len(), 0.0);
+            jt[i].clear();
+            jt[i].resize(contacts[i].len(), 0.0);
+        }
+        let before: Vec<[f32; 2]> = members.iter().map(|b| b.vel).collect();
+        let mut sprung = vec![0.0f32; n];
+        // (The joints, then the ground: the ground has the last word, so
+        // nothing is left moving into it.)
+        for _ in 0..GROUP_ITERATIONS {
+            for i in 0..n {
+                let Some(p) = parent[i].filter(|_| members[i].joint.is_some()) else { continue };
+                let (a, b) = two(members, p, i);
+                // SAFETY: a limb is never its own parent (`p != i`): two
+                // different bodies of the slice.
+                joint_once(unsafe { &mut *a }, unsafe { &mut *b }, h, &mut sprung[i]);
+            }
+            for i in 0..n {
+                if !contacts[i].is_empty() {
+                    members[i].solve_once(&contacts[i], &mut jn[i], &mut jt[i]);
+                }
+            }
+        }
+        for (i, b) in members.iter_mut().enumerate() {
+            if contacts[i].is_empty() {
+                continue;
+            }
+            evs[i].impact = evs[i].impact.max(len([b.vel[0] - before[i][0], b.vel[1] - before[i][1]]));
+            b.knocked(&contacts[i], &jn[i], &mut evs[i]);
+            let mut push = [0.0f32; 2];
+            for c in &contacts[i] {
+                push = [push[0] + c.n[0], push[1] + c.n[1]];
+            }
+            let l = len(push);
+            if l > 1e-4 {
+                let d = deepest[i] * PUSH_OUT;
+                b.pos = [b.pos[0] + push[0] / l * d, b.pos[1] + push[1] / l * d];
+            }
+        }
+        // The necks back together: each limb to where its parent has its
+        // neck (out from the stem: `order`; the stem is where the ground
+        // lets it be, the limbs go with it). And whatever is bent too far
+        // gives.
+        for &i in &order {
+            let Some(p) = parent[i].filter(|_| members[i].joint.is_some()) else { continue };
+            let j = members[i].joint.unwrap();
+            let pp = members[p].world_of([j.at[0] - members[p].com[0], j.at[1] - members[p].com[1]]);
+            let pc = members[i].neck().unwrap();
+            members[i].pos = [members[i].pos[0] + pp[0] - pc[0], members[i].pos[1] + pp[1] - pc[1]];
+        }
+        for i in 0..n {
+            let Some(p) = parent[i].filter(|_| members[i].joint.is_some()) else { continue };
+            // (Bent past what it bears at, it has folded: that's how it
+            // lies now.)
+            let now = bend(members[p].rot, members[i].rot);
+            let j = members[i].joint.as_mut().unwrap();
+            let give = j.bears / j.stiff;
+            if (now - j.rest).abs() > give {
+                j.rest = now - give * (now - j.rest).signum();
+            }
+            if (j.rest - j.grew).abs() > FOLD_MOST || now.abs() >= 2.0 {
+                let at = members[i].neck().unwrap();
+                members[i].joint = None;
+                snapped.push((i, at));
+            }
+        }
+    }
+    let mut calm = true;
+    let mut down = false;
+    for (i, b) in members.iter_mut().enumerate() {
+        let s = len(b.vel);
+        if s > MAX_SPEED {
+            b.vel = [b.vel[0] / s * MAX_SPEED, b.vel[1] / s * MAX_SPEED];
+        }
+        b.omega = b.omega.clamp(-MAX_SPIN, MAX_SPIN);
+        b.airborne = if touched[i] || wet[i] > 0 { 0 } else { b.airborne + 1 };
+        if !touched[i] && wet[i] > 0 {
+            b.rests_on_front = true;
+        }
+        calm &= b.top_speed() < GROUP_REST_SPEED;
+        down |= b.airborne < 3;
+    }
+    // (At rest together: all of it still, some of it on something.)
+    let old = members.iter().any(|b| b.age >= MAX_AGE) && g >= WEIGHTLESS_G;
+    let mut settled = false;
+    for b in members.iter_mut() {
+        b.still = if calm && down { b.still + 1 } else { 0 };
+        settled |= b.still >= REST_TICKS;
+    }
+    settled |= old;
+    // (A cut tree come to rest square on its stump is pushed over.)
+    if settled
+        && let Some((i, spin)) = (0..n).find_map(|i| members[i].stands().map(|s| (i, s)))
+    {
+        members[i].omega = spin;
+        members.iter_mut().for_each(|b| b.wake());
+        settled = false;
+    }
+    if settled {
+        // (All of it into one layer: the playfield if any of it lies on
+        // that, as a tree in one piece would; else where its stem is.)
+        let front = members.iter().any(|b| b.airborne < 3 && b.rests_on_front) || (0..n).find(|&i| parent[i].is_none()).is_none_or(|i| members[i].rests_on_front);
+        members.iter_mut().for_each(|b| b.rests_on_front = front);
+    }
+    evs.iter_mut().for_each(|e| e.settled = settled);
+    (evs, snapped)
 }
 
 /// Where a body touches: the point (from its centre of mass), the way out,

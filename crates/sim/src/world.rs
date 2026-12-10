@@ -74,6 +74,9 @@ const MAX_HIDDEN_CHECKS: usize = 16;
 const HIDDEN_TRIES: u8 = 8;
 /// A late look floods a piece no further than this many cells.
 const LATE_BUDGET: usize = 2_500;
+/// A limb set down at an angle to its stem has its neck filled in this far
+/// round (cells): the two join.
+const NECK_WELD: i32 = 2;
 /// A body come to rest in the playfield is looked at again after these
 /// many ticks, each from the look before.
 const RELOOK: [u64; 4] = [150, 600, 1_800, 3_600];
@@ -2337,15 +2340,6 @@ impl World {
             }
             self.fill_behind(&cells);
             self.look_beside(cells.iter().map(|&(p, _)| p));
-            let mut body = Body::new(self.next_body, &cells, &mats);
-            self.next_body = self.next_body.wrapping_add(1);
-            // A tree standing on its cut balances forever; nudge it over the
-            // side its weight is on (either way if it's centred).
-            let low = cells.iter().map(|(p, _)| p.y).min().unwrap_or(0);
-            let base: Vec<i32> = cells.iter().filter(|(p, _)| p.y <= low + 1).map(|(p, _)| p.x).collect();
-            let base_x = base.iter().sum::<i32>() as f32 / base.len().max(1) as f32 + 0.5;
-            let lean = body.pos[0] - base_x;
-            let side = if lean.abs() > 0.5 { lean.signum() } else if rng.coin() { 1.0 } else { -1.0 };
             // A tree an axe felled: it tips, then cracks up from the cut
             // into logs (`crack`), its crown bursting; anything else
             // (a wall that came away) topples whole, as ever.
@@ -2354,6 +2348,20 @@ impl World {
             let woody = self.felling.is_some()
                 && cells.iter().filter(|(_, c)| mats.def(c.material).loot == Loot::Wood).count() * 2 > solid
                 && !cells.iter().any(|(_, c)| c.flags & flags::BURNING != 0);
+            // One that comes down whole does so in its stem and its
+            // larger limbs, each joined at its neck (`bodies::parts`): a
+            // limb bends where it lands, and springs back or snaps.
+            let parts = if woody { Vec::new() } else { crate::bodies::parts(&cells, &mats) };
+            let whole = Body::new(self.next_body, &cells, &mats);
+            let mut body = if parts.len() > 1 { Body::new(self.next_body, &parts[0].cells, &mats) } else { Body::new(self.next_body, &cells, &mats) };
+            self.next_body = self.next_body.wrapping_add(1);
+            // A tree standing on its cut balances forever; nudge it over the
+            // side its weight is on (either way if it's centred).
+            let low = cells.iter().map(|(p, _)| p.y).min().unwrap_or(0);
+            let base: Vec<i32> = cells.iter().filter(|(p, _)| p.y <= low + 1).map(|(p, _)| p.x).collect();
+            let base_x = base.iter().sum::<i32>() as f32 / base.len().max(1) as f32 + 0.5;
+            let lean = whole.pos[0] - base_x;
+            let side = if lean.abs() > 0.5 { lean.signum() } else if rng.coin() { 1.0 } else { -1.0 };
             if woody {
                 let band = ((body.rows() + LOG_BANDS - 1) / LOG_BANDS).max(LOG_BAND_LEAST);
                 body.crack = Some(Crack { next: 0, band, tile: (band * 3 / 2).max(LOG_TILE_LEAST) });
@@ -2362,12 +2370,28 @@ impl World {
             // if it were only nudged: over the edge of it, by its height
             // and how broad its foot is.)
             let foot = (base.iter().max().unwrap_or(&0) - base.iter().min().unwrap_or(&0)) as f32 / 2.0 + 1.0;
-            body.omega = -side * if woody { TIP_SPIN } else { body.tip_spin(low as f32, foot) };
+            let spin = -side * if woody { TIP_SPIN } else { whole.tip_spin(low as f32, foot) };
+            // (All of it turning as one about its centre of mass.)
+            let turning = |b: &mut Body| {
+                b.omega = spin;
+                b.vel = [-spin * (b.pos[1] - whole.pos[1]), spin * (b.pos[0] - whole.pos[0])];
+            };
+            turning(&mut body);
             // It pivots on its stump but passes through other trees.
             let half = (base.iter().max().unwrap_or(&0) - base.iter().min().unwrap_or(&0)) / 2 + 6;
             body.hinge = Some((CellPos::new(base_x.floor() as i32, low), half));
             body.limbs = true;
+            let first = self.bodies.len();
             self.bodies.push(body);
+            for part in parts.iter().skip(1) {
+                let mut limb = Body::new(self.next_body, &part.cells, &mats);
+                self.next_body = self.next_body.wrapping_add(1);
+                limb.join(&self.bodies[first + part.parent], part.at, part.wide);
+                turning(&mut limb);
+                limb.limbs = true;
+                limb.rests_on_front = true;
+                self.bodies.push(limb);
+            }
             let mut removed: Vec<CellPos> = cells.into_iter().map(|(p, _)| p).collect();
             // Leaves no wood holds any more: a flurry.
             if !orphans.is_empty() {
@@ -3126,11 +3150,83 @@ impl World {
             return;
         }
         let mats = self.materials.clone();
-        let mut evs = Vec::new();
         let mut bodies: Vec<Option<Body>> = std::mem::take(&mut self.bodies).into_iter().map(Some).collect();
+        let n = bodies.len();
+        let mut evs: Vec<Option<crate::bodies::BodyEvents>> = (0..n).map(|_| None).collect();
+        // Limbs joined to what they grew from (`Body::joint`) are stepped
+        // with it, all that hang together at once (`step_group`). A joint
+        // with nothing to hold any more (its body gone, the wood at the
+        // neck snapped or carved away) lets go.
+        let index: FxHashMap<u32, usize> = bodies.iter().enumerate().map(|(i, b)| (b.as_ref().unwrap().id, i)).collect();
+        for i in 0..n {
+            let Some(j) = bodies[i].as_ref().unwrap().neck_of() else { continue };
+            let held = index.get(&j.0).is_some_and(|&p| p != i && bodies[p].as_ref().unwrap().holds(j.1, &mats)) && bodies[i].as_ref().unwrap().holds(j.2, &mats);
+            if !held {
+                bodies[i].as_mut().unwrap().let_go();
+            }
+        }
+        let mut root: Vec<usize> = (0..n).collect();
+        for i in 0..n {
+            let mut r = i;
+            for _ in 0..8 {
+                let Some(j) = bodies[r].as_ref().unwrap().neck_of() else { break };
+                r = index[&j.0];
+            }
+            root[i] = r;
+        }
+        // (The necks on each: its limbs', and its own.)
+        let mut necks: FxHashMap<u32, Vec<[f32; 2]>> = FxHashMap::default();
+        for b in bodies.iter().flatten() {
+            if let Some((parent, at, own)) = b.neck_of() {
+                necks.entry(parent).or_default().push(at);
+                necks.entry(b.id).or_default().push(own);
+            }
+        }
+        let mut together: Vec<Vec<usize>> = vec![Vec::new(); n];
+        for i in 0..n {
+            together[root[i]].push(i);
+        }
         let mut flying = Vec::with_capacity(bodies.len());
         let mut settled = Vec::new();
-        for i in 0..bodies.len() {
+        for i in 0..n {
+            if evs[i].is_some() {
+                continue;
+            }
+            if together[root[i]].len() > 1 {
+                let group = &together[root[i]];
+                let mut members: Vec<Body> = group.iter().map(|&k| bodies[k].take().unwrap()).collect();
+                let (group_evs, broke) = {
+                    let world = &*self;
+                    let surface = |p: CellPos, hinge: Option<(CellPos, i32)>| world.body_surface(p, hinge);
+                    let mats = &world.materials;
+                    let liquid = |p: CellPos| world.get(p).filter(|c| !c.is_air()).map(|c| mats.phys(c.material)).filter(|ph| ph.kind == Kind::Liquid).map(|ph| ph.density as f32);
+                    let g = world.climate.gravity_f(members[0].pos[1]);
+                    crate::bodies::step_group(&mut members, &surface, &liquid, g)
+                };
+                // A limb bent past what it bears snapped off: splinters.
+                for (k, at) in broke {
+                    let limb = &mut members[k];
+                    limb.rests_on_front = true;
+                    self.snapped += 1;
+                    let Some(mut c) = limb.sample(at).or_else(|| limb.world_cells().map(|(_, c)| c).find(|&c| mats.phys(c.material).kind != Kind::Plant)) else { continue };
+                    c.flags = 0;
+                    let v = limb.velocity_at(at);
+                    let mut rng = self.rng_for(0x54A9, CellPos::new(limb.id as i32, limb.age as i32));
+                    for _ in 0..8 {
+                        let jig = |r: &mut Rng| (r.next_u8() as f32 / 255.0 - 0.5) * 3.0;
+                        let p = [at[0] + jig(&mut rng), at[1] + jig(&mut rng)];
+                        let v = [v[0] * 0.5 + (rng.next_u8() as f32 / 255.0 - 0.5) * 1.6, v[1] * 0.3 + rng.next_u8() as f32 / 255.0 * 1.1];
+                        let mut d = Particle::new(p, v, c, 16 + rng.next_u8() as u16 / 10, Landing::Vanish);
+                        d.gravity = 0.6;
+                        self.particles.push(d);
+                    }
+                }
+                for ((&k, body), ev) in group.iter().zip(members).zip(group_evs) {
+                    bodies[k] = Some(body);
+                    evs[k] = Some(ev);
+                }
+                continue;
+            }
             let Some(mut body) = bodies[i].take() else { continue };
             let ev = {
                 let world = &*self;
@@ -3141,10 +3237,10 @@ impl World {
                 body.step(&solid, &liquid, &mut bodies, world.climate.gravity_f(body.pos[1]))
             };
             bodies[i] = Some(body);
-            evs.push(ev);
+            evs[i] = Some(ev);
         }
         for (body, ev) in bodies.into_iter().zip(evs) {
-            let Some(mut body) = body else { continue };
+            let (Some(mut body), Some(ev)) = (body, ev) else { continue };
             if ev.shed {
                 let mut rng = self.rng_for(0x1EAF, CellPos::new(body.id as i32, 0));
                 for (at, leaf, vel) in body.shed(&mats) {
@@ -3162,10 +3258,12 @@ impl World {
             }
             // A limb the ground knocked harder than it bears snaps off: it
             // flies on as a piece of its own, in a puff of splinters.
+            // (Never at a joint or past one: the joints give there.)
             if let Some((at, push)) = ev.knock.filter(|_| !body.logging() && body.age >= SNAP_AFTER) {
                 let mut next = self.next_body;
                 let whole = self.bodies.len() < MAX_SNAPPED;
-                if let Some(snap) = body.snap(at, push, SNAP_STRENGTH, whole, &mats, &mut next) {
+                let keep = necks.get(&body.id).map_or(&[][..], |k| &k[..]);
+                if let Some(snap) = body.snap(at, push, SNAP_STRENGTH, whole, keep, &mats, &mut next) {
                     self.next_body = next;
                     let mut rng = self.rng_for(0x54A9, CellPos::new(body.id as i32, body.age as i32));
                     for (p, mut c, v) in snap.chips {
@@ -3211,8 +3309,27 @@ impl World {
         // Bodies made while settling (a piece that lost its hold again) come after.
         flying.append(&mut self.bodies);
         self.bodies = flying;
-        for body in settled {
-            self.settle_body(body);
+        // (A tree come to rest in its jointed pieces is one thing still:
+        // all of it set down, then looked at, its necks made good.)
+        if settled.iter().any(|b| b.jointed()) {
+            let looks: Vec<_> = settled.into_iter().map(|body| self.set_down(body)).collect();
+            // (One look over all of it, each layer: a look for each piece
+            // floods the whole tree again each time.)
+            for layer in [Layer::Front, Layer::Back] {
+                let of: Vec<_> = looks.iter().filter(|l| l.2 == layer).collect();
+                if of.is_empty() {
+                    continue;
+                }
+                let (x0, x1) = (of.iter().map(|l| l.0.x - l.1).min().unwrap(), of.iter().map(|l| l.0.x + l.1).max().unwrap());
+                let (y0, y1) = (of.iter().map(|l| l.0.y - l.1).min().unwrap(), of.iter().map(|l| l.0.y + l.1).max().unwrap());
+                let center = CellPos::new((x0 + x1) / 2, (y0 + y1) / 2);
+                let reach = ((x1 - x0).max(y1 - y0) + 1) / 2;
+                self.look_at_settled((center, reach, layer, of.iter().find_map(|l| l.3)));
+            }
+        } else {
+            for body in settled {
+                self.settle_body(body);
+            }
         }
     }
 
@@ -3414,7 +3531,15 @@ impl World {
     /// background holds it (leaning on another tree). Leaves still on it
     /// flutter off. Whatever it is then resting on is checked like any other
     /// piece: a log balanced on nothing crumbles.
-    fn settle_body(&mut self, mut body: Body) {
+    fn settle_body(&mut self, body: Body) {
+        let look = self.set_down(body);
+        self.look_at_settled(look);
+    }
+
+    /// The first half of `settle_body`: its cells into the world. Returns
+    /// what the second half (`look_at_settled`) looks at: where, how far
+    /// round, which layer, and a cell of it in the playfield.
+    fn set_down(&mut self, mut body: Body) -> (CellPos, i32, Layer, Option<CellPos>) {
         let mats = self.materials.clone();
         let mut rng = self.rng_for(0x5E77, CellPos::new(body.id as i32, 1));
         for (at, leaf, _) in body.shed(&mats) {
@@ -3425,8 +3550,28 @@ impl World {
             }
         }
         let front = body.rests_on_front;
-        body.square_up();
+        // (A limb stays at the angle it folded to, its neck on its stem.)
+        let neck = body.neck();
+        if neck.is_none() {
+            body.square_up();
+        }
         let cells: Vec<(CellPos, Cell)> = body.world_cells().collect();
+        let mut weld: Vec<(CellPos, Cell)> = Vec::new();
+        // Its neck made good: turned against its stem, the two are drawn
+        // on the grid apart, and a cell's gap there would be a limb
+        // hanging by nothing.
+        if let Some(at) = neck
+            && let Some(wood) = body.sample(at).filter(|c| mats.phys(c.material).kind != Kind::Plant).or_else(|| cells.iter().map(|&(_, c)| c).find(|c| mats.phys(c.material).kind != Kind::Plant))
+        {
+            let c = CellPos::new(at[0].floor() as i32, at[1].floor() as i32);
+            for dy in -NECK_WELD..=NECK_WELD {
+                for dx in -NECK_WELD..=NECK_WELD {
+                    if dx * dx + dy * dy <= NECK_WELD * NECK_WELD + 1 {
+                        weld.push((c.offset(dx, dy), wood));
+                    }
+                }
+            }
+        }
         let mut spilt: Vec<(CellPos, Cell)> = Vec::new();
         let mut first = None;
         for (p, c) in cells {
@@ -3446,6 +3591,17 @@ impl World {
                 self.set_bg(p, c);
             }
         }
+        // (Only where there's nothing: its stem's wood is there already.)
+        for (p, mut c) in weld {
+            if front {
+                if self.get(p).is_some_and(|f| f.is_air() || matches!(mats.phys(f.material).kind, Kind::Gas | Kind::Fire | Kind::Plant)) {
+                    c.flags &= !flags::LOOSE;
+                    self.set(p, c);
+                }
+            } else if self.get_bg(p).is_some_and(|b| b.is_air()) {
+                self.set_bg(p, c);
+            }
+        }
         // Liquid it came to rest in is pushed up out of the way, not lost:
         // to the first open cell over where it was (its surface rises), or
         // thrown up if there's none in reach.
@@ -3460,6 +3616,12 @@ impl World {
         let center = CellPos::new(body.pos[0].floor() as i32, body.pos[1].floor() as i32);
         let reach = body.radius.ceil() as i32;
         let layer = if front { Layer::Front } else { Layer::Back };
+        (center, reach, layer, first)
+    }
+
+    /// The second half of `settle_body`: what was set down, and what it
+    /// rests on, looked at as anything that might have lost its hold.
+    fn look_at_settled(&mut self, (center, reach, layer, first): (CellPos, i32, Layer, Option<CellPos>)) {
         self.loosen_around(center, reach, &mut FxHashSet::default(), layer);
         if let Some(p) = first.filter(|_| self.relook.len() < MAX_AFLOAT) {
             self.relook.push((self.tick + RELOOK[0], p, 0));

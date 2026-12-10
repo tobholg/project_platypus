@@ -1267,7 +1267,8 @@ fn a_falling_trees_thin_limbs_snap_and_its_trunk_holds() {
         }
     }
     w.loosen_background(CellPos::new(65, 8), 8);
-    assert_eq!(w.bodies().len(), 1, "it comes down, in one piece");
+    // (Its larger limbs bodies of their own, jointed to its stem.)
+    assert_eq!(w.bodies().iter().filter(|b| !b.jointed()).count(), 1, "it comes down, in one piece");
     let mut most = 0;
     for _ in 0..900 {
         w.step();
