@@ -463,6 +463,7 @@ pub(crate) fn background(h: &mut Hood, x: i32, y: i32, mut b: Cell) {
     if h.tick.is_multiple_of(if heat >= FIERCE_HEAT { 2 } else { 4 }) {
         if b.life == 0 {
             h.set_bg(x, y, Cell::AIR);
+            h.note_gone_bg(x, y, b);
             if carries {
                 h.note_broken_bg(x, y);
             } else {
@@ -517,6 +518,7 @@ fn crumble_scraps(h: &mut Hood, x: i32, y: i32) {
             let held = NEIGHBOURS8.iter().filter(|(ex, ey)| h.get_bg(nx + ex, ny + ey).is_none_or(|m| !m.is_air())).count();
             if held <= SCRAP_MOST {
                 h.set_bg(nx, ny, Cell::AIR);
+                h.note_gone_bg(nx, ny, n);
                 todo.push((nx, ny));
             }
         }

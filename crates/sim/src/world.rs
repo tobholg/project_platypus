@@ -64,6 +64,14 @@ const MAX_BG_CHECKS_PER_TICK: usize = 8;
 /// after its last loss, this many tiles at a time (every fourth tick).
 const SCORCHED_WAIT: u64 = 150;
 const MAX_SCORCHED_CHECKS: usize = 3;
+/// Leaves hidden behind a burnt tree show this long after the last of it
+/// burnt in their tile, if nothing burns there or this near it then; so
+/// many tiles looked at a time; given up after so many looks that joined
+/// them on to nothing.
+const HIDDEN_WAIT: u64 = 150;
+const HIDDEN_CLEAR: i32 = 8;
+const MAX_HIDDEN_CHECKS: usize = 16;
+const HIDDEN_TRIES: u8 = 8;
 /// A late look floods a piece no further than this many cells.
 const LATE_BUDGET: usize = 2_500;
 /// A body come to rest in the playfield is looked at again after these
@@ -87,11 +95,12 @@ const MAX_EXPLOSIONS_PER_TICK: usize = 6;
 const BLAST_HEAT: f32 = 700.0;
 
 /// What the trees behind have where a tree left the background: asked with
-/// the cells it left and whose they were (`marks::tree`), answers with what
-/// the other trees there would have in them (each cell marked as its tree's).
+/// the cells it left and whose have left them (a bit for each `marks::tree`),
+/// answers with what the other trees there would have in them (each cell
+/// marked as its tree's).
 /// The world has one background layer, so a tree in front of another is all
 /// that's stored where they cross; whoever made the world knows the rest.
-pub type Behind = Arc<dyn Fn(&[(CellPos, u8)]) -> Vec<(CellPos, Cell)> + Send + Sync>;
+pub type Behind = Arc<dyn Fn(&[(CellPos, u16)]) -> Vec<(CellPos, Cell)> + Send + Sync>;
 
 /// The loaded part of the cell world. Unloaded chunks behave as solid walls.
 pub struct World {
@@ -160,6 +169,17 @@ pub struct World {
     /// What stands behind a tree that comes away (`Behind`, `fill_behind`);
     /// none: nothing's known to (tests, the sandboxes).
     behind: Option<Behind>,
+    /// Where trees cross, whose cells have left (a bit for each
+    /// `marks::tree`): a tree burning in front of one that burns isn't
+    /// filled in behind it in turn. Until it grows back there (`set_bg`).
+    left: FxHashMap<CellPos, u16>,
+    /// Leaves the trees behind have where one burnt away, by tile: when
+    /// to look whether the fire's out there, how often they've joined on
+    /// to nothing, the cells (`show_hidden`).
+    hidden: FxHashMap<CellPos, (u64, u8, Vec<(CellPos, Cell)>)>,
+    /// Where those are: leaves beside them are held meanwhile (their tree's
+    /// crown is whole, only not all shown yet).
+    hidden_at: FxHashSet<CellPos>,
     /// Background cells filled in behind what came away, this pass
     /// (`fill_behind`; `loosen_pass` looks at them afresh).
     filled: Vec<CellPos>,
@@ -253,6 +273,9 @@ impl World {
             felling: None,
             snapped: 0,
             behind: None,
+            left: FxHashMap::default(),
+            hidden: FxHashMap::default(),
+            hidden_at: FxHashSet::default(),
             filled: Vec::new(),
             weather: None,
             strikes: Vec::new(),
@@ -747,6 +770,14 @@ impl World {
         let Some(chunk) = self.chunks.get_mut(&self.key(p.chunk())) else { return false };
         let (lx, ly) = p.local();
         chunk.set_bg(lx, ly, cell);
+        // (A tree back where it had left: `left`.)
+        let tag = crate::cell::marks::tree(cell);
+        if tag != 0 && !self.left.is_empty() && let Some(m) = self.left.get_mut(&p) {
+            *m &= !(1 << tag);
+            if *m == 0 {
+                self.left.remove(&p);
+            }
+        }
         let (lx, ly) = (lx as i32, ly as i32);
         if lx == 0 || ly == 0 || lx == CHUNK - 1 || ly == CHUNK - 1 {
             for dy in -1..=1 {
@@ -1757,6 +1788,9 @@ impl World {
                 // tree's wood (a branch touching ours doesn't hold ours up).
                 // (And cut through, nothing under the cut holds it up.)
                 _ if pass == Pass::Wood && w.felling.is_some_and(|(lo, hi, floor)| p.x < lo || p.x > hi || floor.is_some_and(|f| p.y < f)) => Probe::Open,
+                // (Leaves waiting to show behind what burnt hold the ones
+                // beside them: `hidden_at`.)
+                (Some(b), _) if b.is_air() && pass == Pass::Leaves && !w.hidden_at.is_empty() && w.hidden_at.contains(&p) => Probe::Anchor,
                 (Some(b), _) if b.is_air() => Probe::Open,
                 (Some(b), _) if mats.phys(b.material).hardness == u8::MAX => Probe::Anchor,
                 // (Cut through: the buried side of the trunk above the cut
@@ -1950,6 +1984,10 @@ impl World {
                     removed.extend(self.drop_background(&piece));
                     // (What was filled in behind it is another tree's, there
                     // now: not the piece that was looked at.)
+                    // (And looked over soon in their own right: a tuft
+                    // filled in on a twig that's about to go, or joined
+                    // to one that hangs already.)
+                    self.pending_bg_tiles.extend(self.filled.iter().map(|p| CellPos::new(p.x >> FRAGMENT_TILE_BITS, p.y >> FRAGMENT_TILE_BITS)));
                     for p in self.filled.drain(..) {
                         seen.remove(&p);
                     }
@@ -2059,6 +2097,11 @@ impl World {
                             if inside.contains(&u) || self.get(u).is_some_and(|c| c.is_air()) {
                                 return false;
                             }
+                            // (A tree's: nor on a heap that lies on ash in
+                            // its own fork.)
+                            if wooden && self.get(u).is_some_and(|c| matches!(mats.phys(c.material).kind, Kind::Powder | Kind::Static)) {
+                                return held_apart(self, u);
+                            }
                         }
                         let ph = mats.phys(c.material);
                         match ph.kind {
@@ -2087,11 +2130,15 @@ impl World {
                     if !resting {
                         let cells = std::mem::take(&mut piece);
                         loosened += cells.len();
+                        self.look_behind(&cells);
                         self.lift_cells(cells);
                     } else if on_liquid && self.afloat.len() < MAX_AFLOAT {
                         self.afloat.push((self.tick + AFLOAT_EVERY, piece[0]));
                     }
                     continue;
+                }
+                if pass == Pass::Front {
+                    self.look_behind(&piece);
                 }
                 for &p in &piece {
                     if pass == Pass::Front
@@ -2289,6 +2336,7 @@ impl World {
                 self.set_bg(p, Cell::AIR);
             }
             self.fill_behind(&cells);
+            self.look_beside(cells.iter().map(|&(p, _)| p));
             let mut body = Body::new(self.next_body, &cells, &mats);
             self.next_body = self.next_body.wrapping_add(1);
             // A tree standing on its cut balances forever; nudge it over the
@@ -2356,7 +2404,38 @@ impl World {
             }
         }
         self.fill_behind(&gone);
+        self.look_beside(gone.iter().map(|&(p, _)| p));
         piece.to_vec()
+    }
+
+    /// Playfield solids that come away (`piece`) held up what grew behind
+    /// them (leaves a fallen bough lay across, their own twig burnt): that
+    /// is looked over in its turn.
+    fn look_behind(&mut self, piece: &[CellPos]) {
+        let mut behind: Vec<CellPos> = piece.iter().filter(|&&p| self.get_bg(p).is_some_and(|b| !b.is_air())).map(|p| CellPos::new(p.x >> FRAGMENT_TILE_BITS, p.y >> FRAGMENT_TILE_BITS)).collect();
+        behind.sort();
+        behind.dedup();
+        self.pending_bg_tiles.extend(behind);
+    }
+
+    /// Leaves left beside what just came out of the background (`gone`)
+    /// may have hung on it alone: another tree's, their own wood burnt
+    /// long since (any wood holds leaves), or a tuft past the reach of the
+    /// look that dropped a twig. Looked over in their turn.
+    fn look_beside(&mut self, gone: impl Iterator<Item = CellPos>) {
+        let mats = self.materials.clone();
+        let mut beside: FxHashSet<CellPos> = FxHashSet::default();
+        for p in gone {
+            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let q = p.offset(dx, dy);
+                if self.get_bg(q).is_some_and(|b| !b.is_air() && mats.phys(b.material).kind == Kind::Plant) {
+                    beside.insert(CellPos::new(q.x >> FRAGMENT_TILE_BITS, q.y >> FRAGMENT_TILE_BITS));
+                }
+            }
+        }
+        let mut beside: Vec<CellPos> = beside.into_iter().collect();
+        beside.sort();
+        self.pending_bg_tiles.extend(beside);
     }
 
     /// Who knows what stands behind a tree that comes away (`Behind`).
@@ -2374,14 +2453,38 @@ impl World {
     /// own tree's cells to one in the world (a neighbour felled or burnt
     /// long ago isn't drawn back in pieces).
     fn fill_behind(&mut self, gone: &[(CellPos, Cell)]) {
-        let Some(behind) = self.behind.clone() else { return };
-        let asked: Vec<(CellPos, u8)> = gone.iter().map(|&(p, c)| (p, crate::cell::marks::tree(c))).filter(|&(_, t)| t != 0).collect();
+        let want = self.hidden_behind(gone);
+        self.fill_joined(want);
+    }
+
+    /// What the trees behind have where `gone` left (`Behind`), by cell.
+    fn hidden_behind(&mut self, gone: &[(CellPos, Cell)]) -> FxHashMap<CellPos, Cell> {
+        let Some(behind) = self.behind.clone() else { return FxHashMap::default() };
+        let asked: Vec<(CellPos, u16)> = gone
+            .iter()
+            .map(|&(p, c)| (p, crate::cell::marks::tree(c)))
+            .filter(|&(_, t)| t != 0)
+            .map(|(p, t)| (p, 1u16 << t | self.left.get(&p).copied().unwrap_or(0)))
+            .collect();
         if asked.is_empty() {
-            return;
+            return FxHashMap::default();
         }
         let want: FxHashMap<CellPos, Cell> = behind(&asked).into_iter().filter(|(_, c)| crate::cell::marks::tree(*c) != 0).collect();
+        // (Only where trees cross is there anyone to keep out.)
+        for &(p, left) in &asked {
+            if want.contains_key(&p) {
+                self.left.insert(p, left);
+            }
+        }
+        want
+    }
+
+    /// Hidden cells (`hidden_behind`) into the background where it's empty,
+    /// those that join on to their tree standing in the world (through each
+    /// other). Returns the ones that don't.
+    fn fill_joined(&mut self, want: FxHashMap<CellPos, Cell>) -> Vec<(CellPos, Cell)> {
         if want.is_empty() {
-            return;
+            return Vec::new();
         }
         const N4: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
         let mut keys: Vec<CellPos> = want.keys().copied().collect();
@@ -2408,12 +2511,87 @@ impl World {
                 }
             }
         }
+        let mut apart = Vec::new();
         for p in keys {
             if joined.contains(&p) {
                 self.set_bg(p, want[&p]);
                 self.filled.push(p);
+            } else {
+                apart.push((p, want[&p]));
             }
         }
+        apart
+    }
+
+    /// A tree's cells burnt away (`gone`, as they were): the wood the trees
+    /// behind have there shows at once (a limb that ran behind a burning
+    /// trunk holds), their leaves when the fire about is out
+    /// (`show_hidden`): shown at once they'd be the fire's next meal, every
+    /// crown in a wood burning once for each tree behind it.
+    fn fill_behind_burnt(&mut self, gone: &[(CellPos, Cell)]) {
+        let want = self.hidden_behind(gone);
+        if want.is_empty() {
+            return;
+        }
+        let mats = self.materials.clone();
+        let (leaves, wood): (FxHashMap<CellPos, Cell>, FxHashMap<CellPos, Cell>) = want.into_iter().partition(|(_, c)| mats.phys(c.material).kind == Kind::Plant);
+        self.fill_joined(wood);
+        self.filled.clear();
+        let due = self.tick + HIDDEN_WAIT;
+        for (p, c) in leaves {
+            let tile = CellPos::new(p.x >> FRAGMENT_TILE_BITS, p.y >> FRAGMENT_TILE_BITS);
+            let e = self.hidden.entry(tile).or_insert_with(|| (due, 0, Vec::new()));
+            e.0 = due;
+            e.2.push((p, c));
+            self.hidden_at.insert(p);
+        }
+    }
+
+    /// Leaves hidden behind what burnt (`fill_behind_burnt`) show where the
+    /// fire's out: nothing burning in their tile or just about it.
+    fn show_hidden(&mut self) {
+        if self.hidden.is_empty() || !self.tick.is_multiple_of(16) {
+            return;
+        }
+        let now = self.tick;
+        let mut ready: Vec<CellPos> = self.hidden.iter().filter(|&(_, &(at, ..))| at <= now).map(|(&t, _)| t).collect();
+        ready.sort();
+        ready.truncate(MAX_HIDDEN_CHECKS);
+        let size = 1 << FRAGMENT_TILE_BITS;
+        let mut want: FxHashMap<CellPos, Cell> = FxHashMap::default();
+        let mut tried: FxHashMap<CellPos, u8> = FxHashMap::default();
+        for t in ready {
+            let (x0, y0) = (t.x << FRAGMENT_TILE_BITS, t.y << FRAGMENT_TILE_BITS);
+            let alight = (y0 - HIDDEN_CLEAR..y0 + size + HIDDEN_CLEAR)
+                .any(|y| (x0 - HIDDEN_CLEAR..x0 + size + HIDDEN_CLEAR).any(|x| self.get_bg(CellPos::new(x, y)).is_some_and(|b| b.flags & flags::BURNING != 0)));
+            if alight {
+                self.hidden.get_mut(&t).unwrap().0 = now + HIDDEN_WAIT;
+                continue;
+            }
+            let (_, tries, cells) = self.hidden.remove(&t).unwrap();
+            tried.insert(t, tries);
+            for (p, _) in &cells {
+                self.hidden_at.remove(p);
+            }
+            want.extend(cells);
+        }
+        // (What joins on to nothing yet, its tree's nearer leaves still to
+        // show from the next tile: a few more tries.)
+        for (p, c) in self.fill_joined(want) {
+            let tile = CellPos::new(p.x >> FRAGMENT_TILE_BITS, p.y >> FRAGMENT_TILE_BITS);
+            let tries = tried.get(&tile).copied().unwrap_or(0) + 1;
+            if tries <= HIDDEN_TRIES {
+                self.hidden.entry(tile).or_insert_with(|| (now + HIDDEN_WAIT, tries, Vec::new())).2.push((p, c));
+                self.hidden_at.insert(p);
+            } else {
+                // (Given up on: what it held meanwhile is looked over.)
+                self.pending_bg_tiles.push(tile);
+            }
+        }
+        // (What they joined on to may hold nothing itself, a tuft whose
+        // twig burnt: looked over as anything that lost its hold.)
+        let filled = std::mem::take(&mut self.filled);
+        self.pending_bg_tiles.extend(filled.iter().map(|p| CellPos::new(p.x >> FRAGMENT_TILE_BITS, p.y >> FRAGMENT_TILE_BITS)));
     }
 
     // ---- time -------------------------------------------------------------
@@ -2442,6 +2620,7 @@ impl World {
             let near = |p: &mut CellPos| p.x = self.near(p.x);
             stats.explosions.iter_mut().for_each(|(p, _)| near(p));
             stats.flashed.iter_mut().chain(&mut stats.broken).chain(&mut stats.broken_bg).for_each(near);
+            stats.gone_bg.iter_mut().for_each(|(p, _)| near(p));
             stats.particles.iter_mut().for_each(|p| p.pos[0] = self.near_f(p.pos[0]));
         }
         let cells = lap();
@@ -2452,6 +2631,12 @@ impl World {
         self.pending_explosions.extend(stats.explosions.iter().copied());
         self.check_broken(&stats.broken, Layer::Front);
         self.fronts_kept = true;
+        // A tree burnt away in front of another: that one shows, before
+        // what's left is looked over.
+        if !stats.gone_bg.is_empty() {
+            self.fill_behind_burnt(&stats.gone_bg);
+        }
+        self.show_hidden();
         self.check_broken(&stats.broken_bg, Layer::Back);
         self.check_scorched(&stats.broken_bg, &stats.scorched_bg);
         self.fronts_kept = false;

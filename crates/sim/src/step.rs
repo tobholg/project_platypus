@@ -94,6 +94,8 @@ pub(crate) struct Hood<'a> {
     pub broken_bg: Vec<CellPos>,
     /// Background that carried nothing (leaves) burnt away this tick.
     pub scorched_bg: Vec<CellPos>,
+    /// A tree's background cells burnt away this tick, as they were.
+    pub gone_bg: Vec<(CellPos, Cell)>,
     /// Columns (world x) where vapour faded into the air, feeding the clouds.
     pub vapour: Vec<i32>,
     /// Wind this tick: -1 (hard left) … 1 (hard right).
@@ -230,6 +232,14 @@ impl<'a> Hood<'a> {
         self.scorched_bg.push(self.origin.offset(lx, ly));
     }
 
+    /// A tree's background cell (as it was) burnt away here: the trees
+    /// behind it show (`World::fill_behind`).
+    pub fn note_gone_bg(&mut self, lx: i32, ly: i32, was: Cell) {
+        if crate::cell::marks::tree(was) != 0 {
+            self.gone_bg.push((self.origin.offset(lx, ly), was));
+        }
+    }
+
     /// Vapour faded here: it rises to the clouds above.
     pub fn note_vapour(&mut self, lx: i32) {
         self.vapour.push(self.origin.x + lx);
@@ -331,7 +341,7 @@ impl<'a> Hood<'a> {
                 }
             }
         }
-        JobOutput { explosions: self.explosions, flashes: self.flashes, broken: self.broken, broken_bg: self.broken_bg, scorched_bg: self.scorched_bg, particles: self.particles, vapour: self.vapour }
+        JobOutput { explosions: self.explosions, flashes: self.flashes, broken: self.broken, broken_bg: self.broken_bg, scorched_bg: self.scorched_bg, gone_bg: self.gone_bg, particles: self.particles, vapour: self.vapour }
     }
 }
 
@@ -354,6 +364,8 @@ pub struct StepStats {
     pub broken_bg: Vec<CellPos>,
     /// Leaves it burnt away this tick.
     pub scorched_bg: Vec<CellPos>,
+    /// A tree's background cells it burnt away this tick, as they were.
+    pub gone_bg: Vec<(CellPos, Cell)>,
     /// Every explosion applied since the last tick and at its start,
     /// whatever set it off (centre, radius, power): for screen shake and
     /// flashes, and for what bodies feel.
@@ -407,6 +419,7 @@ struct JobOutput {
     broken: Vec<CellPos>,
     broken_bg: Vec<CellPos>,
     scorched_bg: Vec<CellPos>,
+    gone_bg: Vec<(CellPos, Cell)>,
     particles: Vec<Particle>,
     vapour: Vec<i32>,
 }
@@ -461,6 +474,7 @@ pub(crate) fn step_chunks(
             particles: Vec::new(),
             broken_bg: Vec::new(),
             scorched_bg: Vec::new(),
+            gone_bg: Vec::new(),
             vapour: Vec::new(),
             wind,
             pressure: [None; 2],
@@ -491,6 +505,7 @@ pub(crate) fn step_chunks(
             stats.particles.extend(out.particles);
             stats.broken_bg.extend(out.broken_bg);
             stats.scorched_bg.extend(out.scorched_bg);
+            stats.gone_bg.extend(out.gone_bg);
             stats.vapour.extend(out.vapour);
         }
     }

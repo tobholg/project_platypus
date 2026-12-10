@@ -445,7 +445,7 @@ fn behind(mut sim: ResMut<SimWorld>, clock: Res<WorldClock>, mut known: Local<Hi
     }
     let (generator, lost) = (sim.generator.clone(), known.lost.clone());
     known.of = Some(generator.clone());
-    sim.world.set_behind(Some(std::sync::Arc::new(move |gone: &[(platypus_sim::CellPos, u8)]| generator.behind(gone, &|x| lost.binary_search(&x).is_ok()))));
+    sim.world.set_behind(Some(std::sync::Arc::new(move |gone: &[(platypus_sim::CellPos, u16)]| generator.behind(gone, &|x| lost.binary_search(&x).is_ok()))));
 }
 
 /// Regrowth: the chunks just loaded heal at once (catching up), and every
