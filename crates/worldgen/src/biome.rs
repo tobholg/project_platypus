@@ -138,10 +138,10 @@ impl Biome {
     /// Dense woods (+) or open meadow (−), about −1 … 1.
     pub fn lushness(self) -> f64 {
         match self {
-            Biome::Forest => 0.45,
-            Biome::Jungle => 0.8,
-            Biome::DeepForest => 0.9,
-            Biome::Plains => -0.35,
+            Biome::Forest => 0.95,
+            Biome::Jungle => 1.1,
+            Biome::DeepForest => 1.3,
+            Biome::Plains => -0.45,
             Biome::Swamp => 0.1,
             Biome::Tundra => 0.7,
             _ => 0.0,

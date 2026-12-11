@@ -200,11 +200,11 @@ const SUNKEN_CITY: (f64, f64) = (0.225, 0.625);
 /// No cave or chasm opens within this of the ocean's water (cells): it
 /// would drain into it.
 pub(crate) const OCEAN_SEAL: i32 = 60;
-const REGION_WIDTH: (f64, f64) = (2_700.0, 6_750.0);
+const REGION_WIDTH: (f64, f64) = (5_000.0, 11_500.0);
 /// Biome borders blend over this many cells each side.
-const BLEND: f64 = 450.0;
+const BLEND: f64 = 900.0;
 /// Lone massifs outside the mountain ranges (large world).
-const MOUNTAINS: f64 = 3.0;
+const MOUNTAINS: f64 = 1.5;
 /// A mountain range: a peak every so often across the region, each a massif.
 const RANGE_STEP: (f64, f64) = (1_350.0, 2_100.0);
 const RANGE_HALF_WIDTH: (f64, f64) = (1_275.0, 2_100.0);
@@ -212,7 +212,7 @@ const RANGE_PEAK: (f64, f64) = (1_600.0, 2_600.0);
 /// The ridge a range's peaks stand on (large world).
 const RANGE_BODY: (f64, f64) = (1_050.0, 1_500.0);
 const MOUNTAIN_HALF_WIDTH: (f64, f64) = (2_100.0, 4_500.0);
-const MOUNTAIN_PEAK: (f64, f64) = (1_200.0, 2_700.0);
+const MOUNTAIN_PEAK: (f64, f64) = (800.0, 1_900.0);
 /// No mountain within this of the spawn (the start valley's beyond it).
 const SPAWN_CLEAR: f64 = 8_000.0;
 /// The start valley (reference world, cells): the plain's half width, and
@@ -227,6 +227,9 @@ const SPAWN_GROVE: (i32, i32) = (70, 295);
 /// The village (structures.rs): not in the world for now.
 pub(crate) const VILLAGE: bool = false;
 const LAKE_BOWLS: f64 = 3.0;
+/// A lake's no wider than this many times its depth (a swamp's pools: this).
+const LAKE_WIDE: i32 = 22;
+const SWAMP_WIDE: i32 = 45;
 const ISLANDS: f64 = 24.0;
 /// The islands' half-widths (reference cells): most middling, a few great
 /// enough for a castle, a wood and a lake (`islands::plan`).
@@ -262,7 +265,7 @@ const DRIFTER_REACH: (f64, f64) = (300.0, 240.0);
 /// How far either side a lake's rims are looked for (large world): wider
 /// valleys are dry land, not one giant lake.
 const LAKE_REACH: f64 = 1_800.0;
-const CHASMS: f64 = 5.0;
+const CHASMS: f64 = 0.0;
 /// Crypts under ruins in the lowlands (large world), at least this far apart.
 const CRYPTS: f64 = 10.0;
 const CRYPT_SPACING: f64 = 2_100.0;
@@ -427,9 +430,12 @@ impl WorldPlan {
         let (ph, wood) = ((START_PLAIN * sw) as i32, (START_WOOD * sw) as i32);
         let dark_left = rng.coin();
         let (v0, v1) = ((mid - ph - wood).max(ocean_w + 1), (mid + ph + wood).min(width - ocean_w - 1));
+        // (A small world's regions narrower for its width, so it has all
+        // of them: a large world's are the widest.)
+        let region_share = 0.55 + 0.45 * (cw.min(4.0) / 4.0);
         let mut left_cuts = vec![v0];
         while *left_cuts.last().unwrap() > ocean_w {
-            let mut x0 = (left_cuts.last().unwrap() - (range(&mut rng, REGION_WIDTH) * sw) as i32).max(ocean_w);
+            let mut x0 = (left_cuts.last().unwrap() - (range(&mut rng, REGION_WIDTH) * sw * region_share) as i32).max(ocean_w);
             if x0 - ocean_w < (REGION_WIDTH.0 * sw * 0.5) as i32 {
                 x0 = ocean_w;
             }
@@ -439,7 +445,7 @@ impl WorldPlan {
         let mut cuts = left_cuts;
         cuts.extend([mid - ph, mid + ph, v1]);
         while *cuts.last().unwrap() < width - ocean_w {
-            let mut x1 = (cuts.last().unwrap() + (range(&mut rng, REGION_WIDTH) * sw) as i32).min(width - ocean_w);
+            let mut x1 = (cuts.last().unwrap() + (range(&mut rng, REGION_WIDTH) * sw * region_share) as i32).min(width - ocean_w);
             if width - ocean_w - x1 < (REGION_WIDTH.0 * sw * 0.5) as i32 {
                 x1 = width - ocean_w;
             }
@@ -468,7 +474,9 @@ impl WorldPlan {
         // A world wider than the reference has one of each of the special
         // biomes per reference's width: more tundra and jungle on their
         // sides (and, below, more ranges, deep forests and deserts).
-        let each = cw.round().max(1.0) as usize;
+        // (No more than its regions have room for: one in nine or so each,
+        // the rest temperate land.)
+        let each = (cw.round().max(1.0) as usize).min((n / 9).max(1));
         for _ in 1..each {
             for ((lo, hi), b) in [((cold.0, (cold.0 + cold.1).div_ceil(2)), Biome::Tundra), (((warm.0 + warm.1) / 2, warm.1), Biome::Jungle)] {
                 // (Apart from others of its kind: two side by side make one
@@ -492,7 +500,7 @@ impl WorldPlan {
             let r = choices[(rng.next_u32() as usize) % choices.len()];
             kinds[r] = Some(b);
             let next: Vec<usize> = [r.wrapping_sub(1), r + 1].into_iter().filter(|&q| q < n && kinds[q].is_none() && q != spawn).collect();
-            if !next.is_empty() {
+            if !next.is_empty() && rng.coin() {
                 kinds[next[(rng.next_u32() as usize) % next.len()]] = Some(b);
             }
         };
@@ -550,7 +558,7 @@ impl WorldPlan {
         };
         let blend = (BLEND * sw).max(60.0) as i32;
         let per_column = |f: fn(Biome) -> f64| blur(&biomes.iter().map(|&b| f(b)).collect::<Vec<_>>(), blend);
-        let (warmth, lift, hill) = (per_column(Biome::warmth), per_column(Biome::lift), per_column(Biome::hills));
+        let warmth = per_column(Biome::warmth);
 
         // The climate: base by height, a biome's warmth across the world.
         let column_width = Climate::column_width_for(width);
@@ -588,23 +596,17 @@ impl WorldPlan {
 
         // The land: rolling hills and cliffs on each biome's lift; oceans
         // shelve down from the beach.
-        let hills = Fbm::<Perlin>::new(s(1)).set_octaves(5).set_frequency(1.0 / 1_350.0);
-        let cliffs = Perlin::new(s(2));
+        // (`land`: landforms at their levels, not noise.)
+        let lie = crate::land::shape(seed, &regions, (v0, v1), sw, sh);
         let mut surface: Vec<f64> = (0..width)
             .map(|x| {
-                let xf = x as f64;
-                // (Meeting itself at the seam: the world wraps.)
-                let mut h = sea + lift[x as usize] + seam(width as f64, xf, |xf| hills.get([xf, 0.0])) * hill[x as usize] * 2.0;
-                let c = seam(width as f64, xf, |xf| cliffs.get([xf / 210.0, 3.7]));
-                if c.abs() > 0.55 {
-                    h += c.signum() * (c.abs() - 0.55) * 180.0 * (hill[x as usize] / 135.0).min(1.0);
-                }
+                let mut h = sea + lie[x as usize];
                 let from_edge = x.min(width - 1 - x) as f64;
                 if from_edge < ocean_w as f64 {
                     let t = 1.0 - from_edge / ocean_w as f64; // 0 at the shore, 1 at the edge
                     // (On the sunken city's site, flat.)
                     let site = smoothstep(-0.03, 0.0, (from_edge / ocean_w as f64 - SUNKEN_CITY.0).min(SUNKEN_CITY.1 - from_edge / ocean_w as f64)) * (x < width / 2) as i32 as f64;
-                    h = sea + (h - sea) * (1.0 - site) - ocean_depth(t, sea_level - band_floors[3]) - lift[x as usize] * t;
+                    h = sea + (h - sea) * (1.0 - site) - ocean_depth(t, sea_level - band_floors[3]);
                 }
                 h
             })
@@ -628,8 +630,9 @@ impl WorldPlan {
                 }
                 let depth = range(&mut rng, (135.0, 270.0)) * sh.max(0.4) * if great { grand } else { 1.0 };
                 for x in cx - half..=cx + half {
-                    let k = 1.0 - ((x - cx) as f64 / half as f64).powi(2);
-                    surface[x as usize] -= depth * k.max(0.0).powf(1.5);
+                    // (Its shores shelving in, its bed level across its middle.)
+                    let k = 1.0 - ((x - cx) as f64 / half as f64).abs();
+                    surface[x as usize] -= depth * smoothstep(0.0, 0.55, k);
                 }
                 bowls.push((cx, half));
                 if great {
@@ -682,7 +685,7 @@ impl WorldPlan {
                 // Not in the deep forest or on a range (they have their own),
                 // nor on the tundra (lifted into the cold, its pine forest
                 // was a treeless waste).
-                let own = |x: i32| matches!(biomes[x.clamp(0, width - 1) as usize], Biome::DeepForest | Biome::Mountains | Biome::Tundra);
+                let own = |x: i32| matches!(biomes[x.clamp(0, width - 1) as usize], Biome::DeepForest | Biome::Mountains | Biome::Tundra | Biome::Plains | Biome::Swamp);
                 let clear = (cx - mid).abs() > half + (SPAWN_CLEAR * sw) as i32
                     && !own(cx - half) && !own(cx) && !own(cx + half)
                     // Ranges may run into each other (a joined range), but not stack.
@@ -711,7 +714,7 @@ impl WorldPlan {
 
         let mut water = water_levels(&surface, &biomes, &rugged, (&bowls, &greats, scale.grand()), sea_level, ocean_w, sh, sw, seed, (plain.0, plain.1));
         meadow_pond(&mut surface, &mut water, mid, sw, seed);
-        let spires = plan_spires(seed, &surface, &biomes, &water, mid, ocean_w, sw, sh);
+        let mut spires = plan_spires(seed, &surface, &biomes, &water, mid, ocean_w, sw, sh);
         for (r, &w) in rugged.iter_mut().zip(&water) {
             if w > 0 {
                 *r = 0.0; // no overhangs over a lake
@@ -736,10 +739,12 @@ impl WorldPlan {
             (x0..=x1).step_by(4).all(|x| surface[x.clamp(0, width - 1) as usize] + clear < bottom)
         });
 
-        // Chasms: a few shafts from the lowland surface down into the deep,
-        // away from the spawn, lakes and mountains, wandering as they fall.
+        // Chasms: shafts from the lowland surface straight down into the
+        // deep. None now (`CHASMS`): a hole to the bottom of the world in
+        // the middle of a meadow isn't how land lies; the way down is by
+        // the caves in the hillsides (`caves`).
         let mut chasms: Vec<Chasm> = Vec::new();
-        for k in 0..(CHASMS * cw).round().max(2.0) as usize {
+        for k in 0..(CHASMS * cw).round() as usize {
             for _try in 0..200 {
                 let x = ocean_w + 600 + (unit(&mut rng) * (width - 2 * ocean_w - 1_200) as f64) as i32;
                 let w = range(&mut rng, CHASM_WIDTH) * sw.max(0.5);
@@ -769,6 +774,7 @@ impl WorldPlan {
                 width,
                 span: (band_floors[5] + (150.0 * sh) as i32, *surface.iter().max().expect("a world has columns")),
                 surface: &surface,
+                rugged: &rugged,
                 water: &water,
                 caverns_top: band_floors[3],
                 deep_top: band_floors[4],
@@ -781,7 +787,11 @@ impl WorldPlan {
                 seas: &seas,
             },
         );
-        let mut list = crypts(seed, &surface, &water, &biomes, &chasms, (width, ocean_w, mid), scale, band_floors);
+        // (No ruin in a cave's mouth: where the caves open in the hillsides.)
+        let mouths: Vec<i32> = caves.tunnels.iter().filter(|t| t.joins.is_none() && t.points[0].1 > surface[(t.points[0].0 as i32).clamp(0, width - 1) as usize] as f32).map(|t| t.points[0].0 as i32).collect();
+        // (Nor a crystal spire standing in one.)
+        spires.retain(|s| mouths.iter().all(|&m| (s.x as i32 - m).abs() > 150));
+        let mut list = crypts(seed, &surface, &water, &biomes, &chasms, &mouths, (width, ocean_w, mid), scale, band_floors);
         list.extend(castles(seed, &surface, &biomes, width, scale));
         if VILLAGE {
             list.extend(structures::village(plain, mid, &|x| surface[x.clamp(0, width - 1) as usize]));
@@ -1257,7 +1267,7 @@ impl Chasm {
 /// from the spawn, the chasms and each other; a ruin on the surface over a
 /// shaft down to a grid of rooms in the underground.
 #[allow(clippy::too_many_arguments)]
-fn crypts(seed: u64, surface: &[i32], water: &[i32], biomes: &[Biome], chasms: &[Chasm], (width, ocean_w, mid): (i32, i32, i32), scale: Scale, band_floors: [i32; 7]) -> Vec<Structure> {
+fn crypts(seed: u64, surface: &[i32], water: &[i32], biomes: &[Biome], chasms: &[Chasm], mouths: &[i32], (width, ocean_w, mid): (i32, i32, i32), scale: Scale, band_floors: [i32; 7]) -> Vec<Structure> {
     let ((sw, sh), cw) = (scale.size, scale.count);
     let mut rng = Rng::seeded(&[seed, 0xC7497]);
     let at = |x: i32| surface[x.clamp(0, width - 1) as usize];
@@ -1280,6 +1290,7 @@ fn crypts(seed: u64, surface: &[i32], water: &[i32], biomes: &[Biome], chasms: &
         // (None in the meadow round the spawn.)
         let clear = (x - mid).abs() > (2_600.0 * sw.max(0.4)) as i32
             && chasms.iter().all(|c| (x - c.x).abs() as f64 > c.width + c.wander + 630.0)
+            && mouths.iter().all(|&m| (x - m).abs() > 700)
             && out.iter().all(|s| (s.site.0 - x).abs() > spacing);
         if !(flat && dry && lowland && clear) {
             continue;
@@ -1552,7 +1563,16 @@ fn water_levels(surface: &[i32], biomes: &[Biome], rugged: &[f32], (bowls, great
         let deepest = run.clone().map(|i| biomes[i].lake_depth()).fold(0.0, f64::max);
         // Deserts are dry, but for the odd oasis.
         let depth = if deepest == 0.0 && hash(&[seed, 0x0A515, start as u64]).is_multiple_of(8) { 45.0 } else { deepest * sh.max(0.3) };
-        let lvl = level.min(floor + depth as i32);
+        let mut lvl = level.min(floor + depth as i32);
+        // A lake lies in a hollow: no wider than its depth can account for
+        // (`LAKE_WIDE` times it; a swamp's pools, `SWAMP_WIDE`). Flat land
+        // with a rise a long way off either side is a flat, not a film of
+        // water from one to the other: its level comes down till it's a
+        // pool in the lowest of it, or nothing.
+        let wide = if run.clone().any(|i| biomes[i] == Biome::Swamp) { SWAMP_WIDE } else { LAKE_WIDE };
+        while lvl > floor && run.clone().filter(|&i| surface[i] < lvl).count() as i32 > wide * (lvl - floor) {
+            lvl -= 1;
+        }
         for i in run {
             if surface[i] < lvl {
                 water[i] = lvl;
@@ -1746,7 +1766,6 @@ mod scale_tests {
             ("jungles", runs(Biome::Jungle) * per_width),
             ("deserts", runs(Biome::Desert) * per_width),
             ("mountain ranges", runs(Biome::Mountains) * per_width),
-            ("chasms", p.chasms.len() as f64 * per_width),
             ("sky islands", p.islands.len() as f64 * per_width),
             ("crypts", kinds(StructureKind::Crypt) * per_width),
             ("castles", kinds(StructureKind::Castle) * per_width),

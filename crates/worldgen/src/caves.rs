@@ -55,6 +55,15 @@ pub const ROOM_PAST: f32 = 27.0;
 const STEEP: f32 = 0.55;
 const STEEP_WIDTH: (f32, f32) = (48.0, 60.0);
 
+/// A cave's mouth in a hillside: the ground rises at least this much over
+/// 60 cells there; the cave runs in this far, falling this much a cell;
+/// this much rock over its roof at least; no two nearer than this.
+const MOUTH_STEEP: i32 = 30;
+const MOUTH_LONG: (f32, f32) = (130.0, 240.0);
+const MOUTH_FALL: f32 = 0.28;
+const MOUTH_ROOF: f32 = 6.0;
+const MOUTH_APART: i32 = 420;
+
 /// What a chamber's bottom holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pool {
@@ -338,6 +347,9 @@ pub struct Ground<'a> {
     /// First air above the ground per column; water surface per column (0:
     /// none).
     pub surface: &'a [i32],
+    /// How mountainous each column is (0 … 1): there the ground as made
+    /// strays from the planned (overhangs, ledges).
+    pub rugged: &'a [f32],
     pub water: &'a [i32],
     /// The top of the caverns and of the deep (the layers change there).
     pub caverns_top: i32,
@@ -696,35 +708,82 @@ impl Caves {
             tunnels.push(wander(from, to, w, len, &noise, 20_000.0 + i as f64));
         }
 
-        // Mouths: down from the surface into the nearest chamber, on dry land
-        // away from the spawn.
-        let mouths = (40.0 * g.scale.count).round().max(4.0) as usize;
+        // Mouths: caves in the hillsides. Where a bank, a scarp or a
+        // mountain's side stands steep and high enough to roof one, a cave
+        // opens at its foot and runs in under the hill, falling a little,
+        // then winds down to the nearest chamber: a way to walk into the
+        // underground (no pit in flat ground). On dry land, away from the
+        // spawn, apart from each other.
+        let want = (40.0 * g.scale.count).round().max(4.0) as usize;
+        let clear = (g.width / 130).max(375);
         let mut made = 0;
-        for n in 0..mouths * 20 {
-            if made == mouths {
-                break;
-            }
-            let x = 450.0 + unit(&mut rng) * (g.width as f32 - 900.0);
-            // (No cave's mouth in the meadow round the spawn: a 130th of
-            // the world either side, ~1 500 cells of the large one.)
-            if (x as i32 - g.spawn_x).abs() < (g.width / 130).max(375) || (x as i32 - 90..x as i32 + 90).step_by(15).any(wet) {
+        let mut x = 450;
+        while x < g.width - 450 && made < want * 2 {
+            let rise = surface(x + 30) - surface(x - 30);
+            let dir = if rise > 0 { 1 } else { -1 };
+            if rise.abs() < MOUTH_STEEP || (x - g.spawn_x).abs() < clear {
+                x += 20;
                 continue;
             }
-            let top = (x, surface(x as i32) as f32 + 6.0);
-            let Some(c) = chambers.iter().filter(|c| c.y < top.1 - 90.0).min_by(|a, b| {
-                let da = (a.x - top.0).powi(2) + (a.y - top.1).powi(2);
-                let db = (b.x - top.0).powi(2) + (b.y - top.1).powi(2);
-                da.total_cmp(&db)
-            }) else {
-                continue;
-            };
-            let d = ((c.x - top.0).powi(2) + (c.y - top.1).powi(2)).sqrt();
-            if d > 1_050.0 {
-                continue;
+            // Down to where the steep of it starts: its mouth's there.
+            // (A foot to walk in from: not half way up a mountain's face.)
+            let mut xm = x;
+            let mut foot = false;
+            for _ in 0..60 {
+                if (surface(xm) - surface(xm - dir * 12)) * 5 < 12 * 3 {
+                    foot = true;
+                    break;
+                }
+                xm -= dir * 6;
             }
+            let hm = surface(xm);
+            let long = range(&mut rng, MOUTH_LONG);
             let w = range(&mut rng, (MIN_TUNNEL, 46.0));
-            tunnels.push(wander(top, (c.x, c.y), w, d, &noise, 10_000.0 + n as f64));
+            let at = |d: f32| (xm as f32 + dir as f32 * d, hm as f32 + w / 2.0 - 2.0 - MOUTH_FALL * d.max(0.0));
+            // (Roofed all the way in, from a little inside its mouth; dry.)
+            let roofed = (60..=long as i32 + 40).step_by(4).all(|d| {
+                let (cx, cy) = at(d as f32);
+                surface(cx as i32) as f32 >= cy + w / 2.0 + MOUTH_ROOF
+            });
+            // (Nor over another cave's way down: a pit at its door.)
+            let pit = tunnels.iter().any(|t| {
+                t.points.windows(2).any(|q| {
+                    (0..=8).any(|k| {
+                        let f = k as f32 / 8.0;
+                        let (qx, qy) = (q[0].0 + (q[1].0 - q[0].0) * f, q[0].1 + (q[1].1 - q[0].1) * f);
+                        (qx - xm as f32).abs() < 45.0 + t.width / 2.0 && qy > hm as f32 - 60.0 - t.width / 2.0 && qy < hm as f32 + 60.0
+                    })
+                })
+            });
+            // (Nor over a chamber that lies shallow under its door.)
+            let pit = pit || chambers.iter().any(|c| (c.x - xm as f32).abs() < c.rx + 70.0 && c.y > hm as f32 - 190.0);
+            if pit || !foot || !roofed || (xm - 260..=xm + 260).step_by(20).any(|x| g.rugged[x.clamp(0, g.width - 1) as usize] > 0.25) || (xm - 150..xm + 150).step_by(15).any(wet) || xm < 450 || xm > g.width - 450 {
+                x += 20;
+                continue;
+            }
+            let (out, inner) = (at(-12.0), at(long));
+            let mut points = vec![out, at(long * 0.5), inner];
+            // On down to the nearest chamber under it, if one's in reach
+            // (else it's a cave in the hill, and that's all).
+            // (One further in under the hill: not back under its own door.)
+            let near = chambers.iter().filter(|c| c.y < inner.1 - 90.0 && (c.x - inner.0) * dir as f32 > -(long * 0.45)).min_by(|a, b| {
+                let da = (a.x - inner.0).powi(2) + (a.y - inner.1).powi(2);
+                let db = (b.x - inner.0).powi(2) + (b.y - inner.1).powi(2);
+                da.total_cmp(&db)
+            });
+            if let Some(c) = near {
+                let d = ((c.x - inner.0).powi(2) + (c.y - inner.1).powi(2)).sqrt();
+                if d <= 1_050.0 {
+                    points.extend(wander(inner, (c.x, c.y), w, d, &noise, 10_000.0 + made as f64).points.into_iter().skip(1));
+                }
+            }
+            let mut along = vec![0.0];
+            for p in points.windows(2) {
+                along.push(along.last().expect("starts at 0") + ((p[1].0 - p[0].0).powi(2) + (p[1].1 - p[0].1).powi(2)).sqrt());
+            }
+            tunnels.push(Tunnel { points, along, width: w, joins: None });
             made += 1;
+            x = xm.max(x) + MOUTH_APART;
         }
 
         // Half the start caverns open to the surface (a way in from the

@@ -16,6 +16,7 @@ pub mod flora;
 pub mod islands;
 pub mod space;
 pub mod lairs;
+pub mod land;
 pub mod minerals;
 pub mod plan;
 pub mod structures;
@@ -3074,7 +3075,11 @@ mod tests {
                 let (a, b) = (st[(k + n - 1) % n].table, st[k].table);
                 for x in (line - 700..line + 700).step_by(2) {
                     for y in a.min(b).max(g.plan.caverns_floor(x)) - 100..a.max(b) {
-                        look(x, y);
+                        // (The table's water: a chamber's own pool, over its
+                        // stretch's table, isn't the dam's to hold.)
+                        if g.plan.flooded(x, y) {
+                            look(x, y);
+                        }
                     }
                 }
             }
@@ -3766,8 +3771,14 @@ mod tests {
             // (Grassy, or, over the cold lands, snowy: the air up there is
             // as warm as the land's below it; one over the edge of the cold
             // lands is some of each.)
-            let top = |x: i32| if p.climate.ambient(x, i.y0 + i.h) <= 0 { snow } else { grass };
-            let green = (i.x0..i.x0 + i.w).filter(|&x| i.top_at(x).is_some_and(|t| g.material_at(x, t - 1) == top(x))).count();
+            // (Right at freezing, either: its top isn't level, and a cell
+            // up is a little colder.)
+            let top = |x: i32, got: MaterialId| match p.climate.ambient(x, i.y0 + i.h) {
+                t if t < 0 => got == snow,
+                0..=1 => got == snow || got == grass,
+                _ => got == grass,
+            };
+            let green = (i.x0..i.x0 + i.w).filter(|&x| i.top_at(x).is_some_and(|t| top(x, g.material_at(x, t - 1)))).count();
             assert!(green as i32 > i.w / 2, "island at {} isn't grassy or snowy as its air is ({green} of {})", i.x0, i.w);
         }
         assert!(p.island_forest.len() >= p.islands.len(), "trees on them ({})", p.island_forest.len());
@@ -4076,14 +4087,22 @@ mod tests {
         let crust = m.expect_id("toxic_crust");
         let pools: Vec<_> = g.plan.caves.chambers.iter().filter(|c| c.zone.is_none() && matches!(c.pool, Some((caves::Pool::Acid, _)))).collect();
         assert!(pools.len() >= 3, "acid pools outside the toxic grottos: {}", pools.len());
-        for c in pools.iter().take(4) {
+        let mut looked = 0;
+        for c in pools.iter().take(8) {
             let Some((_, level)) = c.pool else { continue };
             // Down from the pool's middle: acid, then (where the rock
             // starts) crust.
             let x = c.x as i32;
             let below = (0..(c.ry * 2.0) as i32).map(|d| level as i32 - 1 - d).map(|y| g.material_at(x, y)).find(|&mm| mm != m.expect_id("acid") && mm != MaterialId::AIR);
+            // (One with a tunnel coming up into it right under its middle
+            // has no rock there to line: the next.)
+            if below == Some(g.ids.water) {
+                continue;
+            }
             assert_eq!(below, Some(crust), "the acid at ({x}, {level}) lies on crust");
+            looked += 1;
         }
+        assert!(looked >= 3, "{looked} acid pools looked at");
     }
 
     #[test]
@@ -4166,26 +4185,51 @@ mod tests {
         }
     }
 
-    /// Chasms run from the surface down into the deep, or into an
-    /// underground sea's air.
+    /// Caves open in the hillsides: at the foot of a steep bank, a way in
+    /// under the hill on foot (open at its mouth, roofed with rock a little
+    /// way in), most of them on down to a chamber.
     #[test]
-    fn chasms_run_from_the_surface_into_the_deep() {
+    fn caves_open_in_the_hillsides() {
         let m = mats();
-        let g = TerrainGen::new(1, Preset::Large, &m);
-        let p = g.plan();
-        assert!(p.chasms.len() >= 3, "{} chasms", p.chasms.len());
-        let (deep_lo, deep_hi) = p.band_span(Band::Deep);
-        let mut into_seas = 0;
-        for c in &p.chasms {
-            // (In the deep, or in a sea's air: over its water.)
-            let sea = p.caves.seas.iter().any(|s| s.table == c.bottom);
-            into_seas += sea as i32;
-            assert!(sea || (c.bottom > deep_lo && c.bottom < deep_hi), "chasm at {} ends in the deep, or in a sea", c.x);
-            // Open down its whole length: its centre is air every 75 cells.
-            let blocked: Vec<i32> = (c.bottom + 600..c.top - 15).step_by(75).filter(|&y| g.material_at(c.at(y).0 as i32, y) != MaterialId::AIR).collect();
-            assert!(blocked.is_empty(), "chasm at {} blocked at {:?}", c.x, &blocked[..blocked.len().min(5)]);
+        for seed in [1u64, 3] {
+            let g = TerrainGen::new(seed, Preset::Large, &m);
+            let p = g.plan();
+            // (The start caverns' own ways up begin at the ground: these, a
+            // cave's half height over it.)
+            let mouths: Vec<&caves::Tunnel> = p.caves.tunnels.iter().filter(|t| t.joins.is_none() && t.width >= caves::MIN_TUNNEL && t.points.len() >= 3 && t.points[0].1 > p.surface_at(t.points[0].0 as i32) as f32 + 12.0 && (t.points[1].1 - t.points[0].1).abs() < (t.points[1].0 - t.points[0].0).abs()).collect();
+            assert!(mouths.len() >= 20, "seed {seed}: {} caves in the hillsides", mouths.len());
+            let mut deep = 0;
+            for t in &mouths {
+                let (out, mid) = (t.points[0], t.points[1]);
+                let (ox, oy) = (out.0 as i32, out.1 as i32);
+                assert!((ox - p.width / 2).abs() > 375, "seed {seed}: none in the spawn's meadow ({ox})");
+                // Its mouth: open, at the ground (no more than a step up
+                // into it, nor a drop).
+                assert_eq!(g.material_at(ox, oy), MaterialId::AIR, "seed {seed}: the mouth at {ox},{oy} is open: {} (the ground planned at {}, structure near {}, rugged {})", m.def(g.material_at(ox, oy)).name, p.surface_at(ox), p.structures.near_column(ox, 100), p.rugged_at(ox));
+                let Some(floor) = (0..40).find(|d| g.material_at(ox, oy - d) != MaterialId::AIR) else {
+                    panic!("seed {seed}: no ground under the mouth at {ox},{oy}: the ground's planned at {} there, {} and {} 12 either side; rugged {:.2}", p.surface_at(ox), p.surface_at(ox - 12), p.surface_at(ox + 12), p.rugged_at(ox));
+                };
+                assert!(floor <= t.width as i32 / 2 + 12, "seed {seed}: the mouth at {ox} is {floor} over its floor");
+                // Half way in: open still, and rock over it.
+                let (mx, my) = (mid.0 as i32, mid.1 as i32);
+                assert_eq!(g.material_at(mx, my), MaterialId::AIR, "seed {seed}: the cave at {ox} is open inside");
+                assert!(p.surface_at(mx) > my + t.width as i32 / 2 + 3, "seed {seed}: the cave at {ox} is roofed inside ({} over its middle)", p.surface_at(mx) - my);
+                deep += (t.points.len() > 3) as usize;
+            }
+            assert!(deep * 2 > mouths.len(), "seed {seed}: {deep} of {} go on down to a chamber", mouths.len());
+            println!("seed {seed}: {} caves in the hillsides, {deep} on down to a chamber", mouths.len());
         }
-        assert!(into_seas > 0 && into_seas < p.chasms.len() as i32, "{into_seas} of {} chasms end in a sea", p.chasms.len());
+    }
+
+    /// No shaft runs from the surface straight down to the deep: the way
+    /// down is by caves.
+    #[test]
+    fn no_chasm_opens_the_land() {
+        let m = mats();
+        for seed in [1, 3] {
+            let g = TerrainGen::new(seed, Preset::Large, &m);
+            assert!(g.plan().chasms.is_empty(), "{} chasms", g.plan().chasms.len());
+        }
     }
 
     #[test]
@@ -4275,10 +4319,11 @@ mod tests {
             for seed in [1, 2, 3] {
                 let p = WorldPlan::new(seed, preset);
                 for (x0, x1, _) in p.regions().into_iter().filter(|r| r.2 == Biome::Tundra) {
-                    // (Standing in it: a wide oak past its edge may reach over.)
-                    let trees: Vec<_> = p.forest.near(x0 + 450, x1 - 450).into_iter().filter(|t| t.x >= x0 + 450 && t.x <= x1 - 450).collect();
+                    // (Well inside it: its cold comes on over its border, as
+                    // wide as biomes blend.)
+                    let trees: Vec<_> = p.forest.near(x0 + 1_000, x1 - 1_000).into_iter().filter(|t| t.x >= x0 + 1_000 && t.x <= x1 - 1_000).collect();
                     pines += trees.iter().filter(|t| t.species.needled() && t.snowy).count();
-                    across += (x1 - x0 - 900).max(0) as usize;
+                    across += (x1 - x0 - 2_000).max(0) as usize;
                     assert!(trees.iter().all(|t| t.species.needled()), "{}: no broadleaves in the cold at {x0}", preset.name());
                 }
             }
@@ -4368,7 +4413,8 @@ mod tests {
         let m = mats();
         let g = TerrainGen::new(1, Preset::Large, &m);
         let p = g.plan();
-        let (x0, x1, _) = p.regions().into_iter().find(|r| r.2 == Biome::Mountains).expect("a range");
+        // (Its widest range.)
+        let (x0, x1, _) = p.regions().into_iter().filter(|r| r.2 == Biome::Mountains).max_by_key(|r| r.1 - r.0).expect("a range");
         // Peaks: local maxima over ±450 cells, 1 800+ above sea level.
         let peaks: Vec<i32> = (x0..x1)
             .step_by(30)
@@ -4449,6 +4495,103 @@ mod tests {
         assert!(worst > 30 && worst < platypus_sim::LEAF_REACH, "farthest leaf from wood: {worst}");
     }
 
+    /// `PLATYPUS_PROFILE=file.ppm`: the planned land in side view, at its
+    /// true proportions: the ground (its biome's colour), water, the trees
+    /// (a stroke each, as tall as it is). The whole world in rows, or
+    /// `PLATYPUS_PROFILE_X`, `PLATYPUS_PROFILE_W` a part of it;
+    /// `PLATYPUS_PROFILE_SCALE` cells to a pixel (12), `PLATYPUS_PROFILE_SEED`.
+    #[test]
+    fn a_profile_of_the_land() {
+        let Ok(path) = std::env::var("PLATYPUS_PROFILE") else { return };
+        let num = |n: &str, d: i32| std::env::var(n).ok().and_then(|s| s.parse().ok()).unwrap_or(d);
+        let m = mats();
+        let g = TerrainGen::new(num("PLATYPUS_PROFILE_SEED", 3) as u64, Preset::Large, &m);
+        let p = &g.plan;
+        let k = num("PLATYPUS_PROFILE_SCALE", 12).max(1);
+        let (x0, w) = (num("PLATYPUS_PROFILE_X", 0), num("PLATYPUS_PROFILE_W", p.width));
+        let row_cells = (2048 * k).min(w);
+        let rows = (w + row_cells - 1) / row_cells;
+        let (below, above) = (num("PLATYPUS_PROFILE_BELOW", 700), num("PLATYPUS_PROFILE_ABOVE", 3000));
+        let (pw, ph) = ((row_cells / k) as usize, ((below + above) / k) as usize);
+        let mut img = vec![[150u8, 190, 235]; pw * ph * rows as usize];
+        let colour = |b: Biome| match b {
+            Biome::Ocean => [200, 190, 140],
+            Biome::Plains => [130, 190, 80],
+            Biome::Forest => [70, 140, 60],
+            Biome::Desert => [225, 195, 120],
+            Biome::Tundra => [235, 240, 245],
+            Biome::Jungle => [40, 150, 90],
+            Biome::Swamp => [90, 110, 70],
+            Biome::DeepForest => [30, 80, 45],
+            Biome::Mountains => [130, 130, 140],
+        };
+        for r in 0..rows {
+            let rx = x0 + r * row_cells;
+            let py = |y: i32| ((p.sea_level + above - y) / k).clamp(0, ph as i32 - 1) as usize + r as usize * ph;
+            for px in 0..pw {
+                let x = rx + px as i32 * k;
+                if x >= x0 + w {
+                    break;
+                }
+                // (The highest and the lowest ground under this pixel.)
+                let (lo, hi) = (0..k).map(|d| p.surface_at(x + d)).fold((i32::MAX, i32::MIN), |(lo, hi), h| (lo.min(h), hi.max(h)));
+                if let Some(wl) = p.water_at(x) {
+                    for y in py(wl)..py(lo) {
+                        img[y * pw + px] = [60, 110, 200];
+                    }
+                }
+                let c = colour(p.biome_at(x));
+                for y in py(hi)..(r as usize + 1) * ph {
+                    let deep = y > py(lo) + 2;
+                    img[y * pw + px] = if deep { [c[0] / 2 + 30, c[1] / 2 + 30, c[2] / 2 + 30] } else { c };
+                }
+            }
+            for t in p.forest.near(rx, rx + row_cells) {
+                let px = (t.x - rx) / k;
+                if px < 0 || px >= pw as i32 || t.x >= x0 + w {
+                    continue;
+                }
+                for y in py(t.base + t.height)..py(t.base) {
+                    img[y * pw + px as usize] = [20, 60, 30];
+                }
+            }
+            // (A tick every 1 000 cells along the row's foot; the spawn's red.)
+            for px in 0..pw {
+                let x = rx + px as i32 * k;
+                let y = (r as usize + 1) * ph - 1;
+                if (x / 1000) != ((x + k) / 1000) {
+                    for d in 0..4 {
+                        img[(y - d) * pw + px] = [0, 0, 0];
+                    }
+                }
+                if (x..x + k).contains(&(p.width / 2)) {
+                    for d in 0..12 {
+                        img[(y - d) * pw + px] = [230, 30, 30];
+                    }
+                }
+            }
+        }
+        // The caves' mouths in the hillsides: a mark over each.
+        let mouths: Vec<(i32, i32)> = p.caves.tunnels.iter().filter(|t| t.joins.is_none() && t.points[0].1 > p.surface_at(t.points[0].0 as i32) as f32).map(|t| (t.points[0].0 as i32, t.points[0].1 as i32)).collect();
+        for &(mx, my) in &mouths {
+            if mx < x0 || mx >= x0 + w {
+                continue;
+            }
+            let (r, px) = ((mx - x0) / row_cells, ((mx - x0) % row_cells / k) as usize);
+            let y = ((p.sea_level + above - my) / k).clamp(8, ph as i32 - 1) as usize + r as usize * ph;
+            for d in 2..8 {
+                img[(y - d) * pw + px.min(pw - 1)] = [230, 0, 200];
+            }
+        }
+        eprintln!("profile: {} caves' mouths in the hillsides: {:?}", mouths.len(), mouths.iter().take(12).collect::<Vec<_>>());
+        let mut out = format!("P6\n{} {}\n255\n", pw, ph * rows as usize).into_bytes();
+        out.extend(img.iter().flatten());
+        std::fs::write(&path, out).unwrap();
+        // (Each region's width, and its trees to a thousand cells.)
+        let regions: Vec<String> = p.regions().iter().map(|&(a, b, bi)| format!("{bi:?} {} ({:.1})", b - a, p.forest.near(a, b).iter().filter(|t| t.x >= a && t.x < b).count() as f64 * 1000.0 / (b - a) as f64)).collect();
+        eprintln!("profile: {} rows of {row_cells} cells, {k} cells a pixel; regions: {}", rows, regions.join(", "));
+    }
+
     /// `PLATYPUS_STRIP=file.ppm` (and `PLATYPUS_STRIP_SEED`, `PLATYPUS_STRIP_X`
     /// its left edge, `PLATYPUS_STRIP_W` its width in cells): a strip of the
     /// world's surface as generated, to look at (woods, mostly).
@@ -4467,7 +4610,8 @@ mod tests {
         let x0 = num("PLATYPUS_STRIP_X", stretches[num("PLATYPUS_STRIP_N", 0) as usize].1);
         eprintln!("strip at {x0}");
         let tops: Vec<i32> = (x0..x0 + w).map(|x| g.surface_at(x)).collect();
-        let (lo, hi) = (*tops.iter().min().unwrap() - 30, *tops.iter().max().unwrap() + 290);
+        // (`PLATYPUS_STRIP_BELOW`: this far under its lowest ground too.)
+        let (lo, hi) = (*tops.iter().min().unwrap() - num("PLATYPUS_STRIP_BELOW", 30), *tops.iter().max().unwrap() + num("PLATYPUS_STRIP_ABOVE", 290));
         let mut world = World::new(3, m.clone());
         for cy in lo.div_euclid(CHUNK)..=hi.div_euclid(CHUNK) {
             for cx in x0.div_euclid(CHUNK)..=(x0 + w).div_euclid(CHUNK) {
@@ -4480,6 +4624,8 @@ mod tests {
                 let p = CellPos::new(x, y);
                 let c = match (world.get(p), world.get_bg(p)) {
                     (Some(f), _) if !f.is_air() => m.color(f),
+                    // (A cave's wall behind its air, as the game shows it: dim.)
+                    (_, Some(b)) if !b.is_air() && y < g.surface_at(x) => { let c = m.color(b); [c[0] / 3, c[1] / 3, c[2] / 3, 255] }
                     (_, Some(b)) if !b.is_air() => m.color(b),
                     _ => [140, 180, 232, 255],
                 };
@@ -4733,8 +4879,9 @@ mod tests {
             let hook = g.clone();
             w.set_behind(Some(Arc::new(move |gone: &[(CellPos, u16)]| hook.behind(gone, &|_| false))));
             let (cx, cy) = (t.x.div_euclid(CHUNK), t.base.div_euclid(CHUNK));
-            for dy in -2..=5 {
-                for dx in -5..=5 {
+            // (All of it and of the trees by it, on whatever slope.)
+            for dy in -4..=9 {
+                for dx in -7..=7 {
                     w.insert_chunk(g.generate(ChunkPos::new(cx + dx, cy + dy)));
                 }
             }
@@ -4804,8 +4951,9 @@ mod tests {
                 w.step();
             }
             let missing = was.iter().filter(|&&p| w.get_bg(p).is_none_or(|b| b.is_air() || marks::tree(b) != theirs(p))).count();
-            // (A few of theirs hung on the burnt tree alone, and went with it.)
-            assert!(missing * 50 < was.len(), "the tree at {}: of {} cells of the trees behind it, {missing} aren't there", t.x, was.len());
+            // (Some of theirs hung on the burnt tree alone, and went with it:
+            // more where old giants stand crown in crown.)
+            assert!(missing * 16 < was.len(), "the tree at {}: of {} cells of the trees behind it, {missing} aren't there", t.x, was.len());
             // Those burn away in turn: the first, still standing all
             // about, isn't back there for it.
             was.iter().for_each(|&p| ember(&mut w, p));
@@ -4835,8 +4983,7 @@ mod tests {
         let t = near.iter().find(|t| t.species == flora::Species::Elder && t.height > 80).expect("an elder");
         let mut w = World::new(3, m.clone());
         w.set_climate(g.climate());
-        let hook = g.clone();
-        w.set_behind(Some(Arc::new(move |gone: &[(CellPos, u16)]| hook.behind(gone, &|_| false))));
+        // (No trees shown behind it as it goes: their wood would be new.)
         let (cx, cy) = (t.x.div_euclid(CHUNK), t.base.div_euclid(CHUNK));
         for dy in -3..=6 {
             for dx in -6..=6 {
@@ -4859,7 +5006,11 @@ mod tests {
         let stood = wood(&w);
         w.loosen_background(CellPos::new(t.x, t.base + 10), half);
         let limbs = w.bodies().iter().filter(|b| b.jointed()).count();
-        assert_eq!(w.bodies().len() - limbs, 1, "one stem");
+        // (One stem: what else comes loose is a neighbour's twig that
+        // hung by it, where they stand crown in crown.)
+        let loose: Vec<usize> = w.bodies().iter().filter(|b| !b.jointed()).map(|b| b.loot(&m).iter().map(|(_, n)| *n as usize).sum::<usize>()).collect();
+        let stem = loose.iter().copied().max().unwrap_or(0);
+        assert!(stem > 1_000 && loose.iter().filter(|&&n| n * 10 > stem).count() == 1, "one stem: {loose:?}");
         assert!(limbs >= 3, "an elder has big limbs: {limbs} jointed");
         assert_eq!(wood(&w), stood, "in pieces, it's the same wood");
         let (mut folded, mut most) = (0.0f32, 0);
@@ -4907,8 +5058,8 @@ mod tests {
             let hook = g.clone();
             w.set_behind(Some(Arc::new(move |gone: &[(CellPos, u16)]| hook.behind(gone, &|_| false))));
             let (cx, cy) = (t.x.div_euclid(CHUNK), t.base.div_euclid(CHUNK));
-            for dy in -2..=5 {
-                for dx in -5..=5 {
+            for dy in -4..=9 {
+                for dx in -7..=7 {
                     w.insert_chunk(g.generate(ChunkPos::new(cx + dx, cy + dy)));
                 }
             }
@@ -4943,7 +5094,9 @@ mod tests {
                 }
             }
             assert!(theirs > 400, "the tree at {} had trees behind it: {theirs} cells", t.x);
-            assert_eq!(missing, 0, "the tree at {}: of {theirs} cells of the trees behind it, {missing} aren't there", t.x);
+            // (But a stray tuft of their leaves that hung by the fallen
+            // one's and nothing of its own: it comes away with it.)
+            assert!(missing * 50 < theirs, "the tree at {}: of {theirs} cells of the trees behind it, {missing} aren't there", t.x);
         }
         assert!(felled >= 3, "trees felled in front of others: {felled}");
     }
