@@ -515,6 +515,7 @@ fn fire(
     (parts, teams, players, mut trauma, mut acts): (Query<&crate::creatures::body::parts::Parts>, Query<&crate::creatures::Team>, Query<(), With<LocalPlayer>>, ResMut<crate::fx::Trauma>, ResMut<void::Acts>),
     (mut strokes, mut painted, mut kept, mut mana, mut sounds, mut fields): (ResMut<brush::Strokes>, ResMut<brush::Painted>, ResMut<brush::Kept>, Query<&mut Mana>, MessageWriter<crate::sound::PlaySound>, ResMut<field::Fields>),
     mut recoils: MessageWriter<crate::drift::Recoil>,
+    pictures: Query<&crate::creatures::body::animation::Animator>,
 ) {
     let halo = halo.map(|h| h.0.clone());
     let mut booms = Vec::new();
@@ -662,12 +663,13 @@ fn fire(
                 // (Not through its caster's side: the player's rays pass villagers.)
                 let side = teams.get(f.caster).ok().copied();
                 let ours = |e: Entity| teams.get(e).ok().zip(side).is_some_and(|(t, me)| t.allied(me));
-                let touch = |e: Entity, p: Vec2| parts.get(e).is_ok_and(|pp| pp.touch(p, 1.0).is_some());
+                // (Its parts, or its picture: a head drawn above its box,
+                // as a bolt finds it: `fly`.)
                 // (Light turns: off mirrors, through what's clear.)
                 let (mut path, hit, dir) = if beam::is_light(&cast) {
-                    beam::trace_light(&sim.world, bodies.iter().filter(|(e, ..)| !ours(*e)).map(|(e, k, ..)| (e, k.body.pos, k.body.half)), f.caster, f.from, f.dir, range, touch)
+                    beam::trace_light(&sim.world, bodies.iter().filter(|(e, ..)| !ours(*e)).map(|(e, k, ..)| (e, k.body.pos, k.body.half)), f.caster, f.from, f.dir, range, |e, p| touched(&parts, &pictures, &bodies, e, p))
                 } else {
-                    let (tip, hit) = beam::trace(&sim.world, bodies.iter().filter(|(e, ..)| !ours(*e)).map(|(e, k, ..)| (e, k.body.pos, k.body.half)), f.caster, f.from, f.dir, range, touch);
+                    let (tip, hit) = beam::trace(&sim.world, bodies.iter().filter(|(e, ..)| !ours(*e)).map(|(e, k, ..)| (e, k.body.pos, k.body.half)), f.caster, f.from, f.dir, range, |e, p| touched(&parts, &pictures, &bodies, e, p));
                     (vec![f.from, tip], hit, f.dir)
                 };
                 let length = |path: &[Vec2]| path.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>();
@@ -714,7 +716,7 @@ fn fire(
                         let mut through: Vec<Entity> = hit.into_iter().collect();
                         while !through.is_empty() && through.len() < 3 {
                             let left = range - length(&path);
-                            let (next, more) = beam::trace(&sim.world, bodies.iter().filter(|(e, ..)| !ours(*e) && !through.contains(e)).map(|(e, k, ..)| (e, k.body.pos, k.body.half)), f.caster, tip, dir, left, touch);
+                            let (next, more) = beam::trace(&sim.world, bodies.iter().filter(|(e, ..)| !ours(*e) && !through.contains(e)).map(|(e, k, ..)| (e, k.body.pos, k.body.half)), f.caster, tip, dir, left, |e, p| touched(&parts, &pictures, &bodies, e, p));
                             let went = next.distance(tip);
                             tip = next;
                             if let Some(end) = path.last_mut() {
@@ -769,6 +771,12 @@ fn fire(
     blasts.write_batch(booms);
 }
 
+
+/// Whether a ray at `p` is on a body past its box: one of its parts, or
+/// its picture.
+fn touched(parts: &Query<&crate::creatures::body::parts::Parts>, pictures: &Query<&crate::creatures::body::animation::Animator>, bodies: &Query<Hittable>, e: Entity, p: Vec2) -> bool {
+    parts.get(e).is_ok_and(|pp| pp.touch(p, 1.0).is_some()) || pictures.get(e).is_ok_and(|a| bodies.get(e).is_ok_and(|(_, k, ..)| crate::creatures::body::animation::on_picture(a, k, p)))
+}
 
 fn spawn_spell(commands: &mut Commands, f: &Fire, speed: f32, life: f32, bounces: u8, fall: f32, halo: Option<Handle<Image>>) {
     let c = &f.cast;

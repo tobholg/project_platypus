@@ -11580,8 +11580,16 @@ fn headshot_script(
         state.1 = th.hp;
         state.0 = 2;
     }
-    if t > 2.0 && t > state.2 {
-        state.2 = t + 1.0;
+    // (`PLATYPUS_HEADSHOT_HOLD=1`: cast every tick, as a ray is held: one
+    // tick of a ray is still gathering, and lands nothing.
+    // `PLATYPUS_HEADSHOT_SPELL=none`: nothing cast, to see what it loses
+    // anyway.)
+    let hold = std::env::var("PLATYPUS_HEADSHOT_HOLD").is_ok();
+    let says = t > state.2;
+    if t > 2.0 && (says || hold) {
+        if says {
+            state.2 = t + 1.0;
+        }
         let top = tk.body.pos.y + tk.body.half.y;
         // The highest point of its picture over its middle column, above
         // its box.
@@ -11591,9 +11599,13 @@ fn headshot_script(
             return;
         };
         let aim = head - Vec2::Y * 1.0;
-        let Some(i) = book.spells.iter().position(|s| s.id == "spark_bolt") else { return };
+        if says {
+            info!("headshot: t {t:.0} a bolt at {:.0} up ({:.1} over its box); it's lost {:.1} so far", aim.y - fl, aim.y - top, state.1 - th.hp);
+        }
+        // (`PLATYPUS_HEADSHOT_SPELL=fire_ray`: a ray, not a bolt.)
+        let spell = std::env::var("PLATYPUS_HEADSHOT_SPELL").unwrap_or_else(|_| "spark_bolt".into());
+        let Some(i) = book.spells.iter().position(|s| s.id == spell) else { return };
         casts.write(crate::magic::CastRequest { caster: me, spell: i, from: Vec2::new(930.0, aim.y), toward: Vec2::new(1100.0, aim.y), alt: false });
-        info!("headshot: t {t:.0} a bolt at {:.0} up ({:.1} over its box); it's lost {:.0} so far", aim.y - fl, aim.y - top, state.1 - th.hp);
     }
 }
 
