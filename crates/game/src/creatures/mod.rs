@@ -786,6 +786,11 @@ pub(crate) fn move_creatures(
         k.body.vel += drift;
         let mut contacts = move_and_collide(&grid, &mut k.body, dt);
         contacts.ceiling &= !at_top;
+        // (Swung into a wall on a rope: back off it, not stopped dead. Not
+        // hauled in: reeled up to the rock it bit, it stays against it.)
+        if tether.is_some() && !rope.is_some_and(|r| r.hauling()) {
+            platypus_physics::swing_rebound(&mut k.body, before + drift, &contacts);
+        }
         // (What a wall stopped is stopped; the rest goes back as it steers.)
         let v = k.body.vel;
         k.body.vel = Vec2::new(if v.x == 0.0 { 0.0 } else { v.x - drift.x }, if v.y == 0.0 { 0.0 } else { v.y - drift.y });

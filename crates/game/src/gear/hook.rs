@@ -198,6 +198,8 @@ pub struct Rope {
     /// Where the hook was a tick ago (drawing it between ticks).
     prev_tip: Vec2,
     tether: Option<(Vec2, f32)>,
+    /// Rope being taken in this tick (reeling, climbing).
+    hauling: bool,
     /// Steering last tick (a kick is a press away from the wall), and when
     /// the next kick can come.
     prev_x: f32,
@@ -225,6 +227,12 @@ pub fn let_go(mut died: MessageReader<crate::death::PlayerDied>, mut woke: Messa
 impl Rope {
     /// On the rope: the point it swings round, and how much rope there is
     /// from there.
+    /// Rope being taken in this tick: it's pulled to what it's hooked on
+    /// (and up against it), not swinging free.
+    pub fn hauling(&self) -> bool {
+        self.hauling
+    }
+
     pub fn tether(&self) -> Option<(Vec2, f32)> {
         self.tether
     }
@@ -415,6 +423,7 @@ pub fn rope(
         let rope = &mut *rope;
         rope.look = def.clone();
         rope.tether = None;
+        rope.hauling = false;
         rope.kick = (rope.kick - DT).max(0.0);
         let intent = controls.0;
         let pressed = intent.hook && !rope.held;
@@ -670,6 +679,7 @@ pub fn rope(
                 }
                 h.length = h.length.clamp(chain + stop, def.length.max(chain + stop));
                 let pulling = h.reeling || climb;
+                rope.hauling = pulling;
                 // (Up at the hook itself, not a corner on the way.)
                 if h.reeling && h.pivots.is_empty() && h.length <= chain + stop + 0.75 {
                     h.reeling = false;

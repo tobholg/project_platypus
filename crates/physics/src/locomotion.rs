@@ -92,9 +92,14 @@ const SWING_PUMP_MAX: f32 = 3.0;
 /// passes), and `SWING_SETTLE` more as it slows under `SWING_SLOW`
 /// cells/s: the last small dangling is over in a second or two, not a
 /// minute of ticking to and fro.
-const SWING_DAMP: f32 = 0.8;
-const SWING_SETTLE: f32 = 2.4;
+const SWING_DAMP: f32 = 0.62;
+const SWING_SETTLE: f32 = 2.1;
 const SWING_SLOW: f32 = 150.0;
+/// Swung into a wall on a rope, it comes back off it (feet first, as a
+/// climber takes a wall) with this share of the speed it hit at; slower
+/// into it than `SWING_BUMP` (cells/s), it only comes to rest against it.
+const SWING_REBOUND: f32 = 0.45;
+const SWING_BUMP: f32 = 45.0;
 /// A rope hauled shorter (reeled in, climbed) takes the swing with it: the
 /// speed round the rope's end falls with the cube of how much shorter it
 /// got (half the rope: an eighth of the swing). Left to itself a shorter
@@ -136,6 +141,18 @@ pub fn tether(body: &mut Body, at: Vec2, len: f32, dt: f32) -> bool {
     }
     body.vel = body.vel.clamp_length_max(TETHER_MAX);
     true
+}
+
+/// On a rope, after `move_and_collide`: what a wall stopped dead comes back
+/// off it (`SWING_REBOUND`). `before`: its velocity going into the move.
+/// Returns the speed it hit at, if it bounced.
+pub fn swing_rebound(body: &mut Body, before: Vec2, contacts: &Contacts) -> Option<f32> {
+    let into = if contacts.wall_left && before.x < 0.0 || contacts.wall_right && before.x > 0.0 { before.x } else { 0.0 };
+    if contacts.ground || into.abs() < SWING_BUMP || body.vel.x != 0.0 {
+        return None;
+    }
+    body.vel.x = -into * SWING_REBOUND;
+    Some(into.abs())
 }
 
 /// Rocket boots under water: shares of their thrust and top speed.
@@ -1528,8 +1545,8 @@ mod tests {
                 rows
     }
 
-    /// Left alone on a rope it hangs still soon: half its swing gone in
-    /// two seconds, all but nothing in five.
+    /// Left alone on a rope it hangs still soon: a good third of its swing
+    /// gone in two seconds, all but nothing in seven.
     #[test]
     fn a_dangle_settles_in_seconds() {
         let g = Ascii::new(&open_room());
@@ -1538,17 +1555,48 @@ mod tests {
         let mut b = Body::new(at + Vec2::new(-50.0, -30.0), Vec2::new(8.0, 16.0));
         let mut l = Locomotion { swinging: true, ..Default::default() };
         let mut reach = [0.0f32; 3];
-        for n in 0..360 {
+        for n in 0..480 {
             l.steer(&s, &Intent::default(), &mut b, DT);
             tether(&mut b, at, 58.0, DT);
             let c = move_and_collide(&g, &mut b, DT);
             l.after_move(c);
             let x = (b.pos.x - at.x).abs();
-            let i = if n < 60 { 0 } else if (120..180).contains(&n) { 1 } else if n >= 300 { 2 } else { continue };
+            let i = if n < 60 { 0 } else if (120..180).contains(&n) { 1 } else if n >= 420 { 2 } else { continue };
             reach[i] = reach[i].max(x);
         }
-        assert!(reach[1] < reach[0] * 0.5, "{:.0} at first, {:.0} in the third second", reach[0], reach[1]);
-        assert!(reach[2] < 2.0, "still by five seconds: {:.1}", reach[2]);
+        println!("a dangle: {:.1} at first, {:.1} in the third second, {:.2} in the eighth", reach[0], reach[1], reach[2]);
+        assert!(reach[1] < reach[0] * 0.65, "{:.0} at first, {:.0} in the third second", reach[0], reach[1]);
+        assert!(reach[2] < 2.0, "still by seven seconds: {:.1}", reach[2]);
+    }
+
+    /// Swung into a wall on a rope it comes back off it, slower, and again
+    /// less; it isn't stopped dead there, and it doesn't bounce for ever.
+    #[test]
+    fn a_swing_into_a_wall_comes_back_off_it() {
+        let g = Ascii::new(&open_room());
+        let s = MovementStats { gravity: 1450.0, fall_gravity: 1.5, ..Default::default() };
+        // (Hung 40 from the left wall on 120 of rope, let go from the right:
+        // the wall's in the way of the swing's far side.)
+        let at = Vec2::new(49.0, 150.0);
+        let mut b = Body::new(at + Vec2::new(100.0, -66.0), Vec2::new(8.0, 16.0));
+        let mut l = Locomotion { swinging: true, ..Default::default() };
+        let (mut hits, mut back) = (Vec::new(), 0.0f32);
+        for _ in 0..600 {
+            l.steer(&s, &Intent::default(), &mut b, DT);
+            tether(&mut b, at, 120.0, DT);
+            let before = b.vel;
+            let c = move_and_collide(&g, &mut b, DT);
+            if let Some(hit) = swing_rebound(&mut b, before, &c) {
+                hits.push(hit);
+                back = back.max(b.vel.x);
+            }
+            l.after_move(c);
+        }
+        println!("into the wall at {hits:?}, back off it at {back:.0}");
+        assert!(!hits.is_empty(), "it hit the wall: {hits:?}");
+        assert!(back > hits[0] * 0.3, "it came off the wall: hit at {:.0}, back at {back:.0}", hits[0]);
+        assert!(hits.windows(2).all(|w| w[1] < w[0]), "each time softer: {hits:?}");
+        assert!(hits.len() < 12 && b.vel.length() < 30.0, "and it comes to hang: {hits:?}, still going {:.0}", b.vel.length());
     }
 
     /// Hauled up a rope in mid swing, the swing dies as the rope shortens:
