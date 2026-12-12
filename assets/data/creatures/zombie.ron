@@ -74,9 +74,8 @@
                (hip: (2.5, 2), lean: 1, gait: 0, knee: Forward),
                (hip: (-2.5, 1), lean: -9, gait: 1, knee: Forward, far: true),
            ]),
-    // Close in, it grabs and bites (dash through its reach, or shake it
-    // off).
-    moves: ["zombie_grab"],
+    // Close in, it lunges and bites (dash through its reach).
+    moves: ["zombie_lunge"],
     unarmed: "rotten_claws",
     armless: "zombie_bite",
     stamina: 60,

@@ -58,19 +58,14 @@
             (name: "throw", secs: 0.0, clip: Some("hurl"), acts: [Throw(speed: 520, up: 330), Sound("swing_heavy")]),
             (name: "recover", secs: 0.7, clip: Some("hurl")),
         ]),
-        // The zombie's grab: close in, its arms go up and out with a snarl
-        // (dash through it then and it misses), it lunges and catches you,
-        // and bites, and bites; mash jump, dash, and the keys to shake it
-        // off (it reels), or strike it senseless. (At the canon its long
-        // arms reach further: it grabs from 40 cells, middle to middle.)
-        (id: "zombie_grab", every: 2.5, when: (range: (0, 40), footing: true), phases: [
-            (name: "windup", secs: 0.18, clip: Some("tell"), acts: [Sound("snarl")]),
-            (name: "grab", secs: 0.28, clip: Some("lunge"), acts: [Lunge(speed: 280, up: 35), Grab((at: 14, reach: 12, from: 0.1))]),
-            (name: "bite", secs: 0.8, clip: Some("bite"), acts: [Strike((at: 14, reach: 12, damage: 14, harm: pierce, knock: 0, stun: 0.2, from: 0.6))]),
-            (name: "bite", secs: 0.8, clip: Some("bite"), acts: [Strike((at: 14, reach: 12, damage: 14, harm: pierce, knock: 0, stun: 0.2, from: 0.6))]),
-            (name: "bite", secs: 0.8, clip: Some("bite"), acts: [Strike((at: 14, reach: 12, damage: 14, harm: pierce, knock: 0, stun: 0.2, from: 0.6))]),
-            (name: "shove", secs: 0.0, clip: Some("lunge"), acts: [Throw(speed: 140, up: 80, stun: 0.3)]),
-            (name: "recover", secs: 0.35, clip: Some("lunge")),
+        // The zombie's lunge: close in, its arms go up and out with a snarl
+        // (dash through it then and it misses), and it throws itself at
+        // you and bites: one bite, and you're knocked back off it. (No
+        // hold: nothing in it takes the keys from you.)
+        (id: "zombie_lunge", every: 2.5, when: (range: (0, 40), footing: true), phases: [
+            (name: "windup", secs: 0.25, clip: Some("tell"), acts: [Sound("snarl")]),
+            (name: "lunge", secs: 0.28, clip: Some("lunge"), acts: [Lunge(speed: 280, up: 35), Strike((at: 14, reach: 12, damage: 16, harm: pierce, knock: 200, up: 0.3, stun: 0.25, from: 0.4))]),
+            (name: "recover", secs: 0.5, clip: Some("lunge")),
         ]),
         // A mimic's bite: it rattles a moment, springs, and snaps its lid
         // on you.
@@ -97,16 +92,11 @@
             (name: "shoot", secs: 0.3, clip: Some("shoot"), acts: [Cast(spell: "willy_fire|glutton_acid", at: 21, up: 13), Sound("cast")]),
             (name: "recover", secs: 0.45, clip: Some("point")),
         ]),
-        // A crimson head's grab: quicker to come (a shorter tell), from
-        // further, and it bites harder.
-        (id: "crimson_grab", every: 3.0, when: (range: (0, 50), footing: true), phases: [
-            (name: "windup", secs: 0.32, clip: Some("tell"), acts: [Sound("snarl")]),
-            (name: "grab", secs: 0.28, clip: Some("lunge"), acts: [Lunge(speed: 260, up: 35), Grab((at: 14, reach: 12, from: 0.1))]),
-            (name: "bite", secs: 0.7, clip: Some("bite"), acts: [Strike((at: 14, reach: 12, damage: 18, harm: pierce, knock: 0, stun: 0.2, from: 0.6))]),
-            (name: "bite", secs: 0.7, clip: Some("bite"), acts: [Strike((at: 14, reach: 12, damage: 18, harm: pierce, knock: 0, stun: 0.2, from: 0.6))]),
-            (name: "bite", secs: 0.7, clip: Some("bite"), acts: [Strike((at: 14, reach: 12, damage: 18, harm: pierce, knock: 0, stun: 0.2, from: 0.6))]),
-            (name: "shove", secs: 0.0, clip: Some("lunge"), acts: [Throw(speed: 160, up: 90, stun: 0.3)]),
-            (name: "recover", secs: 0.5, clip: Some("lunge")),
+        // A crimson head's lunge: from further, and it bites harder.
+        (id: "crimson_lunge", every: 3.0, when: (range: (0, 50), footing: true), phases: [
+            (name: "windup", secs: 0.3, clip: Some("tell"), acts: [Sound("snarl")]),
+            (name: "lunge", secs: 0.28, clip: Some("lunge"), acts: [Lunge(speed: 260, up: 35), Strike((at: 14, reach: 12, damage: 22, harm: pierce, knock: 240, up: 0.3, stun: 0.25, from: 0.4))]),
+            (name: "recover", secs: 0.6, clip: Some("lunge")),
         ]),
         // A frost wraith's breath: it lifts its arms, frost gathering in
         // its palms (a rising chime), thrusts them at you, and breathes a
@@ -282,18 +272,19 @@
             (name: "recover", secs: 0.3, ease: Smooth, pose: Some(())),
         ]),
         // A cave scorpion's sting: its tail drawn back and coiled tight,
-        // trembling, then thrown out straight at you (the tip where it
-        // hits), venom; snapped back. (Its tail's coil and reach:
-        // chains.rs.)
-        (id: "scorpion_sting", every: 1.6, when: (range: (0, 44), footing: true), phases: [
-            (name: "windup", secs: 0.3, pose: Some((coil: 1.0, lift: 2))),
+        // trembling, a dry hiss, then thrown out straight at you from well
+        // past a sword's reach (the tip where it hits); snapped back. Its
+        // venom burns and slows, and each sting tops it up: three, and
+        // you're dead of it. (Its tail's coil and reach: chains.rs.)
+        (id: "scorpion_sting", every: 1.7, when: (range: (0, 66), footing: true), phases: [
+            (name: "windup", secs: 0.32, pose: Some((coil: 1.0, lift: 2)), acts: [Sound("spider_hiss")]),
             (name: "hold", secs: 0.18, ease: Snap, pose: Some((coil: 1.0, lift: 2)), tremble: 0.05),
             (name: "strike", secs: 0.07, ease: Linear, pose: Some((reach: 1.0, lift: 1)), acts: [
-                Strike((at: 29, reach: 9, damage: 12, harm: pierce, knock: 260, up: 0.3, stun: 0.3, from: 0.3, coat: Some("venom"))),
+                Strike((at: 42, reach: 20, damage: 20, harm: pierce, knock: 260, up: 0.3, stun: 0.3, from: 0.3, coat: Some("scorpion_venom"))),
                 Sound("swing"),
             ]),
-            (name: "hold out", secs: 0.04, ease: Snap, pose: Some((reach: 1.0))),
-            (name: "recover", secs: 0.14, ease: Linear, pose: Some(())),
+            (name: "hold out", secs: 0.05, ease: Snap, pose: Some((reach: 1.0))),
+            (name: "recover", secs: 0.16, ease: Linear, pose: Some(())),
         ]),
         // The big spider's web, from further off than it bites, with a
         // clear line: it turns its back on you and rears its abdomen up at

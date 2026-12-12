@@ -57,6 +57,14 @@
             (rate: 12, sparks: (count: 1, life: (0.5, 1.0), colors: [(200, 150, 240), (120, 190, 90)], speed: 5, spread: 0.6, gravity: -22, drag: 1, size: 1, glow: true)),
             (rate: 4, low: true, dir: (0, -1), sparks: (count: 1, life: (0.3, 0.7), colors: [(160, 80, 210), (90, 150, 70)], speed: 3, spread: 0.2, gravity: 200, size: 1)),
         ])),
+    // A scorpion's sting: worse than a spider's. It burns longer and it
+    // numbs your legs (slower, the more of it's in you); each sting tops it
+    // up. An antidote washes it out, as it does venom.
+    "scorpion_venom": (label: "Scorpion venom", secs: 8, color: (190, 60, 120), damage: 6, harm: poison, sticks: true, slow: 0.3,
+        look: (tint: (170, 100, 140), much: 0.5, throb: 0.6, glow: 0.05, shed: [
+            (rate: 12, sparks: (count: 1, life: (0.5, 1.0), colors: [(230, 130, 190), (150, 190, 80)], speed: 5, spread: 0.6, gravity: -22, drag: 1, size: 1, glow: true)),
+            (rate: 4, low: true, dir: (0, -1), sparks: (count: 1, life: (0.3, 0.7), colors: [(190, 70, 140), (110, 150, 60)], speed: 3, spread: 0.2, gravity: 200, size: 1)),
+        ])),
     // A slime's goo: it clings and clogs (slower, the more of you it's on),
     // and green goo catches fire.
     "slimy":  (label: "Slimy",  secs: 6,  color: (110, 210, 90), slow: 0.55, sticks: true, burn: 1.5),

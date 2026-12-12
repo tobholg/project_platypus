@@ -1,6 +1,6 @@
 // A crimson head: a zombie left to get up a second time, worse. Its skin
 // flushed dark red, its nails grown long; it doesn't shamble, it runs at
-// you, and grabs sooner. The last of it: killed, it stays dead (no
+// you, and lunges sooner. The last of it: killed, it stays dead (no
 // `rises`), and so does a head-off.
 // The hunched zombie's rig (assets/art/zombie_crimson.ron, its colours
 // flushed), on legs that run, its body in step with them: a loping
@@ -57,8 +57,8 @@
                (hip: (2.5, 2), lean: 1, gait: 0, knee: Forward),
                (hip: (-2.5, 1), lean: -8, gait: 1, knee: Forward, far: true),
            ]),
-    // Close in, it grabs sooner and harder.
-    moves: ["crimson_grab", "crimson_vomit"],
+    // Close in, it lunges from further and bites harder.
+    moves: ["crimson_lunge", "crimson_vomit"],
     unarmed: "crimson_claws",
     armless: "zombie_bite",
     stamina: 60,

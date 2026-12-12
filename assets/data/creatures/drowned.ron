@@ -55,7 +55,7 @@
            ]),
     // Close in, it grabs and bites (dash through its reach, or shake it
     // off).
-    moves: ["zombie_grab"],
+    moves: ["zombie_lunge"],
     unarmed: "rotten_claws",
     armless: "zombie_bite",
     stamina: 60,

@@ -1,12 +1,13 @@
 // A cave scorpion: low and armoured on eight legs, its pincers held out
 // ahead, its segmented tail curled up over its back, the sting aimed at
-// you when you're near. It keeps a tail's length off (30–38 cells, backing
-// away if you close in), draws its tail back, coiled and trembling, and
-// stings: the whole tail whipped over its back onto you (venom).
+// you when you're near. It's quick, and it keeps a tail's length off (44–56
+// cells: past a sword's reach, backing away if you close in), draws its
+// long tail back, coiled and trembling, and stings: the whole tail whipped
+// over its back onto you (its venom burns and slows; three stings kill).
 (
     name: "Cave scorpion",
     size: (24, 16),
-    health: 70,
+    health: 90,
     team: Enemy,
     kind: "insect",
     blood: "ichor",
@@ -32,13 +33,13 @@
            // tightening toward the tip: `grow`), ringed at every joint;
            // near enough, its end turns to point the sting at you.
            chains: [
-               (anchor: (-11, 4), links: 8, length: 5.5, rest: 105, curl: -5, grow: -6, jab: Some(5), stiff: 0.6, width: [5, 4, 3], color: Some((96, 62, 38)), rings: true,
-                tip: Some("scorpion_sting"), aims: Some(70), behind: true),
+               (anchor: (-11, 4), links: 12, length: 5.5, rest: 105, curl: -5, grow: -6, jab: Some(5), stiff: 0.6, width: [5, 4, 3], color: Some((96, 62, 38)), rings: true,
+                tip: Some("scorpion_sting"), aims: Some(110), behind: true),
            ]),
     movement: (
-        run_speed: 70,
-        ground_accel: 700,
-        ground_decel: 900,
+        run_speed: 125,
+        ground_accel: 1400,
+        ground_decel: 1800,
         jump_height: 20,
         air_jumps: 0,
         step_height: 6,
@@ -46,11 +47,11 @@
     ),
     poise: 22,
     heft: 1.4,
-    touch: (harm: pierce, damage: 5, knock: 160, stun: 0.1),
+    touch: (harm: pierce, damage: 8, knock: 160, stun: 0.1),
     // Its own moves (moves.ron).
     moves: ["scorpion_sting"],
     brain: (
         kind: "hunter",
-        params: (aggro: 350, close: Range(near: 30, far: 38), wander: (speed: 0.4, every: 2.5), senses: (dark: 0.8, smell: 60), tactics: (flee: 0.25)),
+        params: (aggro: 400, close: Range(near: 44, far: 56), wander: (speed: 0.4, every: 2.5), senses: (dark: 0.8, smell: 60), tactics: (flee: 0.25)),
     ),
 )
