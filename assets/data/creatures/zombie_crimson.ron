@@ -13,7 +13,7 @@
     // rolled for it, none put on it getting up again; the upright
     // zombie_classic wore them).
     bare_head: true,
-    size: (11, 22),
+    size: (9, 19),
     health: 160,
     team: Enemy,
     // (Mindless: walks into a painted wall of fire.)
@@ -50,12 +50,12 @@
     // still trailing; shins bare and flushed under its torn trousers.
     // (At the canon: hips 13 and 12 up, for a box 22 high.)
     // (Running, it lopes as the zombie does: `run`, long strides.)
-    legs: (view: Side, rig: true, in_step: true, reach: 16, upper: 0.5, step: 0.13, lift: 4, stride: 11, run: (17, 5, 0.2),
-           color: (58, 50, 66), joint: (76, 68, 84), shin: (160, 80, 68), outline: (16, 13, 14), width: [3.6, 3.1, 2.4], toes: 4,
+    legs: (view: Side, rig: true, in_step: true, reach: 13.6, upper: 0.5, step: 0.13, lift: 3.4, stride: 9.35, run: (17, 5, 0.2),
+           color: (58, 50, 66), joint: (76, 68, 84), shin: (160, 80, 68), outline: (16, 13, 14), width: [3.06, 2.63, 2.04], toes: 3.4,
            body: "zombie",
            each: [
-               (hip: (2.5, 2), lean: 1, gait: 0, knee: Forward),
-               (hip: (-2.5, 1), lean: -8, gait: 1, knee: Forward, far: true),
+               (hip: (2.12, 1.7), lean: 0.85, gait: 0, knee: Forward),
+               (hip: (-2.12, 0.85), lean: -6.8, gait: 1, knee: Forward, far: true),
            ]),
     // Close in, it lunges from further and bites harder.
     moves: ["crimson_lunge", "crimson_vomit"],
@@ -72,6 +72,6 @@
     pace: 0.15,
     brain: (
         kind: "hunter",
-        params: (aggro: 340, close: Walk(keep: 14.4, jump_to_reach: 22), attack: Swing(reach: 24.0, every: 0.9, combo: 2), wander: (speed: 0.25, every: 4.0), senses: (dark: 1.0, hearing: 1.4, smell: 160, memory: 10, behind: 0.6)),
+        params: (aggro: 340, close: Walk(keep: 12.24, jump_to_reach: 22), attack: Swing(reach: 20.4, every: 0.9, combo: 2), wander: (speed: 0.25, every: 4.0), senses: (dark: 1.0, hearing: 1.4, smell: 160, memory: 10, behind: 0.6)),
     ),
 )
