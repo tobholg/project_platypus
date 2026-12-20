@@ -376,16 +376,30 @@ fn sell_slot(mouse: Res<ButtonInput<MouseButton>>, held: Res<Held>, slot: Query<
 }
 
 /// What the merchant pays for a stack: half what anyone here sells one for
-/// (more for finer gear), a gold apiece for what nobody sells, nothing for
-/// plain blocks.
+/// (more for finer gear), a sensible base by item kind and rarity for
+/// gear/foci/tools nobody sells, a gold apiece for trinket/misc items, and
+/// nothing for plain blocks.
 pub fn worth(items: &Items, folk: &[&Villager], s: &Stack) -> u32 {
     let def = items.def(s.item);
     let n = s.count / items.unit(s.item);
     let price = folk.iter().flat_map(|v| &v.sells).filter(|(id, _)| *id == def.id).map(|(_, p)| *p).min();
+    let rarity = 1 + s.roll.rarity as u32;
     let each = match price {
-        Some(p) => (p / 2).max(1) * (1 + s.roll.rarity as u32),
+        Some(p) => (p / 2).max(1) * rarity,
         None if matches!(def.use_, Use::Block(_)) => 0,
-        None => 1,
+        None => {
+            let base = match &def.use_ {
+                Use::Focus { tier, .. } => 25 * (*tier as u32).max(1),
+                Use::Melee(_) | Use::Bow(_) => 20,
+                Use::Gun { .. } => 60,
+                Use::Mine { tier, .. } => 12 + (*tier as u32) / 4,
+                Use::Potion { .. } => 8,
+                Use::Vessel { .. } => 10,
+                _ if def.gear.is_some() => 18,
+                _ => 1,
+            };
+            base * rarity
+        }
     };
     n * each
 }
@@ -560,5 +574,7 @@ mod tests {
         assert_eq!(worth(&items, &folk, &Stack::new(torch, 7)), 7, "a gold apiece for what nobody sells");
         let dirt = items.id("block:dirt").expect("dirt");
         assert_eq!(worth(&items, &folk, &Stack::new(dirt, 16 * 50)), 0, "plain blocks fetch nothing");
+        let staff = items.id("void_staff").expect("void_staff");
+        assert!(worth(&items, &folk, &Stack::new(staff, 1)) >= 50, "unpriced foci fetch real gold, not 1g");
     }
 }

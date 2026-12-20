@@ -366,6 +366,8 @@ pub struct WorldPlan {
     pub island_forest: Forest,
     /// Crypts, castles, lake chests.
     pub structures: Structures,
+    /// Dark-fantasy cell-accurate sites (sanctuary, undertower, mansions, ruins, vaults).
+    pub sites: crate::sites::Sites,
     /// Chambers and tunnels underground.
     pub caves: Caves,
     /// The great ocean's width at each end.
@@ -798,10 +800,30 @@ impl WorldPlan {
         }
         list.extend(sunken(&surface, &water, &biomes, sh));
         let structures = Structures::new(list);
-        // (Perched pockets sealed from the chasms and the structures too.)
+        let sites = crate::sites::plan(&crate::sites::PlanCtx {
+            seed,
+            width,
+            ocean_w,
+            mid,
+            plain: (plain.0, plain.1),
+            start: start.dark,
+            surface: &surface,
+            water: &water,
+            biomes: &biomes,
+            band_floors,
+            scale,
+            taken_x: &|x, m| {
+                structures.near_column(x, m)
+                    || mouths.iter().any(|&mx| (mx - x).abs() <= m + 120)
+                    || spires.iter().any(|s| (s.x as i32 - x).abs() <= m + 40)
+            },
+        });
+        // (Perched pockets sealed from the chasms, structures and sites too.)
         caves.keep_pockets(|p| {
             let (sx, sy) = (p.rx as i32 + 6, p.ry as i32 + 6);
-            !structures.near_column(p.x as i32, sx + 30) && !(-sy..=sy).step_by(3).any(|dy| (-sx..=sx).step_by(3).any(|dx| chasms.iter().any(|c| c.open(p.x as i32 + dx, p.y as i32 + dy))))
+            !structures.near_column(p.x as i32, sx + 30)
+                && !sites.near_column(p.x as i32, sx + 30)
+                && !(-sy..=sy).step_by(3).any(|dy| (-sx..=sx).step_by(3).any(|dx| chasms.iter().any(|c| c.open(p.x as i32 + dx, p.y as i32 + dy))))
         });
 
         let forest = {
@@ -829,6 +851,7 @@ impl WorldPlan {
                         // (From where the chasm is at the surface: it wanders.)
                         && chasms.iter().all(|c| (x as f64 - c.at(at(x)).0).abs() > c.width * 1.5 + 120.0)
                         && !structures.near_column(x, 60)
+                        && !sites.surface_blocks(x, 24)
                         && water[i(x)] <= surface[i(x)]
                         && climate.ambient(x, surface[i(x)]) >= CONIFER_LINE
                         && (at(x - 5) - at(x + 5)).abs() < 12
@@ -904,7 +927,7 @@ impl WorldPlan {
             (a, b, surface[a as usize..b as usize].iter().copied().max().unwrap_or(sea_level))
         };
         let asteroids = crate::space::Space::plan(seed, width, sky_layers(band_floors[0], height, space).weightless.1, height + space - 1, (sw, sh), cw);
-        WorldPlan { seed, preset, width, height, space, asteroids, sea_level, band_floors, biomes, surface, plain, start, water, rugged, islands, chasms, stretches, climate, forest, island_forest, structures, caves, spires, ocean: ocean_w, ocean_floor, sunken_city, drifters, cloud_sea: (band_floors[0] as f64 + CLOUD_SEA_AT * (height - 1 - band_floors[0]) as f64) as i32 }
+        WorldPlan { seed, preset, width, height, space, asteroids, sea_level, band_floors, biomes, surface, plain, start, water, rugged, islands, chasms, stretches, climate, forest, island_forest, structures, sites, caves, spires, ocean: ocean_w, ocean_floor, sunken_city, drifters, cloud_sea: (band_floors[0] as f64 + CLOUD_SEA_AT * (height - 1 - band_floors[0]) as f64) as i32 }
     }
 
     /// How high rain and snow come in from: the sky band's floor (the
@@ -1134,7 +1157,7 @@ impl WorldPlan {
         for c in &self.caves.chambers {
             h = hash(&[h, c.x.to_bits() as u64, c.y.to_bits() as u64, c.rx.to_bits() as u64]);
         }
-        hash(&[h, self.structures.checksum()])
+        hash(&[h, self.structures.checksum(), self.sites.checksum()])
     }
 }
 

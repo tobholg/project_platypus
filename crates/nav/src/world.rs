@@ -78,7 +78,7 @@ impl NavWorld for WorldGrid<'_> {
                         let cell = c.get(lx, ly + k);
                         out[i + k] = (self.class(cell) == Occupancy::Solid).then(|| {
                             let ph = self.0.materials().phys(cell.material);
-                            (ph.hardness, ph.inert)
+                            (ph.dig_hardness(), ph.inert)
                         });
                     }
                 }

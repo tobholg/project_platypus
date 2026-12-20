@@ -19,6 +19,7 @@ pub mod lairs;
 pub mod land;
 pub mod minerals;
 pub mod plan;
+pub mod sites;
 pub mod structures;
 
 use std::sync::{Arc, OnceLock};
@@ -484,9 +485,60 @@ struct Ids {
     toxic_crust: MaterialId,
     platform: MaterialId,
     healroot: MaterialId,
+    cobblestone: MaterialId,
+    timber: MaterialId,
+    roof_tiles: MaterialId,
+    stone_wall: MaterialId,
+    wood_wall: MaterialId,
+    plaster: MaterialId,
+    leaded_glass: MaterialId,
+    stained_glass: MaterialId,
+    rose_glass: MaterialId,
+    glass: MaterialId,
 }
 
 impl Ids {
+    /// Map a compact `sites::SiteMat` to its live `MaterialId`.
+    fn site_mat(&self, m: sites::SiteMat) -> MaterialId {
+        use sites::SiteMat as S;
+        match m {
+            S::Keep | S::Air => self.air,
+            S::Ashlar => self.ashlar,
+            S::CryptStone => self.crypt_stone,
+            S::Cobblestone => self.cobblestone,
+            S::StoneWall => self.stone_wall,
+            S::Brick => self.brick,
+            S::CrackedStone => self.cracked_stone,
+            S::CrackedAshlar => self.cracked_ashlar,
+            S::FalseWall => self.false_wall,
+            S::FalseAshlar => self.false_ashlar,
+            S::Slate => self.slate,
+            S::Basalt => self.basalt,
+            S::Obsidian => self.obsidian,
+            S::Planks => self.planks,
+            S::WoodWall => self.wood_wall,
+            S::Timber => self.timber,
+            S::RoofTiles => self.roof_tiles,
+            S::Plaster => self.plaster,
+            S::Platform => self.platform,
+            S::LeadedGlass => self.leaded_glass,
+            S::StainedGlass => self.stained_glass,
+            S::RoseGlass => self.rose_glass,
+            S::Glass => self.glass,
+            S::Crystal => self.crystal,
+            S::Water => self.water,
+            S::Oil => self.oil,
+            S::Spikes => self.spikes,
+            S::Gravel => self.gravel,
+            S::Dirt => self.dirt,
+            S::Grass => self.grass,
+            S::Moss => self.moss,
+            S::Cobweb => self.cobweb,
+            S::GlowVine => self.glow_vine,
+            S::TallGrass => self.tall_grass,
+            S::Charcoal => self.charcoal,
+        }
+    }
     /// A structure's (wall, weak wall, illusory wall).
     fn style(&self, kind: StructureKind) -> (MaterialId, MaterialId, MaterialId) {
         match kind {
@@ -643,6 +695,16 @@ impl TerrainGen {
             crystal: mats.expect_id("crystal"),
             toxic_crust: mats.expect_id("toxic_crust"),
             platform: mats.expect_id("platform"),
+            cobblestone: mats.expect_id("cobblestone"),
+            timber: mats.expect_id("timber"),
+            roof_tiles: mats.expect_id("roof_tiles"),
+            stone_wall: mats.expect_id("stone_wall"),
+            wood_wall: mats.expect_id("wood_wall"),
+            plaster: mats.expect_id("plaster"),
+            leaded_glass: mats.expect_id("leaded_glass"),
+            stained_glass: mats.expect_id("stained_glass"),
+            rose_glass: mats.expect_id("rose_glass"),
+            glass: mats.expect_id("glass"),
         };
 
         let (ores, gems) = minerals::rules(&plan, mats);
@@ -1213,6 +1275,61 @@ impl TerrainGen {
         Some(c)
     }
 
+    /// Shade a cell belonging to a `sites::Site` with tile patterns (mortar,
+    /// shingles, mullions) without 8×8 corner-rounding distortion on gothic
+    /// arches and curved tracery, plus subtle organic grime & edge relief.
+    fn site_cell(&self, mut c: Cell, x: i32, y: i32, site: &sites::Site, back: bool) -> Cell {
+        let Some(tile) = &self.tiles[c.material.0 as usize] else { return c };
+        // Use square tile shading (`round: 0.0`, `outline: false`) so curved
+        // cell-accurate arches and pitched roofs keep their true silhouettes,
+        // then add subtle 1-cell dark edge outline on foreground exteriors.
+        let flat = platypus_sim::look::Tile { round: 0.0, outline: false, ..tile.clone() };
+        let open_at = |dx: i32, dy: i32| -> bool {
+            match site.cell_at(x + dx, y + dy) {
+                Some((fg, bg)) => {
+                    if back {
+                        bg == sites::SiteMat::Keep || bg == sites::SiteMat::Air
+                    } else {
+                        !fg.is_solid()
+                    }
+                }
+                None => true,
+            }
+        };
+        let a = platypus_sim::look::Around {
+            n: open_at(0, 1),
+            s: open_at(0, -1),
+            w: open_at(-1, 0),
+            e: open_at(1, 0),
+            nw: open_at(-1, 1),
+            ne: open_at(1, 1),
+            sw: open_at(-1, -1),
+            se: open_at(1, -1),
+            other: [false; 4],
+            below: 0,
+            above: 0,
+        };
+        if let Some(shade) = platypus_sim::look::shade(&flat, x, y, a) {
+            c.shade = shade;
+        }
+        if !back && (a.n || a.s || a.w || a.e) {
+            // Crisp dark-fantasy 1-cell masonry silhouette edge (lighter on
+            // sunlit top edge, darker on shadowed underside).
+            if a.n && !a.s {
+                c.shade = c.shade.saturating_add(16).min(245);
+            } else if a.s {
+                c.shade = c.shade.saturating_sub(26).max(12);
+            } else {
+                c.shade = c.shade.saturating_sub(14).max(16);
+            }
+        }
+        let blotch = (hash(&[self.plan.seed, 0xC43, x.div_euclid(4) as u64, y.div_euclid(4) as u64]) % 10_000) as f32 / 10_000.0;
+        if blotch < site.grime {
+            c.shade = c.shade.saturating_sub(18).max(10);
+        }
+        c
+    }
+
     fn background_at(&self, x: i32, y: i32, trees: &[&flora::Tree]) -> (MaterialId, Option<u8>) {
         self.background_of(x, y, trees, &mut 0)
     }
@@ -1222,6 +1339,12 @@ impl TerrainGen {
     /// not a tree's wood or leaves).
     fn background_of(&self, x: i32, y: i32, trees: &[&flora::Tree], tag: &mut u8) -> (MaterialId, Option<u8>) {
         let i = &self.ids;
+        // Dark-fantasy cell-accurate sites take priority over natural trees/back walls.
+        if let Some((_, bg, _)) = self.plan.sites.cell_at(x, y)
+            && bg != sites::SiteMat::Keep
+        {
+            return (i.site_mat(bg), None);
+        }
         // (Behind a chest, whatever would be there.)
         if let Some((g, kind)) = self.plan.structures.glyph_at(x, y).filter(|(g, _)| *g != Glyph::Chest) {
             return (if g == Glyph::Sky { i.air } else { i.style(kind).0 }, None);
@@ -1460,6 +1583,11 @@ impl TerrainGen {
         if y < 9 + (hash(&[plan.seed, 77, x as u64]) % 6) as i32 {
             return i.bedrock;
         }
+        if let Some((fg, _, _)) = plan.sites.cell_at(x, y)
+            && fg != sites::SiteMat::Keep
+        {
+            return i.site_mat(fg);
+        }
         if let Some((g, kind)) = plan.structures.glyph_at(x, y) {
             return self.built(g, kind, x, y);
         }
@@ -1690,7 +1818,7 @@ impl TerrainGen {
         const SOLID: u8 = 2;
         const SEEN: u8 = 4;
         let mats_solid = |c: Cell| !c.is_air() && self.solid[c.material.0 as usize];
-        let built = self.plan.structures.pieces_in(pos.x, pos.y).next().is_some();
+        let built = self.plan.structures.pieces_in(pos.x, pos.y).next().is_some() || self.plan.sites.has_in_chunk(pos.x, pos.y);
         let o = pos.origin();
         let inside = |x: i32, y: i32| (0..CHUNK).contains(&x) && (0..CHUNK).contains(&y);
         let mut state = vec![0u8; (W * W) as usize];
@@ -1749,7 +1877,7 @@ impl TerrainGen {
             if keep {
                 continue;
             }
-            if built && piece.iter().any(|&(x, y)| self.plan.structures.glyph_at(o.x + x, o.y + y).is_some()) {
+            if built && piece.iter().any(|&(x, y)| self.plan.structures.glyph_at(o.x + x, o.y + y).is_some() || self.plan.sites.cell_at(o.x + x, o.y + y).is_some()) {
                 continue;
             }
             // What it floats in: a liquid if it's in one, else air (plants
@@ -1775,7 +1903,7 @@ impl TerrainGen {
         let half = HERB[0].len() as i32 / 2;
         let at = |cells: &[Cell], lx: i32, ly: i32| cells[(ly * CHUNK + lx) as usize];
         let ground = |c: Cell| !c.is_air() && self.solid[c.material.0 as usize] && !self.plant[c.material.0 as usize];
-        let built = self.plan.structures.pieces_in(pos.x, pos.y).next().is_some();
+        let built = self.plan.structures.pieces_in(pos.x, pos.y).next().is_some() || self.plan.sites.has_in_chunk(pos.x, pos.y);
         for lx in half..CHUNK - half {
             let x = o.x + lx;
             let surface = self.surface_at(x);
@@ -1785,7 +1913,7 @@ impl TerrainGen {
                 if surface - y < HERB_DEPTH || !h.is_multiple_of(HERB_ONE_IN) || !at(cells, lx, ly).is_air() || !ground(at(cells, lx, ly - 1)) {
                     continue;
                 }
-                if built && self.plan.structures.glyph_at(x, y).is_some() {
+                if built && (self.plan.structures.glyph_at(x, y).is_some() || self.plan.sites.cell_at(x, y).is_some()) {
                     continue;
                 }
                 // (Not where something stands: a chest, a camp's cart.)
@@ -1932,7 +2060,7 @@ impl TerrainGen {
         if areas.is_empty() {
             return;
         }
-        let built = self.plan.structures.pieces_in(pos.x, pos.y).next().is_some();
+        let built = self.plan.structures.pieces_in(pos.x, pos.y).next().is_some() || self.plan.sites.has_in_chunk(pos.x, pos.y);
         // The chunk as generated, with a margin of three cells from the
         // chunks around (asked once each; the widest `near_open` below).
         const M: i32 = 3;
@@ -1958,7 +2086,7 @@ impl TerrainGen {
             for lx in 0..CHUNK {
                 let (x, y) = (o.x + lx, o.y + ly);
                 let Some(zone) = areas.iter().find(|a| a.contains(x as f32, y as f32)).map(|a| a.zone) else { continue };
-                if built && self.plan.structures.glyph_at(x, y).is_some() {
+                if built && (self.plan.structures.glyph_at(x, y).is_some() || self.plan.sites.cell_at(x, y).is_some()) {
                     continue;
                 }
                 let m = at(lx, ly);
@@ -2016,34 +2144,40 @@ impl TerrainGen {
         for s in &self.plan.structures.list {
             out.extend(s.spawns.iter().filter(|(x, y, _)| inside(&(*x, *y))).map(|&(x, y, what)| (CellPos::new(x, y), what)));
         }
+        // Dark-fantasy cell-accurate sites' spawns (NPCs, stations, chests, candles, guards).
+        for s in self.plan.sites.in_chunk(pos.x, pos.y) {
+            out.extend(s.spawns.iter().filter(|(x, y, _)| inside(&(*x, *y))).map(|&(x, y, what)| (CellPos::new(x, y), what)));
+        }
         for (s, piece) in self.plan.structures.pieces_in(pos.x, pos.y) {
-            // The dead keep crypts; castles are orcs'.
-            let guard = if s.kind == StructureKind::Crypt { "skeleton" } else { "orc" };
+            // The dead keep crypts; fallen knights and skeleton archers keep
+            // mountain castles.
             // (A chest's glyph is its bottom-left block of four, two by
             // two: its feet are a block in, its middle.)
             for (x, y) in piece.blocks_of(Glyph::Chest).map(|(x, y)| (x + BLOCK, y)).filter(inside) {
                 out.push((CellPos::new(x, y), Spawn::Chest));
             }
             for (x, y) in piece.blocks_of(Glyph::Spawn).map(|(x, y)| (x + BLOCK / 2, y)).filter(inside) {
-                // (One crypt guard in five is a necromancer: where it stands
-                // decides it, so a chunk made again brings the same.)
-                let necro = s.kind == StructureKind::Crypt && (x as i64 * 73_856_093 ^ y as i64 * 19_349_663).rem_euclid(5) == 0;
-                out.push((CellPos::new(x, y), Spawn::Creature(if necro { "necromancer" } else { guard })));
+                let h = (x as i64 * 73_856_093 ^ y as i64 * 19_349_663).rem_euclid(5);
+                let who = match s.kind {
+                    StructureKind::Crypt => if h == 0 { "necromancer" } else { "skeleton" },
+                    StructureKind::Castle => match h {
+                        0 => "skeleton_mage",
+                        1 | 2 => "skeleton_archer",
+                        _ => "armored_skeleton",
+                    },
+                    _ => "skeleton",
+                };
+                out.push((CellPos::new(x, y), Spawn::Creature(who)));
             }
             // Candles: lit, on the floor of their block, its middle.
             for (x, y) in piece.blocks_of(Glyph::Candle).map(|(x, y)| (x + BLOCK / 2, y)).filter(inside) {
                 out.push((CellPos::new(x, y), Spawn::Prop("candle")));
             }
-            // A crypt's heart is kept by a Fallen Templar; a castle's, until
-            // there are bosses, by a pack.
+            // A crypt's heart is kept by a Fallen Templar; a mountain castle's
+            // keep by a Dread Knight.
             for (x, y) in piece.blocks_of(Glyph::Boss).filter(inside) {
-                if s.kind == StructureKind::Crypt {
-                    out.push((CellPos::new(x + 3, y), Spawn::Creature("fallen_templar")));
-                    continue;
-                }
-                for dx in [-15, 3, 21] {
-                    out.push((CellPos::new(x + dx, y), Spawn::Creature(guard)));
-                }
+                let boss = if s.kind == StructureKind::Castle { "dread_knight" } else { "fallen_templar" };
+                out.push((CellPos::new(x + 3, y), Spawn::Creature(boss)));
             }
         }
         out
@@ -2540,10 +2674,13 @@ impl ChunkGenerator for TerrainGen {
     }
 
     fn village(&self) -> Option<(CellPos, CellPos)> {
-        let v = self.plan.structures.list.iter().find(|s| s.kind == StructureKind::Village)?;
-        let lo = v.pieces.iter().fold((i32::MAX, i32::MAX), |(x, y), p| (x.min(p.x), y.min(p.y)));
-        let hi = v.pieces.iter().fold((i32::MIN, i32::MIN), |(x, y), p| (x.max(p.x + p.w * BLOCK), y.max(p.y + p.h * BLOCK)));
-        Some((CellPos::new(lo.0, lo.1), CellPos::new(hi.0 - 1, hi.1 - 1)))
+        if let Some(v) = self.plan.structures.list.iter().find(|s| s.kind == StructureKind::Village) {
+            let lo = v.pieces.iter().fold((i32::MAX, i32::MAX), |(x, y), p| (x.min(p.x), y.min(p.y)));
+            let hi = v.pieces.iter().fold((i32::MIN, i32::MIN), |(x, y), p| (x.max(p.x + p.w * BLOCK), y.max(p.y + p.h * BLOCK)));
+            return Some((CellPos::new(lo.0, lo.1), CellPos::new(hi.0 - 1, hi.1 - 1)));
+        }
+        let (x0, y0, x1, y1) = self.plan.sites.sanctuary_bounds()?;
+        Some((CellPos::new(x0, y0), CellPos::new(x1 - 1, y1 - 1)))
     }
 
     fn landmarks(&self) -> Vec<(CellPos, String)> {
@@ -2557,11 +2694,12 @@ impl ChunkGenerator for TerrainGen {
             let (x0, y0, x1, y1) = rooms.iter().fold((i32::MAX, i32::MAX, i32::MIN, i32::MIN), |(x0, y0, x1, y1), p| (x0.min(p.x), y0.min(p.y), x1.max(p.x + p.w * BLOCK), y1.max(p.y + p.h * BLOCK)));
             (CellPos::new((x0 + x1) / 2, (y0 + y1) / 2), s.kind.name().to_string())
         });
+        let sites = self.plan.sites.list.iter().filter(|s| s.kind.is_landmark()).map(|s| (CellPos::new(s.anchor.0, s.anchor.1), s.kind.name().to_string()));
         // (The great halls: the middle of their vaults, between the lake
         // and the roof.)
         let halls = self.plan.caves.halls.iter().map(|h| (CellPos::new(h.x as i32, (self.plan.water_table(h.x as i32) + (h.y + h.ry) as i32) / 2), "great hall".to_string()));
         let seas = self.plan.caves.seas.iter().map(|s| (CellPos::new(s.x as i32, s.table), "underground sea".to_string()));
-        lairs.chain(built).chain(halls).chain(seas).collect()
+        lairs.chain(built).chain(sites).chain(halls).chain(seas).collect()
     }
 
     fn zone_at(&self, x: i32, y: i32) -> Option<&'static str> {
@@ -2708,6 +2846,7 @@ impl ChunkGenerator for TerrainGen {
                     m = self.growth_at(x, y).unwrap_or(m);
                 }
                 let structure = self.plan.structures.glyph_at(x, y).map(|(_, kind)| kind);
+                let site = self.plan.sites.cell_at(x, y);
                 let mut front = make(m, &mut rng, lx, ly);
                 if let Some(kind) = structure
                     && self.tiles[m.0 as usize].is_some()
@@ -2715,6 +2854,11 @@ impl ChunkGenerator for TerrainGen {
                     let block = (x.div_euclid(BLOCK), y.div_euclid(BLOCK));
                     let a = *looks.entry((block.0, block.1, false)).or_insert_with(|| self.around_block(block, m, false, &trees));
                     front = self.structure_cell(front, x, y, kind, false, a).unwrap_or(Cell::AIR);
+                } else if let Some((fg, _, s)) = site
+                    && fg != sites::SiteMat::Keep
+                    && self.tiles[m.0 as usize].is_some()
+                {
+                    front = self.site_cell(front, x, y, s, false);
                 }
                 cells.push(front);
                 let mut tag = 0;
@@ -2730,6 +2874,11 @@ impl ChunkGenerator for TerrainGen {
                     let block = (x.div_euclid(BLOCK), y.div_euclid(BLOCK));
                     let a = *looks.entry((block.0, block.1, true)).or_insert_with(|| self.around_block(block, b, true, &trees));
                     back = self.structure_cell(back, x, y, kind, true, a).unwrap_or(Cell::AIR);
+                } else if let Some((_, bg_m, s)) = site
+                    && bg_m != sites::SiteMat::Keep
+                    && self.tiles[b.0 as usize].is_some()
+                {
+                    back = self.site_cell(back, x, y, s, true);
                 }
                 bg.push(back);
             }
@@ -3640,7 +3789,7 @@ mod tests {
             .filter(|&x| p.climate.ambient(x, p.surface_at(x)) <= -5 && (p.surface_at(x + 6) - p.surface_at(x - 6)).abs() <= 6)
             .filter(|&x| p.water_at(x).is_none()) // (a frozen lake's bed is sand)
             .filter(|&x| !p.chasm_at(x, p.surface_at(x) - 1)) // (a chasm's mouth is air)
-            .filter(|&x| !p.structures.near_column(x, 375)) // (a castle's roof, its stair)
+            .filter(|&x| !p.structures.near_column(x, 375) && !p.sites.near_column(x, 24)) // (a castle's or site's footprint)
             .collect();
         assert!(cold.len() > 150, "some cold, gentle ground ({})", cold.len());
         let snow = m.expect_id("snow");

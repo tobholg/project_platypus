@@ -12,7 +12,9 @@
     size: (18, 62),
     health: 560,
     team: Enemy,
+    faction: "undead",
     kind: "undead",
+    loot: "dread_knight",
     // (Its armour and rags: fire bites it far less, and it rarely catches.)
     profile: {fire: 0.4},
     catches: 0.3,

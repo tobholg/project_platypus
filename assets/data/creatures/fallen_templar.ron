@@ -17,6 +17,7 @@
     team: Enemy,
     faction: "undead",
     kind: "undead",
+    loot: "fallen_templar",
     // (Its armour: fire bites it far less, and it rarely catches.)
     profile: {fire: 0.4},
     catches: 0.3,

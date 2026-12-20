@@ -134,6 +134,16 @@ fn main() {
         })
         .collect();
     println!("{} structures:\n  {}", st.len(), st.join("\n  "));
+    let si: Vec<String> = plan
+        .sites
+        .list
+        .iter()
+        .map(|s| {
+            let (x0, y0, x1, y1) = s.bbox();
+            format!("{} at {},{} ({}×{}, cells {x0},{y0}–{x1},{y1}, {} spawns)", s.kind.name(), s.anchor.0, s.anchor.1, s.w, s.h, s.spawns.len())
+        })
+        .collect();
+    println!("{} sites:\n  {}", si.len(), si.join("\n  "));
     let zones: Vec<String> = plan.caves.areas.iter().map(|a| format!("{} at {:.0},{:.0} ({:.0} × {:.0})", a.zone.name(), a.x, a.y, a.rx * 2.0, a.ry * 2.0)).collect();
     println!("{} chambers, {} tunnels; underground biomes:\n  {}", plan.caves.chambers.len(), plan.caves.tunnels.len(), zones.join("\n  "));
 

@@ -96,7 +96,8 @@
     (kind: "scorpion", place: Surface, biomes: ["desert"], most: 2, rate: 0.12),
     // (Not for now: the user, 2026-10-18.)
     // (kind: "tyrant", place: Surface, biomes: ["jungle", "deep forest"], most: 1, rate: 0.01, away: 3000),
-    (kind: "strider", place: Surface, biomes: ["desert", "mountains", "tundra"], most: 1, rate: 0.015, away: 2500),
+    // (Soft-quarantined from surface wilds for dark-fantasy cohesion; still in Arena/Bestiary.)
+    // (kind: "strider", place: Surface, biomes: ["desert", "mountains", "tundra"], most: 1, rate: 0.015, away: 2500),
 
     // ---- Under the ground, layer by layer (the depth bands: lairs.ron's
     // lairs likewise). The Burrows (the shallow caves and the underground
