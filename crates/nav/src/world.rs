@@ -33,29 +33,49 @@ impl Grid for WorldGrid<'_> {
     fn occupancy(&self, x: i32, y: i32) -> Occupancy {
         match self.0.get(CellPos::new(x, y)) {
             None => Occupancy::Solid,
-            // (Sand still falling, a stream of it: you walk through.)
-            Some(c) => {
-                let occ = self.class(c);
-                // Thin layers of loose light debris (wood chips, charcoal, broken
-                // twigs) resting directly on top of water shouldn't act like a solid
-                // bridge under a creature's feet — dunk straight through into liquid!
-                if occ == Occupancy::Solid && c.flags & platypus_sim::cell::flags::LOOSE != 0 {
-                    let ph = self.0.materials().phys(c.material);
-                    if ph.density < 1000
-                        && (1..=3).any(|d| {
-                            self.0.get(CellPos::new(x, y - d)).is_some_and(|b| self.0.materials().phys(b.material).kind == Kind::Liquid)
-                        })
-                    {
-                        return Occupancy::Liquid;
-                    }
-                }
-                occ
-            }
+            Some(c) => self.cell_occupancy(x, y, c),
         }
     }
 }
 
 impl WorldGrid<'_> {
+    #[inline]
+    fn cell_occupancy(&self, x: i32, y: i32, c: platypus_sim::Cell) -> Occupancy {
+        let occ = self.class(c);
+        // Loose light debris (wood chips, broken planks) and light powders (ash,
+        // charcoal, guano) floating on top of a denser liquid must never act
+        // like a walkable solid bridge or prop up corpses/skeleton remains on
+        // the water surface — dunk straight through into liquid!
+        if occ == Occupancy::Solid && self.floating_on_liquid(x, y, c) {
+            return Occupancy::Liquid;
+        }
+        occ
+    }
+
+    #[inline]
+    fn floating_on_liquid(&self, x: i32, y: i32, c: platypus_sim::Cell) -> bool {
+        let ph = self.0.materials().phys(c.material);
+        let loose_or_powder = ph.kind == Kind::Powder || c.flags & platypus_sim::cell::flags::LOOSE != 0;
+        if !loose_or_powder {
+            return false;
+        }
+        for d in 1..=8 {
+            let Some(b) = self.0.get(CellPos::new(x, y - d)) else {
+                return false;
+            };
+            let bph = self.0.materials().phys(b.material);
+            if bph.kind == Kind::Liquid && bph.density > ph.density {
+                return true;
+            }
+            if bph.kind == Kind::Static && b.flags & platypus_sim::cell::flags::LOOSE == 0 {
+                return false;
+            }
+            if bph.kind == Kind::Empty {
+                return false;
+            }
+        }
+        false
+    }
     #[inline]
     fn class(&self, c: platypus_sim::Cell) -> Occupancy {
         // (What's held by something living, a slime's goo: bodies pass
@@ -92,7 +112,7 @@ impl NavWorld for WorldGrid<'_> {
                     let (lx, ly) = p.local();
                     for k in 0..run {
                         let cell = c.get(lx, ly + k);
-                        out[i + k] = (self.class(cell) == Occupancy::Solid).then(|| {
+                        out[i + k] = (self.cell_occupancy(x, y + k as i32, cell) == Occupancy::Solid).then(|| {
                             let ph = self.0.materials().phys(cell.material);
                             (ph.dig_hardness(), ph.inert)
                         });
@@ -106,7 +126,7 @@ impl NavWorld for WorldGrid<'_> {
     fn solid_cell(&self, x: i32, y: i32) -> Option<(u8, bool)> {
         match self.0.get(CellPos::new(x, y)) {
             None => Some((255, true)),
-            Some(c) if self.class(c) == Occupancy::Solid => {
+            Some(c) if self.cell_occupancy(x, y, c) == Occupancy::Solid => {
                 let p = self.0.materials().phys(c.material);
                 Some((p.dig_hardness(), p.inert))
             }
@@ -126,7 +146,7 @@ impl NavWorld for WorldGrid<'_> {
                 Some(c) => {
                     let (lx, ly) = p.local();
                     for k in 0..run {
-                        out[i + k] = self.class(c.get(lx, ly + k));
+                        out[i + k] = self.cell_occupancy(x, y + k as i32, c.get(lx, ly + k));
                     }
                 }
             }
@@ -174,5 +194,53 @@ mod tests {
         assert_eq!(at(3), Occupancy::Empty, "loose rock falling");
         assert_eq!(at(4), Occupancy::Solid, "loose rock at rest");
         assert_eq!(at(5), Occupancy::Solid, "rock");
+    }
+
+    #[test]
+    fn floating_powder_and_debris_on_water_are_liquid_not_walkable() {
+        let mats = MaterialTable::from_ron(include_str!("../../../assets/data/materials.ron")).unwrap();
+        let water = mats.expect_id("water");
+        let ash = mats.expect_id("ash");
+        let charcoal = mats.expect_id("charcoal");
+        let guano = mats.expect_id("guano");
+        let wood = mats.expect_id("wood");
+        let ice = mats.expect_id("ice");
+        let stone = mats.expect_id("stone");
+        let sand = mats.expect_id("sand");
+        let mut w = World::new(1, std::sync::Arc::new(mats));
+        w.insert_chunk(Chunk::filled(ChunkPos::new(0, 0), Cell::AIR));
+        // Pool of water in y = 1..=6.
+        for x in 1..=8 {
+            for y in 1..=6 {
+                w.set(CellPos::new(x, y), Cell::new(water, 128));
+            }
+        }
+        // Floating light powders & loose wood on top of water.
+        w.set(CellPos::new(1, 7), Cell::new(ash, 128));
+        w.set(CellPos::new(1, 8), Cell::new(ash, 128));
+        w.set(CellPos::new(2, 7), Cell::new(charcoal, 128));
+        w.set(CellPos::new(3, 7), Cell::new(guano, 128));
+        let mut chip = Cell::new(wood, 128);
+        chip.flags |= flags::LOOSE;
+        w.set(CellPos::new(4, 7), chip);
+        // Solid anchored ice & planks over water stay walkable!
+        w.set(CellPos::new(5, 7), Cell::new(ice, 128));
+        w.set(CellPos::new(6, 7), Cell::new(wood, 128));
+        // Ash on stone floor stays solid!
+        w.set(CellPos::new(7, 6), Cell::new(stone, 128));
+        w.set(CellPos::new(7, 7), Cell::new(ash, 128));
+        // Sand at the bottom of water (heavier than water) stays solid!
+        w.set(CellPos::new(8, 1), Cell::new(sand, 128));
+
+        let g = WorldGrid(&w);
+        assert_eq!(g.occupancy(1, 7), Occupancy::Liquid, "ash on water sinks through");
+        assert_eq!(g.occupancy(1, 8), Occupancy::Liquid, "stacked ash on water sinks through");
+        assert_eq!(g.occupancy(2, 7), Occupancy::Liquid, "charcoal on water sinks through");
+        assert_eq!(g.occupancy(3, 7), Occupancy::Liquid, "guano on water sinks through");
+        assert_eq!(g.occupancy(4, 7), Occupancy::Liquid, "loose wood chip on water sinks through");
+        assert_eq!(g.occupancy(5, 7), Occupancy::Solid, "frozen ice over water stays walkable");
+        assert_eq!(g.occupancy(6, 7), Occupancy::Solid, "anchored wood bridge stays walkable");
+        assert_eq!(g.occupancy(7, 7), Occupancy::Solid, "ash on solid stone stays solid");
+        assert_eq!(g.occupancy(8, 1), Occupancy::Solid, "sand under water stays solid");
     }
 }

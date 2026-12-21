@@ -647,24 +647,48 @@ impl Limp {
             p.tick_angle = p.angle;
         }
         if self.asleep {
-            return;
+            // Wake if the solid floor supporting this ragdoll/rubble vanished
+            // (mined away, melted ice, or dissolved crust over water).
+            let piece_supported = |p: &Piece| {
+                let (s, c) = p.angle.sin_cos();
+                p.samples.is_empty()
+                    || p.samples.iter().any(|v| {
+                        let w = p.pos + Vec2::new(v.x * c - v.y * s, v.x * s + v.y * c);
+                        let (x, y) = (w.x.floor() as i32, w.y.floor() as i32);
+                        grid.solid(x, y) || grid.solid(x, y - 1)
+                    })
+            };
+            let supported = gravity <= 0.0
+                || if self.joints.is_empty() {
+                    self.pieces.iter().all(piece_supported)
+                } else {
+                    self.pieces.iter().any(piece_supported)
+                };
+            if supported {
+                return;
+            }
+            self.asleep = false;
+            self.still = 0;
         }
         let h = DT / subs as f32;
         // (Drag and spin kept by the tick, not the substep: the same in
         // fewer, longer ones.)
         let k = SUBSTEPS as f32 / subs as f32;
         let (air, spin_kept) = if subs == SUBSTEPS { (AIR, SPIN_KEPT) } else { (AIR.powf(k), SPIN_KEPT.powf(k)) };
+        let (water_drag, water_spin) = if subs == SUBSTEPS { (0.92, 0.90) } else { (0.92f32.powf(k), 0.90f32.powf(k)) };
         let mut touching = Vec::with_capacity(self.pieces.len());
         // (Edge points tested, and those with no way out of the cells
         // they're in: buried, in rock or deep sand.)
         let (mut tested, mut trapped) = (0usize, 0usize);
         for _ in 0..subs {
             for p in &mut self.pieces {
-                let v = ((p.pos - p.prev) * air).clamp_length_max(FASTEST * h);
-                let w = (p.angle - p.prev_angle) * spin_kept;
+                let wet = grid.occupancy(p.pos.x.floor() as i32, p.pos.y.floor() as i32) == platypus_physics::Occupancy::Liquid;
+                let (drag, sdrag, g) = if wet { (water_drag, water_spin, gravity * 0.42) } else { (air, spin_kept, gravity) };
+                let v = ((p.pos - p.prev) * drag).clamp_length_max(FASTEST * h);
+                let w = (p.angle - p.prev_angle) * sdrag;
                 p.prev = p.pos;
                 p.prev_angle = p.angle;
-                p.pos += v + Vec2::new(0.0, -gravity * h * h);
+                p.pos += v + Vec2::new(0.0, -g * h * h);
                 p.angle += w;
             }
             touching.clear();
@@ -944,5 +968,38 @@ mod tests {
         let gap = (pb.pos + rot(Vec2::new(-2.0, 0.0), pb.angle)).distance(pa.pos + rot(Vec2::new(2.0, 0.0), pa.angle));
         assert!(gap < 0.3, "the joint holds: {gap}");
         assert!(pa.pos.y > 1.0 && pb.pos.y > 1.0, "both on the floor");
+    }
+
+    #[test]
+    fn sleeping_ragdoll_wakes_when_floor_vanishes_and_sinks_in_water() {
+        struct Pool {
+            solid_surface: bool,
+        }
+        impl Grid for Pool {
+            fn occupancy(&self, _x: i32, y: i32) -> Occupancy {
+                if y < -20 {
+                    Occupancy::Solid
+                } else if self.solid_surface && y == 0 {
+                    Occupancy::Solid
+                } else if y <= 0 {
+                    Occupancy::Liquid
+                } else {
+                    Occupancy::Empty
+                }
+            }
+        }
+        let mut limp = Limp { pieces: vec![square(Vec2::new(0.0, 10.0))], joints: Vec::new(), root: 0, still: 0, asleep: false, subs: SUBSTEPS as u8 };
+        let frozen = Pool { solid_surface: true };
+        for _ in 0..400 {
+            limp.step(&frozen, 1350.0);
+        }
+        assert!(limp.asleep, "rests on frozen surface");
+        assert!(limp.pieces[0].pos.y > 2.0, "on top of y=0 surface");
+
+        let thawed = Pool { solid_surface: false };
+        for _ in 0..600 {
+            limp.step(&thawed, 1350.0);
+        }
+        assert!(limp.pieces[0].pos.y < -15.0, "woke and sank to the pool floor: {}", limp.pieces[0].pos.y);
     }
 }
