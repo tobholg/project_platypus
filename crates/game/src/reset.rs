@@ -104,6 +104,8 @@ type WorldThing = Or<(
     With<crate::props::Thrown>,
     With<crate::archery::Arrow>,
     With<crate::light::PlantedTorch>,
+    With<crate::hanging::HangingChain>,
+    With<crate::hanging::FallingPayload>,
 )>;
 
 fn reset(world: &mut World) {

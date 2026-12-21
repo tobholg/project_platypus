@@ -161,6 +161,15 @@ struct Call {
 /// Cornered: a wall at its back and what it fights within this (cells).
 const CORNERED: f32 = 60.0;
 
+/// An audible world event (clanking hanging chains, crashing iron cages)
+/// that nearby guards can hear through `senses::perceive`.
+#[derive(Message, Clone, Copy, Debug)]
+pub struct SoundAlert {
+    pub at: Vec2,
+    pub reach: f32,
+    pub sure: f32,
+}
+
 /// A noise this tick: where, how far it carries (cells), and how much
 /// it makes a listener sure something's there (a share of the way to
 /// hunting: a lump for a noise once, a second's worth for one going on).
@@ -248,6 +257,7 @@ pub fn perceive(
     mut felt: MessageReader<crate::combat::Felt>,
     mut blasts: MessageReader<crate::fx::Explosion>,
     mut landed: MessageReader<crate::creatures::Landed>,
+    mut alerts: MessageReader<SoundAlert>,
     display: Res<crate::display::Display>,
     shroud: Res<crate::light::VisibilityShroud>,
     mut exposure: ResMut<Exposure>,
@@ -265,6 +275,9 @@ pub fn perceive(
     }
     for b in blasts.read() {
         noises.push(Noise { at: b.at, reach: 200.0 + b.radius * 12.0, sure: 0.0 });
+    }
+    for a in alerts.read() {
+        noises.push(Noise { at: a.at, reach: a.reach, sure: a.sure });
     }
     for l in landed.read() {
         if let Ok((_, k, t, ..)) = quarry.get(l.entity)

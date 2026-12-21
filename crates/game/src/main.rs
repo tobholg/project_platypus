@@ -43,6 +43,7 @@ mod gold;
 mod pickups;
 mod cursor;
 mod hands;
+mod hanging;
 mod hazards;
 mod breath;
 mod guns;
@@ -213,7 +214,7 @@ fn main() {
         .add_plugins(zerog::ZeroGPlugin)
         .add_plugins(space::SpacePlugin)
         .add_plugins((reset::ResetPlugin, clock::ClockPlugin, gold::GoldPlugin, hearts::HeartsPlugin, breath::BreathPlugin, kick::KickPlugin, traps::TrapsPlugin, hazards::HazardsPlugin, death::DeathPlugin, talk::TalkPlugin, events::EventsPlugin, show::ShowPlugin, display::DisplayPlugin, pickups::PickupsPlugin, cursor::CursorPlugin))
-        .add_plugins((tempo::TempoPlugin, potion::PotionPlugin, screen_fx::ScreenFxPlugin, cloth::ClothPlugin, healing::HealingPlugin))
+        .add_plugins((tempo::TempoPlugin, potion::PotionPlugin, screen_fx::ScreenFxPlugin, cloth::ClothPlugin, healing::HealingPlugin, hanging::HangingPlugin))
         .add_plugins((settings::SettingsPlugin, sound::SoundPlugin))
         .add_plugins(backdrop::BackdropPlugin)
         .insert_resource(mode)

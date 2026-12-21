@@ -504,9 +504,17 @@ fn smash_props(
         let u01 = |r: &mut platypus_sim::rng::Rng| (r.next_u32() % 10_000) as f32 / 10_000.0;
 
         // 1. Sample rich shard & splinter colors directly from the prop's own palette.
-        let is_pot = def.id == "potted_plant";
-        let shard_palette: Vec<(u8, u8, u8)> = if is_pot {
+        let is_pot = def.id == "potted_plant" || def.id == "stone_urn";
+        let is_armor = def.id == "armor_stand";
+        let is_rack = def.id == "weapon_rack";
+        let shard_palette: Vec<(u8, u8, u8)> = if def.id == "stone_urn" {
+            vec![(176, 162, 144), (142, 130, 114), (108, 98, 86), (168, 134, 72)]
+        } else if is_pot {
             vec![(170, 86, 52), (200, 110, 70), (220, 136, 92), (80, 168, 70), (54, 130, 54)]
+        } else if is_armor {
+            vec![(206, 212, 224), (158, 164, 178), (116, 120, 134), (76, 80, 92), (122, 74, 48)]
+        } else if is_rack {
+            vec![(168, 118, 66), (132, 90, 48), (210, 216, 228), (152, 158, 172), (196, 158, 66)]
         } else if def.id == "barrel" {
             vec![(176, 124, 70), (140, 96, 52), (104, 68, 38), (70, 44, 24), (112, 114, 124)]
         } else {
@@ -572,9 +580,11 @@ fn smash_props(
 
         // 4. Bespoke material-accurate smash foley + light tactile camera bump!
         let p_var = 0.93 + u01(&mut rng) * 0.16;
-        let smash_sfx = if is_pot {
+        let smash_sfx = if is_armor {
+            "armor_smash"
+        } else if is_pot {
             "pot_smash"
-        } else if def.id == "barrel" {
+        } else if def.id == "barrel" || is_rack {
             "barrel_smash"
         } else {
             "crate_smash"

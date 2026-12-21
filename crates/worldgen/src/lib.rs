@@ -200,6 +200,21 @@ pub trait ChunkGenerator: Send + Sync {
     }
 }
 
+/// Physical ceiling-anchored hanging props powered by Verlet chains (`hanging.rs`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum HangingKind {
+    /// Loose dangling iron dungeon chain (brush past -> sways & clinks).
+    Chain,
+    /// Heavy thick iron anchor chain (brush past -> sways; hold W to climb & swing).
+    ClimbChain,
+    /// Heavy wrought-iron hanging prison cage (sways sluggishly, cuttable to drop onto foes!).
+    Cage,
+    /// Grand flaming wrought-iron wheel chandelier (swaying LightSource, cuttable blunt+fire drop!).
+    Chandelier,
+    /// Wrought-iron hanging lantern (swaying LightSource, cuttable!).
+    Lantern,
+}
+
 /// What the world puts somewhere that isn't cells, at a place (the feet:
 /// bottom middle).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -216,6 +231,9 @@ pub enum Spawn {
     Prop(&'static str),
     /// A crafting station, by id (crafting.ron): the village smithy's anvil.
     Station(&'static str),
+    /// A ceiling-anchored interactive Verlet chain, hanging cage, or swaying
+    /// chandelier/lantern (`length` in world cells).
+    Hanging(HangingKind, u16),
     /// A drifter (a rock floating free about a sky island, held up by its
     /// aerolite): the box it's in (from here, its bottom-left: width,
     /// height); the game takes its cells over and moves them.
@@ -3722,7 +3740,7 @@ mod tests {
                         match what {
                             Spawn::Chest => chests_seen.push(p),
                             Spawn::Creature(_) => spawns.push(p),
-                            Spawn::Prop(_) | Spawn::Keeper(_) | Spawn::Station(_) | Spawn::Drifter(..) => {}
+                            Spawn::Prop(_) | Spawn::Keeper(_) | Spawn::Station(_) | Spawn::Hanging(..) | Spawn::Drifter(..) => {}
                         }
                     }
                 }
