@@ -338,6 +338,9 @@ struct Overlay {
 struct Solved {
     /// The grid, for easing the next frame from.
     previous: grid::Previous,
+    /// Effective visibility shroud (LOS + blast reveals) for self-luminous
+    /// layers drawn above `Z_LIGHT` (glowfish, swimmers' glow, sparkles).
+    vis_mask: Vec<f32>,
     /// Where gems and the like glint this frame, and in what colour.
     glints: Vec<(CellPos, grid::Rgb)>,
     light: Vec<u8>,
@@ -348,6 +351,34 @@ struct Solved {
     center: Vec2,
     extent: Vec2,
     took: Duration,
+}
+
+/// Latest player line-of-sight visibility shroud (0 = unseen enclosed room or
+/// buried cave, 1 = visible / blast-illuminated). Sampled by self-luminous
+/// canvases drawn above `Z_LIGHT` (glowfish shoals, bioluminescent swimmers,
+/// drifting sparkles) so they never bleed through solid rock or closed rooms.
+#[derive(Resource, Default)]
+pub struct VisibilityShroud {
+    origin: CellPos,
+    texel: i32,
+    w: usize,
+    h: usize,
+    vis: Vec<f32>,
+    enabled: bool,
+}
+
+impl VisibilityShroud {
+    pub fn at(&self, pos: Vec2) -> f32 {
+        if !self.enabled || self.texel <= 0 || self.w == 0 || self.h == 0 {
+            return 1.0;
+        }
+        let tx = ((pos.x - self.origin.x as f32) / self.texel as f32).floor() as i32;
+        let ty = ((pos.y - self.origin.y as f32) / self.texel as f32).floor() as i32;
+        if tx < 0 || ty < 0 || tx as usize >= self.w || ty as usize >= self.h {
+            return 1.0;
+        }
+        self.vis[ty as usize * self.w + tx as usize]
+    }
 }
 
 /// Where there's water open to the sky over the light grid, for its
@@ -404,6 +435,7 @@ impl Plugin for LightPlugin {
             .init_resource::<torch::OffLight>()
             .init_resource::<Glints>()
             .init_resource::<Lit>()
+            .init_resource::<VisibilityShroud>()
             .init_resource::<WaterMask>()
             .add_systems(Update, glimmer)
             .add_systems(Startup, torch::load_off_hand)
@@ -844,7 +876,7 @@ fn compute_light(
     flashes: Res<Flashes>,
     zoom: Res<Zoom>,
     time: Res<Time>,
-    (cursor, off_light, fixed, mut glints, mut cones, gloom, mut lit, mut water_mask, haunts, switched, beams, free, active_doors): (Res<CursorWorld>, Res<torch::OffLight>, Res<Time<Fixed>>, ResMut<Glints>, ResMut<Cones>, Res<Gloom>, ResMut<Lit>, ResMut<WaterMask>, Res<crate::creatures::haunt::Haunts>, Res<switch::Switch>, Query<(&GlobalTransform, &crate::hands::lights::BeamLight)>, Res<crate::camera::FreeCamera>, Option<Res<crate::hands::ActiveDoors>>),
+    (cursor, off_light, fixed, mut glints, mut cones, gloom, mut lit, mut shroud, mut water_mask, haunts, switched, beams, free, active_doors): (Res<CursorWorld>, Res<torch::OffLight>, Res<Time<Fixed>>, ResMut<Glints>, ResMut<Cones>, Res<Gloom>, ResMut<Lit>, ResMut<VisibilityShroud>, ResMut<WaterMask>, Res<crate::creatures::haunt::Haunts>, Res<switch::Switch>, Query<(&GlobalTransform, &crate::hands::lights::BeamLight)>, Res<crate::camera::FreeCamera>, Option<Res<crate::hands::ActiveDoors>>),
     mut overlay: ResMut<Overlay>,
     mut pending: ResMut<Pending>,
     mut metrics: ResMut<LightMetrics>,
@@ -855,6 +887,7 @@ fn compute_light(
     mut sprites: Query<(&mut Transform, &mut Visibility), Without<MainCamera>>,
 ) {
     let started = Instant::now();
+    shroud.enabled = toggles.enabled;
     for e in [overlay.light, overlay.glow] {
         if let Ok((_, mut vis)) = sprites.get_mut(e) {
             *vis = if toggles.enabled { Visibility::Inherited } else { Visibility::Hidden };
@@ -885,13 +918,19 @@ fn compute_light(
         };
         let t1 = Instant::now();
         glints.0.append(&mut done.glints);
+        let vis_mask = std::mem::take(&mut done.vis_mask);
         pending.1 = Some(show(done, &mut overlay, &mut metrics, &mut assets, &mut sprites, &mut water_mask));
         phase("main: show", t1);
-        if lit.want
-            && let Some(p) = &pending.1
-        {
-            lit.want = false;
-            lit.view = Some(LitView { origin: p.origin, texel: p.texel, w: p.w, h: p.h, light: p.light.iter().map(|c| c[0].max(c[1]).max(c[2])).collect() });
+        if let Some(p) = &pending.1 {
+            shroud.origin = p.origin;
+            shroud.texel = p.texel;
+            shroud.w = p.w;
+            shroud.h = p.h;
+            shroud.vis = vis_mask;
+            if lit.want {
+                lit.want = false;
+                lit.view = Some(LitView { origin: p.origin, texel: p.texel, w: p.w, h: p.h, light: p.light.iter().map(|c| c[0].max(c[1]).max(c[2])).collect() });
+            }
         }
     }
     let world = &sim.world;
@@ -1241,7 +1280,11 @@ fn compute_light(
         phase("task: water", tp);
         phase("task: all", started);
         let took = started.elapsed();
-        Solved { previous: g.into_previous(spread), glints, light, glow, water, size: UVec2::new(w as u32, h as u32), center, extent: Vec2::new(gw, gh), took }
+        let vis_mask: Vec<f32> = match &blast_vis {
+            Some(bv) => g.vis.iter().zip(bv).map(|(&a, &b)| a.max(b)).collect(),
+            None => g.vis.clone(),
+        };
+        Solved { previous: g.into_previous(spread), vis_mask, glints, light, glow, water, size: UVec2::new(w as u32, h as u32), center, extent: Vec2::new(gw, gh), took }
     }));
     phase_report();
 }

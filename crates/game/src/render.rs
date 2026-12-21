@@ -1137,6 +1137,7 @@ fn sparkle(
     mut commands: Commands,
     time: Res<Time>,
     gfx: Res<ChunkGfxs>,
+    shroud: Res<crate::light::VisibilityShroud>,
     camera: Query<(&GlobalTransform, &ChunkLoader), With<MainCamera>>,
     mut live: Query<(Entity, &mut Sparkle, &mut Sprite, &mut Transform)>,
     mut seed: Local<u64>,
@@ -1151,7 +1152,7 @@ fn sparkle(
         }
         count += 1;
         tf.translation += (s.vel * dt).extend(0.0);
-        let a = (std::f32::consts::PI * s.age / s.life).sin();
+        let a = (std::f32::consts::PI * s.age / s.life).sin() * shroud.at(tf.translation.truncate());
         sprite.color = Color::srgba(s.rgb[0], s.rgb[1], s.rgb[2], a);
     }
     let Ok((tf, loader)) = camera.single() else { return };
@@ -1172,6 +1173,9 @@ fn sparkle(
                     return;
                 }
                 let at = Vec2::new(o.x as f32 + gl.x as f32 + 0.5, o.y as f32 + gl.y as f32 + 0.5);
+                if shroud.at(at) < 0.15 {
+                    continue;
+                }
                 if roll() < dt / 60.0 {
                     let rgb = gl.rgb.map(|c| (c as f32 / 255.0 * 0.7 + 0.3).min(1.0));
                     let vel = Vec2::new((roll() - 0.5) * 6.0, 3.0 + roll() * 6.0);

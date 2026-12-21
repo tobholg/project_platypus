@@ -853,6 +853,7 @@ fn fin(a: Vec2, b: Vec2, tip: Vec2, c: [u8; 4], out: &mut Vec<(IVec2, [u8; 4])>)
 /// top), its glow over them.
 fn draw(
     mut commands: Commands,
+    shroud: Res<crate::light::VisibilityShroud>,
     mut body: ResMut<BodyCanvas>,
     mut glow: ResMut<GlowCanvas>,
     mut images: ResMut<Assets<Image>>,
@@ -1047,7 +1048,11 @@ fn draw(
     }
     if let Some(mut px) = glow.0.frame(&mut commands, &mut images, &mut sprites, eye, half, !lights.is_empty()) {
         for (p, c) in &lights {
-            px.put(p.x, p.y, *c);
+            let vis = shroud.at(Vec2::new(p.x as f32 + 0.5, p.y as f32 + 0.5));
+            if vis < 0.02 {
+                continue;
+            }
+            px.put(p.x, p.y, [c[0], c[1], c[2], (c[3] as f32 * vis) as u8]);
         }
     }
 }

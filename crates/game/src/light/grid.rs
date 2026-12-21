@@ -841,6 +841,9 @@ impl LightGrid {
     pub fn glints(&self, dt: f32, seed: u64) -> Vec<(CellPos, Rgb)> {
         let mut out = Vec::new();
         for (i, g) in self.glint.iter().enumerate() {
+            if self.vis[i] < 0.15 {
+                continue;
+            }
             let Some((at, color, any)) = g else { continue };
             let lit = |v: &Rgb| v.iter().copied().fold(0.0f32, f32::max);
             let b = lit(&self.direct[i]).max(lit(&self.seed[i])).max(if *any { lit(&self.light[i]) * SPARKLE_GAIN } else { 0.0 });

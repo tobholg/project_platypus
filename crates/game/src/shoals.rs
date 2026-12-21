@@ -323,6 +323,7 @@ fn show(
     mut commands: Commands,
     time: Res<Time>,
     shoals: Res<Shoals>,
+    shroud: Res<crate::light::VisibilityShroud>,
     mut canvas: ResMut<FishCanvas>,
     mut images: ResMut<Assets<Image>>,
     camera: Query<(&GlobalTransform, &crate::world::ChunkLoader), With<crate::camera::MainCamera>>,
@@ -336,6 +337,10 @@ fn show(
         let mut mid = Vec2::ZERO;
         for f in &s.fish {
             mid += f.pos;
+            let vis = shroud.at(f.pos);
+            if vis < 0.02 {
+                continue;
+            }
             let dir = f.vel.normalize_or(Vec2::X);
             // (Its side to you: swimming across, turning; a wave of it runs
             // through the shoal.)
@@ -345,7 +350,7 @@ fn show(
             let c: [f32; 3] = std::array::from_fn(|k| BODY[k] + (GLINT[k] - BODY[k]) * glint);
             for k in 0..3 {
                 let p = (f.pos - dir * (k as f32 * LONG / 2.0)).floor().as_ivec2();
-                let a = BODY[3] * (1.0 - k as f32 * 0.3);
+                let a = BODY[3] * (1.0 - k as f32 * 0.3) * vis;
                 px.put(p.x, p.y, [(c[0] * 255.0) as u8, (c[1] * 255.0) as u8, (c[2] * 255.0) as u8, (a * 255.0) as u8]);
             }
         }
