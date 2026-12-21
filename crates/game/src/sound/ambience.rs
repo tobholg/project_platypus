@@ -95,8 +95,15 @@ fn start(mut commands: Commands, bank: Res<SoundBank>, mut seen: Local<u32>, bed
     for e in &beds {
         commands.entity(e).despawn();
     }
+    let legacy_music = matches!(std::env::var("PLATYPUS_MUSIC").as_deref(), Ok("legacy") | Ok("old"));
     for (name, drive) in BEDS {
-        let (Some(def), Some(takes)) = (bank.defs.get(name), bank.takes(name)) else { continue };
+        let lookup = match (legacy_music, drive) {
+            (true, Drive::Day) => "music_day_legacy",
+            (true, Drive::Night) => "music_night_legacy",
+            (true, Drive::Deep) => "music_cave_legacy",
+            _ => name,
+        };
+        let (Some(def), Some(takes)) = (bank.defs.get(lookup), bank.takes(lookup)) else { continue };
         let player = SamplePlayer::new(takes[0].clone()).looping();
         let quiet = VolumeNode { volume: Volume::SILENT, ..default() };
         let bed = Bed { drive, level: 0.0, volume: def.volume };

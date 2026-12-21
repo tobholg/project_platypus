@@ -86,6 +86,11 @@ pub enum Make {
     /// splintering planks (`wood`), iron-hoop clatter (`metal`), or ceramic
     /// shard tinkles (`clay`).
     Smash { #[serde(default)] wood: f32, #[serde(default)] hollow: f32, #[serde(default)] clay: f32, #[serde(default)] metal: f32, length: f32 },
+    /// Hollow Knight-style player damage stinger: crisp initial shock transient,
+    /// brittle stereo mask/shell shard fracture (`shatter`), deep chest-cavity
+    /// sub-bass drop (`sub`), optional hammered-steel armor dent (`steel`),
+    /// and a dark vacuum breath tail that melts into the muffled world.
+    HeroHit { #[serde(default = "one")] sub: f32, #[serde(default = "one")] crack: f32, #[serde(default = "one")] shatter: f32, #[serde(default)] steel: f32, length: f32 },
     /// Loops (`length` s): a fire's roar, hiss and crackles (per second).
     Fire { crackle: f32, roar: f32, #[serde(default = "tenth")] hiss: f32 },
     /// A cave: a low rumble, air moving through it, a faint low hum.
@@ -104,6 +109,10 @@ pub enum Make {
     /// `chord` s each, a filter at `bright` Hz, and plucked notes from
     /// `scale` (the chance a beat has one).
     Pads { root: f32, chords: Vec<Vec<f32>>, chord: f32, bright: f32, #[serde(default)] plucks: f32, #[serde(default)] scale: Vec<f32> },
+    /// Composed dark-fantasy acoustic/chamber piece (`mood`: "day", "night",
+    /// or "cave"): felt piano, bowed cello/contrabass, gut harp, breathy
+    /// wooden flute, and eerie bowed glass rendered to a seamless stereo loop.
+    Score { mood: String, #[serde(default = "one")] brightness: f32 },
 }
 
 fn half() -> f32 {
@@ -318,6 +327,7 @@ pub fn render(make: &Make, sr: f32, seed: u64, loops: f32) -> Buf {
         Make::Fizz { pop, hiss, length, bubbles } => Buf::mono(fizz(*pop, *hiss, *length, *bubbles, sr, rng)),
         Make::Door { open, length, creak, latch } => door(*open, *length, *creak, *latch, sr, rng),
         Make::Smash { wood, hollow, clay, metal, length } => smash(*wood, *hollow, *clay, *metal, *length, sr, rng),
+        Make::HeroHit { sub, crack, shatter, steel, length } => hero_hit(*sub, *crack, *shatter, *steel, *length, sr, rng),
         Make::Cut { low, high, length, tail, tear, snap, meat, crunch, knock } => Buf::mono(cut(&CutParts { low: *low, high: *high, length: *length, tail: *tail, tear: *tear, snap: *snap, meat: *meat, crunch: *crunch, knock: *knock }, sr, rng)),
         Make::Fire { crackle, roar, hiss } => looped(fire(*crackle, *roar, *hiss, total, sr, rng), loops, sr),
         Make::Cave { rumble, wind, hum } => looped(cave(*rumble, *wind, *hum, total, sr, rng), loops, sr),
@@ -327,6 +337,7 @@ pub fn render(make: &Make, sr: f32, seed: u64, loops: f32) -> Buf {
         Make::Lava { glops } => looped(lava(*glops, total, sr, rng), loops, sr),
         Make::Thrust { roar, hiss, flutter } => looped(thrust(*roar, *hiss, *flutter, total, sr, rng), loops, sr),
         Make::Pads { root, chords, chord, bright, plucks, scale } => looped(pads(*root, chords, *chord, *bright, *plucks, scale, total, sr, rng), loops, sr),
+        Make::Score { mood, brightness } => score(mood, *brightness, loops, sr, rng),
     }
 }
 
@@ -1319,6 +1330,618 @@ fn smash(wood: f32, hollow: f32, clay: f32, metal: f32, length: f32, sr: f32, rn
     b
 }
 
+/// Hollow Knight-inspired player damage stinger (`player_heart_hit`,
+/// `player_steel_hit`, `heart_shatter`), designed to fire dry/unmuffled right
+/// as the world ducks and low-passes into a brief shock vacuum:
+/// 1. Frame-0 dark impact slam + sharp dry crack transient (zero latency)
+/// 2. Heavy chest-cavity sub-bass drop + warm saturated low-mid punch
+/// 3. Tight, dry brittle shell/mask fracture cracks clustered in 0..65 ms
+///    (crunchy porcelain/chitin snaps — never lingering tinkly bell chimes)
+/// 4. Optional hammered-steel plate dent for Steel Heart absorption
+/// 5. Dark downward hollow-recoil whoosh melting into the muffled world
+fn hero_hit(sub: f32, crack: f32, shatter: f32, steel: f32, length: f32, sr: f32, rng: &mut Rng) -> Buf {
+    let n = frames(length.max(0.24), sr);
+    let mut b = Buf::zeros(n);
+
+    // 1. Frame-0 heavy slam + chest-cavity sub-bass drop + hollow recoil.
+    let mut sub_ph = 0.0f32;
+    let mut hollow_ph = 0.0f32;
+    let mut f_snap = Filter::new(Pass::Band, 1.3, sr);
+    let mut f_crunch = Filter::new(Pass::Band, 1.1, sr);
+    let mut f_body = Filter::new(Pass::Low, 0.85, sr);
+    let mut f_vac_l = Filter::new(Pass::Band, 1.3, sr);
+    let mut f_vac_r = Filter::new(Pass::Band, 1.3, sr);
+    let sub_hi = rng.range(175.0, 205.0);
+    let sub_lo = rng.range(34.0, 42.0);
+    let hollow_hi = rng.range(340.0, 410.0);
+    let hollow_lo = rng.range(155.0, 195.0);
+    let snap_hz = rng.range(1650.0, 2350.0);
+
+    for i in 0..n {
+        let t = i as f32 / sr;
+
+        // Sharp, visceral initial crack/slap transient (0..20 ms).
+        let snap_e = env(t, 0.00025, 0.014);
+        let crack_n = f_snap.tick(rng.noise(), snap_hz * (1.0 - 0.45 * (t / 0.025).min(1.0)));
+        let crunch_n = f_crunch.tick(rng.noise(), 920.0 * (-t / 0.032).exp() + 260.0) * env(t, 0.0006, 0.038);
+        let transient = ((crack_n * 1.65 + crunch_n * 1.45) * snap_e * crack * 1.6).tanh();
+
+        // Heavy chest-cavity sub-bass slam: fast punch drop + deep dark boom,
+        // driven with warm harmonics so both headphones and laptop speakers feel it.
+        let f_sub = sub_lo + (sub_hi - sub_lo) * (0.62 * (-t / 0.013).exp() + 0.38 * (-t / 0.085).exp());
+        sub_ph += TAU * f_sub / sr;
+        let sub_env = env(t, 0.0008, (length * 0.72).min(0.28));
+        let sub_wave = sub_ph.sin() + 0.42 * (2.0 * sub_ph).sin() + 0.18 * (3.0 * sub_ph).sin();
+        let sub_punch = (sub_wave * 1.45).tanh() * sub_env * sub * 1.05;
+
+        // Dark hollow vessel recoil groan (subtle downward pitch cavity resonance).
+        let f_hol = hollow_lo + (hollow_hi - hollow_lo) * (-t / 0.055).exp();
+        hollow_ph += TAU * f_hol / sr;
+        let hollow_res = hollow_ph.sin() * env(t, 0.002, 0.11) * (0.24 * sub);
+
+        // Low-end impact weight noise (dark compressed thump, no high-end hiss).
+        let low_thump = f_body.tick(rng.noise(), 520.0 * (-t / 0.045).exp() + 120.0) * env(t, 0.0008, 0.075) * (0.75 + 0.35 * sub);
+
+        // Master punch compression on center channel for visceral weight.
+        let center = ((transient * 0.75 + sub_punch + hollow_res + low_thump * 0.75) * 1.25).tanh();
+        b.add(i, center, 0.0);
+
+        // Dark sucked-breath / vacuum recoil tail (stereo width) bridging into the muffle.
+        let vac_hz = 960.0 * (-t / 0.085).exp() + 165.0;
+        let vac_e = env(t, 0.012, (length * 0.75).max(0.16)) * (0.34 + 0.16 * sub);
+        b.l[i] += f_vac_l.tick(rng.noise(), vac_hz) * vac_e;
+        b.r[i] += f_vac_r.tick(rng.noise(), vac_hz * 1.05) * vac_e;
+    }
+
+    // 2. Tight, dry brittle shell / mask fracture snaps (0..68 ms) — crisp
+    //    porcelain/chitin cracks that cut cleanly without sounding like chimes.
+    if shatter > 0.0 {
+        // Primary dry fracture split right on impact (1..5 ms).
+        let p_at = frames(rng.range(0.001, 0.004), sr);
+        let p_dur = frames(0.032, sr);
+        let p_hz = rng.range(1850.0, 2650.0);
+        let mut p_bp = Filter::new(Pass::Band, 2.6, sr);
+        let mut p_hi = Filter::new(Pass::Band, 3.2, sr);
+        for i in 0..p_dur {
+            let t = i as f32 / sr;
+            let e = env(t, 0.0002, 0.011);
+            let crack_mid = p_bp.tick(rng.noise(), p_hz) * 1.4;
+            let crack_hi = p_hi.tick(rng.noise(), p_hz * 1.95) * env(t, 0.00015, 0.006) * 1.1;
+            // Very brief damped ceramic body knock (7 ms decay — crack, not bell).
+            let shell = (TAU * (p_hz * 0.92) * t).sin() * env(t, 0.0002, 0.007) * 0.35;
+            b.add(p_at + i, ((crack_mid + crack_hi + shell) * e * shatter * 1.25).tanh() * 0.65, rng.range(-0.18, 0.18));
+        }
+
+        // 4-5 tightly clustered stereo micro-fractures (dry snapping shell pieces).
+        let snaps = 4 + (rng.next() % 2) as usize;
+        for k in 0..snaps {
+            let delay = if k == 0 {
+                rng.range(0.006, 0.014)
+            } else {
+                rng.range(0.014, (length * 0.22).min(0.072))
+            };
+            let at = frames(delay, sr);
+            // Tighter decay for standard hits, slightly longer crystalline tail when shatter > 1.1 (heart_shatter).
+            let decay = if shatter > 1.1 { rng.range(0.012, 0.022) } else { rng.range(0.005, 0.011) };
+            let dur = frames(decay * 3.5, sr);
+            let pan = if k % 2 == 0 { rng.range(-0.68, -0.22) } else { rng.range(0.22, 0.68) };
+            let hz = rng.range(1900.0, 4200.0);
+            let amp = shatter * rng.range(0.32, 0.56) * (1.0 - delay / 0.11).clamp(0.35, 1.0);
+            let mut f = Filter::new(Pass::Band, 3.4, sr);
+            for i in 0..dur {
+                let t = i as f32 / sr;
+                let e = env(t, 0.0002, decay);
+                let dry_snap = f.tick(rng.noise(), hz * (1.0 - 0.2 * (t / decay).min(1.0))) * 1.35;
+                let ping = (TAU * hz * t).sin() * env(t, 0.0002, decay * 0.65) * if shatter > 1.1 { 0.42 } else { 0.20 };
+                b.add(at + i, (dry_snap + ping) * e * amp, pan);
+            }
+        }
+    }
+
+    // 3. Hammered-steel armor absorption dent (heavy plate impact for Steel Hearts).
+    if steel > 0.0 {
+        let base = rng.range(760.0, 960.0);
+        let ratios = [1.0f32, 1.54, 2.31, 3.28];
+        let decays = [0.13f32, 0.09, 0.055, 0.032];
+        let amps = [0.58f32, 0.44, 0.26, 0.16];
+        let ring_n = frames((length * 0.72).min(0.24), sr);
+        let mut f_scrape = Filter::new(Pass::Band, 2.8, sr);
+        for i in 0..ring_n {
+            let t = i as f32 / sr;
+            let mut m = 0.0f32;
+            for ((&r, &d), &a) in ratios.iter().zip(&decays).zip(&amps) {
+                let hz = base * r * (1.0 + 0.05 * (-t / 0.010).exp());
+                m += (TAU * hz * t).sin() * env(t, 0.0004, d) * a;
+            }
+            let scrape = f_scrape.tick(rng.noise(), base * 2.4) * env(t, 0.0003, 0.025) * 0.78;
+            b.add(i, ((m + scrape) * steel * 0.85).tanh() * 0.68, 0.0);
+        }
+    }
+
+    b
+}
+
+// ---- composed acoustic/chamber dark-fantasy soundtrack ----
+
+#[inline]
+fn midi_hz(midi: f32) -> f32 {
+    440.0 * 2.0f32.powf((midi - 69.0) / 12.0)
+}
+
+/// Intimate felt upright piano note: warm fundamental + decaying upper
+/// harmonics, soft felt-hammer thump on attack, subtle unison detune, and
+/// natural stereo placement (low notes slightly left, high notes slightly right).
+fn add_felt_piano(b: &mut Buf, start_s: f32, midi: f32, dur_s: f32, vel: f32, bright: f32, sr: f32, rng: &mut Rng) {
+    let f0 = midi_hz(midi);
+    let jitter = rng.range(-0.008, 0.008);
+    let at = frames((start_s + jitter).max(0.0), sr);
+    let tail = (dur_s + 1.8).min(5.2);
+    let n = frames(tail, sr);
+    let pan = ((midi - 60.0) / 30.0).clamp(-0.62, 0.62) + rng.range(-0.06, 0.06);
+    let detune = 1.0 + rng.range(0.0009, 0.0017);
+    let ph0 = rng.unit() * TAU;
+    let ph1 = rng.unit() * TAU;
+    // Upper harmonics decay much faster than the fundamental, like a real felt piano.
+    let h_amps = [1.0f32, 0.42 * bright, 0.19 * bright, 0.09 * bright, 0.045 * bright, 0.022 * bright];
+    let h_rates = [0.75f32, 1.55, 2.7, 4.1, 5.8, 7.6];
+    let mut f_felt = Filter::new(Pass::Low, 0.8, sr);
+
+    for i in 0..n {
+        let t = i as f32 / sr;
+        let atk = (t / 0.009).min(1.0);
+        let rel = if t > dur_s { (-(t - dur_s) * 2.4).exp() } else { 1.0 };
+        let mut s = 0.0f32;
+        for h in 0..h_amps.len() {
+            let k = (h + 1) as f32;
+            // Slight piano-string inharmonicity (`B * k^2`) for acoustic realism.
+            let inharm = (1.0 + 0.00028 * k * k).sqrt();
+            let hz = f0 * k * inharm;
+            if hz > sr * 0.42 {
+                break;
+            }
+            let dec = (-t * h_rates[h] / (0.65 + 0.35 * (72.0 / midi.max(36.0)))).exp();
+            let w1 = (TAU * hz * t + ph0 * k).sin();
+            let w2 = (TAU * hz * detune * t + ph1 * k).sin();
+            s += (w1 + 0.65 * w2) * 0.6 * h_amps[h] * dec;
+        }
+        // Soft felt-hammer mechanical thump right on attack (~18 ms).
+        let thump = if t < 0.035 {
+            f_felt.tick(rng.noise(), (f0 * 2.4).clamp(180.0, 950.0)) * env(t, 0.001, 0.012) * 0.14
+        } else {
+            0.0
+        };
+        b.add(at + i, (s * atk * rel + thump) * vel * 0.24, pan);
+    }
+}
+
+/// Expressive bowed cello / chamber string voice: warm harmonic stack sculpted
+/// through cello-body formants, smooth bow-pressure swell, delayed natural
+/// vibrato (~4.7 Hz), and faint rosin-bow air.
+#[allow(clippy::too_many_arguments)]
+fn add_bowed_string(b: &mut Buf, start_s: f32, midi: f32, dur_s: f32, vel: f32, pan: f32, bright: f32, sr: f32, rng: &mut Rng) {
+    let f0 = midi_hz(midi);
+    let at = frames(start_s.max(0.0), sr);
+    let attack = (dur_s * 0.30).clamp(0.28, 1.35);
+    let release = (dur_s * 0.35).clamp(0.45, 1.8);
+    let total = dur_s + release;
+    let n = frames(total, sr);
+    let vib_hz = rng.range(4.3, 5.1);
+    let vib_depth = if midi < 45.0 { 0.0022 } else { 0.0045 };
+    let detune = 1.0032;
+    let mut ph1 = rng.unit();
+    let mut ph2 = rng.unit();
+    let mut f_body = Filter::new(Pass::Low, 0.75, sr);
+    let mut f_res = Filter::new(Pass::Band, 1.8, sr);
+    let mut f_air = Filter::new(Pass::Band, 2.2, sr);
+    let cutoff = (f0 * (4.2 + 2.8 * bright)).clamp(240.0, 2200.0);
+
+    for i in 0..n {
+        let t = i as f32 / sr;
+        let a = if t < attack {
+            0.5 - 0.5 * (PI * t / attack).cos()
+        } else if t > dur_s {
+            0.5 + 0.5 * (PI * ((t - dur_s) / release).min(1.0)).cos()
+        } else {
+            1.0
+        };
+        // Vibrato blooms naturally after the bow settles.
+        let vib_in = ((t - attack * 0.55) / 0.7).clamp(0.0, 1.0);
+        let vib = 1.0 + vib_depth * vib_in * (TAU * vib_hz * t).sin();
+        ph1 = (ph1 + f0 * vib / sr).fract();
+        ph2 = (ph2 + f0 * detune * (2.0 - vib) / sr).fract();
+
+        // Warm bowed-string waveform (mellow saw + mellow triangle blend).
+        let saw1 = ph1 * 2.0 - 1.0;
+        let saw2 = ph2 * 2.0 - 1.0;
+        let tri = 1.0 - 4.0 * (ph1 - 0.5).abs();
+        let raw = (saw1 + saw2) * 0.34 + tri * 0.38;
+        let body = f_body.tick(raw, cutoff * (0.72 + 0.28 * a));
+        let wood = f_res.tick(raw, if midi < 48.0 { 220.0 } else { 490.0 }) * 0.32;
+        let rosin = f_air.tick(rng.noise(), (f0 * 3.5).clamp(700.0, 2600.0)) * 0.032;
+        b.add(at + i, (body + wood + rosin) * a * vel * 0.23, pan);
+    }
+}
+
+/// Medieval gut-string harp / lute pluck: crisp warm transient with woody decay.
+fn add_harp_pluck(b: &mut Buf, start_s: f32, midi: f32, vel: f32, pan: f32, sr: f32, rng: &mut Rng) {
+    let f0 = midi_hz(midi);
+    let at = frames((start_s + rng.range(-0.006, 0.006)).max(0.0), sr);
+    let n = frames(2.4, sr);
+    let ph = rng.unit() * TAU;
+    let mut f_pluck = Filter::new(Pass::Band, 2.0, sr);
+    for i in 0..n {
+        let t = i as f32 / sr;
+        let atk = (t / 0.004).min(1.0);
+        let s = (TAU * f0 * t + ph).sin() * (-t * 1.4).exp()
+            + 0.45 * (TAU * f0 * 2.0 * t + ph).sin() * (-t * 2.8).exp()
+            + 0.18 * (TAU * f0 * 3.0 * t + ph).sin() * (-t * 4.8).exp()
+            + 0.08 * (TAU * f0 * 4.0 * t + ph).sin() * (-t * 7.2).exp();
+        let nail = if t < 0.025 { f_pluck.tick(rng.noise(), (f0 * 3.0).clamp(600.0, 3400.0)) * env(t, 0.0005, 0.008) * 0.22 } else { 0.0 };
+        b.add(at + i, (s * atk + nail) * vel * 0.18, pan);
+    }
+}
+
+/// Distant breathy wooden flute / mourning voice: pure warm tone, gentle air
+/// breath noise, and lyrical vibrato.
+fn add_hollow_flute(b: &mut Buf, start_s: f32, midi: f32, dur_s: f32, vel: f32, pan: f32, sr: f32, rng: &mut Rng) {
+    let f0 = midi_hz(midi);
+    let at = frames(start_s.max(0.0), sr);
+    let attack = (dur_s * 0.25).clamp(0.14, 0.55);
+    let release = (dur_s * 0.30).clamp(0.28, 0.9);
+    let n = frames(dur_s + release, sr);
+    let vib_hz = rng.range(4.8, 5.6);
+    let mut ph = rng.unit();
+    let mut f_breath = Filter::new(Pass::Band, 3.2, sr);
+    for i in 0..n {
+        let t = i as f32 / sr;
+        let a = if t < attack {
+            0.5 - 0.5 * (PI * t / attack).cos()
+        } else if t > dur_s {
+            0.5 + 0.5 * (PI * ((t - dur_s) / release).min(1.0)).cos()
+        } else {
+            1.0
+        };
+        let vib_in = ((t - 0.22) / 0.55).clamp(0.0, 1.0);
+        // Subtle pitch scoop into the note like a real wooden flute breath.
+        let scoop = 1.0 - 0.014 * (-t / 0.09).exp();
+        let hz = f0 * scoop * (1.0 + 0.0055 * vib_in * (TAU * vib_hz * t).sin());
+        ph = (ph + hz / sr).fract();
+        let tone = (TAU * ph).sin() + 0.16 * (TAU * 2.0 * ph).sin() + 0.04 * (TAU * 3.0 * ph).sin();
+        let air = f_breath.tick(rng.noise(), (f0 * 2.2).clamp(900.0, 3800.0)) * (0.14 + 0.12 * (-t / 0.18).exp());
+        b.add(at + i, (tone * 0.78 + air) * a * vel * 0.19, pan);
+    }
+}
+
+/// Eerie bowed-glass / crystal harmonic shimmer (underground & moonlit night).
+fn add_bowed_glass(b: &mut Buf, start_s: f32, midi: f32, dur_s: f32, vel: f32, pan: f32, sr: f32, rng: &mut Rng) {
+    let f0 = midi_hz(midi);
+    let at = frames(start_s.max(0.0), sr);
+    let n = frames(dur_s + 1.4, sr);
+    let p1 = rng.unit() * TAU;
+    let p2 = rng.unit() * TAU;
+    let beat_hz = rng.range(0.35, 0.75);
+    for i in 0..n {
+        let t = i as f32 / sr;
+        let u = (t / (dur_s + 1.4)).clamp(0.0, 1.0);
+        let a = (PI * u).sin().powf(1.6);
+        let shimmer = 0.78 + 0.22 * (TAU * beat_hz * t).sin();
+        let s = (TAU * f0 * t + p1).sin() * 0.65
+            + (TAU * (f0 * 1.0028) * t + p2).sin() * 0.35
+            + (TAU * (f0 * 2.756) * t).sin() * 0.08 * a;
+        b.add(at + i, s * a * shimmer * vel * 0.11, pan);
+    }
+}
+
+/// Distant dampened stone / frame-drum cavern pulse for deep underground tension.
+fn add_cavern_pulse(b: &mut Buf, start_s: f32, hz: f32, vel: f32, pan: f32, sr: f32, rng: &mut Rng) {
+    let at = frames(start_s.max(0.0), sr);
+    let n = frames(0.95, sr);
+    let mut ph = 0.0f32;
+    let mut f_lp = Filter::new(Pass::Low, 0.8, sr);
+    for i in 0..n {
+        let t = i as f32 / sr;
+        let f = hz * (1.0 + 0.65 * (-t / 0.035).exp());
+        ph += TAU * f / sr;
+        let skin = ph.sin() * env(t, 0.008, 0.42);
+        let air = f_lp.tick(rng.noise(), 130.0) * env(t, 0.004, 0.18) * 0.35;
+        b.add(at + i, (skin + air) * vel * 0.28, pan);
+    }
+}
+
+/// Render a composed dark-fantasy acoustic/chamber piece (`day`, `night`, `cave`)
+/// into a seamless `loops`-second stereo buffer.
+fn score(mood: &str, brightness: f32, loops: f32, sr: f32, rng: &mut Rng) -> Buf {
+    let secs = if loops > 0.0 { loops } else { 64.0 };
+    // Extra tail folded seamlessly over the start (like `Pads`) so reverb and
+    // final cadence notes carry cleanly across the loop boundary.
+    let tail = 4.0;
+    let mut b = Buf::zeros(frames(secs + tail, sr));
+
+    match mood {
+        "day" => {
+            // "Ashen Meadow": D Dorian / Minor bittersweet 3/4 waltz (24 bars = 72 beats).
+            let beat = secs / 72.0;
+            let bar_s = beat * 3.0;
+            // (root bass, arp triad/9th, cello sustain note)
+            let chords: [(f32, [f32; 4], f32); 24] = [
+                // Section A: intimate dawn over ancient ruins
+                (38.0, [50.0, 57.0, 64.0, 65.0], 50.0), // Dm9
+                (38.0, [50.0, 57.0, 62.0, 65.0], 50.0), // Dm
+                (34.0, [46.0, 53.0, 57.0, 62.0], 46.0), // Bbmaj7
+                (34.0, [46.0, 53.0, 62.0, 65.0], 46.0), // Bbmaj7
+                (36.0, [48.0, 55.0, 62.0, 64.0], 48.0), // C6/9
+                (36.0, [48.0, 55.0, 60.0, 64.0], 48.0), // C
+                (33.0, [45.0, 52.0, 57.0, 62.0], 45.0), // Asus4
+                (33.0, [45.0, 52.0, 57.0, 61.0], 45.0), // A (dark-fantasy leading tone C#)
+                // Section A': warm cello enters, melody rises
+                (38.0, [50.0, 57.0, 64.0, 65.0], 50.0), // Dm9
+                (38.0, [50.0, 57.0, 65.0, 69.0], 53.0), // Dm/F
+                (34.0, [46.0, 53.0, 57.0, 62.0], 46.0), // Bbmaj7
+                (34.0, [46.0, 53.0, 60.0, 62.0], 50.0), // Bbmaj9
+                (41.0, [53.0, 60.0, 64.0, 69.0], 53.0), // Fmaj7 (sunlight breaking through)
+                (40.0, [48.0, 55.0, 60.0, 64.0], 52.0), // C/E
+                (33.0, [45.0, 52.0, 60.0, 64.0], 45.0), // Am7
+                (33.0, [45.0, 52.0, 57.0, 62.0], 45.0), // Asus4
+                // Section B: "Distant Horizon" — breathy flute joins, poignant descent home
+                (43.0, [55.0, 58.0, 62.0, 65.0], 43.0), // Gm7
+                (43.0, [55.0, 62.0, 65.0, 69.0], 46.0), // Gm9
+                (41.0, [50.0, 57.0, 62.0, 65.0], 41.0), // Dm/F
+                (41.0, [53.0, 57.0, 60.0, 64.0], 45.0), // Fmaj7
+                (34.0, [46.0, 53.0, 62.0, 65.0], 46.0), // Bbmaj7
+                (36.0, [48.0, 55.0, 62.0, 64.0], 48.0), // C(add9)
+                (33.0, [45.0, 52.0, 57.0, 60.0], 45.0), // Am
+                (38.0, [50.0, 57.0, 62.0, 64.0], 38.0), // Dm(add9) — quiet open cadence
+            ];
+
+            for (bar, &(bass, arp, cello)) in chords.iter().enumerate() {
+                let t0 = bar as f32 * bar_s;
+                // Gentle waltz piano accompaniment: warm bass on beat 1, rolling upper notes on 1.5, 2, 2.5.
+                let dyn_k = match bar {
+                    0..=3 => 0.72,
+                    4..=7 => 0.80,
+                    8..=15 => 0.90,
+                    16..=21 => 0.96,
+                    _ => 0.70,
+                };
+                add_felt_piano(&mut b, t0, bass, bar_s * 1.15, 0.72 * dyn_k, brightness * 0.85, sr, rng);
+                add_felt_piano(&mut b, t0 + beat * 0.5, arp[0], beat * 2.2, 0.44 * dyn_k, brightness * 0.85, sr, rng);
+                add_felt_piano(&mut b, t0 + beat * 1.0, arp[1], beat * 1.9, 0.50 * dyn_k, brightness * 0.9, sr, rng);
+                add_felt_piano(&mut b, t0 + beat * 1.5, arp[2], beat * 1.6, 0.42 * dyn_k, brightness * 0.9, sr, rng);
+                if bar % 2 == 0 || bar >= 8 {
+                    add_felt_piano(&mut b, t0 + beat * 2.0, arp[3], beat * 1.4, 0.46 * dyn_k, brightness * 0.95, sr, rng);
+                }
+
+                // Warm bowed cello swells enter gently at bar 4 and carry through to the cadence.
+                if bar >= 4 && bar % 2 == 0 {
+                    let c_vel = if bar >= 16 { 0.62 } else if bar >= 8 { 0.52 } else { 0.36 };
+                    add_bowed_string(&mut b, t0 + 0.05, cello, bar_s * 1.92, c_vel, -0.28, brightness * 0.85, sr, rng);
+                    if bar >= 8 && bar < 22 {
+                        // Upper viola harmony fifth/third breathing on the right side.
+                        add_bowed_string(&mut b, t0 + beat * 0.5, arp[2], bar_s * 1.65, c_vel * 0.45, 0.32, brightness * 0.75, sr, rng);
+                    }
+                }
+
+                // Delicate medieval harp harmonics in A' and B.
+                if bar >= 8 && bar < 22 && bar % 2 == 1 {
+                    add_harp_pluck(&mut b, t0 + beat * 0.0, arp[1] + 12.0, 0.36, 0.42, sr, rng);
+                    add_harp_pluck(&mut b, t0 + beat * 1.5, arp[3] + 12.0, 0.28, -0.38, sr, rng);
+                }
+            }
+
+            // Lyrical felt-piano melody (beat index, midi note, duration in beats, velocity).
+            // Designed with real phrasing & breathing space (like Hollow Knight / Limgrave).
+            let melody: &[(f32, f32, f32, f32)] = &[
+                // Phrase 1 (bars 0-3): wistful signature motif
+                (2.0, 69.0, 2.0, 0.72), // A4
+                (4.0, 65.0, 1.5, 0.66), // F4
+                (5.5, 64.0, 1.5, 0.62), // E4
+                (6.0, 62.0, 3.0, 0.74), // D4 (on Bbmaj7!)
+                (9.5, 64.0, 1.0, 0.58), // E4
+                (10.5, 65.0, 1.5, 0.68), // F4
+                // Phrase 2 (bars 4-7): gentle lift & dark-fantasy C# resolution
+                (12.0, 67.0, 2.0, 0.74), // G4
+                (14.0, 64.0, 1.5, 0.64), // E4
+                (15.5, 62.0, 2.0, 0.60), // D4
+                (18.0, 64.0, 2.5, 0.66), // E4 (over Asus4)
+                (21.0, 61.0, 2.5, 0.58), // C#4 (bittersweet pull back to D)
+                // Phrase 3 (bars 8-15): yearning upper climb
+                (24.0, 69.0, 2.0, 0.78), // A4
+                (26.0, 72.0, 1.5, 0.76), // C5
+                (27.5, 70.0, 1.5, 0.72), // Bb4
+                (29.0, 69.0, 1.5, 0.70), // A4
+                (30.0, 65.0, 2.5, 0.74), // F4
+                (33.0, 62.0, 1.5, 0.64), // D4
+                (34.5, 64.0, 1.5, 0.68), // E4
+                (36.0, 69.0, 2.5, 0.80), // A4 (warm Fmaj7 peak)
+                (38.5, 67.0, 1.5, 0.72), // G4
+                (40.0, 65.0, 2.0, 0.68), // F4
+                (42.0, 64.0, 2.5, 0.64), // E4
+                (45.0, 62.0, 2.5, 0.58), // D4
+                // Phrase 4 (bars 16-23): spacious twilight reflection
+                (54.0, 69.0, 2.5, 0.66), // A4
+                (57.0, 65.0, 2.5, 0.62), // F4
+                (60.0, 64.0, 2.0, 0.64), // E4
+                (62.0, 65.0, 1.5, 0.62), // F4
+                (63.5, 67.0, 2.0, 0.66), // G4
+                (66.0, 64.0, 2.5, 0.58), // E4
+                (69.0, 62.0, 3.0, 0.64), // D4 (home)
+            ];
+            for &(bt, m, dur, vel) in melody {
+                add_felt_piano(&mut b, bt * beat, m, dur * beat, vel, brightness * 1.05, sr, rng);
+            }
+
+            // Breathy wooden flute sings the B-section horizon line (bars 16-21).
+            let flute: &[(f32, f32, f32, f32)] = &[
+                (48.5, 70.0, 2.8, 0.56), // Bb4
+                (51.5, 69.0, 1.5, 0.50), // A4
+                (53.0, 67.0, 2.0, 0.48), // G4
+                (55.5, 69.0, 2.8, 0.56), // A4
+                (58.5, 65.0, 2.2, 0.48), // F4
+                (61.0, 64.0, 2.5, 0.46), // E4
+                (64.0, 62.0, 3.2, 0.42), // D4
+            ];
+            for &(bt, m, dur, vel) in flute {
+                add_hollow_flute(&mut b, bt * beat, m, dur * beat, vel, 0.24, sr, rng);
+            }
+        }
+        "night" => {
+            // "Moonlit Courtyard": A Aeolian with Phrygian shadow, slow 4/4 nocturne (16 bars = 64 beats).
+            let beat = secs / 64.0;
+            let bar_s = beat * 4.0;
+            // (cello bass, upper cello harmony, harp chord)
+            let bars: [(f32, f32, [f32; 3]); 16] = [
+                (33.0, 48.0, [52.0, 57.0, 64.0]), // Am9
+                (29.0, 45.0, [52.0, 57.0, 60.0]), // Fmaj7
+                (38.0, 50.0, [53.0, 57.0, 64.0]), // Dm9
+                (40.0, 47.0, [52.0, 57.0, 59.0]), // Esus4
+                (33.0, 52.0, [55.0, 59.0, 64.0]), // Am9
+                (35.0, 50.0, [55.0, 59.0, 62.0]), // G/B
+                (29.0, 48.0, [53.0, 59.0, 64.0]), // Fmaj7(#11)
+                (40.0, 47.0, [52.0, 55.0, 59.0]), // Em7
+                // Phrygian haunted shadow (Bb over A!)
+                (33.0, 46.0, [53.0, 58.0, 62.0]), // Bb/A (eerie gothic tension)
+                (33.0, 48.0, [52.0, 57.0, 60.0]), // Am
+                (38.0, 50.0, [53.0, 57.0, 62.0]), // Dm
+                (40.0, 46.0, [52.0, 56.0, 59.0]), // E(b9)
+                (29.0, 45.0, [52.0, 57.0, 60.0]), // Fmaj7
+                (38.0, 48.0, [53.0, 57.0, 60.0]), // Dm7
+                (40.0, 47.0, [52.0, 57.0, 59.0]), // Esus4
+                (33.0, 45.0, [52.0, 57.0, 64.0]), // Am(add9)
+            ];
+
+            for (bar, &(bass, hi, harp)) in bars.iter().enumerate() {
+                let t0 = bar as f32 * bar_s;
+                add_bowed_string(&mut b, t0, bass, bar_s * 1.08, 0.56, -0.25, brightness * 0.7, sr, rng);
+                if bar >= 2 {
+                    add_bowed_string(&mut b, t0 + beat * 0.4, hi, bar_s * 0.95, 0.36, 0.28, brightness * 0.65, sr, rng);
+                }
+                // Sparse moonlit harp arpeggio every second bar (or throughout middle section).
+                if bar % 2 == 0 || (bar >= 8 && bar < 14) {
+                    add_harp_pluck(&mut b, t0 + beat * 0.25, harp[0], 0.38, -0.35, sr, rng);
+                    add_harp_pluck(&mut b, t0 + beat * 1.5, harp[1], 0.34, 0.15, sr, rng);
+                    add_harp_pluck(&mut b, t0 + beat * 2.75, harp[2], 0.32, 0.42, sr, rng);
+                }
+                // Ghostly bowed-glass overtone during the Phrygian courtyard shadow.
+                if bar == 8 || bar == 11 {
+                    add_bowed_glass(&mut b, t0 + beat * 0.5, if bar == 8 { 82.0 } else { 76.0 }, bar_s * 1.4, 0.44, 0.45, sr, rng);
+                }
+            }
+
+            // Sparse crystalline high felt-piano droplets hanging in midnight air.
+            let drops: &[(f32, f32, f32, f32)] = &[
+                (1.0, 76.0, 2.8, 0.60),  // E5
+                (5.0, 72.0, 2.8, 0.56),  // C5
+                (9.0, 74.0, 2.2, 0.54),  // D5
+                (11.5, 72.0, 1.8, 0.48), // C5
+                (13.0, 71.0, 3.2, 0.56), // B4
+                (17.5, 69.0, 2.8, 0.58), // A4
+                (21.0, 71.0, 2.4, 0.52), // B4
+                (25.0, 76.0, 2.6, 0.58), // E5
+                (27.5, 74.0, 2.0, 0.50), // D5
+                (29.5, 71.0, 3.0, 0.52), // B4
+                // Haunted Phrygian descent
+                (33.0, 77.0, 2.6, 0.62), // F5
+                (36.5, 76.0, 2.4, 0.58), // E5
+                (40.5, 74.0, 2.2, 0.56), // D5
+                (42.5, 72.0, 1.8, 0.50), // C5
+                (45.0, 71.0, 3.2, 0.56), // B4
+                (50.0, 72.0, 2.8, 0.52), // C5
+                (54.0, 69.0, 2.8, 0.50), // A4
+                (58.0, 71.0, 2.4, 0.46), // B4
+                (61.0, 69.0, 3.2, 0.48), // A4
+            ];
+            for &(bt, m, dur, vel) in drops {
+                add_felt_piano(&mut b, bt * beat, m, dur * beat, vel, brightness * 0.92, sr, rng);
+            }
+
+            // Distant mourning flute sigh in bars 8-13.
+            let flute: &[(f32, f32, f32, f32)] = &[
+                (34.0, 69.0, 3.0, 0.42), // A4
+                (37.5, 70.0, 2.2, 0.46), // Bb4 (haunting half-step!)
+                (40.0, 69.0, 3.2, 0.42), // A4
+                (44.5, 64.0, 3.5, 0.38), // E4
+                (49.5, 65.0, 2.8, 0.40), // F4
+                (53.0, 64.0, 3.2, 0.36), // E4
+            ];
+            for &(bt, m, dur, vel) in flute {
+                add_hollow_flute(&mut b, bt * beat, m, dur * beat, vel, -0.30, sr, rng);
+            }
+        }
+        _ => {
+            // "Beneath the Stone" (cave/underground): vast D Phrygian subterranean dread (16 bars = 64 beats).
+            let beat = secs / 64.0;
+            let bar_s = beat * 4.0;
+            // Deep contrabass open fifths & unsettling Phrygian Eb tension.
+            let drones: [(f32, f32, f32); 8] = [
+                (26.0, 33.0, 50.0), // D1 + A1 + D3
+                (27.0, 34.0, 51.0), // Eb1 + Bb1 + Eb3 (dark subterranean shift)
+                (26.0, 33.0, 53.0), // D1 + A1 + F3
+                (24.0, 31.0, 48.0), // C1 + G1 + C3
+                (22.0, 29.0, 46.0), // Bb0 + F1 + Bb2
+                (27.0, 33.0, 50.0), // Eb1 + A1 (tritone shadow!)
+                (21.0, 28.0, 45.0), // A0 + E1 + A2
+                (26.0, 33.0, 50.0), // D1 + A1 + D3
+            ];
+
+            for (idx, &(low, fifth, mid)) in drones.iter().enumerate() {
+                let t0 = idx as f32 * bar_s * 2.0;
+                add_bowed_string(&mut b, t0, low, bar_s * 2.15, 0.68, -0.18, brightness * 0.55, sr, rng);
+                add_bowed_string(&mut b, t0 + beat * 0.5, fifth, bar_s * 2.0, 0.48, 0.22, brightness * 0.55, sr, rng);
+                if idx % 2 == 1 {
+                    add_bowed_string(&mut b, t0 + beat * 1.2, mid, bar_s * 1.65, 0.30, 0.35, brightness * 0.6, sr, rng);
+                }
+                // Eerie crystal / bowed-glass resonance in alternating caverns.
+                let glass_note = match idx {
+                    0 => Some((74.0, -0.45)), // D5
+                    1 => Some((75.0, 0.48)),  // Eb5
+                    3 => Some((79.0, -0.38)), // G5
+                    5 => Some((81.0, 0.42)),  // A5
+                    6 => Some((76.0, -0.42)), // E5
+                    _ => None,
+                };
+                if let Some((gm, gpan)) = glass_note {
+                    add_bowed_glass(&mut b, t0 + beat * 1.5, gm, bar_s * 1.6, 0.52, gpan, sr, rng);
+                }
+                // Distant dampened subterranean heartbeat pulse in the deeper half.
+                if (2..=6).contains(&idx) {
+                    add_cavern_pulse(&mut b, t0 + beat * 0.0, 48.0, 0.52, -0.1, sr, rng);
+                    add_cavern_pulse(&mut b, t0 + beat * 1.25, 42.0, 0.34, 0.12, sr, rng);
+                }
+            }
+
+            // Lonely echoing cold piano tolls (massive space between notes — eerie & iconic).
+            let tolls: &[(f32, f32, f32, f32)] = &[
+                (2.0, 74.0, 3.6, 0.58),  // D5
+                (6.5, 69.0, 3.2, 0.48),  // A4
+                (11.0, 75.0, 3.8, 0.56), // Eb5 (chilling Phrygian half-step)
+                (14.5, 74.0, 3.4, 0.52), // D5
+                (21.0, 77.0, 3.4, 0.52), // F5
+                (24.0, 74.0, 3.0, 0.46), // D5
+                (28.5, 72.0, 3.6, 0.50), // C5
+                (35.0, 70.0, 3.5, 0.52), // Bb4
+                (39.0, 69.0, 3.0, 0.48), // A4
+                (44.0, 75.0, 3.8, 0.58), // Eb5 (over tritone bass!)
+                (47.0, 74.0, 3.4, 0.50), // D5
+                (52.0, 69.0, 3.8, 0.48), // A4
+                (56.5, 64.0, 3.4, 0.44), // E4
+                (60.0, 62.0, 4.0, 0.50), // D4
+            ];
+            for &(bt, m, dur, vel) in tolls {
+                add_felt_piano(&mut b, bt * beat, m, dur * beat, vel, brightness * 0.88, sr, rng);
+            }
+
+            // Single haunting ghostly breath-flute echo deep in the cave.
+            add_hollow_flute(&mut b, 20.5 * beat, 65.0, 4.2 * beat, 0.34, 0.36, sr, rng);
+            add_hollow_flute(&mut b, 25.0 * beat, 64.0, 3.8 * beat, 0.30, 0.32, sr, rng);
+            add_hollow_flute(&mut b, 45.0 * beat, 63.0, 4.0 * beat, 0.34, -0.34, sr, rng);
+            add_hollow_flute(&mut b, 49.5 * beat, 62.0, 4.5 * beat, 0.30, -0.28, sr, rng);
+        }
+    }
+
+    // Fold the reverb/sustain tail over the start for a seamless loop.
+    looped(b, secs, sr)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1348,6 +1971,8 @@ mod tests {
             Make::Door { open: false, length: 0.24, creak: 0.45, latch: 1.0 },
             Make::Smash { wood: 1.0, hollow: 0.8, clay: 0.0, metal: 0.6, length: 0.36 },
             Make::Smash { wood: 0.0, hollow: 0.2, clay: 1.0, metal: 0.0, length: 0.32 },
+            Make::HeroHit { sub: 1.0, crack: 1.0, shatter: 1.0, steel: 0.0, length: 0.38 },
+            Make::HeroHit { sub: 0.72, crack: 0.85, shatter: 0.25, steel: 1.0, length: 0.34 },
             Make::Fire { crackle: 20.0, roar: 0.6, hiss: 0.1 },
             Make::Cave { rumble: 0.6, wind: 0.5, hum: 0.3 },
             Make::Rain { drops: 60.0 },
@@ -1356,9 +1981,10 @@ mod tests {
             Make::Lava { glops: 1.5 },
             Make::Thrust { roar: 1.0, hiss: 0.4, flutter: 30.0 },
             Make::Pads { root: 110.0, chords: vec![vec![0.0, 7.0, 16.0], vec![5.0, 9.0, 12.0]], chord: 4.0, bright: 1200.0, plucks: 0.3, scale: vec![0.0, 2.0, 4.0, 7.0, 9.0] },
+            Make::Score { mood: "day".into(), brightness: 1.0 },
         ];
         for (i, m) in makes.iter().enumerate() {
-            let loops = if i >= 20 { 6.0 } else { 0.0 };
+            let loops = if i >= 22 { 6.0 } else { 0.0 };
             let mut b = render(m, sr, i as u64, loops);
             assert!(!b.is_empty(), "{m:?}: empty");
             assert!(b.l.iter().chain(&b.r).all(|x| x.is_finite()), "{m:?}: not finite");

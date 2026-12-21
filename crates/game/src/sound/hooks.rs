@@ -72,9 +72,12 @@ fn hit_name() -> &'static str {
 }
 
 /// The player hurt, whatever hurt them (a blow, fire, a fall).
+/// HeartPool players get the dedicated unmuffled Hollow Knight `player_heart_hit`
+/// stinger instead, so we skip the legacy muffled `"hurt"` here.
 fn hurts(player: Query<(&Health, &Kinematics), With<LocalPlayer>>, mut last: Local<Option<f32>>, mut out: MessageWriter<PlaySound>) {
     let Ok((h, k)) = player.single() else { return };
-    if let Some(was) = *last
+    if h.hearts.is_none()
+        && let Some(was) = *last
         && was - h.hp >= 2.0
         && h.hp > 0.0
     {

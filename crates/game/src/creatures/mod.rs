@@ -1802,8 +1802,9 @@ fn tick_heart_pool(
             pool.muffle_peak = pool.muffle_peak.max(dur);
             stop.hit(if heavy { 0.095 } else { 0.06 });
             trauma.0 = (trauma.0 + if heavy { 0.46 } else { 0.28 }).min(1.0);
-            let pitch = if heavy { 0.82 } else { 1.0 };
-            sounds.write(crate::sound::PlaySound::at("player_heart_hit", k.body.pos).pitch(pitch));
+            let pitch = if heavy { 0.84 } else { 1.0 };
+            let vol = if heavy { 1.12 } else { 1.0 };
+            sounds.write(crate::sound::PlaySound::direct("player_heart_hit").pitch(pitch).volume(vol));
             sparks.emit(&HEART_HIT_BURST, if heavy { 26 } else { 16 }, k.body.pos, Vec2::Y, k.body.vel * 0.2);
         } else if steel_hit > 0 {
             let heavy = steel_hit >= 2;
@@ -1812,10 +1813,14 @@ fn tick_heart_pool(
             pool.muffle_peak = pool.muffle_peak.max(dur);
             stop.hit(if heavy { 0.07 } else { 0.045 });
             trauma.0 = (trauma.0 + if heavy { 0.30 } else { 0.18 }).min(1.0);
+            let pitch = if heavy { 0.86 } else { 1.0 };
+            sounds.write(crate::sound::PlaySound::direct("player_steel_hit").pitch(pitch));
         }
         if pool.pending_clang {
             pool.pending_clang = false;
-            sounds.write(crate::sound::PlaySound::at("armor_clang", k.body.pos));
+            if steel_hit == 0 {
+                sounds.write(crate::sound::PlaySound::direct("armor_clang"));
+            }
             sparks.emit(&CLANG_SPARKS, 14, k.body.pos, Vec2::Y, k.body.vel * 0.25);
         }
         if pool.pending_shatter.take().is_some() {
@@ -1823,7 +1828,7 @@ fn tick_heart_pool(
             pool.muffle_peak = pool.muffle_peak.max(0.38);
             stop.hit(0.045);
             trauma.0 = (trauma.0 + 0.22).min(1.0);
-            sounds.write(crate::sound::PlaySound::at("heart_shatter", k.body.pos));
+            sounds.write(crate::sound::PlaySound::direct("heart_shatter"));
             sparks.emit(&SHATTER_SPARKS, 12, k.body.pos, Vec2::Y, k.body.vel * 0.2);
         }
     }

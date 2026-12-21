@@ -51,7 +51,7 @@
 // (sound/ambience.rs): fire nearby, a cave's air, wind and rain in the
 // open, water moving, lava; the music's mood by where you are and when.
 (
-    volumes: (master: 0.8, sfx: 0.9, ambience: 0.7, music: 0.3, cave_reverb: 0.45),
+    volumes: (master: 0.8, sfx: 0.9, ambience: 0.7, music: 0.4, cave_reverb: 0.45),
     sounds: {
         // ---- combat ----
         // A blade landing (a heavy blow, a crit: the same, lower); you, hurt.
@@ -201,8 +201,8 @@
         "crit": (make: Clang(pitch: 2400, ring: 0.24, length: 0.26, grit: 0.25, muffle: 9500), variants: 3, pitch: 0.06, volume: 0.62),
         // Diegetic enemy hit feedback (hurt.rs): glancing resist, weakness crunch & bloodied crack.
         "resist_tink": (make: Clang(pitch: 1850, ring: 0.16, length: 0.14, grit: 0.55, muffle: 6400), variants: 4, pitch: 0.1, volume: 0.56),
-        "weak_crunch": (make: Smash(wood: 0.45, iron: 0.2, clay: 0.65, length: 0.2, pieces: 4), variants: 4, pitch: 0.09, volume: 0.68),
-        "wound_crack": (make: Thump(from: 160, to: 52, length: 0.18, crack: 0.7), variants: 3, pitch: 0.1, volume: 0.52),
+        "weak_crunch": (make: Smash(wood: 0.45, hollow: 0.2, clay: 0.65, metal: 0.2, length: 0.22), variants: 4, pitch: 0.09, volume: 0.68),
+        "wound_crack": (make: Thump(length: 0.20, sub: 0.85, crack: 0.75), variants: 3, pitch: 0.1, volume: 0.52),
         "heart": (make: Chime(pitch: 1100, notes: [0, 4, 7], length: 0.32), variants: 2, pitch: 0.03, volume: 0.32),
         "heart_drop": (make: Chime(pitch: 880, notes: [0, 7], length: 0.28), variants: 2, pitch: 0.04, reverb: 0.3, volume: 0.2),
         "heart_gold": (make: Chime(pitch: 1320, notes: [0, 7, 12], length: 0.5), variants: 2, pitch: 0.03, volume: 0.4),
@@ -238,11 +238,12 @@
         "cast": (make: Whoosh(from: 900, to: 3500, length: 0.22, q: 3.0), variants: 3, pitch: 0.08, reverb: 0.2, volume: 0.4),
         "spit": (make: Burst(cutoff: 1800, length: 0.15, q: 1.5, grit: 0.3), variants: 2, pitch: 0.1, volume: 0.45),
         "drip": (make: Drip(pitch: 650, rise: 0.6, length: 0.12), variants: 5, pitch: 0.12, echo: 0.35, reverb: 0.65, room: 4.0, volume: 0.45),
-        // Heart & Steel Armour combat/forge foley.
+        // Heart & Steel Armour combat/forge foley (player hits route direct/unmuffled).
         "armor_clang": (make: Clang(pitch: 1280, ring: 0.45, length: 0.36, grit: 0.35, muffle: 7200), variants: 4, pitch: 0.08, reverb: 0.25, volume: 0.72),
         "anvil_mend": (make: Clang(pitch: 2150, ring: 0.72, length: 0.68, grit: 0.2, muffle: 9500), variants: 3, pitch: 0.06, reverb: 0.38, volume: 0.78),
-        "player_heart_hit": (make: Thump(from: 210, to: 42, length: 0.26, crack: 0.85), variants: 3, pitch: 0.07, reverb: 0.22, volume: 0.88),
-        "heart_shatter": (make: Smash(wood: 0.15, iron: 0.35, clay: 0.85, length: 0.34, pieces: 6), variants: 3, pitch: 0.09, reverb: 0.28, volume: 0.74),
+        "player_heart_hit": (make: HeroHit(sub: 1.0, crack: 1.0, shatter: 1.0, steel: 0.0, length: 0.38), variants: 4, pitch: 0.05, reverb: 0.16, room: 1.1, volume: 0.96),
+        "player_steel_hit": (make: HeroHit(sub: 0.72, crack: 0.85, shatter: 0.25, steel: 1.0, length: 0.34), variants: 4, pitch: 0.06, reverb: 0.18, room: 1.2, volume: 0.92),
+        "heart_shatter": (make: HeroHit(sub: 0.82, crack: 0.9, shatter: 1.35, steel: 0.0, length: 0.42), variants: 3, pitch: 0.06, reverb: 0.22, room: 1.4, volume: 0.92),
         "vessel_claim": (make: Chime(pitch: 587.3, notes: [0, 4, 7, 12, 16], length: 1.1), variants: 2, pitch: 0.03, reverb: 0.48, volume: 0.75),
 
         // ---- ambience beds (loops the world fades in and out) ----
@@ -256,11 +257,16 @@
         "rocket_bed": (make: Thrust(roar: 0.8, hiss: 1.2, flutter: 28), loops: 6, volume: 0.6),
 
         // ---- music (a mood each, crossfaded by where you are and when) ----
-        // Day: D major, open and warm; a pluck now and then.
-        "music_day": (make: Pads(root: 146.83, chords: [[0, 4, 7, 11], [5, 9, 12, 16], [9, 12, 16, 19], [7, 11, 14, 18]], chord: 6.0, bright: 1800, plucks: 0.25, scale: [0, 2, 4, 7, 9]), loops: 96, reverb: 0.5, room: 4.0, volume: 0.8),
-        // Night: A minor, slower, darker.
-        "music_night": (make: Pads(root: 110.0, chords: [[0, 3, 7, 10, 14], [-4, 0, 3, 7], [5, 8, 12, 15], [7, 10, 14, 17]], chord: 8.0, bright: 1100, plucks: 0.15, scale: [0, 3, 5, 7, 10]), loops: 128, reverb: 0.55, room: 5.0, volume: 0.8),
-        // Underground: low, open fifths, uneasy; sparse.
-        "music_cave": (make: Pads(root: 73.42, chords: [[0, 7, 15], [-2, 5, 14], [3, 10, 15], [0, 7, 13]], chord: 10.0, bright: 700, plucks: 0.1, scale: [0, 3, 7, 8, 12]), loops: 120, reverb: 0.6, room: 6.0, volume: 0.9),
+        // Composed dark-fantasy acoustic/chamber pieces (felt piano, bowed cello
+        // & contrabass, gut harp, breathy flute, eerie bowed glass). Set
+        // PLATYPUS_MUSIC=legacy to A/B against the original synth pads below.
+        "music_day": (make: Score(mood: "day", brightness: 1.0), loops: 64, reverb: 0.42, room: 3.6, volume: 0.85),
+        "music_night": (make: Score(mood: "night", brightness: 0.92), loops: 64, reverb: 0.54, room: 4.8, volume: 0.85),
+        "music_cave": (make: Score(mood: "cave", brightness: 0.85), loops: 64, reverb: 0.64, room: 6.2, volume: 0.92),
+
+        // Legacy synth-pad moods kept intact for A/B comparison (PLATYPUS_MUSIC=legacy).
+        "music_day_legacy": (make: Pads(root: 146.83, chords: [[0, 4, 7, 11], [5, 9, 12, 16], [9, 12, 16, 19], [7, 11, 14, 18]], chord: 6.0, bright: 1800, plucks: 0.25, scale: [0, 2, 4, 7, 9]), loops: 96, reverb: 0.5, room: 4.0, volume: 0.8),
+        "music_night_legacy": (make: Pads(root: 110.0, chords: [[0, 3, 7, 10, 14], [-4, 0, 3, 7], [5, 8, 12, 15], [7, 10, 14, 17]], chord: 8.0, bright: 1100, plucks: 0.15, scale: [0, 3, 5, 7, 10]), loops: 128, reverb: 0.55, room: 5.0, volume: 0.8),
+        "music_cave_legacy": (make: Pads(root: 73.42, chords: [[0, 7, 15], [-2, 5, 14], [3, 10, 15], [0, 7, 13]], chord: 10.0, bright: 700, plucks: 0.1, scale: [0, 3, 7, 8, 12]), loops: 120, reverb: 0.6, room: 6.0, volume: 0.9),
     },
 )

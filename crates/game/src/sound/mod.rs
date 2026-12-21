@@ -59,13 +59,23 @@ struct MusicBus;
 /// The cave's reverb: effects are sent to it, as much as you're underground.
 #[derive(NodeLabel, PartialEq, Eq, Debug, Hash, Clone)]
 pub struct CaveVerb;
-/// Under water: the world's sounds (effects, their echo, ambience) come
-/// through a low-pass filter, closing as your head goes under (`muffle`).
+/// Under water or on a player hit: the world's sounds (effects, their echo,
+/// ambience, music) come through a low-pass filter (`Muffle`) and brief gain
+/// duck (`WorldDuck`).
 #[derive(NodeLabel, PartialEq, Eq, Debug, Hash, Clone)]
 struct Muffle;
+#[derive(NodeLabel, PartialEq, Eq, Debug, Hash, Clone)]
+struct WorldDuck;
+/// Unmuffled, centered bus straight to `MainBus` for visceral player-internal
+/// stingers (taking a heart hit, armor dent, heart shatter) so they punch
+/// through crisply while the world drops into a muffled vacuum.
+#[derive(NodeLabel, PartialEq, Eq, Debug, Hash, Clone)]
+struct DirectBus;
 
 #[derive(PoolLabel, PartialEq, Eq, Debug, Hash, Clone)]
 pub struct SfxPool;
+#[derive(PoolLabel, PartialEq, Eq, Debug, Hash, Clone)]
+pub struct DirectPool;
 #[derive(PoolLabel, PartialEq, Eq, Debug, Hash, Clone)]
 pub struct AmbiencePool;
 #[derive(PoolLabel, PartialEq, Eq, Debug, Hash, Clone)]
@@ -79,17 +89,24 @@ pub struct PlaySound {
     pub at: Option<Vec2>,
     pub volume: f32,
     pub pitch: f32,
+    /// Bypass `Muffle`, `WorldDuck`, and `CaveVerb` (plays centered & full-bandwidth).
+    pub direct: bool,
 }
 
 impl PlaySound {
     /// `name` at `at` in the world.
     pub fn at(name: impl Into<Cow<'static, str>>, at: Vec2) -> Self {
-        PlaySound { name: name.into(), at: Some(at), volume: 1.0, pitch: 1.0 }
+        PlaySound { name: name.into(), at: Some(at), volume: 1.0, pitch: 1.0, direct: false }
     }
 
     /// `name`, not placed (the interface, what's yours).
     pub fn here(name: impl Into<Cow<'static, str>>) -> Self {
-        PlaySound { name: name.into(), at: None, volume: 1.0, pitch: 1.0 }
+        PlaySound { name: name.into(), at: None, volume: 1.0, pitch: 1.0, direct: false }
+    }
+
+    /// `name`, unmuffled and centered straight to `MainBus` (player hit stingers).
+    pub fn direct(name: impl Into<Cow<'static, str>>) -> Self {
+        PlaySound { name: name.into(), at: None, volume: 1.0, pitch: 1.0, direct: true }
     }
 
     pub fn volume(mut self, v: f32) -> Self {
@@ -215,31 +232,39 @@ impl Default for Muted {
 }
 
 fn buses(mut commands: Commands) {
-    // The cave: a big, darkish room; silent until you're underground.
-    commands.spawn((SvfNode::<2>::from_lowpass_x2(MUFFLE.0, 0.7), Muffle)).connect(MainBus);
+    // World buses -> Muffle (SVF LP) -> WorldDuck (hit drop-out) -> MainBus.
+    // DirectBus (player hit/shatter stingers) -> MainBus (always crisp & unmuffled).
+    commands.spawn((VolumeNode::default(), WorldDuck)).connect(MainBus);
+    commands.spawn((SvfNode::<2>::from_lowpass_x2(MUFFLE.0, 0.7), Muffle)).connect(WorldDuck);
     commands.spawn((VolumeNode { volume: Volume::SILENT, ..default() }, CaveVerb)).chain_node(FreeverbNode { room_size: 0.88, damping: 0.55, width: 0.9, ..default() }).connect(Muffle);
     commands.spawn((VolumeNode::default(), SfxBus)).connect(Muffle).connect(CaveVerb);
     commands.spawn((VolumeNode::default(), AmbienceBus)).connect(Muffle);
     commands.spawn((VolumeNode::default(), MusicBus)).connect(Muffle);
+    commands.spawn((VolumeNode::default(), DirectBus)).connect(MainBus);
     commands.spawn((SamplerPool(SfxPool), PoolSize(16..=64), sample_effects![SpatialBasicNode::default()])).connect(SfxBus);
+    commands.spawn((SamplerPool(DirectPool), PoolSize(4..=16))).connect(DirectBus);
     commands.spawn((SamplerPool(AmbiencePool), PoolSize(8..=16), sample_effects![VolumeNode::default(), SpatialBasicNode::default()])).connect(AmbienceBus);
     commands.spawn((SamplerPool(MusicPool), PoolSize(4..=8), sample_effects![VolumeNode::default()])).connect(MusicBus);
 }
 
 /// The muffle's cutoff (Hz): in the air (open: nothing taken), with your
 /// head under water, or briefly ducked on a player heart hit (Hollow Knight
-/// hollow-muffle isolation); how fast it closes and opens.
+/// hollow-muffle + momentary world drop-out); how fast it closes and opens.
 const MUFFLE: (f32, f32) = (20_000.0, 420.0);
-const HIT_MUFFLE_HZ: f32 = 310.0;
-const MUFFLE_EASE: f32 = 9.0;
+const HIT_MUFFLE_HZ: f32 = 260.0;
+const HIT_DUCK_GAIN: f32 = 0.20;
+const MUFFLE_EASE: f32 = 8.5;
 
-/// Your head under water, or just took a heart hit: the world's sounds close
-/// down to a dull hollow thud and rumble, sweeping cleanly back open.
+/// Your head under water, or just took a heart hit: the world's sounds drop
+/// momentarily into a muffled vacuum while your own hit sound punches through
+/// dry on `DirectBus`, then everything sweeps cleanly back open.
 fn muffle(
     time: Res<Time<Real>>,
     player: Query<(Option<&crate::breath::Breath>, &crate::creatures::Health), With<crate::creatures::player::LocalPlayer>>,
     mut node: Query<&mut SvfNode, With<Muffle>>,
+    mut duck_node: Query<&mut VolumeNode, With<WorldDuck>>,
     mut at: Local<Option<f32>>,
+    mut gain_at: Local<Option<f32>>,
 ) {
     let Ok(mut filter) = node.single_mut() else { return };
     let (under, hit_k) = player.single().map_or((false, 0.0), |(b, h)| {
@@ -261,17 +286,34 @@ fn muffle(
         MUFFLE.0
     };
     let want = if under { MUFFLE.1.min(hit_hz) } else { hit_hz };
+    let dt = time.delta_secs();
     // Snap down fast on a fresh hit so the impact muffle lands on frame 1;
     // ease gently when opening back up.
     let now = at.get_or_insert(MUFFLE.0);
-    let rate = if hit_k > 0.65 && want < *now { 42.0 } else { MUFFLE_EASE };
-    let k = (rate * time.delta_secs()).min(1.0);
+    let rate = if hit_k > 0.65 && want < *now { 55.0 } else { MUFFLE_EASE };
+    let k = (rate * dt).min(1.0);
     *now = (now.ln() + (want.ln() - now.ln()) * k).exp();
     if (filter.cutoff_hz - *now).abs() > 1.0 {
         if (filter.cutoff_hz - want).abs() > 50.0 && (*now - want).abs() <= 50.0 {
             debug!("sound: muffle {} ({:.0} Hz)", if under || hit_k > 0.01 { "shut" } else { "open" }, *now);
         }
         filter.cutoff_hz = *now;
+    }
+
+    // Hollow Knight momentary world drop-out: duck world gain steeply at impact
+    // so the unmuffled `HeroHit` crack + shatter owns the mix, then swell back.
+    if let Ok(mut duck) = duck_node.single_mut() {
+        let want_gain = if hit_k > 0.01 {
+            1.0 - (1.0 - HIT_DUCK_GAIN) * (hit_k * hit_k)
+        } else {
+            1.0
+        };
+        let cur = gain_at.get_or_insert(1.0);
+        let g_rate = if want_gain < *cur { 60.0 } else { 7.5 };
+        *cur += (want_gain - *cur) * (g_rate * dt).min(1.0);
+        if (duck.volume.linear() - *cur).abs() > 1e-3 {
+            duck.volume = Volume::Linear(*cur);
+        }
     }
 }
 
@@ -282,7 +324,7 @@ fn listen(mut commands: Commands, cam: Query<Entity, With<MainCamera>>) {
     }
 }
 
-type Buses<'a> = (&'a mut VolumeNode, Has<MainBus>, Has<SfxBus>, Has<AmbienceBus>, Has<MusicBus>);
+type Buses<'a> = (&'a mut VolumeNode, Has<MainBus>, Has<SfxBus>, Has<DirectBus>, Has<AmbienceBus>, Has<MusicBus>);
 
 /// The buses' volumes (sounds.ron), the player's volume over all of them
 /// (the game menu: `settings.rs`), muted or not (F11).
@@ -292,10 +334,10 @@ fn volumes(bank: Res<SoundBank>, settings: Res<crate::settings::Settings>, keys:
         info!("sound {}", if muted.0 { "muted" } else { "on" });
     }
     let v = &bank.volumes;
-    for (mut node, main, sfx, amb, music) in &mut nodes {
+    for (mut node, main, sfx, direct, amb, music) in &mut nodes {
         let want = if main {
             if muted.0 { 0.0 } else { v.master * settings.volume() }
-        } else if sfx {
+        } else if sfx || direct {
             v.sfx
         } else if amb {
             v.ambience
@@ -423,9 +465,13 @@ fn play(
         // (Made in a slow field: drawn out, deep.)
         let slowed = fields.as_ref().zip(ask.at).is_some_and(|(f, at)| f.slow_at(at));
         let speed = (ask.pitch * if slowed { SLOWED_PITCH } else { 1.0 } * (1.0 + def.pitch * (rng.unit() * 2.0 - 1.0))).max(0.05) as f64;
-        let mut e = commands.spawn((SfxPool, SamplePlayer::new(take).with_volume(Volume::Linear(def.volume * ask.volume)), PlaybackSettings { speed, ..default() }));
-        if let Some(at) = ask.at {
-            e.insert(Transform::from_translation(at.extend(0.0)));
+        if ask.direct {
+            commands.spawn((DirectPool, SamplePlayer::new(take).with_volume(Volume::Linear(def.volume * ask.volume)), PlaybackSettings { speed, ..default() }));
+        } else {
+            let mut e = commands.spawn((SfxPool, SamplePlayer::new(take).with_volume(Volume::Linear(def.volume * ask.volume)), PlaybackSettings { speed, ..default() }));
+            if let Some(at) = ask.at {
+                e.insert(Transform::from_translation(at.extend(0.0)));
+            }
         }
     }
 }
