@@ -5,6 +5,7 @@
     // A "?" over a creature that's suspicious or searching, a "!" as it
     // starts hunting. Off: they gave away where things were in the dark.
     alert_marks: false,
-    // The damage a hit does, floating up from what it hit.
-    damage_numbers: true,
+    // The damage a hit does, floating up from what it hit. Off by default
+    // (Hollow Knight style: hits read through flash, hitstop, sparks & audio).
+    damage_numbers: false,
 )

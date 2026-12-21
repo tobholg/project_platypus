@@ -198,7 +198,11 @@
         "gold": (make: Chime(pitch: 1900, notes: [0, 7], length: 0.2), variants: 3, pitch: 0.04, volume: 0.28, every: 0.035),
         // A heart taken (hearts.rs): a soft rising chime; a gold one brighter.
         // A critical hit (hurt.rs): a bright, sharp ring over the blow.
-        "crit": (make: Clang(pitch: 2400, ring: 0.18, length: 0.22, grit: 0.25, muffle: 9000), variants: 3, pitch: 0.06, volume: 0.45),
+        "crit": (make: Clang(pitch: 2400, ring: 0.24, length: 0.26, grit: 0.25, muffle: 9500), variants: 3, pitch: 0.06, volume: 0.62),
+        // Diegetic enemy hit feedback (hurt.rs): glancing resist, weakness crunch & bloodied crack.
+        "resist_tink": (make: Clang(pitch: 1850, ring: 0.16, length: 0.14, grit: 0.55, muffle: 6400), variants: 4, pitch: 0.1, volume: 0.56),
+        "weak_crunch": (make: Smash(wood: 0.45, iron: 0.2, clay: 0.65, length: 0.2, pieces: 4), variants: 4, pitch: 0.09, volume: 0.68),
+        "wound_crack": (make: Thump(from: 160, to: 52, length: 0.18, crack: 0.7), variants: 3, pitch: 0.1, volume: 0.52),
         "heart": (make: Chime(pitch: 1100, notes: [0, 4, 7], length: 0.32), variants: 2, pitch: 0.03, volume: 0.32),
         "heart_drop": (make: Chime(pitch: 880, notes: [0, 7], length: 0.28), variants: 2, pitch: 0.04, reverb: 0.3, volume: 0.2),
         "heart_gold": (make: Chime(pitch: 1320, notes: [0, 7, 12], length: 0.5), variants: 2, pitch: 0.03, volume: 0.4),

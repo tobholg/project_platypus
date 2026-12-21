@@ -137,6 +137,9 @@ pub struct Hurt {
     shown: f32,
     dry: f32,
     drip: f32,
+    /// One-shot diegetic wound-threshold flags (`< 50%` bloodied, `< 25%` faltering).
+    crossed_half: bool,
+    crossed_quarter: bool,
 }
 
 /// Hurt badly (under a quarter of its health): slower (`FALTER_SPEED`).
@@ -153,7 +156,21 @@ pub struct DamageNumber {
 /// New bodies with health are watched.
 pub fn watch(mut commands: Commands, new: Query<(Entity, &Health), Without<Hurt>>) {
     for (e, h) in &new {
-        commands.entity(e).insert(Hurt { last: h.hp, flash: 0.0, glow: 0.0, glow_color: (255, 255, 255), pulse: 0.0, pulse_color: (255, 255, 255), crit: false, number: None, shown: 0.0, dry: 0.0, drip: 0.0 });
+        commands.entity(e).insert(Hurt {
+            last: h.hp,
+            flash: 0.0,
+            glow: 0.0,
+            glow_color: (255, 255, 255),
+            pulse: 0.0,
+            pulse_color: (255, 255, 255),
+            crit: false,
+            number: None,
+            shown: 0.0,
+            dry: 0.0,
+            drip: 0.0,
+            crossed_half: false,
+            crossed_quarter: false,
+        });
     }
 }
 
@@ -280,33 +297,66 @@ fn spray(sim: &mut SimWorld, at: Vec2, dir: Vec2, blood: platypus_sim::MaterialI
     }
 }
 
-/// Each hit as it landed, shown on what it struck (`reaction`).
+/// Each hit as it landed, shown on what it struck (`reaction`): diegetic
+/// Hollow Knight-style feedback for crits, weaknesses, resisted armour clangs,
+/// and absorbed elements (readable even with floating damage numbers off!).
 pub fn react(
     mut felt: MessageReader<Felt>,
     mut sim: ResMut<SimWorld>,
     mut sparks: ResMut<Sparks>,
     mut reacted: MessageWriter<Reacted>,
     mut sounds: MessageWriter<crate::sound::PlaySound>,
-    mut q: Query<(&Kinematics, &mut Hurt, Option<&Bleeds>)>,
+    mut stop: ResMut<crate::combat::HitStop>,
+    mut trauma: ResMut<crate::fx::Trauma>,
+    mut q: Query<(&Kinematics, &mut Hurt, Option<&Bleeds>, Has<LocalPlayer>)>,
 ) {
     for f in felt.read() {
-        let Ok((k, mut h, bleeds)) = q.get_mut(f.target) else { continue };
+        let Ok((k, mut h, bleeds, is_player)) = q.get_mut(f.target) else { continue };
         let reaction = reaction(f.meant, f.dealt);
-        // (A critical hit that hurt: its own number, and a sharper ring.)
+        let weakness = reaction == Reaction::Hurt && f.meant > 0.0 && f.dealt >= f.meant * 1.25;
+
+        // Critical hit: crisp golden-white cross-flash burst + extra hitstop + sharp ring!
         if f.crit && reaction == Reaction::Hurt {
             h.crit = true;
             sounds.write(crate::sound::PlaySound::at("crit", f.at));
+            let dir = f.dir.normalize_or(Vec2::X);
+            let perp = Vec2::new(-dir.y, dir.x);
+            sparks.emit(&CRIT_FLASH, 14, f.at, dir, Vec2::ZERO);
+            sparks.emit(&CRIT_FLASH, 8, f.at, perp, Vec2::ZERO);
+            sparks.emit(&CRIT_FLASH, 8, f.at, -perp, Vec2::ZERO);
+            if !is_player {
+                stop.hit(0.055);
+                trauma.0 = (trauma.0 + 0.14).min(1.0);
+            }
         }
+
         match reaction {
             Reaction::Hurt => {
-                h.flash = h.flash.max((FLASH + f.share * FLASH_PER_SHARE).min(FLASH_MOST));
+                let extra = if f.crit || weakness { 0.08 } else { 0.0 };
+                h.flash = h.flash.max((FLASH + f.share * FLASH_PER_SHARE + extra).min(FLASH_MOST + extra));
                 if let Some(&Bleeds(blood, much)) = bleeds {
                     // (A blow's blood: from where it struck, sprayed on the
-                    // way it was going.)
-                    spray(&mut sim, f.at, f.dir, blood, f.share, much);
+                    // way it was going; weaknesses spray noticeably harder!)
+                    let mult = if weakness { 1.45 } else { 1.0 };
+                    spray(&mut sim, f.at, f.dir, blood, (f.share * mult).min(1.0), much);
+                }
+                if weakness && !is_player {
+                    // Unmistakable weakness crunch + elemental/amber spark burst!
+                    sounds.write(crate::sound::PlaySound::at("weak_crunch", f.at));
+                    let mut burst = WEAK_BURST.clone();
+                    burst.colors = vec![(255, 250, 224), color_of(f.harm), (255, 196, 92)];
+                    sparks.emit(&burst, 16, f.at, f.dir.normalize_or(Vec2::X), Vec2::ZERO);
+                    stop.hit(0.042);
+                    trauma.0 = (trauma.0 + 0.10).min(1.0);
                 }
             }
-            Reaction::Resisted => sparks.emit(&DULL, DULL.count as usize, f.at, -f.dir, Vec2::ZERO),
+            Reaction::Resisted => {
+                // Sharp metallic glancing tink + steel-amber deflection fan!
+                sparks.emit(&DULL, 12, f.at, -f.dir.normalize_or(Vec2::X), Vec2::ZERO);
+                if !is_player && f.meant >= 4.0 {
+                    sounds.write(crate::sound::PlaySound::at("resist_tink", f.at));
+                }
+            }
             Reaction::Absorbed => {
                 h.glow = GLOW;
                 h.glow_color = color_of(f.harm);
@@ -350,9 +400,17 @@ pub(crate) fn color_of(harm: Harm) -> (u8, u8, u8) {
 
 type Wounds<'a> = (Entity, &'a Health, &'a Kinematics, &'a mut Hurt, Option<&'a Bleeds>, Has<Faltering>);
 
-/// Hurt badly, it shows: dripping under half its health (its blood, or
-/// dust), faltering under a quarter. (Not the player: the hearts say it.)
-pub fn wounded(mut commands: Commands, time: Res<Time<Fixed>>, mut sim: ResMut<SimWorld>, mut sparks: ResMut<Sparks>, mut q: Query<Wounds, Without<LocalPlayer>>) {
+/// Hurt badly, it shows: one-shot bloodied/faltering threshold bursts at 50%
+/// and 25% HP (so you read enemy health diegetically with zero HP bars or
+/// damage numbers!), plus ongoing dripping & slowing.
+pub fn wounded(
+    mut commands: Commands,
+    time: Res<Time<Fixed>>,
+    mut sim: ResMut<SimWorld>,
+    mut sparks: ResMut<Sparks>,
+    mut sounds: MessageWriter<crate::sound::PlaySound>,
+    mut q: Query<Wounds, Without<LocalPlayer>>,
+) {
     let dt = time.delta_secs();
     for (e, health, k, mut h, bleeds, faltering) in &mut q {
         h.dry = (h.dry - dt).max(0.0);
@@ -365,10 +423,37 @@ pub fn wounded(mut commands: Commands, time: Res<Time<Fixed>>, mut sim: ResMut<S
                 commands.entity(e).remove::<Faltering>();
             }
         }
+        // Reset threshold flags if healed back above them.
+        if left >= DRIPPING + 0.05 {
+            h.crossed_half = false;
+        }
+        if left >= FALTERING + 0.05 {
+            h.crossed_quarter = false;
+        }
+        // One-shot diegetic "bloodied" (50%) and "near-death" (25%) crack bursts on real foes!
+        if health.hp > 0.0 && health.max >= 40.0 {
+            if !h.crossed_half && left < DRIPPING {
+                h.crossed_half = true;
+                match bleeds {
+                    Some(&Bleeds(blood, much)) => sim.world.splash([k.body.pos.x, k.body.pos.y], blood, (14.0 * much).round().max(4.0) as usize, 1.8),
+                    None => sparks.emit(&BLOODIED_SPARKS, 14, k.body.pos, Vec2::Y, Vec2::ZERO),
+                }
+                sounds.write(crate::sound::PlaySound::at("wound_crack", k.body.pos).pitch(1.12));
+            }
+            if !h.crossed_quarter && left < FALTERING {
+                h.crossed_quarter = true;
+                match bleeds {
+                    Some(&Bleeds(blood, much)) => sim.world.splash([k.body.pos.x, k.body.pos.y], blood, (24.0 * much).round().max(6.0) as usize, 2.3),
+                    None => sparks.emit(&BLOODIED_SPARKS, 22, k.body.pos, Vec2::Y, Vec2::ZERO),
+                }
+                sounds.write(crate::sound::PlaySound::at("wound_crack", k.body.pos).pitch(0.84));
+            }
+        }
         if health.hp <= 0.0 || left >= DRIPPING || h.dry > 0.0 {
             continue;
         }
-        h.drip += dt * DRIPS * (DRIPPING - left) / DRIPPING;
+        let rate = if falters { DRIPS * 1.45 } else { DRIPS };
+        h.drip += dt * rate * (DRIPPING - left) / DRIPPING;
         if h.drip < 1.0 {
             continue;
         }
@@ -378,23 +463,65 @@ pub fn wounded(mut commands: Commands, time: Res<Time<Fixed>>, mut sim: ResMut<S
         let at = Vec2::new(x, k.body.pos.y - k.body.half.y * 0.2);
         match bleeds {
             Some(&Bleeds(blood, much)) => sim.world.splash([at.x, at.y], blood, (2.0 * much).round().max(1.0) as usize, 0.3),
-            None => sparks.emit(&DUST, DUST.count as usize, at, Vec2::NEG_Y, Vec2::ZERO),
+            None => sparks.emit(&DUST, if falters { 4 } else { DUST.count as usize }, at, Vec2::NEG_Y, Vec2::ZERO),
         }
     }
 }
 
-/// Sparks off a resisted hit: dull, few, quick.
+/// Sparks off a resisted glancing hit: bright steel-amber ricochet fan.
 static DULL: std::sync::LazyLock<Emitter> = std::sync::LazyLock::new(|| Emitter {
     count: 6.0,
-    life: (0.06, 0.16),
-    colors: vec![(190, 186, 176), (110, 106, 100)],
-    speed: 120.0,
-    spread: 1.0,
+    life: (0.09, 0.22),
+    colors: vec![(236, 240, 248), (214, 198, 166), (130, 126, 120)],
+    speed: 155.0,
+    spread: 1.25,
     gravity: 300.0,
-    drag: 5.0,
-    size: 1.0,
-    jitter: 0.0,
-    glow: false,
+    drag: 4.5,
+    size: 1.2,
+    jitter: 4.0,
+    glow: true,
+});
+
+/// Golden-white critical-hit slash flare.
+static CRIT_FLASH: std::sync::LazyLock<Emitter> = std::sync::LazyLock::new(|| Emitter {
+    count: 10.0,
+    life: (0.10, 0.24),
+    colors: vec![(255, 255, 240), (255, 224, 102), (242, 162, 48)],
+    speed: 195.0,
+    spread: 0.45,
+    gravity: 110.0,
+    drag: 4.2,
+    size: 1.7,
+    jitter: 6.0,
+    glow: true,
+});
+
+/// Heavy impact burst when striking a creature's elemental or physical weakness.
+static WEAK_BURST: std::sync::LazyLock<Emitter> = std::sync::LazyLock::new(|| Emitter {
+    count: 14.0,
+    life: (0.14, 0.34),
+    colors: vec![(255, 246, 210), (255, 186, 76), (220, 96, 48)],
+    speed: 170.0,
+    spread: 1.1,
+    gravity: 220.0,
+    drag: 3.5,
+    size: 1.6,
+    jitter: 8.0,
+    glow: true,
+});
+
+/// Bloodless/armoured creature threshold crack burst (e.g., Fallen Templar at 50% / 25% HP).
+static BLOODIED_SPARKS: std::sync::LazyLock<Emitter> = std::sync::LazyLock::new(|| Emitter {
+    count: 14.0,
+    life: (0.24, 0.56),
+    colors: vec![(210, 234, 255), (176, 180, 194), (118, 122, 134)],
+    speed: 108.0,
+    spread: std::f32::consts::PI,
+    gravity: 200.0,
+    drag: 2.4,
+    size: 1.6,
+    jitter: 10.0,
+    glow: true,
 });
 
 /// A drunk hit: motes of its colour rising off it.
