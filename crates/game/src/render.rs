@@ -60,14 +60,29 @@ struct SurfPx {
     depth: u8,
 }
 
+/// A gas cell drawn softly in `compose` with feathered edges and billowing drift
+/// so underground gas pockets look atmospheric and light-catching instead of blocky.
+#[derive(Clone, Copy)]
+struct GasPx {
+    x: u8,
+    y: u8,
+    rgb: [u8; 3],
+    /// 1 = outer air-bordering fringe, 2 = near edge, 3..4 = interior cloud.
+    depth: u8,
+    /// Extra density from material opacity (smoke/thick fumes stay fuller).
+    dense: u8,
+}
+
 struct Layer {
     entity: Entity,
     image: Handle<Image>,
-    /// RGBA without plants (texture row order: row 0 = top).
+    /// RGBA without plants or animated gas (texture row order: row 0 = top).
     base: Vec<u8>,
     plants: Vec<PlantPx>,
     /// A pool's top cells (`SurfPx`): its waves are drawn off them.
     surface: Vec<SurfPx>,
+    /// Volumetric feathered gas cells (`GasPx`): animated with billowing drift in `compose`.
+    gas: Vec<GasPx>,
     /// Cells that shed motes (`MaterialDef::motes`).
     glints: Vec<Glint>,
     /// This frame's picture, composed off the main thread, then copied
@@ -489,10 +504,14 @@ fn flame_rgba(ph: &platypus_sim::material::MatPhys, c: Cell, lx: usize, ly: usiz
     [(a[0] + (b[0] - a[0]) * k) as u8, (a[1] + (b[1] - a[1]) * k) as u8, (a[2] + (b[2] - a[2]) * k) as u8, 255]
 }
 
-/// How opaque a gas cell is drawn, before its opacity adds to it.
-const GAS_ALPHA: u32 = 150;
+/// How opaque a gas cell is drawn when rendered statically outside `compose`.
+const GAS_ALPHA: u32 = 120;
 
 pub(crate) fn cell_rgba(mats: &MaterialTable, c: Cell, ambient: i32, dim: f32, lx: usize, ly: usize) -> [u8; 4] {
+    cell_rgba_rime(mats, c, ambient, dim, lx, ly, 1.0, lx as i32, ly as i32)
+}
+
+fn cell_rgba_rime(mats: &MaterialTable, c: Cell, ambient: i32, dim: f32, lx: usize, ly: usize, rime_exposure: f32, wx: i32, wy: i32) -> [u8; 4] {
     let ph = mats.phys(c.material);
     if ph.kind == Kind::Fire {
         return flame_rgba(ph, c, lx, ly);
@@ -506,7 +525,7 @@ pub(crate) fn cell_rgba(mats: &MaterialTable, c: Cell, ambient: i32, dim: f32, l
     // Gas is a haze: what's behind it shows through (thicker, the more
     // light it stops).
     if ph.kind == Kind::Gas {
-        rgba[3] = (GAS_ALPHA + ph.opacity as u32 * 4).min(235) as u8;
+        rgba[3] = (GAS_ALPHA + ph.opacity as u32 * 3).min(210) as u8;
     }
     // Mining damage on solids shows as darkening cracks.
     if c.life > 0 && matches!(ph.kind, Kind::Static | Kind::Powder) && ph.hardness > 0 && c.flags & flags::BURNING == 0 {
@@ -520,12 +539,18 @@ pub(crate) fn cell_rgba(mats: &MaterialTable, c: Cell, ambient: i32, dim: f32, l
             *ch = (*ch as f32 * dim) as u8;
         }
     }
-    // (Well below freezing, solid ground's rimed with frost: paler, bluer,
-    // the colder the more.)
-    // (Not what's ice already: it melts near freezing, and it's icy as it is.)
-    if matches!(ph.kind, Kind::Static | Kind::Powder) && ph.above_at > RIME_ICY && ambient + (c.heat as i32) < RIME_AT {
-        let k = (((RIME_AT - ambient - c.heat as i32) as f32) / RIME_FULL).clamp(0.0, 1.0) * RIME_MOST;
-        for (ch, h) in rgba.iter_mut().zip(RIME) {
+    // Crystalline surface hoarfrost: strongest on air-exposed stone/brick/wood
+    // edges with jagged dendritic crystal lace and sparkling ice-white rim glints;
+    // barely touches deep buried rock so cold never looks like a blurry circle!
+    let temp = ambient + c.heat as i32;
+    if rime_exposure > 0.01 && matches!(ph.kind, Kind::Static | Kind::Powder) && ph.above_at > RIME_ICY && temp < RIME_AT {
+        let cold = ((RIME_AT - temp) as f32 / RIME_FULL).clamp(0.0, 1.0);
+        let vein_hash = platypus_sim::rng::hash(&[((wx * 3 + wy * 5) >> 1) as u64, ((wx * 5 - wy * 3) >> 1) as u64, 0xF057]);
+        let crystal = 0.52 + 0.48 * ((vein_hash % 100) as f32 / 100.0);
+        let glint = rime_exposure > 0.85 && cold > 0.45 && (vein_hash % 13) == 0;
+        let k = (cold * RIME_MOST * rime_exposure * crystal).clamp(0.0, 0.88);
+        let target = if glint { [244.0, 252.0, 255.0] } else { RIME };
+        for (ch, h) in rgba.iter_mut().zip(target) {
             *ch = (*ch as f32 + (h - *ch as f32) * k) as u8;
         }
     }
@@ -665,8 +690,8 @@ fn glow(rgba: &mut [u8; 4], celsius: i32) {
 /// Frost on cold ground: from this cold (°C), all of it (`RIME_MOST` of the
 /// way to `RIME`'s pale blue-white) this much colder still.
 const RIME_AT: i32 = -2;
-const RIME_FULL: f32 = 20.0;
-const RIME_MOST: f32 = 0.65;
+const RIME_FULL: f32 = 18.0;
+const RIME_MOST: f32 = 0.84;
 /// What melts at or below this (°C) is ice-like: no rime on it.
 const RIME_ICY: i16 = 5;
 const RIME: [f32; 3] = [222.0, 236.0, 250.0];
@@ -712,7 +737,15 @@ fn rebuild(layer: &mut Layer, cells: &[Cell], mats: &MaterialTable, origin: Cell
     let shade = front.map(|f| occlusion(f, mats));
     layer.plants.clear();
     layer.surface.clear();
+    layer.gas.clear();
     layer.glints.clear();
+    let is_open_at = |x: isize, y: isize| -> bool {
+        if x < 0 || y < 0 || x >= N as isize || y >= N as isize {
+            return false;
+        }
+        let nb = cells[y as usize * N + x as usize];
+        nb.is_air() || matches!(mats.phys(nb.material).kind, Kind::Gas | Kind::Plant)
+    };
     for ly in 0..N {
         // (A chunk has one entry in the across-the-world table.)
         let ambient = climate.ambient(origin.x, origin.y + ly as i32);
@@ -733,16 +766,88 @@ fn rebuild(layer: &mut Layer, cells: &[Cell], mats: &MaterialTable, origin: Cell
                 }
                 continue;
             }
+            let (wx, wy) = (origin.x + lx as i32, origin.y + ly as i32);
+            let ph = mats.phys(c.material);
+            // Compute surface exposure for crystalline hoarfrost: exposed stone
+            // bordering air gets crisp frost lace, tapering steeply inward so
+            // deep solid walls never get blurry blue circles painted inside them.
+            let temp = ambient + c.heat as i32;
+            let rime_exposure = if !back && matches!(ph.kind, Kind::Static | Kind::Powder) && temp < RIME_AT {
+                let (x, y) = (lx as isize, ly as isize);
+                let border_air = is_open_at(x + 1, y) || is_open_at(x - 1, y) || is_open_at(x, y + 1) || is_open_at(x, y - 1);
+                if border_air {
+                    1.0
+                } else if is_open_at(x + 2, y) || is_open_at(x - 2, y) || is_open_at(x, y + 2) || is_open_at(x, y - 2)
+                    || is_open_at(x + 1, y + 1) || is_open_at(x - 1, y + 1) || is_open_at(x + 1, y - 1) || is_open_at(x - 1, y - 1)
+                {
+                    0.38
+                } else {
+                    0.08
+                }
+            } else if back && temp < RIME_AT {
+                0.28
+            } else {
+                1.0
+            };
             let dim = if back { bg_dim(mats, c) * shade.as_ref().map_or(1.0, |s| s[ly * N + lx]) } else { 1.0 };
-            let rgba = cell_rgba(mats, c, ambient, dim, lx, ly);
+            let rgba = cell_rgba_rime(mats, c, ambient, dim, lx, ly, rime_exposure, wx, wy);
             let def = mats.def(c.material);
             if def.motes {
                 let c = mats.color(c);
                 layer.glints.push(Glint { x: lx as u8, y: ly as u8, rgb: [c[0], c[1], c[2]] });
             }
+            // Delicate temporary crystalline hoarfrost needles sprouting off deeply
+            // frozen exposed floor/ceiling rims (visual only; vanishes as stone thaws!).
+            if !back && rime_exposure > 0.9 && ph.above_at > RIME_ICY && temp < -13 {
+                let h_n = platypus_sim::rng::hash(&[wx as u64, wy as u64, 0x1CE5]);
+                let needle_len = if h_n % 5 == 0 { 2 } else if h_n % 3 == 0 { 1 } else { 0 };
+                if needle_len > 0 {
+                    // Upward frost crystal spike on frozen floors.
+                    if ly + 1 < N && cells[(ly + 1) * N + lx].is_air() {
+                        for k in 1..=needle_len {
+                            if ly + k < N && cells[(ly + k) * N + lx].is_air() {
+                                let i = px(lx, ly + k);
+                                let a = if k == 1 { 185 } else { 115 };
+                                if layer.base[i + 3] < a {
+                                    layer.base[i..i + 4].copy_from_slice(&[224, 242, 255, a]);
+                                }
+                            }
+                        }
+                    }
+                    // Tiny hanging frost icicle crystal under frozen ceilings/arches!
+                    if ly >= 1 && cells[(ly - 1) * N + lx].is_air() {
+                        let hang = if h_n % 7 == 0 { 3 } else { needle_len };
+                        for k in 1..=hang {
+                            if ly >= k && cells[(ly - k) * N + lx].is_air() {
+                                let i = px(lx, ly - k);
+                                let a = if k == 1 { 195 } else if k == 2 { 140 } else { 85 };
+                                if layer.base[i + 3] < a {
+                                    layer.base[i..i + 4].copy_from_slice(&[218, 240, 255, a]);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            // Volumetric feathered gas cells: defer to `compose` for soft feathered
+            // edges and animated billowing vapor drift instead of flat blocky squares!
+            if !back && ph.kind == Kind::Gas {
+                let (x, y) = (lx as isize, ly as isize);
+                let air_at = |nx: isize, ny: isize| {
+                    nx >= 0 && ny >= 0 && nx < N as isize && ny < N as isize && cells[ny as usize * N + nx as usize].is_air()
+                };
+                let near_air1 = air_at(x + 1, y) || air_at(x - 1, y) || air_at(x, y + 1) || air_at(x, y - 1);
+                let near_air2 = !near_air1
+                    && (air_at(x + 2, y) || air_at(x - 2, y) || air_at(x, y + 2) || air_at(x, y - 2)
+                        || air_at(x + 1, y + 1) || air_at(x - 1, y + 1) || air_at(x + 1, y - 1) || air_at(x - 1, y - 1));
+                let near_air3 = !near_air1 && !near_air2 && (air_at(x, y - 3) || air_at(x + 3, y) || air_at(x - 3, y));
+                let depth = if near_air1 { 1 } else if near_air2 { 2 } else if near_air3 { 3 } else { 4 };
+                layer.gas.push(GasPx { x: lx as u8, y: ly as u8, rgb: [rgba[0], rgba[1], rgba[2]], depth, dense: ph.opacity });
+                continue;
+            }
             // Flames lick upward: a tongue of a pixel or two above a flame
             // (drawing only), flickering with it.
-            if !back && mats.phys(c.material).kind == Kind::Fire {
+            if !back && ph.kind == Kind::Fire {
                 let n = flicker(lx, ly, c.life.wrapping_add(7));
                 let tall = if n < 40 { 0 } else if n < 80 { 1 } else { 2 };
                 for k in 1..=tall {
@@ -820,6 +925,36 @@ fn compose(layer: &Layer, data: &mut [u8], origin: (i32, i32), sway: &Sway, spri
         let i = px(x, p.y as usize);
         data[i..i + 4].copy_from_slice(&p.rgba);
     }
+    // Volumetric feathered gas pockets: soft wispy edges, slow billowing drift,
+    // and subtle shimmering vapor crests that catch torch & glowstick light!
+    for g in &layer.gas {
+        let (wx, wy) = (origin.0 + g.x as i32, origin.1 + g.y as i32);
+        let t = sway.t;
+        let w1 = (wx as f32 * 0.14 + t * 0.85 + (wy as f32 * 0.12 - t * 0.42).sin() * 1.35).sin();
+        let w2 = (wy as f32 * 0.19 - t * 0.65 + (wx as f32 * 0.09 + t * 0.31).cos() * 1.1).cos();
+        let swirl = (0.5 + 0.5 * w1 * w2).clamp(0.0, 1.0);
+        let (lo_a, hi_a) = match g.depth {
+            1 => (18.0, 58.0),
+            2 => (44.0, 96.0),
+            3 => (72.0, 126.0),
+            _ => (94.0, 148.0),
+        };
+        let extra = (g.dense as f32 * 2.4).min(78.0);
+        let alpha = (lo_a + (hi_a - lo_a) * swirl + extra * (g.depth as f32 / 4.0)).clamp(14.0, 215.0) as u8;
+        // Bright shimmering Tyndall crest & occasional drifting vapor glint (lit by world light!).
+        let glint = swirl > 0.84 && ((wx.wrapping_mul(31) ^ wy.wrapping_mul(17) ^ (t * 4.0) as i32) & 7) == 0;
+        let boost: u8 = if glint { 42 } else { (swirl * 18.0) as u8 };
+        let c = [
+            g.rgb[0].saturating_add(boost),
+            g.rgb[1].saturating_add(boost),
+            g.rgb[2].saturating_add(boost / 2),
+            alpha,
+        ];
+        let i = px(g.x as usize, g.y as usize);
+        if data[i + 3] == 0 {
+            data[i..i + 4].copy_from_slice(&c);
+        }
+    }
 }
 
 // ---- systems -----------------------------------------------------------------
@@ -842,7 +977,7 @@ fn new_layer(commands: &mut Commands, images: &mut Assets<Image>, pos: ChunkPos,
     let entity = commands
         .spawn((Sprite { image: image.clone(), custom_size: Some(Vec2::splat(CHUNK as f32)), ..default() }, layer_transform(pos, z), ChunkSprite))
         .id();
-    Layer { entity, image, base: vec![0; N * N * 4], plants: Vec::new(), surface: Vec::new(), glints: Vec::new(), out: Vec::new(), composed: false }
+    Layer { entity, image, base: vec![0; N * N * 4], plants: Vec::new(), surface: Vec::new(), gas: Vec::new(), glints: Vec::new(), out: Vec::new(), composed: false }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -936,7 +1071,7 @@ fn sync_chunks(
             rebuild(&mut g.back, chunk.background(), mats, o, &climate, true, ground.as_deref(), Some(chunk.cells()), None);
         }
         for (layer, dirty) in [(&mut g.front, dirty), (&mut g.back, bg_dirty)] {
-            let animate = sway_now && visible && (!layer.plants.is_empty() || !layer.surface.is_empty());
+            let animate = sway_now && visible && (!layer.plants.is_empty() || !layer.surface.is_empty() || !layer.gas.is_empty());
             layer.composed = dirty || animate;
             if layer.composed {
                 let mut out = std::mem::take(&mut layer.out);

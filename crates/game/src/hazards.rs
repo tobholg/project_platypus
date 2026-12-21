@@ -377,8 +377,9 @@ fn firedamp(
     mut quiet: Local<u64>,
 ) {
     let Some(gas) = sim.materials().id("firedamp") else { return };
+    let methane = sim.materials().id("methane");
     let tick = sim.world.tick();
-    let is_gas = |sim: &SimWorld, p: CellPos| sim.world.get(p).is_some_and(|c| c.material == gas);
+    let is_gas = |sim: &SimWorld, p: CellPos| sim.world.get(p).is_some_and(|c| c.material == gas || methane == Some(c.material));
     // (A light that flickers is a flame; the one in hand is one unless it's
     // a safety lamp's, or a flashlight's; a held focus's glow only if it's a
     // fire one's; what's hurting a creature glowing on it never is, dark or
@@ -468,12 +469,38 @@ fn whoomph(
     mut trauma: ResMut<crate::fx::Trauma>,
     mut fireballs: Local<Vec<Fireball>>,
     mut bodies: Query<(Entity, &mut Kinematics, &mut crate::creatures::Health, Has<LocalPlayer>, Option<&crate::combat::Sturdy>, Has<crate::creatures::body::elements::Burning>), Without<crate::creatures::Dormant>>,
+    mut sparks: ResMut<crate::vfx::Sparks>,
+    mut flares: MessageWriter<crate::fx::Flare>,
     mut sounds: MessageWriter<PlaySound>,
 ) {
     let tick = sim.world.tick();
     fireballs.retain(|f| tick < f.last + OVER);
     if metrics.last.flashed.is_empty() {
         return;
+    }
+    // Electric-blue volatile flash wave racing through the igniting gas pocket!
+    let blue_flash = crate::magic::runes::Emitter {
+        count: 2.0,
+        life: (0.08, 0.22),
+        colors: vec![(170, 232, 255), (92, 182, 255), (245, 250, 255)],
+        speed: 48.0,
+        spread: std::f32::consts::PI,
+        gravity: -20.0,
+        drag: 4.0,
+        size: 1.8,
+        jitter: 4.0,
+        glow: true,
+    };
+    for p in metrics.last.flashed.iter().step_by(3).take(12) {
+        let wp = Vec2::new(p.x as f32 + 0.5, p.y as f32 + 0.5);
+        sparks.emit(&blue_flash, 2, wp, Vec2::Y, Vec2::ZERO);
+    }
+    if let Some(first) = metrics.last.flashed.first() {
+        flares.write(crate::fx::Flare {
+            at: Vec2::new(first.x as f32 + 0.5, first.y as f32 + 0.5),
+            color: [0.35, 0.78, 1.65],
+            life: 0.12,
+        });
     }
     // Each flash to the fireball it's by (or a new one).
     let mut grown = HashSet::new();

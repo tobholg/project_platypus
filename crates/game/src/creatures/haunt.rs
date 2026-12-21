@@ -100,15 +100,118 @@ impl Haunts {
     }
 }
 
-/// Where the ghosts are, for the light; and their organic creeping grave-chill
-/// on the world (drifting irregular tendrils + cold mist rather than a hard
-/// pulsing circle!).
+/// Casts organic creeping frost probes from `origin` toward nearby exposed
+/// solid surfaces (floors, walls, pillars, ceiling arches) and water surfaces,
+/// gradually glazing ONLY exposed surfaces with crystalline hoarfrost instead
+/// of stamping blobby circles deep inside solid stone!
+pub fn creep_surface_frost(
+    sim: &mut SimWorld,
+    sparks: &mut crate::vfx::Sparks,
+    sounds: &mut MessageWriter<crate::sound::PlaySound>,
+    origin: Vec2,
+    vel: Vec2,
+    reach: f32,
+    amount: i16,
+    seed: u64,
+    tick: u64,
+) {
+    use platypus_sim::{CellPos, Kind};
+    let mats = sim.materials().clone();
+    let water_id = mats.id("water");
+    let frost_mist = crate::magic::runes::Emitter {
+        count: 2.0,
+        life: (0.45, 1.05),
+        colors: vec![(198, 232, 255), (146, 194, 236), (92, 134, 178)],
+        speed: 10.0,
+        spread: 1.4,
+        gravity: -16.0,
+        drag: 2.6,
+        size: 1.35,
+        jitter: 3.0,
+        glow: false,
+    };
+    let max_steps = (reach * 1.15).clamp(16.0, 84.0) as i32;
+    let mut creaked = false;
+    // 10 probes: 6 biased downward/diagonally toward floors & walls beneath the
+    // ghost's path, plus 4 radial probes toward pillars & arches.
+    for k_i in 0..10u64 {
+        let h = platypus_sim::rng::hash(&[seed, tick, k_i, 0xF057]);
+        let ang = if k_i < 6 {
+            // Downward fan (-165° to -15°), slightly trailing behind motion.
+            let u = (h % 1000) as f32 / 1000.0;
+            -std::f32::consts::PI * (0.08 + 0.84 * u)
+        } else {
+            (h % 3600) as f32 * (std::f32::consts::TAU / 3600.0)
+        };
+        let dir = Vec2::from_angle(ang);
+        let start = origin - vel.normalize_or_zero() * (4.0 + ((h >> 12) % 8) as f32);
+        let mut hit_surface: Option<(CellPos, bool)> = None;
+        let mut saw_air = false;
+        for step in (2..=max_steps).step_by(2) {
+            let p = CellPos::from_world(start.x + dir.x * step as f32, start.y + dir.y * step as f32);
+            let Some(c) = sim.world.get(p) else { break };
+            let kind = mats.phys(c.material).kind;
+            if c.is_air() || matches!(kind, Kind::Gas | Kind::Plant) {
+                saw_air = true;
+                continue;
+            }
+            if !saw_air {
+                // Ghost is currently inside rock — wait until probe exits into open space.
+                continue;
+            }
+            if water_id == Some(c.material) {
+                hit_surface = Some((p, true));
+                break;
+            }
+            if matches!(kind, Kind::Static | Kind::Powder) {
+                hit_surface = Some((p, false));
+                break;
+            }
+        }
+        let Some((p, is_water)) = hit_surface else { continue };
+        if is_water {
+            // Glaze water surface into ice directly underneath the ghost.
+            sim.queue(platypus_sim::WorldEdit::Heat { center: p, radius: 3, amount: (amount as f32 * 1.4).min(-35.0) as i16 });
+        } else {
+            // Cool ONLY the thin exposed surface skin (`radius: 2`) + creep 2–3 cells
+            // laterally along the exposed face so hoarfrost visibly spiderwebs across stone!
+            let chill = (amount as f32 * 0.90) as i16;
+            sim.queue(platypus_sim::WorldEdit::Heat { center: p, radius: 2, amount: chill });
+            let tangent = if dir.y.abs() >= dir.x.abs() {
+                if (h >> 20) & 1 == 0 { (2, 0) } else { (-2, 0) }
+            } else if (h >> 20) & 1 == 0 {
+                (0, 2)
+            } else {
+                (0, -2)
+            };
+            let creep = p.offset(tangent.0, tangent.1);
+            if sim.world.get(creep).is_some_and(|c| !c.is_air() && matches!(mats.phys(c.material).kind, Kind::Static | Kind::Powder)) {
+                sim.queue(platypus_sim::WorldEdit::Heat { center: creep, radius: 2, amount: (chill as f32 * 0.75) as i16 });
+            }
+        }
+        if (h >> 24) % 3 == 0 {
+            sparks.emit(&frost_mist, 1, Vec2::new(p.x as f32 + 0.5, p.y as f32 + 1.5), Vec2::Y, Vec2::ZERO);
+        }
+        if !creaked && (h >> 28) % 9 == 0 {
+            creaked = true;
+            sounds.write(crate::sound::PlaySound::at("glance", Vec2::new(p.x as f32, p.y as f32)).pitch(0.56).volume(0.18));
+        }
+    }
+}
+
+/// Where the ghosts are, for the light; and their eerie surface-creeping
+/// grave-frost (hoarfrost crawling across exposed stone/water + cold breath
+/// near the player!).
+#[allow(clippy::too_many_arguments)]
 pub fn haunt(
     time: Res<Time>,
     mut haunts: ResMut<Haunts>,
     mut sim: ResMut<SimWorld>,
     mut sparks: ResMut<crate::vfx::Sparks>,
+    mut sounds: MessageWriter<crate::sound::PlaySound>,
     mut last: Local<f32>,
+    mut breath_t: Local<f32>,
+    player: Query<&Kinematics, With<super::player::LocalPlayer>>,
     ghosts: Query<(Entity, &Animator, &Kinematics), Without<super::Dormant>>,
 ) {
     haunts.at.clear();
@@ -118,40 +221,46 @@ pub fn haunt(
         *last = now;
     }
     let mist = crate::magic::runes::Emitter {
-        count: 3.0,
-        life: (0.45, 1.1),
+        count: 2.0,
+        life: (0.45, 1.05),
         colors: vec![(175, 215, 245), (118, 158, 204), (68, 92, 132)],
-        speed: 14.0,
+        speed: 12.0,
         spread: std::f32::consts::PI,
-        gravity: -12.0,
+        gravity: -10.0,
         drag: 2.2,
-        size: 1.5,
-        jitter: 14.0,
+        size: 1.4,
+        jitter: 12.0,
         glow: false,
     };
+    let tick = (now * 4.0) as u64;
     for (e, anim, k) in &ghosts {
         let Some(h) = anim.def.haunt else { continue };
         haunts.at.push((k.body.pos, h.reach));
         if chill && h.chill.0 > 0 {
-            let max_r = h.chill.0 as f32;
-            let tick = (now * 4.0) as u64;
-            let id = e.to_bits();
-            // 3 small drifting organic frost wisps trailing/swirling irregularly
-            // around the ghost instead of stamping one giant geometric circle!
-            for k_i in 0..3u64 {
-                let h1 = platypus_sim::rng::hash(&[id, tick, k_i, 0xC01D]);
-                let ang = (h1 % 3600) as f32 * (std::f32::consts::TAU / 3600.0);
-                let dist = ((h1 >> 16) % 1000) as f32 / 1000.0 * (max_r * 0.72);
-                let wisp_r = (6 + ((h1 >> 28) % 8) as i32).min(h.chill.0);
-                let p = k.body.pos + Vec2::from_angle(ang) * dist - k.body.vel.normalize_or_zero() * 8.0;
-                sim.queue(platypus_sim::WorldEdit::Heat {
-                    center: platypus_sim::CellPos::from_world(p.x, p.y),
-                    radius: wisp_r,
-                    amount: (h.chill.1 as f32 * 0.65) as i16,
-                });
-            }
-            sparks.emit(&mist, 3, k.body.pos, Vec2::Y, k.body.vel * 0.25);
+            creep_surface_frost(&mut sim, &mut sparks, &mut sounds, k.body.pos, k.body.vel, h.chill.0 as f32, h.chill.1, e.to_bits(), tick);
+            sparks.emit(&mist, 2, k.body.pos, Vec2::Y, k.body.vel * 0.25);
         }
+    }
+    // Visible cold breath puff from the player when standing inside a ghost's chill!
+    if let Ok(pk) = player.single()
+        && haunts.at(pk.body.pos) > 0.22
+        && now - *breath_t >= 1.25
+    {
+        *breath_t = now;
+        let breath = crate::magic::runes::Emitter {
+            count: 3.0,
+            life: (0.35, 0.75),
+            colors: vec![(215, 234, 248), (175, 206, 230)],
+            speed: 11.0,
+            spread: 0.45,
+            gravity: -14.0,
+            drag: 3.2,
+            size: 1.3,
+            jitter: 1.2,
+            glow: false,
+        };
+        let mouth = pk.body.pos + Vec2::new(pk.loco.facing * (pk.body.half.x * 0.65), pk.body.half.y * 0.55);
+        sparks.emit(&breath, 3, mouth, Vec2::new(pk.loco.facing, 0.25).normalize(), pk.body.vel * 0.25);
     }
 }
 

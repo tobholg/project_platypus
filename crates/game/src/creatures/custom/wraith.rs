@@ -308,19 +308,13 @@ fn think(
             .map(|(o, ok, ..)| (o, ok.body.pos, ok.body.half))
             .filter(|(_, p, _)| p.distance(pos) < AGGRO)
             .min_by(|a, b| a.1.distance(pos).total_cmp(&b.1.distance(pos)));
-        // Its cold (a frost wraith's): irregular drifting frost tendrils instead
-        // of a hard geometric circle, chilling what comes near + drifting rime motes.
+        // Its cold (a frost wraith's): creeping hoarfrost glazing exposed floors,
+        // walls, and water underneath it rather than circles inside solid rock!
         w.aura_tick -= DT;
         if w.aura > 0.0 && w.aura_tick <= 0.0 && !in_rock {
             w.aura_tick = AURA_EVERY;
             let tick = (day.time * 1000.0) as u64;
-            for k_i in 0..3u64 {
-                let h1 = platypus_sim::rng::hash(&[e.to_bits(), tick, k_i, 0xF057]);
-                let ang = (h1 % 3600) as f32 * (std::f32::consts::TAU / 3600.0);
-                let dist = ((h1 >> 16) % 1000) as f32 / 1000.0 * (w.aura * 0.72);
-                let p = pos + Vec2::from_angle(ang) * dist;
-                sim.queue(platypus_sim::WorldEdit::Heat { center: platypus_sim::CellPos::from_world(p.x, p.y), radius: 9, amount: (AURA_COLD as f32 * 0.7) as i16 });
-            }
+            crate::creatures::haunt::creep_surface_frost(&mut sim, &mut sparks, &mut sounds, pos, me.body.vel, w.aura * 1.45, AURA_COLD, e.to_bits(), tick);
             let near: Vec<Entity> = bodies.iter().filter(|(o, ok, t, _, wraith)| *o != e && !wraith && t.is_some_and(|t| t.hunted()) && ok.body.pos.distance(pos) < w.aura).map(|(o, ..)| o).collect();
             for who in near {
                 if let Ok(h) = natures.get(who) {
