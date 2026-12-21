@@ -793,14 +793,17 @@ impl WorldPlan {
         let mouths: Vec<i32> = caves.tunnels.iter().filter(|t| t.joins.is_none() && t.points[0].1 > surface[(t.points[0].0 as i32).clamp(0, width - 1) as usize] as f32).map(|t| t.points[0].0 as i32).collect();
         // (Nor a crystal spire standing in one.)
         spires.retain(|s| mouths.iter().all(|&m| (s.x as i32 - m).abs() > 150));
-        let mut list = crypts(seed, &surface, &water, &biomes, &chasms, &mouths, (width, ocean_w, mid), scale, band_floors);
-        list.extend(castles(seed, &surface, &biomes, width, scale));
+        let mut pre_structures = castles(seed, &surface, &biomes, width, scale);
         if VILLAGE {
-            list.extend(structures::village(plain, mid, &|x| surface[x.clamp(0, width - 1) as usize]));
+            pre_structures.extend(structures::village(plain, mid, &|x| surface[x.clamp(0, width - 1) as usize]));
         }
-        list.extend(sunken(&surface, &water, &biomes, sh));
-        let structures = Structures::new(list);
-        let sites = crate::sites::plan(&crate::sites::PlanCtx {
+        pre_structures.extend(sunken(&surface, &water, &biomes, sh));
+        let pre = Structures::new(pre_structures.clone());
+        let near_sea = |x: i32, y: i32, rx: i32, ry: i32| {
+            caves.seas.iter().any(|s| (x as f32 - s.x).abs() < s.rx + rx as f32 + 120.0 && (y as f32 - s.y).abs() < s.ry + ry as f32 + 120.0)
+                || caves.halls.iter().any(|h| (x as f32 - h.x).abs() < h.rx + rx as f32 + 80.0 && (y as f32 - h.y).abs() < h.ry + ry as f32 + 80.0)
+        };
+        let heroes = crate::sites::plan_heroes(&crate::sites::PlanCtx {
             seed,
             width,
             ocean_w,
@@ -813,15 +816,40 @@ impl WorldPlan {
             band_floors,
             scale,
             taken_x: &|x, m| {
-                structures.near_column(x, m)
-                    || mouths.iter().any(|&mx| (mx - x).abs() <= m + 24)
+                pre.near_column(x, m)
+                    || chasms.iter().any(|c| (x - c.x).abs() as f64 <= c.width + c.wander + m as f64 + 60.0)
+                    || (scale.count >= 0.5 && mouths.iter().any(|&mx| (mx - x).abs() <= m + 24))
                     || spires.iter().any(|s| (s.x as i32 - x).abs() <= m + 24)
             },
-            near_sea: &|x, y, rx, ry| {
-                caves.seas.iter().any(|s| (x as f32 - s.x).abs() < s.rx + rx as f32 + 120.0 && (y as f32 - s.y).abs() < s.ry + ry as f32 + 120.0)
-                    || caves.halls.iter().any(|h| (x as f32 - h.x).abs() < h.rx + rx as f32 + 80.0 && (y as f32 - h.y).abs() < h.ry + ry as f32 + 80.0)
-            },
+            near_sea: &near_sea,
         });
+        let hero_sites = crate::sites::Sites::new(heroes.clone());
+        let mut list = crypts(seed, &surface, &water, &biomes, &chasms, &mouths, &hero_sites, (width, ocean_w, mid), scale, band_floors);
+        list.extend(pre_structures);
+        let structures = Structures::new(list);
+        let sites = crate::sites::plan_ruins(
+            &crate::sites::PlanCtx {
+                seed,
+                width,
+                ocean_w,
+                mid,
+                plain: (plain.0, plain.1),
+                start: start.dark,
+                surface: &surface,
+                water: &water,
+                biomes: &biomes,
+                band_floors,
+                scale,
+                taken_x: &|x, m| {
+                    structures.near_column(x, m)
+                        || chasms.iter().any(|c| (x - c.x).abs() as f64 <= c.width + c.wander + m as f64 + 60.0)
+                        || mouths.iter().any(|&mx| (mx - x).abs() <= m + 24)
+                        || spires.iter().any(|s| (s.x as i32 - x).abs() <= m + 24)
+                },
+                near_sea: &near_sea,
+            },
+            heroes,
+        );
         // (Perched pockets sealed from the chasms, structures and sites too.)
         caves.keep_pockets(|p| {
             let (sx, sy) = (p.rx as i32 + 6, p.ry as i32 + 6);
@@ -1294,7 +1322,7 @@ impl Chasm {
 /// from the spawn, the chasms and each other; a ruin on the surface over a
 /// shaft down to a grid of rooms in the underground.
 #[allow(clippy::too_many_arguments)]
-fn crypts(seed: u64, surface: &[i32], water: &[i32], biomes: &[Biome], chasms: &[Chasm], mouths: &[i32], (width, ocean_w, mid): (i32, i32, i32), scale: Scale, band_floors: [i32; 7]) -> Vec<Structure> {
+fn crypts(seed: u64, surface: &[i32], water: &[i32], biomes: &[Biome], chasms: &[Chasm], mouths: &[i32], sites: &crate::sites::Sites, (width, ocean_w, mid): (i32, i32, i32), scale: Scale, band_floors: [i32; 7]) -> Vec<Structure> {
     let ((sw, sh), cw) = (scale.size, scale.count);
     let mut rng = Rng::seeded(&[seed, 0xC7497]);
     let at = |x: i32| surface[x.clamp(0, width - 1) as usize];
@@ -1316,8 +1344,9 @@ fn crypts(seed: u64, surface: &[i32], water: &[i32], biomes: &[Biome], chasms: &
         let lowland = !matches!(biomes[x as usize], Biome::Ocean | Biome::Mountains) && (surface_lo..surface_hi).contains(&y);
         // (None in the meadow round the spawn.)
         let clear = (x - mid).abs() > (2_600.0 * sw.max(0.4)) as i32
+            && !sites.surface_blocks(x, 380)
             && chasms.iter().all(|c| (x - c.x).abs() as f64 > c.width + c.wander + 630.0)
-            && mouths.iter().all(|&m| (x - m).abs() > 700)
+            && mouths.iter().all(|&m| (x - m).abs() > (700.0 * sw.max(0.45)) as i32)
             && out.iter().all(|s| (s.site.0 - x).abs() > spacing);
         if !(flat && dry && lowland && clear) {
             continue;

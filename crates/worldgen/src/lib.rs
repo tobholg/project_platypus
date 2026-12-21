@@ -495,6 +495,7 @@ struct Ids {
     stained_glass: MaterialId,
     rose_glass: MaterialId,
     glass: MaterialId,
+    door: MaterialId,
 }
 
 impl Ids {
@@ -524,6 +525,7 @@ impl Ids {
             S::RoofTiles => self.roof_tiles,
             S::Plaster => self.plaster,
             S::Platform => self.platform,
+            S::Door => self.door,
             S::LeadedGlass => self.leaded_glass,
             S::StainedGlass => self.stained_glass,
             S::RoseGlass => self.rose_glass,
@@ -708,6 +710,7 @@ impl TerrainGen {
             stained_glass: mats.expect_id("stained_glass"),
             rose_glass: mats.expect_id("rose_glass"),
             glass: mats.expect_id("glass"),
+            door: mats.expect_id("door"),
         };
 
         let (ores, gems) = minerals::rules(&plan, mats);
@@ -1367,8 +1370,8 @@ impl TerrainGen {
             }
         }
 
-        // Skip patina/streaks on glowing glass, crystals, water, or plants.
-        if matches!(sm, S::LeadedGlass | S::StainedGlass | S::RoseGlass | S::Glass | S::Crystal | S::Water | S::Oil | S::Moss | S::GlowVine | S::Cobweb | S::TallGrass) {
+        // Skip patina/streaks on doors, glowing glass, crystals, water, or plants.
+        if matches!(sm, S::Door | S::LeadedGlass | S::StainedGlass | S::RoseGlass | S::Glass | S::Crystal | S::Water | S::Oil | S::Moss | S::GlowVine | S::Cobweb | S::TallGrass) {
             return c;
         }
 

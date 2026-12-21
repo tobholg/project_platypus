@@ -82,6 +82,9 @@ pub struct LightGrid {
     pub window: Vec<Rgb>,
     /// The share of it that's clear liquid (water): what mirrors the sky.
     pub water: Vec<f32>,
+    /// Player line-of-sight visibility mask (0 = unseen enclosed room /
+    /// buried cave shrouded in pitch black; 1 = outdoors or in sight).
+    pub vis: Vec<f32>,
 }
 
 /// Clear water carries light this much further than its opacity says:
@@ -120,6 +123,7 @@ impl LightGrid {
             charge: vec![0.0; n],
             window: vec![[0.0; 3]; n],
             water: vec![0.0; n],
+            vis: vec![1.0; n],
         }
     }
 
@@ -852,6 +856,117 @@ impl LightGrid {
         out
     }
 
+    /// Compute a 2D line-of-sight interior shroud from `eye` (world cells):
+    /// - Outdoor air (open sky columns) and the outer faces of buildings/hills
+    ///   stay fully visible (`1.0`) so exterior silhouettes loom clearly.
+    /// - Enclosed interiors and underground chambers behind solid walls/doors
+    ///   are shrouded (`0.0`) until the player actually has line-of-sight into
+    ///   them, preventing ant-farm cross-section spoilers and hidden-enemy glow.
+    pub fn compute_visibility(&mut self, eye: [f32; 2], open_top: &[f32]) {
+        let (w, h) = (self.w, self.h);
+        if w == 0 || h == 0 {
+            return;
+        }
+        self.vis.fill(0.0);
+        let mut outdoor = vec![false; w * h];
+
+        // 1. Outdoor pass: sweep down each sky-open column until hitting solid
+        //    rock or an enclosed building wall/roof (`sky_opacity >= 0.45`).
+        for x in 0..w {
+            if open_top.get(x).copied().unwrap_or(0.0) <= 0.05 {
+                continue;
+            }
+            for y in (0..h).rev() {
+                let i = y * w + x;
+                if self.opacity[i] >= 0.42 || self.sky_opacity[i] >= 0.45 {
+                    // Reveal outer roof/ground face 2 texels deep so silhouettes read cleanly.
+                    self.vis[i] = 1.0;
+                    if y > 0 {
+                        let b = (y - 1) * w + x;
+                        self.vis[b] = self.vis[b].max(0.75);
+                    }
+                    break;
+                }
+                outdoor[i] = true;
+                self.vis[i] = 1.0;
+            }
+        }
+        // Reveal vertical exterior facades (1–2 texels deep) adjacent to outdoor air
+        // so tall walls, spires, and chimneys show as forbidding dark stone exteriors
+        // without leaking into enclosed rooms behind the wall.
+        for y in 0..h {
+            for x in 0..w {
+                if !outdoor[y * w + x] {
+                    continue;
+                }
+                for (dx, dy) in [(-1i32, 0), (1, 0), (0, -1), (0, 1)] {
+                    let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+                    if nx >= 0 && nx < w as i32 && ny >= 0 && ny < h as i32 {
+                        let ni = ny as usize * w + nx as usize;
+                        if !outdoor[ni] {
+                            self.vis[ni] = 1.0;
+                            let (nx2, ny2) = (nx + dx, ny + dy);
+                            if nx2 >= 0 && nx2 < w as i32 && ny2 >= 0 && ny2 < h as i32 {
+                                let ni2 = ny2 as usize * w + nx2 as usize;
+                                // Only spill a second texel into actual solid wall stone, never into interior air!
+                                if self.opacity[ni2] >= 0.42 {
+                                    self.vis[ni2] = self.vis[ni2].max(0.7);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Player 360° line-of-sight shadowcast into interiors, doorways & caves.
+        let ex = (eye[0] - self.origin.x as f32) / self.texel as f32;
+        let ey = (eye[1] - self.origin.y as f32) / self.texel as f32;
+        let max_r = ((w * w + h * h) as f32).sqrt();
+        // Always reveal a small bubble right around the player's own body.
+        let (ecx, ecy) = (ex.floor() as i32, ey.floor() as i32);
+        for dy in -2..=2 {
+            for dx in -2..=2 {
+                let (nx, ny) = (ecx + dx, ecy + dy);
+                if nx >= 0 && nx < w as i32 && ny >= 0 && ny < h as i32 {
+                    self.vis[ny as usize * w + nx as usize] = 1.0;
+                }
+            }
+        }
+        const RAYS: usize = 1440;
+        let step = 0.65f32;
+        let max_steps = (max_r / step) as usize + 2;
+        for k in 0..RAYS {
+            let ang = (k as f32) * (std::f32::consts::TAU / RAYS as f32);
+            let (sy, sx) = ang.sin_cos();
+            let (mut px, mut py) = (ex, ey);
+            let mut blocked = 0u8;
+            for _ in 0..max_steps {
+                px += sx * step;
+                py += sy * step;
+                let (tx, ty) = (px.floor() as i32, py.floor() as i32);
+                if tx < 0 || tx >= w as i32 || ty < 0 || ty >= h as i32 {
+                    break;
+                }
+                let i = ty as usize * w + tx as usize;
+                if self.opacity[i] >= 0.45 {
+                    if blocked == 0 {
+                        self.vis[i] = 1.0;
+                        blocked = 1;
+                    } else if blocked == 1 {
+                        self.vis[i] = self.vis[i].max(0.7);
+                        break;
+                    }
+                } else {
+                    if blocked > 0 {
+                        break;
+                    }
+                    self.vis[i] = 1.0;
+                }
+            }
+        }
+    }
+
     /// The beams' direct light over what's spread, once that's eased (a
     /// beam is sharp: eased, a moving one left a fading trail behind it, a
     /// falling player's flashlight smeared up the screen). Kept: the light
@@ -877,6 +992,8 @@ pub struct Previous {
     pub glow: Vec<Rgb>,
     /// Phosphor's charge per texel.
     pub charge: Vec<f32>,
+    /// Player line-of-sight shroud, eased smoothly when turning corners.
+    pub vis: Vec<f32>,
 }
 
 impl LightGrid {
@@ -909,6 +1026,9 @@ impl LightGrid {
                 let (i, j) = (y * self.w + x, py as usize * prev.w + px as usize);
                 ease(&mut self.light[i], prev.light[j]);
                 ease(&mut self.glow[i], prev.glow[j]);
+                let pv = prev.vis[j];
+                let vk = if self.vis[i] > pv { rise.max(0.28) } else { fall.min(0.18) };
+                self.vis[i] = pv + (self.vis[i] - pv) * vk;
             }
         }
     }
@@ -916,7 +1036,7 @@ impl LightGrid {
     /// What to ease from next frame: `light` the spread light and `glow`
     /// the glow before caustics (`add_direct`'s); and phosphor's charge.
     pub fn into_previous(self, (light, glow): (Vec<Rgb>, Vec<Rgb>)) -> Previous {
-        Previous { origin: self.origin, texel: self.texel, w: self.w, h: self.h, light, glow, charge: self.charge }
+        Previous { origin: self.origin, texel: self.texel, w: self.w, h: self.h, light, glow, charge: self.charge, vis: self.vis }
     }
 }
 
@@ -1356,5 +1476,31 @@ mod tests {
         let (shade, lit) = (at(&g, 45, 20), at(&open, 45, 20));
         assert!(shade < lit * 0.6, "a pillar casts a shadow ({shade} vs {lit} without it)");
         assert!(at(&open, 10, 20) < 0.01, "behind is dark ({})", at(&open, 10, 20));
+    }
+
+    #[test]
+    fn visibility_shrouds_enclosed_rooms_until_line_of_sight_opens() {
+        // An enclosed room at x: 30..50, y: 5..25 with a solid roof, floor & walls
+        // (and a solid closed door at x: 30..32, y: 7..13). Player stands outside at (15, 10).
+        let mut g = grid(&[
+            (0, 0, 60, 5),    // ground
+            (30, 5, 32, 25),  // west wall + closed door
+            (48, 5, 50, 25),  // east wall
+            (30, 23, 50, 25), // solid roof
+        ]);
+        let open_top = vec![1.0; 60];
+        g.compute_visibility([15.5, 10.5], &open_top);
+        assert!(g.vis[10 * 60 + 20] > 0.99, "outdoor courtyard is visible");
+        assert!(g.vis[10 * 60 + 30] > 0.99, "outer facade of building is visible");
+        assert!(g.vis[12 * 60 + 40] < 0.01, "enclosed interior room is pitch-black from outside (got {})", g.vis[12 * 60 + 40]);
+
+        // Open the door at x: 30..32, y: 7..14 -> player now sees straight inside!
+        for y in 7..14 {
+            for x in 30..32 {
+                g.opacity[y * 60 + x] = 0.2; // matches door_open (opacity 60/255)
+            }
+        }
+        g.compute_visibility([15.5, 10.5], &open_top);
+        assert!(g.vis[11 * 60 + 40] > 0.99, "opening the door reveals the interior room");
     }
 }

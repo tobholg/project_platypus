@@ -837,7 +837,7 @@ fn compute_light(
     flashes: Res<Flashes>,
     zoom: Res<Zoom>,
     time: Res<Time>,
-    (cursor, off_light, fixed, mut glints, mut cones, gloom, mut lit, mut water_mask, haunts, switched, beams): (Res<CursorWorld>, Res<torch::OffLight>, Res<Time<Fixed>>, ResMut<Glints>, ResMut<Cones>, Res<Gloom>, ResMut<Lit>, ResMut<WaterMask>, Res<crate::creatures::haunt::Haunts>, Res<switch::Switch>, Query<(&GlobalTransform, &crate::hands::lights::BeamLight)>),
+    (cursor, off_light, fixed, mut glints, mut cones, gloom, mut lit, mut water_mask, haunts, switched, beams, free): (Res<CursorWorld>, Res<torch::OffLight>, Res<Time<Fixed>>, ResMut<Glints>, ResMut<Cones>, Res<Gloom>, ResMut<Lit>, ResMut<WaterMask>, Res<crate::creatures::haunt::Haunts>, Res<switch::Switch>, Query<(&GlobalTransform, &crate::hands::lights::BeamLight)>, Res<crate::camera::FreeCamera>),
     mut overlay: ResMut<Overlay>,
     mut pending: ResMut<Pending>,
     mut metrics: ResMut<LightMetrics>,
@@ -981,12 +981,16 @@ fn compute_light(
     // (In space, no air to light up: no shafts.)
     let shafts = shafts_scale() * (0.3 + 0.7 * gloom.cover * (1.0 - 0.75 * gloom.rain)) * (1.0 - crate::sky::space_at(&sim, cam.0.translation.y));
 
-    // What the player carries.
+    // What the player carries (and where its eye is for the LOS interior shroud).
+    let mut player_eye: Option<[f32; 2]> = None;
     if let Ok((k, hand)) = player.single() {
         // (Where it's drawn this frame, between ticks: from the tick's own
         // place the light shook against it, moving fast.)
         let drawn = k.prev_pos.lerp(k.body.pos, fixed.overstep_fraction());
         let at = drawn + Vec2::new(0.0, k.body.half.y * 0.4);
+        if !free.0 {
+            player_eye = Some([at.x, at.y]);
+        }
         let c = |(r, g, b): (u8, u8, u8), s: f32| [r as f32 / 255.0 * s, g as f32 / 255.0 * s, b as f32 / 255.0 * s];
         // (Near a ghost its glow gutters and its lamps fail: `haunt.rs`.)
         let (flame, lamps) = (haunts.flame(at, now, 1), haunts.electric(at, now, 2));
@@ -1120,6 +1124,9 @@ fn compute_light(
         phase("task: windows+shine", tp);
         let tp = Instant::now();
         g.solve(params);
+        if let Some(eye) = player_eye {
+            g.compute_visibility(eye, &open_top);
+        }
         phase("task: solve", tp);
         let tp = Instant::now();
         // (`PLATYPUS_EASE_BEAMS=1`: beams eased with the rest, as before:
@@ -1145,14 +1152,17 @@ fn compute_light(
             light.par_chunks_mut(w * 4).zip(glow.par_chunks_mut(w * 4)).enumerate().for_each(|(row, (lrow, grow))| {
                 let y = h - 1 - row;
                 for x in 0..w {
-                    let (l, gl, c) = (g.light[y * w + x], g.glow[y * w + x], g.caustic[y * w + x]);
-                    let ray = sun.as_ref().map_or([0.0; 3], |s| s[y * w + x]);
+                    let idx = y * w + x;
+                    let (l, gl, c) = (g.light[idx], g.glow[idx], g.caustic[idx]);
+                    let v = g.vis[idx];
+                    let ray = sun.as_ref().map_or([0.0; 3], |s| s[idx]);
                     let i = x * 4;
-                    // (Caustics added whole, not hazed: bent light shows over
-                    // daylight; the sun's shafts faintly.)
+                    // (Unseen enclosed interiors/basements are shrouded to true
+                    // pitch black (`v == 0`), hiding both ambient light and
+                    // enemy/candle glow until you have line of sight.)
                     for ch in 0..3 {
-                        lrow[i + ch] = encode(l[ch].max(amb));
-                        grow[i + ch] = encode(gl[ch] * haze + c[ch] + ray[ch] * shafts);
+                        lrow[i + ch] = encode(l[ch].max(amb) * v);
+                        grow[i + ch] = encode((gl[ch] * haze + c[ch] + ray[ch] * shafts) * v);
                     }
                 }
             });
