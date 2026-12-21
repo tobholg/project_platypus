@@ -612,14 +612,21 @@ fn smash_props(
             };
             let gold_odds = 0.22;
             let supply_odds = 0.10;
-            if roll < heart_odds {
+            let patch_odds = if is_armor || is_rack { 0.22 } else { 0.0 };
+            if patch_odds > 0.0
+                && roll < patch_odds
+                && let Some(items) = items.as_deref()
+                && let Some(id) = items.id("armor_patch")
+            {
+                crate::hands::spawn_drop(&mut commands, items, pos + Vec2::Y * 4.0, Stack::new(id, 1));
+            } else if roll < patch_odds + heart_odds {
                 let golden = hp_share < 0.35 && u01(&mut rng) < 0.20;
                 hearts.0.push((pos + Vec2::Y * 4.0, golden));
-            } else if roll < heart_odds + gold_odds {
+            } else if roll < patch_odds + heart_odds + gold_odds {
                 let coins = 7 + (rng.next_u32() % 13);
                 gold.burst.push((pos + Vec2::Y * 3.0, coins));
                 sounds.write(crate::sound::PlaySound::at("gold", pos).pitch(1.0 + u01(&mut rng) * 0.14).volume(0.65));
-            } else if roll < heart_odds + gold_odds + supply_odds
+            } else if roll < patch_odds + heart_odds + gold_odds + supply_odds
                 && let Some(items) = items.as_deref()
             {
                 let pick = u01(&mut rng);

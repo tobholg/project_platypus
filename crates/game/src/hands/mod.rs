@@ -150,7 +150,7 @@ impl Plugin for HandsPlugin {
             .init_resource::<DoorArt>()
             .add_systems(Startup, build_items)
             .add_systems(PreUpdate, (q_is_right.after(bevy::input::InputSystems), sample_input.after(crate::camera::track_cursor).after(bevy::ui::UiSystems::Focus)).chain())
-            .add_systems(Update, (toggle_dev, select, wield, give_start, outline.run_if(play), mark, icons::make_icons, icons::reload_icons, dress_bombs, doors, auto_doors, animate_doors, beds))
+            .add_systems(Update, (toggle_dev, select, wield, give_start, outline.run_if(play), mark, icons::make_icons, icons::reload_icons, dress_bombs, doors, auto_doors, animate_doors, beds, anvils))
             .add_systems(FixedUpdate, use_hands.run_if(play).in_set(TickSet::Intent))
             .add_systems(FixedUpdate, collect.after(crate::props::fly).in_set(TickSet::Bodies))
             .add_plugins((ui::UiPlugin, chests::ChestsPlugin, corpses::CorpsesPlugin, filter::FilterPlugin));
@@ -891,8 +891,8 @@ fn use_hands(
             let from = hand_pos.and_then(|h| h.at).unwrap_or(from);
             shots.write(crate::guns::Shoot { shooter: me, item: stack.item, from, at: cursor, fresh: clicked });
         }
-        // (Drunk, healed, the sickness after: `potion::drink`.)
-        Use::Potion { .. } if clicked => {
+        // (Drunk, healed, the sickness after; or Armor Patch / Heart Vessel: `potion::drink`.)
+        Use::Potion { .. } | Use::ArmorPatch { .. } | Use::HeartVessel if clicked => {
             drinks.write(crate::potion::Drink { who: me, slot });
         }
         Use::Chest if clicked => {
@@ -1863,7 +1863,7 @@ fn nearest_bed(crafting: &crate::craft::Crafting, stations: &Query<(&crate::craf
 }
 
 /// Right-click a bed (or Q, nothing nearer to open): you'll wake there
-/// after dying (`respawn::Checkpoint`, kept in the save).
+/// after dying (`respawn::Checkpoint`, kept in the save) and mend dented Steel Hearts.
 #[allow(clippy::too_many_arguments)]
 pub fn beds(
     mouse: Res<ButtonInput<MouseButton>>,
@@ -1875,7 +1875,7 @@ pub fn beds(
     crafting: Res<crate::craft::Crafting>,
     stations: Query<(&crate::craft::Station, &Kinematics)>,
     containers: Query<&Kinematics, With<chests::Container>>,
-    player: Query<&Kinematics, With<LocalPlayer>>,
+    mut player: Query<(&Kinematics, &mut crate::creatures::Health), With<LocalPlayer>>,
     mut checkpoint: ResMut<crate::respawn::Checkpoint>,
     mut toasts: MessageWriter<crate::progress::Toast>,
     mut sounds: MessageWriter<crate::sound::PlaySound>,
@@ -1884,7 +1884,7 @@ pub fn beds(
     if !(mouse.just_pressed(MouseButton::Right) || key) || over_ui.0 {
         return;
     }
-    let (Some(at), Ok(k)) = (cursor.0, player.single()) else { return };
+    let (Some(at), Ok((k, mut health))) = (cursor.0, player.single_mut()) else { return };
     let reach = 6.0 * BLOCK as f32;
     let under = stations
         .iter()
@@ -1907,9 +1907,96 @@ pub fn beds(
         None => return,
     };
     checkpoint.0 = Some(feet);
-    toasts.write(crate::progress::Toast("You'll wake here".into()));
+    let mended = health.hearts.as_mut().map_or(0, |p| {
+        p.crack = 0.0;
+        p.crack_kind = None;
+        p.mend_steel(crate::creatures::MAX_STEEL_HEARTS)
+    });
+    let msg = if mended > 0 { "You'll wake here — armour mended" } else { "You'll wake here" };
+    toasts.write(crate::progress::Toast(msg.into()));
     sounds.write(crate::sound::PlaySound::at("place", feet).pitch(0.5));
     info!("bed: checkpoint ({:.0}, {:.0})", feet.x, feet.y);
+}
+
+/// Right-click an Anvil (or press Q near one): hammers out all battered Steel
+/// Hearts with bright forge sparks and a ringing anvil strike!
+#[allow(clippy::too_many_arguments)]
+pub fn anvils(
+    mouse: Res<ButtonInput<MouseButton>>,
+    keys: Res<ButtonInput<KeyCode>>,
+    dev: Res<crate::hands::DevTools>,
+    cursor: Res<crate::camera::CursorWorld>,
+    over_ui: Res<crate::dev::PointerOverUi>,
+    sim: Res<SimWorld>,
+    crafting: Res<crate::craft::Crafting>,
+    stations: Query<(&crate::craft::Station, &Kinematics)>,
+    containers: Query<&Kinematics, With<chests::Container>>,
+    mut player: Query<(&Kinematics, &mut crate::creatures::Health), With<LocalPlayer>>,
+    mut sparks: ResMut<crate::vfx::Sparks>,
+    mut toasts: MessageWriter<crate::progress::Toast>,
+    mut sounds: MessageWriter<crate::sound::PlaySound>,
+) {
+    static FORGE_SPARKS: std::sync::LazyLock<crate::magic::runes::Emitter> = std::sync::LazyLock::new(|| crate::magic::runes::Emitter {
+        count: 1.0,
+        life: (0.28, 0.65),
+        colors: vec![(255, 246, 200), (255, 196, 86), (242, 114, 38), (220, 230, 248)],
+        speed: 112.0,
+        spread: 1.3,
+        gravity: 290.0,
+        drag: 1.6,
+        size: 1.5,
+        jitter: 14.0,
+        glow: true,
+    });
+    let key = keys.just_pressed(chests::INTERACT) && !dev.0;
+    if !(mouse.just_pressed(MouseButton::Right) || key) || over_ui.0 {
+        return;
+    }
+    let (Some(at), Ok((k, mut health))) = (cursor.0, player.single_mut()) else { return };
+    let reach = 6.0 * BLOCK as f32;
+    let is_anvil = |s: &crate::craft::Station| crafting.stations.get(s.kind).is_some_and(|d| d.id == "anvil");
+    let under = stations
+        .iter()
+        .filter(|(s, _)| is_anvil(s))
+        .find(|(_, b)| ((b.body.pos - at).abs() - b.body.half).max_element() <= 3.0)
+        .map(|(_, b)| (b.body.pos, b.body.pos.distance(k.body.pos)));
+    let anvil_pos = match under {
+        Some((pos, d)) if d <= reach => pos,
+        Some(_) => return,
+        None if key => {
+            let Some((pos, d)) = stations
+                .iter()
+                .filter(|(s, _)| is_anvil(s))
+                .map(|(_, b)| (b.body.pos, b.body.pos.distance(k.body.pos)))
+                .filter(|&(_, d)| d <= reach)
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+            else {
+                return;
+            };
+            if containers.iter().any(|c| c.body.pos.distance(k.body.pos) < d.min(chests::REACH))
+                || nearest_door(&sim.world, k.body.pos, reach).is_some_and(|(_, door)| door <= d)
+                || nearest_bed(&crafting, &stations, k.body.pos, reach).is_some_and(|(_, bed)| bed <= d)
+            {
+                return;
+            }
+            pos
+        }
+        None => return,
+    };
+    let Some(pool) = health.hearts.as_mut() else { return };
+    let fixed = pool.mend_steel(crate::creatures::MAX_STEEL_HEARTS);
+    if fixed > 0 {
+        sounds.write(crate::sound::PlaySound::at("anvil_mend", anvil_pos));
+        sparks.emit(&FORGE_SPARKS, 24, anvil_pos + Vec2::Y * 4.0, Vec2::Y, Vec2::ZERO);
+        toasts.write(crate::progress::Toast(format!("Armour mended at the anvil (+{fixed} Steel)")));
+    } else if under.is_some() {
+        let msg = if pool.steel_max == 0 {
+            "Wear armour to forge Steel Hearts"
+        } else {
+            "Your armour is already mended"
+        };
+        toasts.write(crate::progress::Toast(msg.into()));
+    }
 }
 
 /// How far from the hands a chest or a station can be set down.

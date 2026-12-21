@@ -1238,6 +1238,8 @@
         (makes: "antidote", needs: [("block:glass", 1), ("healroot", 1), ("block:toxic_crust", 1)], at: "workbench"),
 
         // ---- at the anvil: tools, arms, armour, hooks ----
+        (makes: "armor_patch", count: 3, needs: [("iron_bar", 1)], at: "anvil"),
+        (makes: "armor_patch", count: 2, needs: [("copper_bar", 1)], at: "anvil"),
         (makes: "copper_pickaxe", needs: [("copper_bar", 6), ("block:planks", 2)], at: "anvil"),
         (makes: "iron_pickaxe", needs: [("iron_bar", 8), ("block:planks", 2)], at: "anvil"),
         (makes: "silver_pickaxe", needs: [("silver_bar", 9), ("block:planks", 2)], at: "anvil"),

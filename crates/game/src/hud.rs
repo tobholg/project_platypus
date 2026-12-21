@@ -85,6 +85,14 @@ const VITALS: [Vital; 3] = [
     Vital { art: &BOLT, fill: [130, 222, 70], shine: [220, 255, 170], spent: [36, 58, 30] },
 ];
 
+/// Forged Steel Heart vital style (armour hearts drawn right beside Red Hearts).
+const STEEL_HEART: Vital = Vital {
+    art: &HEART,
+    fill: [164, 176, 198],
+    shine: [242, 248, 255],
+    spent: [52, 56, 68],
+};
+
 #[derive(Component)]
 struct LifeText;
 #[derive(Component)]
@@ -101,9 +109,15 @@ struct StatusLabel(usize);
 #[derive(Resource)]
 struct Icons([Handle<Image>; SLOTS]);
 
-/// Each vital's icon at each fill (0..=LEVELS).
+/// Each vital's icon at each fill (0..=LEVELS), plus intact/battered Steel
+/// Heart images and a dynamic Cracking Heart image updated during DoT.
 #[derive(Resource)]
-struct PipImages(Vec<Vec<Handle<Image>>>);
+struct PipImages {
+    vitals: Vec<Vec<Handle<Image>>>,
+    steel_full: Handle<Image>,
+    steel_broken: Handle<Image>,
+    cracking: Handle<Image>,
+}
 
 impl Plugin for HudPlugin {
     fn build(&self, app: &mut App) {
@@ -143,9 +157,82 @@ fn pip_image(v: &Vital, share: f32) -> Image {
     Image::new(Extent3d { width: w * SCALE, height: h * SCALE, depth_or_array_layers: 1 }, TextureDimension::D2, data, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD)
 }
 
+/// Renders a live Cracking Heart (either Red or Steel) filling from bottom to
+/// top with glowing affliction fractures as continuous DoT approaches shatter.
+fn cracking_heart_image(base: &Vital, crack: f32, kind: Option<crate::creatures::Harm>, pulse: f32) -> Image {
+    use crate::creatures::Harm;
+    let (w, h) = (HEART[0].len() as u32, HEART.len() as u32);
+    let mut data = vec![0u8; (w * h * SCALE * SCALE * 4) as usize];
+    let tint: [u8; 3] = match kind {
+        Some(Harm::Fire) => [255, 146, 36],
+        Some(Harm::Acid) => [124, 246, 72],
+        Some(Harm::Poison) => [188, 86, 244],
+        Some(Harm::Frost) => [98, 200, 255],
+        _ => [255, 192, 76],
+    };
+    let hot: [u8; 3] = [
+        tint[0].saturating_add(48),
+        tint[1].saturating_add(48),
+        tint[2].saturating_add(48),
+    ];
+    let cut_y = ((1.0 - crack.clamp(0.0, 1.0)) * h as f32).floor() as u32;
+    for (y, row) in HEART.iter().enumerate() {
+        let yu = y as u32;
+        for (x, ch) in row.chars().enumerate() {
+            let xu = x as u32;
+            let rgba = match ch {
+                '.' => continue,
+                'o' => [20, 10, 14, 255],
+                _ => {
+                    // Jagged lightning/fracture seam running through the heart when cracking hard!
+                    let seam = crack > 0.25 && ((xu + yu) % 4 == 1 && (xu as i32 - 5).abs() <= 2);
+                    let in_fill = yu >= cut_y;
+                    let base_rgb = if ch == 'W' {
+                        base.shine
+                    } else {
+                        let k = 1.0 - 0.28 * y as f32 / h as f32;
+                        [(base.fill[0] as f32 * k) as u8, (base.fill[1] as f32 * k) as u8, (base.fill[2] as f32 * k) as u8]
+                    };
+                    if in_fill {
+                        let mix = (0.72 + 0.28 * pulse).clamp(0.0, 1.0);
+                        let target = if seam || yu == cut_y { hot } else { tint };
+                        [
+                            (base_rgb[0] as f32 * (1.0 - mix) + target[0] as f32 * mix) as u8,
+                            (base_rgb[1] as f32 * (1.0 - mix) + target[1] as f32 * mix) as u8,
+                            (base_rgb[2] as f32 * (1.0 - mix) + target[2] as f32 * mix) as u8,
+                            255,
+                        ]
+                    } else if seam {
+                        let mix = (crack * 0.65).clamp(0.0, 0.75);
+                        [
+                            (base_rgb[0] as f32 * (1.0 - mix) + hot[0] as f32 * mix) as u8,
+                            (base_rgb[1] as f32 * (1.0 - mix) + hot[1] as f32 * mix) as u8,
+                            (base_rgb[2] as f32 * (1.0 - mix) + hot[2] as f32 * mix) as u8,
+                            255,
+                        ]
+                    } else {
+                        [base_rgb[0], base_rgb[1], base_rgb[2], 255]
+                    }
+                }
+            };
+            for sy in 0..SCALE {
+                for sx in 0..SCALE {
+                    let (px, py) = (xu * SCALE + sx, yu * SCALE + sy);
+                    let i = ((py * w * SCALE + px) * 4) as usize;
+                    data[i..i + 4].copy_from_slice(&rgba);
+                }
+            }
+        }
+    }
+    Image::new(Extent3d { width: w * SCALE, height: h * SCALE, depth_or_array_layers: 1 }, TextureDimension::D2, data, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD)
+}
+
 fn spawn_hud(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     let icons: [Handle<Image>; SLOTS] = std::array::from_fn(|_| images.add(blank()));
-    let pips: Vec<Vec<Handle<Image>>> = VITALS.iter().map(|v| (0..=LEVELS).map(|l| images.add(pip_image(v, l as f32 / LEVELS as f32))).collect()).collect();
+    let vitals: Vec<Vec<Handle<Image>>> = VITALS.iter().map(|v| (0..=LEVELS).map(|l| images.add(pip_image(v, l as f32 / LEVELS as f32))).collect()).collect();
+    let steel_full = images.add(pip_image(&STEEL_HEART, 1.0));
+    let steel_broken = images.add(pip_image(&STEEL_HEART, 0.0));
+    let cracking = images.add(pip_image(&VITALS[0], 1.0));
     let nugget = images.add(nugget_image());
     commands
         .spawn(Node {
@@ -178,7 +265,7 @@ fn spawn_hud(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
                 })
                 .with_children(|row| {
                     for i in 0..most {
-                        row.spawn((Pip(k, i), ImageNode::new(pips[k][LEVELS].clone()), Node { width: Val::Px(w), height: Val::Px(h), display: Display::None, ..default() }));
+                        row.spawn((Pip(k, i), ImageNode::new(vitals[k][LEVELS].clone()), Node { width: Val::Px(w), height: Val::Px(h), display: Display::None, ..default() }));
                     }
                 });
             }
@@ -201,7 +288,7 @@ fn spawn_hud(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
             });
         });
     commands.insert_resource(Icons(icons));
-    commands.insert_resource(PipImages(pips));
+    commands.insert_resource(PipImages { vitals, steel_full, steel_broken, cracking });
 }
 
 /// The HUD's nugget, drawn at the icons' scale.
@@ -243,8 +330,19 @@ fn blank() -> Image {
 fn update_life(deaths: Res<PlayerDeaths>, dying: Res<crate::death::Dying>, player: Query<&Health, With<LocalPlayer>>, mut text: Query<&mut Text, With<LifeText>>) {
     let Ok(h) = player.single() else { return };
     let died = if deaths.0 > 0 { format!("    died {}x", deaths.0) } else { String::new() };
-    let hp = if dying.0.is_some() { 0.0 } else { h.hp.max(0.0).ceil() };
-    let want = format!("Life {hp:.0}/{:.0}{died}", h.max);
+    let hp = if dying.0.is_some() { 0.0 } else { h.hp.max(0.0) };
+    let want = if let Some(pool) = &h.hearts {
+        let cur_h = (hp / PER).ceil().clamp(0.0, h.max / PER) as u32;
+        let max_h = (h.max / PER).round() as u32;
+        let steel = if pool.steel_max > 0 {
+            format!("  ·  Steel {}/{}", pool.steel(), pool.steel_max)
+        } else {
+            String::new()
+        };
+        format!("Hearts {cur_h}/{max_h}{steel}{died}")
+    } else {
+        format!("Life {:.0}/{:.0}{died}", hp.ceil(), h.max)
+    };
     for mut t in &mut text {
         if t.0 != want {
             t.0.clone_from(&want);
@@ -254,31 +352,93 @@ fn update_life(deaths: Res<PlayerDeaths>, dying: Res<crate::death::Dying>, playe
 
 type Vitals<'a> = (&'a Health, Option<&'a crate::magic::Mana>, Option<&'a crate::combat::Stamina>);
 
-/// Each icon shows its share of what it stands for: full, spent, or part
-/// way; as many as the most there is (a heart for every 20).
+/// Each icon shows its share of what it stands for: Red Hearts followed by
+/// Steel Hearts (from armour) + live Cracking Heart overlay during DoT;
+/// mana stars and stamina bolts below.
 fn update_pips(
+    time: Res<Time>,
     pips: Res<PipImages>,
+    mut images: ResMut<Assets<Image>>,
     dying: Res<crate::death::Dying>,
     player: Query<Vitals, With<LocalPlayer>>,
     mut icons: Query<(&Pip, &mut ImageNode, &mut Node)>,
 ) {
     let Ok((h, mana, stamina)) = player.single() else { return };
     let hp = if dying.0.is_some() { 0.0 } else { h.hp.max(0.0) };
+    let red_count = (h.max / PER).ceil() as usize;
+    let (steel_max, steel_cur, crack, crack_kind, crack_steel) = match &h.hearts {
+        Some(pool) if dying.0.is_none() => {
+            let s_cur = pool.steel() as usize;
+            let on_steel = !pool.crack_bypasses_steel && s_cur > 0;
+            (pool.steel_max as usize, s_cur, pool.crack, pool.crack_kind, on_steel)
+        }
+        Some(pool) => (pool.steel_max as usize, 0, 0.0, None, false),
+        None => (0, 0, 0.0, None, false),
+    };
+    let red_intact = (hp / PER).ceil().clamp(0.0, red_count as f32) as usize;
+    let crack_idx: Option<usize> = if crack > 0.02 {
+        if crack_steel && steel_cur > 0 {
+            Some(red_count + steel_cur - 1)
+        } else if red_intact > 0 {
+            Some(red_intact - 1)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    if crack_idx.is_some()
+        && let Some(mut img) = images.get_mut(&pips.cracking)
+    {
+        let pulse = ((time.elapsed_secs() * (4.0 + crack * 10.0)).sin() * 0.5 + 0.5) * crack;
+        let base = if crack_steel { &STEEL_HEART } else { &VITALS[0] };
+        let next = cracking_heart_image(base, crack, crack_kind, pulse);
+        *img = next;
+    }
+
     let vitals = [Some((hp, h.max)), mana.map(|m| (m.cur, m.max)), stamina.map(|s| (s.cur, s.max))];
     for (&Pip(k, i), mut image, mut node) in &mut icons {
-        // (Out of the layout, not just hidden: the rows stay against the edge.)
+        if k == 0 {
+            let total = (red_count + steel_max).min(MOST);
+            let display = if i < total { Display::Flex } else { Display::None };
+            if node.display != display {
+                node.display = display;
+            }
+            if i >= total {
+                continue;
+            }
+            if crack_idx == Some(i) {
+                if image.image != pips.cracking {
+                    image.image = pips.cracking.clone();
+                }
+            } else if i < red_count {
+                let worth = (h.max - i as f32 * PER).min(PER);
+                let share = ((hp - i as f32 * PER) / worth.max(1.0)).clamp(0.0, 1.0);
+                let level = (share * LEVELS as f32).round() as usize;
+                if image.image != pips.vitals[0][level] {
+                    image.image = pips.vitals[0][level].clone();
+                }
+            } else {
+                let si = i - red_count;
+                let want = if si < steel_cur { &pips.steel_full } else { &pips.steel_broken };
+                if image.image != *want {
+                    image.image = want.clone();
+                }
+            }
+            continue;
+        }
+        // Mana stars & Stamina bolts.
         let count = vitals[k].map_or(0, |(_, max)| (max / PER).ceil() as usize);
         let display = if i < count { Display::Flex } else { Display::None };
         if node.display != display {
             node.display = display;
         }
         let Some((cur, max)) = vitals[k] else { continue };
-        // (The last icon of an odd maximum stands for what's left of it.)
         let worth = (max - i as f32 * PER).min(PER);
         let share = ((cur - i as f32 * PER) / worth.max(1.0)).clamp(0.0, 1.0);
         let level = (share * LEVELS as f32).round() as usize;
-        if image.image != pips.0[k][level] {
-            image.image = pips.0[k][level].clone();
+        if image.image != pips.vitals[k][level] {
+            image.image = pips.vitals[k][level].clone();
         }
     }
 }

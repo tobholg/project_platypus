@@ -85,6 +85,10 @@
         // A cave herb, picked (materials.ron `healroot`): it grows back.
         (id: "healroot", name: "Healroot", stack: 99, color: (220, 50, 70), category: Materials, use: Potion(heal: 6, over: 2, sickness: 0, eaten: true),
             about: "A cave herb with red berries. It grows back where it's picked. Eaten raw it mends a little; brewed, far more."),
+        (id: "armor_patch", name: "Armour patch", stack: 30, color: (166, 174, 192), category: Potions, use: ArmorPatch(repair: 1),
+            about: "Hammered iron rivets and plate strap: click in the field to mend 1 battered Steel Heart."),
+        (id: "heart_vessel", name: "Heart vessel", stack: 5, color: (232, 54, 72), category: Potions, use: HeartVessel,
+            about: "An ancient crimson-and-gold relic vessel. Click to permanently claim +1 maximum Red Heart (up to 10)."),
         // Foci (magic::spells): each holds its spells (a wand one, a staff
         // two: left and right button), of its tier or less (a wand 1, a staff
         // 2); its element is the one it favours (its stats: that element's
@@ -254,7 +258,7 @@
         (id: "furnace",        name: "Furnace",        stack: 10, color: (120, 118, 124), use: Station("furnace"),
             about: "Set it down; smelts ore into bars."),
         (id: "anvil",          name: "Anvil",          stack: 10, color: (170, 174, 186), use: Station("anvil"),
-            about: "Set it down; bars become tools, arms, armour and hooks here."),
+            about: "Set it down; forge tools, arms, armour and hooks here. Right-click or press Q near an anvil to mend all battered Steel Hearts."),
         (id: "mason_bench",    name: "Mason's bench",  stack: 10, color: (150, 148, 156), use: Station("mason_bench"),
             about: "Set it down; stone is cut and dressed here: cobbles, bricks, walls, plaster, a hearth."),
         (id: "sawmill",        name: "Sawmill",        stack: 10, color: (176, 124, 70), use: Station("sawmill"),
@@ -334,7 +338,7 @@
             carry: [("gold_pickaxe", 1), ("bomb", 20), ("dynamite", 5), ("torch", 60), ("glowstick", 20), ("block:platform", 200), ("small_health_potion", 5)],
             wear: ["rocket_boots", "grappling_hook", "mining_helmet", "lantern"]),
         (name: "fighter", about: "Swords, a bow, iron armour and a shield, potions",
-            carry: [("longsword", 1), ("shortsword", 1), ("cleaver", 1), ("club", 1), ("bow", 1), ("arrow", 200), ("small_health_potion", 10), ("wooden_shield", 1)],
+            carry: [("longsword", 1), ("shortsword", 1), ("cleaver", 1), ("club", 1), ("bow", 1), ("arrow", 200), ("small_health_potion", 10), ("armor_patch", 4), ("wooden_shield", 1)],
             wear: ["iron_helm", "chainmail", "iron_gauntlets", "iron_greaves", "iron_boots", "ring_of_vigour", "iron_shield"]),
         (name: "mage", about: "A staff of every element, and a robe",
             carry: [("fire_staff", 1), ("frost_staff", 1), ("rimebreath_staff", 1), ("storm_staff", 1), ("acid_staff", 1), ("radiant_staff", 1), ("void_staff", 1), ("blaze_staff", 1), ("gravity_staff", 1), ("force_staff", 1), ("arcane_staff", 1)],

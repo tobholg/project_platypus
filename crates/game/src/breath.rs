@@ -13,7 +13,7 @@ use bevy::prelude::*;
 use platypus_sim::{CellPos, Kind};
 
 use crate::creatures::player::LocalPlayer;
-use crate::creatures::{Harm, Health, Kinematics};
+use crate::creatures::{Health, Kinematics};
 use crate::difficulty::Difficulty;
 use crate::magic::runes::Emitter;
 use crate::world::SimWorld;
@@ -100,10 +100,7 @@ fn breathe(
         b.left = (b.left - dt * thin).max(0.0);
         if b.left <= 0.0 && h.hp > 0.0 {
             let dealt = DROWNING * h.max * dt * thin;
-            h.hp -= dealt;
-            if h.records {
-                h.recent.push(crate::death::Hurt { cause: crate::death::Cause::new("Thin air", "suffocated"), kind: Harm::Blunt, dealt, age: 0.0 });
-            }
+            h.linger_suffocate(dealt, || crate::death::Cause::new("Thin air", "suffocated"));
         }
         return;
     }
@@ -147,10 +144,7 @@ fn breathe(
     // Out of it: drowning (armour or no).
     if b.left <= 0.0 && h.hp > 0.0 {
         let dealt = DROWNING * h.max * dt;
-        h.hp -= dealt;
-        if h.records {
-            h.recent.push(crate::death::Hurt { cause: crate::death::Cause::new("Water", "drowned"), kind: Harm::Blunt, dealt, age: 0.0 });
-        }
+        h.linger_suffocate(dealt, || crate::death::Cause::new("Water", "drowned"));
     }
 }
 

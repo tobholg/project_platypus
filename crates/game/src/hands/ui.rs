@@ -1124,6 +1124,12 @@ pub(crate) fn describe(items: &Items, book: Option<&Spellbook>, weapons: Option<
                 lines.push(format!("{}; click to drink", e.about()));
             }
         }
+        Use::ArmorPatch { repair } => {
+            lines.push(format!("Mends {repair} battered Steel Heart{}; click to use", if *repair == 1 { "" } else { "s" }));
+        }
+        Use::HeartVessel => {
+            lines.push("Permanently adds +1 maximum Red Heart (up to 10); click to claim".into());
+        }
         Use::Chest => lines.push("Click to place it on the ground; right-click it to open".into()),
         Use::Block(_) => {
             let spare = s.count % items.unit(s.item);

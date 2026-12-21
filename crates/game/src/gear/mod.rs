@@ -367,14 +367,22 @@ pub(crate) fn apply(items: Option<Res<Items>>, rules: Res<GearRules>, creatures:
         }
         let Some(def) = creatures.get(&c.kind) else { continue };
         let total = eq.total(&items, &rules);
-        let max = ((def.health + total.get(Stat::Health)) * mass.map_or(1.0, |m| m.0)).max(1.0);
+        let armor_total = total.get(Stat::Armor);
+        let max = if let Some(pool) = health.hearts.as_mut() {
+            pool.sync_armor(armor_total);
+            let gear_hearts = (total.get(Stat::Health) / crate::creatures::HEART_HP).floor().max(0.0) as u8;
+            let total_hearts = (crate::creatures::BASE_HEARTS + pool.bonus_hearts + gear_hearts).min(crate::creatures::MAX_RED_HEARTS);
+            total_hearts as f32 * crate::creatures::HEART_HP
+        } else {
+            ((def.health + total.get(Stat::Health)) * mass.map_or(1.0, |m| m.0)).max(1.0)
+        };
         if max > health.max {
             health.hp += max - health.max;
         }
         health.max = max;
         health.hp = health.hp.min(max);
         health.ward = Ward {
-            armor: total.get(Stat::Armor),
+            armor: armor_total,
             fire: total.share(Stat::FireResist, 0.9),
             frost: total.share(Stat::FrostResist, 0.9),
             storm: total.share(Stat::StormResist, 0.9),

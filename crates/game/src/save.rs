@@ -251,6 +251,12 @@ pub struct PlayerFile {
     cursor: Option<SavedStack>,
     #[serde(default)]
     trash: Option<SavedStack>,
+    /// Permanent extra Red Hearts from Heart Vessels (`HeartPool::bonus_hearts`).
+    #[serde(default)]
+    bonus_hearts: u8,
+    /// Damaged Steel Hearts persisted across saves (`HeartPool::steel_damage`).
+    #[serde(default)]
+    steel_damage: u8,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -465,6 +471,8 @@ fn save(
         checkpoint: checkpoint.0.map(|p| (stored(p.x), p.y)),
         cursor: held.kept().0.map(|s| stack_out(&items, &s)),
         trash: held.kept().1.map(|s| stack_out(&items, &s)),
+        bonus_hearts: health.hearts.as_ref().map_or(0, |p| p.bonus_hearts),
+        steel_damage: health.hearts.as_ref().map_or(0, |p| p.steel_damage),
     };
     let placed: Vec<(&String, (f32, f32), bool)> =
         stations.iter().filter_map(|(s, k)| Some((&crafting.stations.get(s.kind)?.id, (stored(k.body.pos.x), k.body.pos.y - k.body.half.y), s.flip))).collect();
@@ -538,9 +546,13 @@ fn save(
 #[derive(Resource)]
 pub(crate) struct PendingPlayer(PlayerFile);
 
-/// A loaded player's health, put back once its gear has been added up.
+/// A loaded player's health & heart pool state, put back once gear has been added up.
 #[derive(Component)]
-struct PendingHp(f32);
+struct PendingHp {
+    hp: f32,
+    bonus_hearts: u8,
+    steel_damage: u8,
+}
 
 /// Read a save, if there is one: the world's changed chunks go where
 /// unloaded chunks wait to load, the tick is set, chests, items and
@@ -707,14 +719,25 @@ fn apply_player(mut commands: Commands, pending: Option<Res<PendingPlayer>>, ite
     hand.bar = p.bar.min(crate::hands::items::BARS - 1);
     hand.slot = p.slot;
     commands.insert_resource(crate::respawn::Checkpoint(p.checkpoint.map(|(x, y)| Vec2::new(x, y))));
-    commands.entity(e).insert((PendingHp(p.hp), p.progress.clone(), crate::gold::Gold(p.gold), p.pickup));
+    commands.entity(e).insert((
+        PendingHp { hp: p.hp, bonus_hearts: p.bonus_hearts, steel_damage: p.steel_damage },
+        p.progress.clone(),
+        crate::gold::Gold(p.gold),
+        p.pickup,
+    ));
     commands.remove_resource::<PendingPlayer>();
     info!("save: the player is back at ({:.0}, {:.0}), feet at {:.0}{}", k.body.pos.x, k.body.pos.y, feet, if p.feet.is_none() { " (a save from before its feet were kept)" } else { "" });
 }
 
 fn settle_hp(mut commands: Commands, mut q: Query<(Entity, &mut Health, &PendingHp)>) {
     for (e, mut h, p) in &mut q {
-        h.hp = p.0.min(h.max);
+        if let Some(pool) = h.hearts.as_mut() {
+            pool.bonus_hearts = p.bonus_hearts.min(crate::creatures::MAX_RED_HEARTS.saturating_sub(crate::creatures::BASE_HEARTS));
+            pool.steel_damage = p.steel_damage.min(crate::creatures::MAX_STEEL_HEARTS);
+            let total_hearts = (crate::creatures::BASE_HEARTS + pool.bonus_hearts).min(crate::creatures::MAX_RED_HEARTS);
+            h.max = h.max.max(total_hearts as f32 * crate::creatures::HEART_HP);
+        }
+        h.hp = p.hp.min(h.max);
         commands.entity(e).remove::<PendingHp>();
     }
 }

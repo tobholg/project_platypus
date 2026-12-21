@@ -234,6 +234,11 @@
         "cast": (make: Whoosh(from: 900, to: 3500, length: 0.22, q: 3.0), variants: 3, pitch: 0.08, reverb: 0.2, volume: 0.4),
         "spit": (make: Burst(cutoff: 1800, length: 0.15, q: 1.5, grit: 0.3), variants: 2, pitch: 0.1, volume: 0.45),
         "drip": (make: Drip(pitch: 650, rise: 0.6, length: 0.12), variants: 5, pitch: 0.12, echo: 0.35, reverb: 0.65, room: 4.0, volume: 0.45),
+        // Heart & Steel Armour combat/forge foley.
+        "armor_clang": (make: Clang(pitch: 1280, ring: 0.45, length: 0.36, grit: 0.35, muffle: 7200), variants: 4, pitch: 0.08, reverb: 0.25, volume: 0.72),
+        "anvil_mend": (make: Clang(pitch: 2150, ring: 0.72, length: 0.68, grit: 0.2, muffle: 9500), variants: 3, pitch: 0.06, reverb: 0.38, volume: 0.78),
+        "heart_shatter": (make: Smash(wood: 0.15, iron: 0.35, clay: 0.85, length: 0.34, pieces: 6), variants: 3, pitch: 0.09, reverb: 0.28, volume: 0.74),
+        "vessel_claim": (make: Chime(pitch: 587.3, notes: [0, 4, 7, 12, 16], length: 1.1), variants: 2, pitch: 0.03, reverb: 0.48, volume: 0.75),
 
         // ---- ambience beds (loops the world fades in and out) ----
         "fire_bed": (make: Fire(crackle: 22, roar: 0.7, hiss: 0.12), loops: 14, volume: 1.0),

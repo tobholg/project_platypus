@@ -20,6 +20,8 @@
         // Above the underground: castles, the bottoms of lakes.
         (name: "high", deeper_than: -150000, rolls: (3, 5), gold: (20, 50), entries: [
             (item: "small_health_potion", weight: 14, count: (1, 3)),
+            (item: "armor_patch", weight: 9, count: (1, 3)),
+            (item: "heart_vessel", weight: 1, count: (1, 1)),
             (item: "torch", weight: 20, count: (4, 10)),
             (item: "bomb", weight: 14, count: (2, 5)),
             (item: "glowstick", weight: 12, count: (2, 6)),
@@ -45,6 +47,7 @@
         ]),
         (name: "underground", deeper_than: 0, rolls: (2, 4), gold: (25, 60), entries: [
             (item: "small_health_potion", weight: 16, count: (1, 3)),
+            (item: "armor_patch", weight: 7, count: (1, 2)),
             (item: "torch", weight: 30, count: (4, 10)),
             (item: "glowstick", weight: 18, count: (2, 5)),
             (item: "bomb", weight: 12, count: (1, 3)),
@@ -71,6 +74,8 @@
         ]),
         (name: "caverns", deeper_than: 3750, rolls: (3, 5), gold: (40, 90), entries: [
             (item: "small_health_potion", weight: 14, count: (2, 4)),
+            (item: "armor_patch", weight: 8, count: (1, 3)),
+            (item: "heart_vessel", weight: 1, count: (1, 1)),
             (item: "torch", weight: 25, count: (6, 14)),
             (item: "glowstick", weight: 20, count: (3, 7)),
             (item: "bomb", weight: 18, count: (2, 5)),
@@ -103,6 +108,8 @@
         ]),
         (name: "deep", deeper_than: 10500, rolls: (4, 6), gold: (60, 140), entries: [
             (item: "small_health_potion", weight: 12, count: (2, 5)),
+            (item: "armor_patch", weight: 8, count: (2, 4)),
+            (item: "heart_vessel", weight: 2, count: (1, 1)),
             (item: "bomb", weight: 25, count: (3, 7)),
             (item: "dynamite", weight: 10, count: (1, 3)),
             (item: "glowstick", weight: 20, count: (4, 9)),

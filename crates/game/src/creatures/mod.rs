@@ -46,7 +46,7 @@ impl Plugin for CreaturesPlugin {
             .add_message::<Rocketed>()
             .add_plugins((def::CreaturePlugin, brain::BrainPlugin, spawn::SpawnPlugin, body::animation::AnimationPlugin, factions::FactionsPlugin))
             .add_plugins((player::PlayerPlugin, brain::ai::AiPlugin, brain::critters::CrittersPlugin, brain::hunter::HunterPlugin, body::legs::LegsPlugin, body::spine::SpinePlugin, swim::SwimPlugin, custom::CustomPlugin, brain::villager::VillagerPlugin, moves::MovesPlugin, brain::way::WayPlugin, body::sight::SightPlugin))
-            .add_systems(FixedUpdate, (move_creatures, fall_damage, body::elements::expose, crate::combat::guard, body::hurt::notice, nature::regenerate, tally, crate::observe::observe, body::rise::crush, body::rise::collapse, body::rise::shatter, deaths, body::rise::stand).chain().in_set(TickSet::Bodies))
+            .add_systems(FixedUpdate, (move_creatures, fall_damage, body::elements::expose, tick_heart_pool, crate::combat::guard, body::hurt::notice, nature::regenerate, tally, crate::observe::observe, body::rise::crush, body::rise::collapse, body::rise::shatter, deaths, body::rise::stand).chain().in_set(TickSet::Bodies))
             .insert_resource(body::elements::Coatings::load())
             .init_resource::<PlayerDeaths>()
             .init_resource::<StableIds>()
@@ -55,7 +55,7 @@ impl Plugin for CreaturesPlugin {
             // What a grab holds stays in its grip.
             .add_systems(FixedUpdate, moves::pin.after(move_creatures).before(deaths).in_set(TickSet::Bodies))
             .add_systems(FixedUpdate, moves::struggle.before(moves::pin).after(move_creatures).in_set(TickSet::Bodies))
-            .add_systems(Update, (body::elements::tint, body::elements::blaze, body::elements::reload_coatings, body::hurt::watch, body::hurt::float, body::signs::watch, body::signs::show))
+            .add_systems(Update, (body::elements::tint, body::elements::blaze, body::elements::reload_coatings, body::hurt::watch, body::hurt::float, body::signs::watch, body::signs::show, invuln_blink))
             // Hits as they landed, shown (`hurt`); the badly hurt drip and falter.
             .add_systems(FixedUpdate, (body::hurt::react, body::hurt::wounded).chain().after(crate::combat::Hits))
             // Blows on limbs wear them down and cut them off (`wounds`).
@@ -203,6 +203,114 @@ impl Team {
     }
 }
 
+/// Health points per discrete player heart (Silksong-style heart pool).
+pub const HEART_HP: f32 = 20.0;
+/// Starting Red Hearts for a fresh player (`5 * 20 = 100`).
+pub const BASE_HEARTS: u8 = 5;
+/// Hard cap on permanent max Red Hearts (after finding Heart Vessels).
+pub const MAX_RED_HEARTS: u8 = 10;
+/// Maximum Steel Hearts granted by top-tier armour sets.
+pub const MAX_STEEL_HEARTS: u8 = 3;
+/// Post-hit invulnerability window after taking a direct heart hit (seconds).
+pub const HEART_INVULN_SECS: f32 = 0.95;
+/// Quiet seconds without DoT before a cracked heart begins mending back.
+const CRACK_CALM_SECS: f32 = 0.8;
+/// Speed a cracked heart fades back to uncracked once safe (hearts/s).
+const CRACK_RECOVER_RATE: f32 = 0.35;
+
+/// Silksong-style discrete Heart Pool attached to `Health::hearts` for the
+/// player (enemies keep numeric HP so weapons, crits & weaknesses stay rich).
+#[derive(Clone, Debug, Default)]
+pub struct HeartPool {
+    /// Permanent extra Red Hearts claimed from Heart Vessels (`0..=5`).
+    pub bonus_hearts: u8,
+    /// Current maximum Steel Hearts granted by worn armour (`0..=3`).
+    pub steel_max: u8,
+    /// Battered/broken Steel Hearts persisted across unequipping until mended
+    /// at an Anvil, with an Armor Patch, or by resting in a Bed / respawning.
+    pub steel_damage: u8,
+    /// Remaining post-hit invulnerability seconds after a direct hit.
+    pub invuln: f32,
+    /// Continuous DoT "Cracking Heart" fill (`0.0..1.0`) on the active rightmost
+    /// heart (fire, acid, poison, lava, drowning). At `1.0` the heart shatters!
+    pub crack: f32,
+    /// Which affliction is currently cracking the active heart (for HUD tint).
+    pub crack_kind: Option<Harm>,
+    /// Whether the current DoT bypasses Steel Hearts (poison, drowning).
+    pub crack_bypasses_steel: bool,
+    /// Seconds elapsed since the last DoT tick (drives safe crack recovery).
+    pub crack_calm: f32,
+    /// One-shot audio/spark feedback flags consumed by `tick_heart_pool`.
+    pub pending_clang: bool,
+    pub pending_shatter: Option<Harm>,
+}
+
+impl HeartPool {
+    /// Steel Hearts granted by a total worn `Stat::Armor` rating.
+    pub fn steel_max_for_armor(armor: f32) -> u8 {
+        if armor >= 42.0 {
+            3
+        } else if armor >= 20.0 {
+            2
+        } else if armor >= 6.0 {
+            1
+        } else {
+            0
+        }
+    }
+
+    /// Intact Steel Hearts currently protecting the player.
+    pub fn steel(&self) -> u8 {
+        self.steel_max.saturating_sub(self.steel_damage)
+    }
+
+    /// Syncs `steel_max` from equipped armour without clearing `steel_damage`
+    /// (so unequipping & re-equipping armour can never magically mend dents).
+    pub fn sync_armor(&mut self, armor: f32) {
+        self.steel_max = Self::steel_max_for_armor(armor).min(MAX_STEEL_HEARTS);
+    }
+
+    /// Mends up to `amount` damaged Steel Hearts (returns how many were mended).
+    pub fn mend_steel(&mut self, amount: u8) -> u8 {
+        let broken = self.steel_damage.min(self.steel_max);
+        let fixed = broken.min(amount);
+        self.steel_damage = self.steel_damage.saturating_sub(fixed);
+        fixed
+    }
+
+    /// Permanently adds `+1` max Red Heart from a Heart Vessel (up to 10).
+    pub fn add_vessel(&mut self) -> bool {
+        if BASE_HEARTS + self.bonus_hearts >= MAX_RED_HEARTS {
+            return false;
+        }
+        self.bonus_hearts += 1;
+        true
+    }
+
+    /// Resets dents, cracks & invulnerability on respawn or bed rest.
+    pub fn restore_all(&mut self) {
+        self.steel_damage = 0;
+        self.crack = 0.0;
+        self.crack_kind = None;
+        self.crack_bypasses_steel = false;
+        self.crack_calm = 0.0;
+        self.invuln = 0.0;
+    }
+
+    /// Quantizes a raw direct hit into discrete hearts (`1`, `2`, or `3` cap).
+    pub fn quantize_direct(raw: f32) -> u8 {
+        if raw < 2.0 {
+            0
+        } else if raw >= 68.0 {
+            3
+        } else if raw >= 32.0 {
+            2
+        } else {
+            1
+        }
+    }
+}
+
 #[derive(Component, Clone, Debug)]
 pub struct Health {
     pub hp: f32,
@@ -221,6 +329,8 @@ pub struct Health {
     /// player's).
     pub records: bool,
     pub recent: Vec<crate::death::Hurt>,
+    /// Silksong-style discrete Heart Pool (enabled for `LocalPlayer`).
+    pub hearts: Option<HeartPool>,
 }
 
 pub use nature::{Harm, Nature};
@@ -278,7 +388,7 @@ impl Ward {
 
 impl Health {
     pub fn new(max: f32) -> Health {
-        Health { hp: max, max, ward: Ward::default(), nature: Nature::default(), felt: 0, took: [(0.0, 0.0); 11], records: false, recent: Vec::new() }
+        Health { hp: max, max, ward: Ward::default(), nature: Nature::default(), felt: 0, took: [(0.0, 0.0); 11], records: false, recent: Vec::new(), hearts: None }
     }
 
     /// How readily it catches fire: its kind's (`Nature::kindle`), less as
@@ -298,10 +408,86 @@ impl Health {
     }
 
     /// Hurt that goes on (a tick's worth: burning, acid on it, poison,
-    /// heat): `harm_by`, times its ward's `lingers`.
+    /// heat): for enemies, `harm_by * lingers`; for a HeartPool player, fills
+    /// the visible Cracking Heart meter on the active rightmost heart until it
+    /// shatters (`-1` heart) without unfair frame-1 full-heart loss.
     pub fn linger(&mut self, amount: f32, kind: Harm, cause: impl FnOnce() -> crate::death::Cause) -> f32 {
+        if amount <= 0.0 {
+            return 0.0;
+        }
+        if self.hearts.is_some() {
+            return self.linger_hearts(amount, kind, matches!(kind, Harm::Poison), cause);
+        }
         let amount = amount * self.ward.lingers;
         self.harm_by(amount, kind, cause)
+    }
+
+    /// Drowning / thin-air suffocation DoT: bypasses Steel Hearts and cracks
+    /// the rightmost Red Heart icy-blue (or directly reduces HP without hearts).
+    pub fn linger_suffocate(&mut self, amount: f32, cause: impl FnOnce() -> crate::death::Cause) -> f32 {
+        if amount <= 0.0 {
+            return 0.0;
+        }
+        if self.hearts.is_some() {
+            return self.linger_hearts(amount, Harm::Frost, true, cause);
+        }
+        self.hp -= amount;
+        if self.records {
+            self.recent.push(crate::death::Hurt { cause: cause(), kind: Harm::Blunt, dealt: amount, age: 0.0 });
+        }
+        amount
+    }
+
+    fn linger_hearts(&mut self, amount: f32, kind: Harm, bypass_steel: bool, cause: impl FnOnce() -> crate::death::Cause) -> f32 {
+        self.felt |= kind.bit();
+        let m = self.nature.of(kind);
+        if m < 0.0 {
+            let heal = amount * -m;
+            self.hp = (self.hp + heal).min(self.max);
+            return -heal;
+        }
+        // Elemental/poison resists & `lingers` scale crack speed cleanly;
+        // drowning (`bypass_steel` + `Frost` from `linger_suffocate`) ignores frost resist.
+        let resist_through = if bypass_steel && kind == Harm::Frost {
+            self.ward.taken
+        } else {
+            self.ward.through(kind) * self.ward.lingers
+        };
+        let step = amount * resist_through * m;
+        if step <= 0.0 {
+            return 0.0;
+        }
+        let mut shattered = 0u8;
+        let mut red_lost = 0.0f32;
+        if let Some(pool) = self.hearts.as_mut() {
+            pool.crack += step / HEART_HP;
+            pool.crack_kind = Some(kind);
+            pool.crack_bypasses_steel = bypass_steel;
+            pool.crack_calm = 0.0;
+            while pool.crack >= 1.0 {
+                pool.crack -= 1.0;
+                shattered += 1;
+                pool.pending_shatter = Some(kind);
+                if !bypass_steel && pool.steel() > 0 {
+                    pool.steel_damage = (pool.steel_damage + 1).min(MAX_STEEL_HEARTS);
+                    pool.pending_clang = true;
+                } else {
+                    self.hp = (self.hp - HEART_HP).max(0.0);
+                    red_lost += HEART_HP;
+                }
+            }
+        }
+        if shattered > 0 {
+            let dealt = shattered as f32 * HEART_HP;
+            let t = &mut self.took[kind as usize];
+            t.0 += dealt;
+            t.1 += red_lost.max(dealt);
+            if self.records {
+                self.recent.push(crate::death::Hurt { cause: cause(), kind, dealt, age: 0.0 });
+            }
+            return dealt;
+        }
+        0.0
     }
 
     /// `harm`, saying what did it (kept if it keeps what hurt it).
@@ -319,19 +505,64 @@ impl Health {
     fn hurt(&mut self, amount: f32, kind: Harm) -> f32 {
         self.felt |= kind.bit();
         let m = self.nature.of(kind);
-        let got = if m < 0.0 {
+        if m < 0.0 {
             let heal = amount * -m;
             self.hp = (self.hp + heal).min(self.max);
-            -heal
-        } else {
-            let got = amount * self.ward.through(kind) * m;
-            self.hp -= got;
-            got
-        };
+            let t = &mut self.took[kind as usize];
+            t.0 += amount;
+            t.1 -= heal;
+            return -heal;
+        }
+        if self.hearts.is_some() {
+            return self.hurt_hearts(amount, kind, m);
+        }
+        let got = amount * self.ward.through(kind) * m;
+        self.hp -= got;
         let t = &mut self.took[kind as usize];
         t.0 += amount;
         t.1 += got;
         got
+    }
+
+    fn hurt_hearts(&mut self, amount: f32, kind: Harm, nature_mult: f32) -> f32 {
+        let is_physical = matches!(kind, Harm::Slash | Harm::Pierce | Harm::Blunt);
+        // Physical armour works via Steel Hearts & heavy-hit downgrade instead of
+        // continuous % division; elemental & fall resistances still scale direct hits!
+        let raw = if is_physical {
+            amount * self.ward.taken * nature_mult
+        } else {
+            amount * self.ward.through(kind) * nature_mult
+        };
+        let mut hearts = HeartPool::quantize_direct(raw);
+        if hearts == 0 {
+            return 0.0;
+        }
+        let Some(pool) = self.hearts.as_mut() else { return 0.0 };
+        if pool.invuln > 0.0 {
+            return 0.0;
+        }
+        // Heavy armour (`armor >= 22`, with intact steel) downgrades matched
+        // heavy physical blows (`2 -> 1`, `3 -> 2`) with a resonant metallic CLANG!
+        if is_physical && self.ward.armor >= 22.0 && pool.steel() > 0 && hearts >= 2 {
+            hearts -= 1;
+            pool.pending_clang = true;
+        }
+        let steel_avail = pool.steel();
+        let from_steel = hearts.min(steel_avail);
+        if from_steel > 0 {
+            pool.steel_damage = (pool.steel_damage + from_steel).min(MAX_STEEL_HEARTS);
+            pool.pending_clang = true;
+        }
+        let from_red = hearts - from_steel;
+        if from_red > 0 {
+            self.hp = (self.hp - from_red as f32 * HEART_HP).max(0.0);
+        }
+        pool.invuln = HEART_INVULN_SECS;
+        let dealt = hearts as f32 * HEART_HP;
+        let t = &mut self.took[kind as usize];
+        t.0 += amount;
+        t.1 += dealt;
+        dealt
     }
 }
 
@@ -1465,6 +1696,9 @@ pub(crate) fn deaths(
             commands.entity(entity).remove::<(body::elements::Burning, body::elements::Coated, body::elements::Chilled)>();
             let over = -h.hp;
             h.hp = h.max;
+            if let Some(pool) = h.hearts.as_mut() {
+                pool.restore_all();
+            }
             // (The death screen, then back at the checkpoint: `death.rs`; a
             // scenario or a replay, where it stands, so the run goes on as
             // written.)
@@ -1473,6 +1707,84 @@ pub(crate) fn deaths(
             }
         } else {
             commands.entity(entity).despawn();
+        }
+    }
+}
+
+/// Ticks the player's Silksong-style `HeartPool`: decays post-hit `invuln`,
+/// heals back safe partial `crack` damage once clean, and emits metallic
+/// Steel Heart clang / Cracking Heart shatter audio & spark bursts!
+fn tick_heart_pool(
+    mut q: Query<(&Kinematics, &mut Health)>,
+    mut sparks: ResMut<crate::vfx::Sparks>,
+    mut sounds: MessageWriter<crate::sound::PlaySound>,
+) {
+    static CLANG_SPARKS: std::sync::LazyLock<crate::magic::runes::Emitter> = std::sync::LazyLock::new(|| crate::magic::runes::Emitter {
+        count: 1.0,
+        life: (0.22, 0.45),
+        colors: vec![(236, 242, 255), (186, 198, 220), (255, 224, 152)],
+        speed: 96.0,
+        spread: std::f32::consts::PI,
+        gravity: 240.0,
+        drag: 2.2,
+        size: 1.4,
+        jitter: 14.0,
+        glow: true,
+    });
+    static SHATTER_SPARKS: std::sync::LazyLock<crate::magic::runes::Emitter> = std::sync::LazyLock::new(|| crate::magic::runes::Emitter {
+        count: 1.0,
+        life: (0.28, 0.55),
+        colors: vec![(248, 92, 64), (255, 192, 74), (210, 44, 52)],
+        speed: 78.0,
+        spread: std::f32::consts::PI,
+        gravity: 160.0,
+        drag: 2.0,
+        size: 1.5,
+        jitter: 10.0,
+        glow: true,
+    });
+    for (k, mut h) in &mut q {
+        let Some(pool) = h.hearts.as_mut() else { continue };
+        if pool.invuln > 0.0 {
+            pool.invuln = (pool.invuln - DT).max(0.0);
+        }
+        pool.crack_calm += DT;
+        if pool.crack_calm >= CRACK_CALM_SECS && pool.crack > 0.0 {
+            pool.crack = (pool.crack - CRACK_RECOVER_RATE * DT).max(0.0);
+            if pool.crack <= 0.0 {
+                pool.crack_kind = None;
+                pool.crack_bypasses_steel = false;
+            }
+        }
+        if pool.pending_clang {
+            pool.pending_clang = false;
+            sounds.write(crate::sound::PlaySound::at("armor_clang", k.body.pos));
+            sparks.emit(&CLANG_SPARKS, 10, k.body.pos, Vec2::Y, k.body.vel * 0.25);
+        }
+        if pool.pending_shatter.take().is_some() {
+            sounds.write(crate::sound::PlaySound::at("heart_shatter", k.body.pos));
+            sparks.emit(&SHATTER_SPARKS, 9, k.body.pos, Vec2::Y, k.body.vel * 0.2);
+        }
+    }
+}
+
+/// Crisp Silksong-style translucency pulse on the player sprite during post-hit
+/// invulnerability frames so the player immediately feels their safe window.
+fn invuln_blink(
+    player: Query<(&Health, &Children), With<player::LocalPlayer>>,
+    mut sprites: Query<&mut Sprite, With<body::animation::CreatureSprite>>,
+) {
+    let Ok((h, children)) = player.single() else { return };
+    let inv = h.hearts.as_ref().map_or(0.0, |p| p.invuln);
+    let alpha = if inv > 0.0 {
+        let pulse = (inv * 24.0).sin() * 0.5 + 0.5;
+        0.48 + 0.52 * pulse
+    } else {
+        1.0
+    };
+    for child in children.iter() {
+        if let Ok(mut s) = sprites.get_mut(child) {
+            s.color = s.color.with_alpha(alpha);
         }
     }
 }
@@ -1528,5 +1840,79 @@ mod tests {
         assert!(skel_s >= 24.0 && skel_s <= 31.0, "skeleton fights at clean sword range ({skel_s})");
         let zomb_s = combat_spacing(player, Vec2::new(4.5, 9.5), true, AttackStyle::Swing(29.0));
         assert!(zomb_s >= 24.0 && zomb_s <= 26.5, "zombie fights at clean claw range ({zomb_s})");
+    }
+
+    #[test]
+    fn heart_pool_quantizes_hits_caps_massive_blasts_and_grants_invuln() {
+        let mut h = Health { hearts: Some(HeartPool::default()), ..Health::new(100.0) };
+        // Standard hit -> 1 Red Heart (100 -> 80), triggers post-hit i-frames!
+        assert_eq!(h.harm(14.0, Harm::Slash), HEART_HP);
+        assert_eq!(h.hp, 80.0);
+        assert!(h.hearts.as_ref().unwrap().invuln >= 0.9);
+        // Second rapid hit inside i-frame window deals 0 damage!
+        assert_eq!(h.harm(50.0, Harm::Blunt), 0.0);
+        assert_eq!(h.hp, 80.0);
+        // Clear i-frames, take massive point-blank explosion (200 raw) -> capped at 3 hearts max!
+        h.hearts.as_mut().unwrap().invuln = 0.0;
+        assert_eq!(h.harm(200.0, Harm::Blunt), 3.0 * HEART_HP);
+        assert_eq!(h.hp, 20.0, "massive blast capped at 3 hearts so 5-heart player survives on 1 heart from full");
+    }
+
+    #[test]
+    fn steel_hearts_absorb_hits_downgrade_heavy_blows_and_resist_unequip_exploit() {
+        let mut h = Health { hearts: Some(HeartPool::default()), ..Health::new(100.0) };
+        h.ward.armor = 28.0; // Iron-tier heavy armour: 2 Steel Hearts + heavy-hit downgrade!
+        h.hearts.as_mut().unwrap().sync_armor(h.ward.armor);
+        assert_eq!(h.hearts.as_ref().unwrap().steel_max, 2);
+        assert_eq!(h.hearts.as_ref().unwrap().steel(), 2);
+
+        // Heavy 2-heart physical cleave (45 raw) downgraded to 1 heart & absorbed by Steel!
+        h.harm(45.0, Harm::Slash);
+        assert_eq!(h.hp, 100.0, "Steel Heart absorbed hit with zero Red HP loss");
+        assert_eq!(h.hearts.as_ref().unwrap().steel(), 1);
+        assert!(h.hearts.as_ref().unwrap().pending_clang);
+
+        // Unequip & re-equip armour must NOT magically mend dented Steel Hearts!
+        h.hearts.as_mut().unwrap().sync_armor(0.0);
+        assert_eq!(h.hearts.as_ref().unwrap().steel(), 0);
+        h.hearts.as_mut().unwrap().sync_armor(28.0);
+        assert_eq!(h.hearts.as_ref().unwrap().steel(), 1, "re-equipping armour preserves steel_damage");
+
+        // Anvil mend restores all Steel Hearts cleanly!
+        assert_eq!(h.hearts.as_mut().unwrap().mend_steel(MAX_STEEL_HEARTS), 1);
+        assert_eq!(h.hearts.as_ref().unwrap().steel(), 2);
+    }
+
+    #[test]
+    fn cracking_heart_accumulates_dot_shatters_and_respects_resistances() {
+        let mut h = Health { hearts: Some(HeartPool::default()), ..Health::new(100.0) };
+        h.ward.fire = 0.5; // 50% Fire Resistance slows cracking by half!
+        // Tick 20 raw fire (= 10 after 50% resist = 0.5 crack) -> no heart lost yet!
+        assert_eq!(h.linger(20.0, Harm::Fire, || crate::death::Cause::of(Harm::Fire)), 0.0);
+        assert_eq!(h.hp, 100.0);
+        let crack = h.hearts.as_ref().unwrap().crack;
+        assert!((crack - 0.5).abs() < 1e-4, "expected 0.5 crack, got {crack}");
+
+        // Another 20 raw fire fills crack to 1.0 -> shatters 1 Red Heart!
+        assert_eq!(h.linger(20.0, Harm::Fire, || crate::death::Cause::of(Harm::Fire)), HEART_HP);
+        assert_eq!(h.hp, 80.0);
+        assert!(h.hearts.as_ref().unwrap().pending_shatter == Some(Harm::Fire));
+
+        // Poison bypasses Steel Hearts straight into Red Hearts!
+        h.ward.armor = 25.0;
+        h.hearts.as_mut().unwrap().sync_armor(25.0);
+        assert_eq!(h.linger(20.0, Harm::Poison, || crate::death::Cause::of(Harm::Poison)), HEART_HP);
+        assert_eq!(h.hp, 60.0);
+        assert_eq!(h.hearts.as_ref().unwrap().steel(), 2, "poison bypasses Steel Hearts");
+    }
+
+    #[test]
+    fn heart_vessel_expands_max_hearts_up_to_ten() {
+        let mut pool = HeartPool::default();
+        for _ in 0..5 {
+            assert!(pool.add_vessel());
+        }
+        assert_eq!(BASE_HEARTS + pool.bonus_hearts, MAX_RED_HEARTS);
+        assert!(!pool.add_vessel(), "capped at 10 Red Hearts");
     }
 }

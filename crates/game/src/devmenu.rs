@@ -115,7 +115,7 @@ impl Cat {
             Use::Focus { .. } => Cat::Magic,
             _ if def.gear.is_some() => Cat::Gear,
             Use::Mine { .. } | Use::Throw(_) | Use::Torch | Use::Vessel { .. } => Cat::Tools,
-            Use::Potion { .. } => Cat::Potions,
+            Use::Potion { .. } | Use::ArmorPatch { .. } | Use::HeartVessel => Cat::Potions,
             Use::Chest | Use::Station(_) => Cat::Furniture,
             Use::Block(_) if def.id.starts_with("block:") && matches!(def.loot, platypus_sim::Loot::Block | platypus_sim::Loot::Wood) => Cat::Blocks,
             _ => Cat::Materials,

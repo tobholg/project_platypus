@@ -90,6 +90,13 @@ pub enum Use {
         #[serde(default)]
         eaten: bool,
     },
+    /// Field armour repair (`potion.rs`): mends `repair` dented Steel Hearts.
+    ArmorPatch {
+        #[serde(default = "one_u8")]
+        repair: u8,
+    },
+    /// Permanent dark-fantasy relic vessel (`potion.rs`): claims `+1` max Red Heart (up to 10).
+    HeartVessel,
     /// A vessel for liquids (a ladle, a bucket, a flask): the right button
     /// fills it (scooping the liquid at the cursor, or, at a furnace, melting
     /// bars and ore from the pack into it), the left pours it toward the
@@ -252,6 +259,10 @@ pub struct Aura {
 
 fn hammer_reach() -> f32 {
     6.0
+}
+
+fn one_u8() -> u8 {
+    1
 }
 
 fn potion_sickness() -> f32 {
@@ -436,7 +447,7 @@ impl Items {
             Use::Mine { .. } | Use::Vessel { .. } | Use::Hammer { .. } => Category::Tools,
             Use::Melee(_) | Use::Bow(_) | Use::Gun { .. } | Use::Throw(Throwable::Bomb | Throwable::Dynamite) => Category::Weapons,
             Use::Focus { .. } => Category::Magic,
-            Use::Potion { .. } => Category::Potions,
+            Use::Potion { .. } | Use::ArmorPatch { .. } | Use::HeartVessel => Category::Potions,
             Use::Station(_) | Use::Chest | Use::Door => Category::Furniture,
             Use::Torch | Use::Throw(Throwable::Glowstick) => Category::Lights,
             Use::Block(_) => match d.loot {

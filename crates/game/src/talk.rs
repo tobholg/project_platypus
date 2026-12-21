@@ -394,6 +394,8 @@ pub fn worth(items: &Items, folk: &[&Villager], s: &Stack) -> u32 {
                 Use::Gun { .. } => 60,
                 Use::Mine { tier, .. } => 12 + (*tier as u32) / 4,
                 Use::Potion { .. } => 8,
+                Use::ArmorPatch { .. } => 12,
+                Use::HeartVessel => 120,
                 Use::Vessel { .. } => 10,
                 _ if def.gear.is_some() => 18,
                 _ => 1,
