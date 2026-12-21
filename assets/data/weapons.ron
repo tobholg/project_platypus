@@ -198,7 +198,7 @@
         "repeater": (rest: 0),
         "comet_launcher": (rest: 0),
         "harpoon_gun": (rest: 0),
-        "torch": (rest: 75, burns: true),
+        "torch": (rest: -42, burns: true),
         "bomb": (rest: 0, recolor: true),
         "glowstick": (rest: 70, recolor: true),
         "potion": (rest: 0, recolor: true),

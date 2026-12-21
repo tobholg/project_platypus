@@ -156,7 +156,7 @@ pub fn swing_rebound(body: &mut Body, before: Vec2, contacts: &Contacts) -> Opti
 }
 
 /// Rocket boots under water: shares of their thrust and top speed.
-const ROCKET_WATER: (f32, f32) = (0.5, 0.45);
+const ROCKET_WATER: (f32, f32) = (0.75, 0.72);
 
 /// Rocket boots steer sideways this many times as hard as air control.
 const ROCKET_STEER: f32 = 1.5;
@@ -1075,12 +1075,14 @@ impl Locomotion {
             && intent.jump
             && !jump_pressed
             && (!grounded || (swimming && dir.y > -0.5))
-            && (swimming || (self.state == MoveState::Air && self.air_jumps_left == 0 && self.rocket_hold))
+            && (swimming || (self.state == MoveState::Air && self.rocket_hold && (self.air_jumps_left == 0 || self.rocketing)))
             && (swimming || body.vel.y < top)
         {
             self.rocket_left -= dt;
             self.rocket_rest = 0.0;
             self.rocketing = true;
+            // Keep firing seamlessly as you rocket up out of water into the air!
+            self.rocket_hold = true;
             self.rocket_carry = s.rocket_run > s.run_speed && !swimming;
             if swimming {
                 // (Against the water's own pull down too: it sinks less.)

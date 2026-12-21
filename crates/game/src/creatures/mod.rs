@@ -815,14 +815,32 @@ fn separate_creatures(
 
             let pen = spacing - abs_dx;
             let (wa, wb, stiffness, max_step) = if player_vs_enemy {
-                // Firm separation mostly on the enemy; 100% on the enemy if player is against a wall!
-                if a.player {
-                    let player_pinned = (sign > 0.0 && a.wall_l) || (sign < 0.0 && a.wall_r);
-                    if player_pinned { (0.0, 1.0, 0.72, 4.5) } else { (0.12, 0.88, 0.72, 4.5) }
+                // Motion-aware resistance: neither the player nor enemies can
+                // bulldoze each other across the room! Whoever is actively
+                // walking into the other takes the brunt of the stop, while
+                // keeping 100% enemy push if the player is backed against a wall.
+                let (p_vel, e_vel, p_to_e, p_pinned) = if a.player {
+                    let pinned = (sign > 0.0 && a.wall_l) || (sign < 0.0 && a.wall_r);
+                    (a.vel.x, b.vel.x, sign, pinned)
                 } else {
-                    let player_pinned = (sign > 0.0 && b.wall_r) || (sign < 0.0 && b.wall_l);
-                    if player_pinned { (1.0, 0.0, 0.72, 4.5) } else { (0.88, 0.12, 0.72, 4.5) }
-                }
+                    let pinned = (sign > 0.0 && b.wall_r) || (sign < 0.0 && b.wall_l);
+                    (b.vel.x, a.vel.x, -sign, pinned)
+                };
+                let p_pushing = p_vel * p_to_e > 12.0;
+                let e_pushing = e_vel * (-p_to_e) > 12.0;
+                let (wp, we) = if p_pinned {
+                    (0.0, 1.0)
+                } else if p_pushing && !e_pushing {
+                    // Player walking into enemy: stop the player cleanly (no bulldozing!).
+                    (0.82, 0.18)
+                } else if e_pushing && !p_pushing {
+                    // Enemy rushing into player: hold ground and push enemy back.
+                    (0.14, 0.86)
+                } else {
+                    // Mutual clash or idle overlap: balanced 50/50 stance separation.
+                    (0.50, 0.50)
+                };
+                if a.player { (wp, we, 0.72, 4.5) } else { (we, wp, 0.72, 4.5) }
             } else if both_enemies {
                 (0.5, 0.5, 0.35, 2.5)
             } else {
@@ -833,13 +851,15 @@ fn separate_creatures(
             dx_push[i] -= sign * step * wa;
             dx_push[j] += sign * step * wb;
 
-            // Cancel enemy inward sprint/lunge velocity into the player's personal space!
+            // Clamp inward horizontal velocity on BOTH sides in player-vs-enemy
+            // contact so neither can walk-bulldoze the other across the floor!
             if player_vs_enemy {
-                if !a.player {
-                    if sign > 0.0 { block_right[i] = true; } else { block_left[i] = true; }
-                }
-                if !b.player {
-                    if sign > 0.0 { block_left[j] = true; } else { block_right[j] = true; }
+                if sign > 0.0 {
+                    block_right[i] = true;
+                    block_left[j] = true;
+                } else {
+                    block_left[i] = true;
+                    block_right[j] = true;
                 }
             }
 
