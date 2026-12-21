@@ -224,9 +224,7 @@ fn nock(
         if d < 0.1 {
             continue;
         }
-        if let Some(mut s) = stamina {
-            s.spend(def.stamina);
-        }
+        let _ = stamina;
         let lerp = |(a, b): (f32, f32)| a + (b - a) * d;
         let from = hand.and_then(|h| h.at).unwrap_or(k.body.pos);
         let dir = (n.at - from).normalize_or(Vec2::X * k.loco.facing);

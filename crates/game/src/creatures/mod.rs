@@ -240,6 +240,10 @@ pub struct HeartPool {
     pub crack_bypasses_steel: bool,
     /// Seconds elapsed since the last DoT tick (drives safe crack recovery).
     pub crack_calm: f32,
+    /// Hollow Knight-style audio muffle window remaining after taking a hit (seconds).
+    pub muffle: f32,
+    /// Peak muffle duration for smooth normalized octave release (`0.45..0.68 s`).
+    pub muffle_peak: f32,
     /// One-shot audio/spark/hitstop feedback flags consumed by `tick_heart_pool`.
     pub pending_clang: bool,
     pub pending_shatter: Option<Harm>,
@@ -300,6 +304,8 @@ impl HeartPool {
         self.crack_bypasses_steel = false;
         self.crack_calm = 0.0;
         self.invuln = 0.0;
+        self.muffle = 0.0;
+        self.muffle_peak = 0.0;
     }
 
     /// Quantizes a normalized direct hit (Wayfarer = 1.0× base weapon/spell power)
@@ -1776,6 +1782,9 @@ fn tick_heart_pool(
         if pool.invuln > 0.0 {
             pool.invuln = (pool.invuln - DT).max(0.0);
         }
+        if pool.muffle > 0.0 {
+            pool.muffle = (pool.muffle - DT).max(0.0);
+        }
         pool.crack_calm += DT;
         if pool.crack_calm >= CRACK_CALM_SECS && pool.crack > 0.0 {
             pool.crack = (pool.crack - CRACK_RECOVER_RATE * DT).max(0.0);
@@ -1788,6 +1797,9 @@ fn tick_heart_pool(
         let steel_hit = std::mem::take(&mut pool.pending_steel_hit);
         if red_hit > 0 {
             let heavy = red_hit >= 2;
+            let dur = if heavy { 0.68 } else { 0.48 };
+            pool.muffle = pool.muffle.max(dur);
+            pool.muffle_peak = pool.muffle_peak.max(dur);
             stop.hit(if heavy { 0.095 } else { 0.06 });
             trauma.0 = (trauma.0 + if heavy { 0.46 } else { 0.28 }).min(1.0);
             let pitch = if heavy { 0.82 } else { 1.0 };
@@ -1795,6 +1807,9 @@ fn tick_heart_pool(
             sparks.emit(&HEART_HIT_BURST, if heavy { 26 } else { 16 }, k.body.pos, Vec2::Y, k.body.vel * 0.2);
         } else if steel_hit > 0 {
             let heavy = steel_hit >= 2;
+            let dur = if heavy { 0.42 } else { 0.28 };
+            pool.muffle = pool.muffle.max(dur);
+            pool.muffle_peak = pool.muffle_peak.max(dur);
             stop.hit(if heavy { 0.07 } else { 0.045 });
             trauma.0 = (trauma.0 + if heavy { 0.30 } else { 0.18 }).min(1.0);
         }
@@ -1804,6 +1819,8 @@ fn tick_heart_pool(
             sparks.emit(&CLANG_SPARKS, 14, k.body.pos, Vec2::Y, k.body.vel * 0.25);
         }
         if pool.pending_shatter.take().is_some() {
+            pool.muffle = pool.muffle.max(0.38);
+            pool.muffle_peak = pool.muffle_peak.max(0.38);
             stop.hit(0.045);
             trauma.0 = (trauma.0 + 0.22).min(1.0);
             sounds.write(crate::sound::PlaySound::at("heart_shatter", k.body.pos));

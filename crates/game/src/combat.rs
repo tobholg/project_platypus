@@ -145,6 +145,7 @@ pub struct BowDef {
     pub damage: (f32, f32),
     pub knock: (f32, f32),
     pub stun: f32,
+    #[allow(dead_code)]
     pub stamina: f32,
 }
 
@@ -213,6 +214,7 @@ pub struct MoveDef {
     pub windup: f32,
     pub active: f32,
     pub recovery: f32,
+    #[allow(dead_code)]
     pub stamina: f32,
     #[serde(default)]
     pub lunge: f32,
@@ -1148,13 +1150,8 @@ fn start_swings(
             commands.entity(ask.attacker).remove::<DashWindow>();
         }
         let mv_i = combo.as_ref().map_or(0, |c| if c.idle <= weapons.file.combo_gap { c.next % def.moves.len().max(1) } else { 0 });
-        let Some(mv) = def.move_of(mv_i, down, dash) else { continue };
-        if let Some(mut s) = stamina {
-            if s.cur <= 0.0 {
-                continue;
-            }
-            s.spend(mv.stamina);
-        }
+        let Some(_mv) = def.move_of(mv_i, down, dash) else { continue };
+        let _ = stamina;
         let riposte = guard.as_mut().is_some_and(|g| {
             if g.riposte > 0.0 {
                 g.riposte = 0.0;
@@ -1302,7 +1299,7 @@ pub fn guard(mut commands: Commands, mut q: Query<(Entity, &mut Invulnerable, &m
     }
 }
 
-type Swinger<'a> = (Entity, &'a mut Swing, &'a Kinematics, Option<&'a HandPos>, Option<&'a Team>, Option<&'a mut Stamina>, Option<&'a crate::gear::Stats>, Option<&'a crate::gear::Equipment>, Option<&'a Invulnerable>, (Option<&'a crate::gear::hook::Rope>, Option<&'a crate::magic::field::Slowed>));
+type Swinger<'a> = (Entity, &'a mut Swing, &'a Kinematics, Option<&'a HandPos>, Option<&'a Team>, Option<&'a crate::gear::Stats>, Option<&'a crate::gear::Equipment>, Option<&'a Invulnerable>, (Option<&'a crate::gear::hook::Rope>, Option<&'a crate::magic::field::Slowed>));
 type Target<'a> = (
     Entity,
     &'a Kinematics,
@@ -1335,7 +1332,7 @@ fn swing(
     blades.0.clear();
     let Some(weapons) = weapons else { return };
     let none = crate::gear::Stats::default();
-    for (me, mut s, k, hand, team, mut stamina, stats, eq, inv, (rope, slowed)) in &mut swingers {
+    for (me, mut s, k, hand, team, stats, eq, inv, (rope, slowed)) in &mut swingers {
         // (Grappled mid-swing: a down-strike doesn't bounce, a plunge stops.)
         let roped = rope.is_some_and(|r| r.roped());
         if roped && s.down {
@@ -1396,19 +1393,14 @@ fn swing(
             s.slammed = true;
             s.t = s.t.max(live_end);
         }
-        // Done: the next swing if it was asked for (and there's the stamina
-        // for it), else rest. A down-strike isn't a step of the combo.
+        // Done: the next swing if it was asked for (melee swings are stamina-free,
+        // Hollow Knight style; stamina is reserved for dash, sprint & guard).
         if s.t >= mv.length() {
             let next = if s.dash { 0 } else if s.down { s.mv } else { (s.mv + 1) % def.moves.len() };
-            let can = stamina.as_ref().is_none_or(|st| st.cur > 0.0);
-            if let Some((aim, facing, down)) = s.queued.take()
-                && can
-            {
+            let _ = stamina;
+            if let Some((aim, facing, down)) = s.queued.take() {
                 let down = down && !grounded && !roped;
-                let Some(m) = def.move_of(next, down, false) else { continue };
-                if let Some(st) = stamina.as_mut() {
-                    st.spend(m.stamina);
-                }
+                let Some(_m) = def.move_of(next, down, false) else { continue };
                 s.mv = next;
                 s.down = down;
                 (s.aim, s.up) = upward(if down { -90.0 } else { aim }, down);

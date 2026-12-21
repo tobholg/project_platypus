@@ -102,7 +102,7 @@ pub struct Mana {
 
 impl Default for Mana {
     fn default() -> Self {
-        Mana { cur: 100.0, max: 100.0, regen: 30.0 }
+        Mana { cur: 100.0, max: 100.0, regen: 45.0 }
     }
 }
 

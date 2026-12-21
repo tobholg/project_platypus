@@ -48,6 +48,10 @@ enum Kind {
 struct Glows {
     hurt: f32,
     hurt_shown: f32,
+    /// Brief crisp silver-steel edge flash when armour absorbs a hit.
+    steel_hit: f32,
+    steel_shown: f32,
+    last_steel_damage: Option<u8>,
     heal: f32,
     heal_shown: f32,
     last_hp: Option<f32>,
@@ -229,19 +233,27 @@ fn resolve_affliction(entries: [([f32; 3], f32); 4], tide: f32) -> Color {
     Color::srgba(rgb[0], rgb[1], rgb[2], alpha)
 }
 
-/// Resolve transient hit flash vs healing whisper so red and green never mix
-/// into muddy yellow-brown.
-fn resolve_impulse(hurt_shown: f32, heal_shown: f32) -> (Color, Color) {
+/// Resolve transient hit flash (Red Heart or Steel Heart) vs healing whisper
+/// so crimson, steel-silver, and green never mix into muddy hues.
+fn resolve_impulse(hurt_shown: f32, steel_shown: f32, heal_shown: f32) -> (Color, Color) {
     let hurt = hurt_shown.clamp(0.0, 1.0);
+    let steel = steel_shown.clamp(0.0, 1.0);
     let heal = heal_shown.clamp(0.0, 1.0);
-    // Any active hit flash momentarily takes priority over the heal glow.
+    // Hollow Knight-style hit impact vignette: punchy dark-crimson outer band
+    // with a sharp crimson rim that momentarily takes priority over steel/heal glow.
     if hurt > 0.03 {
-        let band = Color::srgba(0.72, 0.05, 0.04, hurt * 0.28);
-        let rim = Color::srgba(0.78, 0.07, 0.05, hurt * 0.22);
+        let band = Color::srgba(0.68, 0.04, 0.05, hurt * 0.44);
+        let rim = Color::srgba(0.84, 0.08, 0.07, hurt * 0.36);
+        return (band, rim);
+    }
+    // Steel Heart deflection/absorption: crisp silver-steel edge glint.
+    if steel > 0.03 {
+        let band = Color::srgba(0.72, 0.80, 0.94, steel * 0.32);
+        let rim = Color::srgba(0.86, 0.92, 1.0, steel * 0.30);
         return (band, rim);
     }
     if heal > 0.005 {
-        let yield_k = (1.0 - hurt / 0.03).clamp(0.0, 1.0);
+        let yield_k = (1.0 - hurt.max(steel) / 0.03).clamp(0.0, 1.0);
         let band_a = 0.14 * heal * heal * yield_k;
         let rim_a = 0.21 * (1.0 - (1.0 - heal).powi(3)) * yield_k;
         let band = Color::srgba(0.22, 0.68, 0.36, band_a);
@@ -272,18 +284,30 @@ fn show(time: Res<Time<Real>>, mut glows: ResMut<Glows>, player: Query<You, With
     let alive = h.hp > 0.0;
     let t = time.elapsed_secs();
 
-    // 1. Transient hit & heal impulses.
+    // 1. Transient hit (Red Heart or Steel Heart) & heal impulses.
     if let Some(was) = glows.last_hp
         && was - h.hp >= 0.5
         && alive
     {
         let frac = (was - h.hp) / h.max.max(1.0);
-        glows.hurt = (glows.hurt + 0.22 + 1.6 * frac).min(1.0);
+        // Punchy Hollow Knight hit shock: 1 heart hits ~0.72, 2+ hearts saturate 1.0.
+        glows.hurt = (glows.hurt + 0.46 + 1.5 * frac).min(1.0);
     }
     glows.last_hp = Some(h.hp);
+    let cur_sd = h.hearts.as_ref().map_or(0, |p| p.steel_damage);
+    if let Some(was_sd) = glows.last_steel_damage
+        && cur_sd > was_sd
+        && alive
+    {
+        glows.steel_hit = (glows.steel_hit + 0.78).min(1.0);
+    }
+    glows.last_steel_damage = Some(cur_sd);
     let hurt_target = glows.hurt;
-    ease(&mut glows.hurt_shown, hurt_target, dt, 0.035, 0.11);
-    glows.hurt *= (-dt / 0.24).exp();
+    ease(&mut glows.hurt_shown, hurt_target, dt, 0.022, 0.16);
+    glows.hurt *= (-dt / 0.34).exp();
+    let steel_target = glows.steel_hit;
+    ease(&mut glows.steel_shown, steel_target, dt, 0.02, 0.12);
+    glows.steel_hit *= (-dt / 0.22).exp();
 
     glows.heal = if alive { mending.map_or(0.0, |m| (m.left / m.total.max(0.01)).clamp(0.0, 1.0)) } else { 0.0 };
     glows.heal_shown = if glows.heal > glows.heal_shown {
@@ -308,14 +332,17 @@ fn show(time: Res<Time<Real>>, mut glows: ResMut<Glows>, player: Query<You, With
     ease(&mut glows.drown, want_drown, dt, 0.28, 0.35);
     let drown = glows.drown * 0.78;
 
-    let tunnel_color = if drown > 0.005 || low > 0.005 {
-        let total = drown + low;
+    // Brief Hollow Knight-style dark corner shock squeeze when struck!
+    let hit_squeeze = (glows.hurt_shown * 0.48).max(glows.steel_shown * 0.22);
+    let tunnel_color = if drown > 0.005 || low > 0.005 || hit_squeeze > 0.01 {
+        let total = drown + low + hit_squeeze;
         let dw = drown / total;
         let lw = low / total;
-        let r = 0.015 * dw + 0.28 * lw;
-        let g = 0.045 * dw + 0.015 * lw;
-        let b = 0.15 * dw + 0.02 * lw;
-        Color::srgba(r, g, b, drown.max(low).min(0.80))
+        let hw = hit_squeeze / total;
+        let r = 0.015 * dw + 0.28 * lw + 0.12 * hw;
+        let g = 0.045 * dw + 0.015 * lw + 0.01 * hw;
+        let b = 0.15 * dw + 0.02 * lw + 0.02 * hw;
+        Color::srgba(r, g, b, drown.max(low).max(hit_squeeze).min(0.80))
     } else {
         Color::NONE
     };
@@ -379,7 +406,7 @@ fn show(time: Res<Time<Real>>, mut glows: ResMut<Glows>, player: Query<You, With
     let frost_a = glows.frost * 0.26 * (0.90 + 0.10 * (t * 1.9).sin());
     let frost_color = if frost_a > 0.004 { Color::srgba(0.72, 0.89, 1.0, frost_a) } else { Color::NONE };
 
-    let (impulse_band, impulse_rim) = resolve_impulse(glows.hurt_shown, glows.heal_shown);
+    let (impulse_band, impulse_rim) = resolve_impulse(glows.hurt_shown, glows.steel_shown, glows.heal_shown);
 
     for (edge, mut img) in &mut edges {
         img.color = match edge.0 {
@@ -415,13 +442,18 @@ mod tests {
 
     #[test]
     fn hit_impulse_yields_heal_glow_so_red_and_green_never_clash() {
-        let (band, rim) = resolve_impulse(0.6, 0.9);
+        let (band, rim) = resolve_impulse(0.6, 0.4, 0.9);
         let b = band.to_srgba();
         let r = rim.to_srgba();
         assert!(b.red > b.green * 4.0, "crimson takes over during hit flash: {b:?}");
-        assert!(b.alpha < 0.25 && r.alpha < 0.20, "restrained hit opacity: {b:?}, {r:?}");
+        assert!(b.alpha <= 0.45 && r.alpha <= 0.37, "bounded punchy hit opacity: {b:?}, {r:?}");
 
-        let (heal_b, heal_r) = resolve_impulse(0.0, 1.0);
+        let (steel_b, steel_r) = resolve_impulse(0.0, 0.75, 0.9);
+        let sb = steel_b.to_srgba();
+        let sr = steel_r.to_srgba();
+        assert!(sb.blue > sb.red && sr.blue >= sr.red, "cool silver-steel rim on armor hit: {sb:?}, {sr:?}");
+
+        let (heal_b, heal_r) = resolve_impulse(0.0, 0.0, 1.0);
         let hb = heal_b.to_srgba();
         let hr = heal_r.to_srgba();
         assert!(hb.green > hb.red * 2.0, "muted sage during pure heal: {hb:?}");

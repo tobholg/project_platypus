@@ -220,32 +220,56 @@ fn buses(mut commands: Commands) {
     commands.spawn((VolumeNode { volume: Volume::SILENT, ..default() }, CaveVerb)).chain_node(FreeverbNode { room_size: 0.88, damping: 0.55, width: 0.9, ..default() }).connect(Muffle);
     commands.spawn((VolumeNode::default(), SfxBus)).connect(Muffle).connect(CaveVerb);
     commands.spawn((VolumeNode::default(), AmbienceBus)).connect(Muffle);
-    commands.spawn((VolumeNode::default(), MusicBus));
+    commands.spawn((VolumeNode::default(), MusicBus)).connect(Muffle);
     commands.spawn((SamplerPool(SfxPool), PoolSize(16..=64), sample_effects![SpatialBasicNode::default()])).connect(SfxBus);
     commands.spawn((SamplerPool(AmbiencePool), PoolSize(8..=16), sample_effects![VolumeNode::default(), SpatialBasicNode::default()])).connect(AmbienceBus);
     commands.spawn((SamplerPool(MusicPool), PoolSize(4..=8), sample_effects![VolumeNode::default()])).connect(MusicBus);
 }
 
 /// The muffle's cutoff (Hz): in the air (open: nothing taken), with your
-/// head under water; how fast it closes and opens (a share of the way a
-/// second).
+/// head under water, or briefly ducked on a player heart hit (Hollow Knight
+/// hollow-muffle isolation); how fast it closes and opens.
 const MUFFLE: (f32, f32) = (20_000.0, 420.0);
+const HIT_MUFFLE_HZ: f32 = 310.0;
 const MUFFLE_EASE: f32 = 9.0;
 
-/// Your head under water: the world's sounds close down to a dull thud and
-/// rumble, opening again as you come up.
-fn muffle(time: Res<Time<Real>>, player: Query<&crate::breath::Breath, With<crate::creatures::player::LocalPlayer>>, mut node: Query<&mut SvfNode, With<Muffle>>, mut at: Local<Option<f32>>) {
+/// Your head under water, or just took a heart hit: the world's sounds close
+/// down to a dull hollow thud and rumble, sweeping cleanly back open.
+fn muffle(
+    time: Res<Time<Real>>,
+    player: Query<(Option<&crate::breath::Breath>, &crate::creatures::Health), With<crate::creatures::player::LocalPlayer>>,
+    mut node: Query<&mut SvfNode, With<Muffle>>,
+    mut at: Local<Option<f32>>,
+) {
     let Ok(mut filter) = node.single_mut() else { return };
-    let under = player.single().is_ok_and(|b| b.under);
-    let want = if under { MUFFLE.1 } else { MUFFLE.0 };
-    // (Eased in octaves: a sweep, not a step.)
+    let (under, hit_k) = player.single().map_or((false, 0.0), |(b, h)| {
+        let u = b.is_some_and(|b| b.under);
+        let k = h.hearts.as_ref().map_or(0.0, |p| {
+            if p.muffle > 0.0 && p.muffle_peak > 0.01 {
+                (p.muffle / p.muffle_peak).clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
+        });
+        (u, k)
+    });
+    let hit_hz = if hit_k > 0.01 {
+        // Snap deep on impact (`HIT_MUFFLE_HZ`), sweep smoothly back up in octaves!
+        let ease_out = hit_k * hit_k;
+        (MUFFLE.0.ln() + (HIT_MUFFLE_HZ.ln() - MUFFLE.0.ln()) * ease_out).exp()
+    } else {
+        MUFFLE.0
+    };
+    let want = if under { MUFFLE.1.min(hit_hz) } else { hit_hz };
+    // Snap down fast on a fresh hit so the impact muffle lands on frame 1;
+    // ease gently when opening back up.
     let now = at.get_or_insert(MUFFLE.0);
-    let k = (MUFFLE_EASE * time.delta_secs()).min(1.0);
+    let rate = if hit_k > 0.65 && want < *now { 42.0 } else { MUFFLE_EASE };
+    let k = (rate * time.delta_secs()).min(1.0);
     *now = (now.ln() + (want.ln() - now.ln()) * k).exp();
     if (filter.cutoff_hz - *now).abs() > 1.0 {
-        // (Settled shut or open: said, once.)
         if (filter.cutoff_hz - want).abs() > 50.0 && (*now - want).abs() <= 50.0 {
-            debug!("sound: muffle {} ({:.0} Hz)", if under { "shut" } else { "open" }, *now);
+            debug!("sound: muffle {} ({:.0} Hz)", if under || hit_k > 0.01 { "shut" } else { "open" }, *now);
         }
         filter.cutoff_hz = *now;
     }
