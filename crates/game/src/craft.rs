@@ -349,7 +349,7 @@ impl Plugin for CraftPlugin {
             .add_message::<CraftRequest>()
             .add_systems(Update, (reload, craft, fly_shards))
             .add_systems(FixedUpdate, rest.in_set(crate::world::TickSet::Bodies))
-            .add_systems(FixedUpdate, smash_props.after(crate::combat::Hits).in_set(crate::world::TickSet::Bodies));
+            .add_systems(FixedUpdate, smash_props.after(crate::combat::Hits));
     }
 }
 

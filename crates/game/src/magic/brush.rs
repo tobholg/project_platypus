@@ -115,9 +115,11 @@ const CHILL_PAST: i32 = 4;
 const CHILL_TO: i32 = -20;
 
 /// What's round `at`, `r` cells, chilled (`CHILL`, less to the rim), never
-/// below `CHILL_TO`; what freezes, freezing as the world has it.
+/// below `CHILL_TO`; what freezes, freezing as the world has it, and any open
+/// flames or burning foreground/background wood walls are quenched cleanly!
 fn chill(world: &mut World, at: CellPos, r: i32) {
     let mats = world.materials().clone();
+    let steam = mats.id("steam");
     for dy in -r..=r {
         for dx in -r..=r {
             let d2 = dx * dx + dy * dy;
@@ -125,15 +127,49 @@ fn chill(world: &mut World, at: CellPos, r: i32) {
                 continue;
             }
             let p = at.offset(dx, dy);
-            let (Some(c), Some(t)) = (world.get(p), world.temperature(p)) else { continue };
-            if c.is_air() || !matches!(mats.phys(c.material).kind, Kind::Static | Kind::Powder | Kind::Liquid) || t <= CHILL_TO {
-                continue;
+            let fg_blocks_bg = if let Some(c) = world.get(p) {
+                let ph = mats.phys(c.material);
+                if ph.kind == Kind::Fire {
+                    if let Some(st) = steam
+                        && platypus_sim::rng::hash(&[p.x as u64, p.y as u64, world.tick()]).is_multiple_of(4)
+                    {
+                        let mut rng = platypus_sim::rng::Rng::seeded(&[p.x as u64, p.y as u64, world.tick()]);
+                        world.set(p, mats.spawn(st, &mut rng));
+                    } else {
+                        world.set(p, platypus_sim::Cell::AIR);
+                    }
+                    false
+                } else if !c.is_air() && matches!(ph.kind, Kind::Static | Kind::Powder | Kind::Liquid) {
+                    let mut cold = c;
+                    if cold.flags & platypus_sim::cell::flags::BURNING != 0 {
+                        cold.heat = cold.heat.saturating_sub(140).min(60);
+                        cold.flags &= !platypus_sim::cell::flags::BURNING;
+                        world.set(p, cold);
+                    } else if let Some(t) = world.temperature(p)
+                        && t > CHILL_TO
+                    {
+                        let k = 1.0 - (d2 as f32).sqrt() / r as f32;
+                        let take = ((CHILL as f32 * (0.3 + 0.7 * k)) as i32).max(1).min(t - CHILL_TO);
+                        cold.heat = cold.heat.saturating_sub(take as i16);
+                        world.set(p, cold);
+                    }
+                    matches!(ph.kind, Kind::Static | Kind::Powder)
+                } else {
+                    false
+                }
+            } else {
+                true
+            };
+            // Quench burning background wood walls behind open air / flames too!
+            if !fg_blocks_bg
+                && let Some(mut b) = world.get_bg(p)
+                && !b.is_air()
+                && b.flags & platypus_sim::cell::flags::BURNING != 0
+            {
+                b.heat = b.heat.saturating_sub(140).min(60);
+                b.flags &= !platypus_sim::cell::flags::BURNING;
+                world.set_bg(p, b);
             }
-            let k = 1.0 - (d2 as f32).sqrt() / r as f32;
-            let take = ((CHILL as f32 * (0.3 + 0.7 * k)) as i32).max(1).min(t - CHILL_TO);
-            let mut cold = c;
-            cold.heat = cold.heat.saturating_sub(take as i16);
-            world.set(p, cold);
         }
     }
 }

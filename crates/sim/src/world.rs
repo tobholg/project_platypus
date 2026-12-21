@@ -1578,18 +1578,74 @@ impl World {
 
     fn heat(&mut self, center: CellPos, radius: i32, amount: i16) {
         let r = radius as f32 + 0.5;
+        let mats = self.materials.clone();
+        let steam = mats.id("steam");
+        let mut rng = self.rng_for(0xC001, center);
         for p in disc(center, radius) {
             let falloff = 1.0 - 0.5 * distance(center, p) / r;
             let a = (amount as f32 * falloff) as i16;
-            self.add_heat(p, a);
-            // Where the playfield is open, the background takes the heat: a
-            // heat gun on a tree sets it alight (the step decides when).
-            if self.get(p).is_some_and(|f| f.is_air())
-                && let Some(mut b) = self.get_bg(p)
-                && !b.is_air()
-            {
-                b.heat = b.heat.saturating_add(a).clamp(-300, 1200);
-                self.set_bg(p, b);
+            if a < 0 {
+                // Cooling / frost actively quenches flames and burning wood in
+                // both foreground and background (even when foreground flames
+                // or smoke sit in front of a burning background wooden wall!).
+                let fg_blocks_bg = if let Some(mut c) = self.get(p) {
+                    let ph = mats.phys(c.material);
+                    if ph.kind == Kind::Fire {
+                        // Snuff open flame into a puff of steam or air.
+                        if let Some(st) = steam
+                            && rng.chance(28)
+                        {
+                            self.set(p, mats.spawn(st, &mut rng));
+                        } else {
+                            self.set(p, Cell::AIR);
+                        }
+                        false
+                    } else if !c.is_air() {
+                        let cooling = if c.flags & flags::BURNING != 0 { a.saturating_mul(3) } else { a };
+                        c.heat = c.heat.saturating_add(cooling).clamp(-300, 1200);
+                        if c.flags & flags::BURNING != 0 && (c.heat <= 180 || c.heat < ph.ignites_at) {
+                            c.flags &= !flags::BURNING;
+                            c.heat = c.heat.min(60);
+                        }
+                        self.set(p, c);
+                        matches!(ph.kind, Kind::Static | Kind::Powder)
+                    } else {
+                        false
+                    }
+                } else {
+                    true
+                };
+                if !fg_blocks_bg
+                    && let Some(mut b) = self.get_bg(p)
+                    && !b.is_air()
+                {
+                    let bp = mats.phys(b.material);
+                    let was_burning = b.flags & flags::BURNING != 0;
+                    let cooling = if was_burning { a.saturating_mul(3) } else { a };
+                    b.heat = b.heat.saturating_add(cooling).clamp(-300, 1200);
+                    if was_burning && (b.heat <= 180 || b.heat < bp.ignites_at) {
+                        b.flags &= !flags::BURNING;
+                        b.heat = b.heat.min(60);
+                        if let Some(st) = steam
+                            && self.get(p).is_some_and(|f| f.is_air())
+                            && rng.chance(22)
+                        {
+                            self.set(p, mats.spawn(st, &mut rng));
+                        }
+                    }
+                    self.set_bg(p, b);
+                }
+            } else {
+                self.add_heat(p, a);
+                // Where the playfield is open, the background takes the heat: a
+                // heat gun on a tree sets it alight (the step decides when).
+                if self.get(p).is_some_and(|f| f.is_air())
+                    && let Some(mut b) = self.get_bg(p)
+                    && !b.is_air()
+                {
+                    b.heat = b.heat.saturating_add(a).clamp(-300, 1200);
+                    self.set_bg(p, b);
+                }
             }
         }
     }

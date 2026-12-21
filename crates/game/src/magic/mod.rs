@@ -964,6 +964,9 @@ fn land(commands: &mut Commands, world: &mut World, coatings: &Coatings, bodies:
                         let near = (k.body.pos.distance(at) - k.body.half.max_element()).max(0.0) <= radius as f32;
                         if Some(e) == hit || near {
                             crate::creatures::body::elements::chill(commands, e, &h.nature, None, cold, FROST_CHILL);
+                            if cold >= 0.35 {
+                                commands.entity(e).remove::<crate::creatures::body::elements::Burning>();
+                            }
                             h.harm(FROST_BITE * cold, cast.harm);
                         }
                     }
@@ -1041,6 +1044,7 @@ fn fly(
     // Where spells met a liquid: splash so many cells of it up (and hiss
     // steam, if it doused fire).
     let mut surface: Vec<(Vec2, usize, bool)> = Vec::new();
+    let mut quench: Vec<(CellPos, i32, i16)> = Vec::new();
     {
         let world = &sim.world;
         let mats = world.materials();
@@ -1210,6 +1214,21 @@ fn fly(
                 {
                     trail.push((s.pos, material.to_string(), burning));
                 }
+                // Frost projectiles (like Rimebreath's frost_breath) actively
+                // quench flames and burning background wooden walls they billow
+                // across in flight rather than passing straight over them!
+                if s.cast.frosty() && i % 4 == 0 {
+                    let cp = CellPos::from_world(s.pos.x, s.pos.y);
+                    let fg_fire = world.get(cp).is_some_and(|c| !c.is_air() && (mats.phys(c.material).kind == Kind::Fire || c.flags & flags::BURNING != 0));
+                    let bg_fire = world.get_bg(cp).is_some_and(|b| !b.is_air() && b.flags & flags::BURNING != 0);
+                    if fg_fire || bg_fire {
+                        let (r, amt) = s.cast.payloads.iter().find_map(|p| match *p {
+                            Payload::Heat { radius, amount } if amount < 0 => Some((radius.max(5), amount.min(-80))),
+                            _ => None,
+                        }).unwrap_or((5, -85));
+                        quench.push((cp, r, amt));
+                    }
+                }
             }
             // In a liquid: burning out fast, fizzling when slow (unless it's
             // at home there).
@@ -1258,6 +1277,10 @@ fn fly(
         if steam {
             sparks.emit(&HISS, HISS.count as usize, at + Vec2::Y * 3.0, Vec2::Y, Vec2::ZERO);
         }
+    }
+    for (cp, r, amt) in quench {
+        world.apply_edit(&WorldEdit::Heat { center: cp, radius: r, amount: amt });
+        sparks.emit(&HISS, 3, Vec2::new(cp.x as f32 + 0.5, cp.y as f32 + 0.5), Vec2::Y, Vec2::ZERO);
     }
     for (e, cast, caster, at, hit, dir, n, doused) in landed {
         commands.entity(e).despawn();

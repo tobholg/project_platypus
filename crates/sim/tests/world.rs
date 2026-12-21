@@ -3400,3 +3400,26 @@ fn flung_goo_bounces_before_it_lands() {
     let (bounces, landed, _) = drop("water");
     assert_eq!((bounces, landed), (0, 1), "water lands where it strikes");
 }
+
+#[test]
+fn cold_quenches_flames_and_burning_background_wood() {
+    let mut w = boxed_world(1, 1, 7);
+    let wood = w.materials().expect_id("wood");
+    let fire = w.materials().expect_id("fire");
+    let p = CellPos::new(32, 32);
+    // Burning background wooden wall with an active foreground flame right in front of it.
+    let mut bg = Cell::new(wood, 120);
+    bg.flags |= platypus_sim::cell::flags::BURNING;
+    bg.heat = 520;
+    w.set_bg(p, bg);
+    w.set(p, Cell::new(fire, 120));
+
+    // A cold pulse (like Rimebreath's frost_breath) snuffs both the flame and the burning wall behind it.
+    w.apply_edit(&WorldEdit::Heat { center: p, radius: 5, amount: -85 });
+    w.apply_edit(&WorldEdit::Heat { center: p, radius: 5, amount: -85 });
+
+    let fg_now = w.get(p).unwrap();
+    let bg_now = w.get_bg(p).unwrap();
+    assert_ne!(fg_now.material, fire, "foreground flame should be extinguished");
+    assert_eq!(bg_now.flags & platypus_sim::cell::flags::BURNING, 0, "burning background wood should be quenched even with flame in front");
+}
