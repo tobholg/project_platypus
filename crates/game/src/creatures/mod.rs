@@ -942,6 +942,12 @@ fn separate_creatures(
             if abs_dx >= spacing {
                 continue;
             }
+            // Never separate two creatures across a solid wall or closed door!
+            // (Prevents an invisible forcefield from blocking the player from
+            // walking up to a closed door when an enemy is on the other side.)
+            if !moves::unwalled(&sim, a.pos, b.pos) {
+                continue;
+            }
 
             let pen = spacing - abs_dx;
             let (wa, wb, stiffness, max_step) = if enemy_on_player_head {

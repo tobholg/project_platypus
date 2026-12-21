@@ -927,6 +927,22 @@ fn hunt(
                         m.wander.x = [-1.0, 0.0, 1.0][(rng.next_u32() % 3) as usize];
                         m.wander_until = tick + ticks(h.wander.every * (0.5 + (rng.next_u32() % 1000) as f32 / 1000.0));
                     }
+                    // Turn back before closed doors while idle so manor enemies
+                    // pace naturally inside their rooms instead of pressing up
+                    // against closed doorframes.
+                    if m.wander.x != 0.0
+                        && let Some(did) = sim.world.materials().id("door")
+                    {
+                        let dir = m.wander.x.signum();
+                        let near_door = [k.body.half.x + 6.0, k.body.half.x + 12.0, k.body.half.x + 18.0].into_iter().any(|off| {
+                            sim.world
+                                .get(platypus_sim::CellPos::from_world(pos.x + dir * off, pos.y))
+                                .is_some_and(|cell| cell.material == did)
+                        });
+                        if near_door {
+                            m.wander.x = -dir;
+                        }
+                    }
                     // (One of a pack strayed from its leader: back to it.)
                     match leader {
                         Some(l) if (l.x - pos.x).abs() > super::tactics::FOLLOW => (l.x - pos.x).signum() * h.wander.speed.max(0.5),

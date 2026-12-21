@@ -1770,7 +1770,7 @@ fn auto_doors(
     mut images: ResMut<Assets<Image>>,
     mut art: ResMut<DoorArt>,
     player: Query<(&Kinematics, Option<&Controls>), With<LocalPlayer>>,
-    monsters: Query<(Entity, &Kinematics, Option<&Controls>, Option<&crate::creatures::body::animation::Animator>), (With<Creature>, Without<LocalPlayer>)>,
+    monsters: Query<(Entity, &Kinematics, Option<&Controls>, Option<&crate::creatures::body::animation::Animator>, Option<&crate::creatures::brain::senses::Alert>), (With<Creature>, Without<LocalPlayer>)>,
     mut visuals: Query<(Entity, &mut DoorVisual)>,
     mut pushes: Local<std::collections::HashMap<Entity, (CellPos, f32)>>,
     mut active: ResMut<ActiveDoors>,
@@ -1796,9 +1796,14 @@ fn auto_doors(
             sounds.write(crate::sound::PlaySound::at("place", (min + max) * 0.5).pitch(0.62));
         }
     }
-    // 2. Humanoid monsters pushing open unlocked dungeon (non-player-built) doors!
+    // 2. Actively hunting humanoid monsters pushing open unlocked dungeon
+    //    (non-player-built) doors! Idle/wandering creatures never randomly open
+    //    or pile up against closed manor doors before you engage them.
     let mut active_pushers = std::collections::HashSet::new();
-    for (me, mk, mctrl, anim) in &monsters {
+    for (me, mk, mctrl, anim, alert) in &monsters {
+        if !alert.is_some_and(|a| a.wary == crate::creatures::brain::senses::Wary::Hunting) {
+            continue;
+        }
         let humanoid = anim.is_some_and(|a| {
             let kind = a.def.kind.as_deref().unwrap_or("");
             (kind == "humanoid" || kind == "undead") && (a.def.rig.is_some() || a.def.legs.is_some())
