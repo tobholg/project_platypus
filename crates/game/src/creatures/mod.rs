@@ -240,9 +240,14 @@ pub struct HeartPool {
     pub crack_bypasses_steel: bool,
     /// Seconds elapsed since the last DoT tick (drives safe crack recovery).
     pub crack_calm: f32,
-    /// One-shot audio/spark feedback flags consumed by `tick_heart_pool`.
+    /// One-shot audio/spark/hitstop feedback flags consumed by `tick_heart_pool`.
     pub pending_clang: bool,
     pub pending_shatter: Option<Harm>,
+    /// Direct Red Heart loss just suffered (`1..=3`), triggering Hollow Knight-style
+    /// hitstop, deep impact thud, camera shake & radial shard burst.
+    pub pending_red_hit: u8,
+    /// Direct Steel Heart loss just suffered (`1..=3`), triggering lighter hitstop & shake.
+    pub pending_steel_hit: u8,
 }
 
 impl HeartPool {
@@ -297,13 +302,17 @@ impl HeartPool {
         self.invuln = 0.0;
     }
 
-    /// Quantizes a raw direct hit into discrete hearts (`1`, `2`, or `3` cap).
+    /// Quantizes a normalized direct hit (Wayfarer = 1.0× base weapon/spell power)
+    /// into discrete hearts (`1`, `2`, or `3` cap):
+    /// - `< 34`: **1 Heart** (rats, zombies, spiders, skeletons, armoured skeletons' normal swings)
+    /// - `< 88`: **2 Hearts** (boss overhead chops, falling chandeliers, mid-range bombs, big falls)
+    /// - `>= 88`: **3 Hearts CAP** (point-blank bombs & dynamite — never wipes a full bar!)
     pub fn quantize_direct(raw: f32) -> u8 {
-        if raw < 2.0 {
+        if raw < 1.0 {
             0
-        } else if raw >= 68.0 {
+        } else if raw >= 88.0 {
             3
-        } else if raw >= 32.0 {
+        } else if raw >= 34.0 {
             2
         } else {
             1
@@ -526,12 +535,15 @@ impl Health {
 
     fn hurt_hearts(&mut self, amount: f32, kind: Harm, nature_mult: f32) -> f32 {
         let is_physical = matches!(kind, Harm::Slash | Harm::Pierce | Harm::Blunt);
-        // Physical armour works via Steel Hearts & heavy-hit downgrade instead of
-        // continuous % division; elemental & fall resistances still scale direct hits!
+        // Normalize against Wayfarer's legacy 2.4× damage multiplier so standard
+        // skeletons & armoured skeletons deal 1 Heart on Wayfarer, while bosses &
+        // blasts deal 2–3 Hearts (Pilgrim 0.625×, Wayfarer 1.0×, Hardened 1.5×).
+        let diff_scale = if self.ward.taken > 1.2 { self.ward.taken / 2.4 } else { self.ward.taken };
         let raw = if is_physical {
-            amount * self.ward.taken * nature_mult
+            amount * diff_scale * nature_mult
         } else {
-            amount * self.ward.through(kind) * nature_mult
+            let elem_mult = if self.ward.taken > 0.0 { self.ward.through(kind) / self.ward.taken } else { 1.0 };
+            amount * elem_mult * diff_scale * nature_mult
         };
         let mut hearts = HeartPool::quantize_direct(raw);
         if hearts == 0 {
@@ -552,10 +564,12 @@ impl Health {
         if from_steel > 0 {
             pool.steel_damage = (pool.steel_damage + from_steel).min(MAX_STEEL_HEARTS);
             pool.pending_clang = true;
+            pool.pending_steel_hit = pool.pending_steel_hit.max(from_steel);
         }
         let from_red = hearts - from_steel;
         if from_red > 0 {
             self.hp = (self.hp - from_red as f32 * HEART_HP).max(0.0);
+            pool.pending_red_hit = pool.pending_red_hit.max(from_red);
         }
         pool.invuln = HEART_INVULN_SECS;
         let dealt = hearts as f32 * HEART_HP;
@@ -1712,34 +1726,48 @@ pub(crate) fn deaths(
 }
 
 /// Ticks the player's Silksong-style `HeartPool`: decays post-hit `invuln`,
-/// heals back safe partial `crack` damage once clean, and emits metallic
-/// Steel Heart clang / Cracking Heart shatter audio & spark bursts!
+/// heals back safe partial `crack` damage once clean, and fires Hollow Knight-style
+/// impact hitstop, camera shake, radial crack bursts, and bespoke hit/clang foley!
 fn tick_heart_pool(
     mut q: Query<(&Kinematics, &mut Health)>,
     mut sparks: ResMut<crate::vfx::Sparks>,
     mut sounds: MessageWriter<crate::sound::PlaySound>,
+    mut stop: ResMut<crate::combat::HitStop>,
+    mut trauma: ResMut<crate::fx::Trauma>,
 ) {
     static CLANG_SPARKS: std::sync::LazyLock<crate::magic::runes::Emitter> = std::sync::LazyLock::new(|| crate::magic::runes::Emitter {
         count: 1.0,
-        life: (0.22, 0.45),
+        life: (0.22, 0.48),
         colors: vec![(236, 242, 255), (186, 198, 220), (255, 224, 152)],
-        speed: 96.0,
+        speed: 112.0,
         spread: std::f32::consts::PI,
         gravity: 240.0,
         drag: 2.2,
-        size: 1.4,
+        size: 1.5,
         jitter: 14.0,
+        glow: true,
+    });
+    static HEART_HIT_BURST: std::sync::LazyLock<crate::magic::runes::Emitter> = std::sync::LazyLock::new(|| crate::magic::runes::Emitter {
+        count: 1.0,
+        life: (0.16, 0.42),
+        colors: vec![(255, 248, 244), (242, 64, 72), (146, 22, 32)],
+        speed: 145.0,
+        spread: std::f32::consts::PI,
+        gravity: 90.0,
+        drag: 3.4,
+        size: 2.0,
+        jitter: 18.0,
         glow: true,
     });
     static SHATTER_SPARKS: std::sync::LazyLock<crate::magic::runes::Emitter> = std::sync::LazyLock::new(|| crate::magic::runes::Emitter {
         count: 1.0,
         life: (0.28, 0.55),
         colors: vec![(248, 92, 64), (255, 192, 74), (210, 44, 52)],
-        speed: 78.0,
+        speed: 88.0,
         spread: std::f32::consts::PI,
         gravity: 160.0,
         drag: 2.0,
-        size: 1.5,
+        size: 1.6,
         jitter: 10.0,
         glow: true,
     });
@@ -1756,14 +1784,30 @@ fn tick_heart_pool(
                 pool.crack_bypasses_steel = false;
             }
         }
+        let red_hit = std::mem::take(&mut pool.pending_red_hit);
+        let steel_hit = std::mem::take(&mut pool.pending_steel_hit);
+        if red_hit > 0 {
+            let heavy = red_hit >= 2;
+            stop.hit(if heavy { 0.095 } else { 0.06 });
+            trauma.0 = (trauma.0 + if heavy { 0.46 } else { 0.28 }).min(1.0);
+            let pitch = if heavy { 0.82 } else { 1.0 };
+            sounds.write(crate::sound::PlaySound::at("player_heart_hit", k.body.pos).pitch(pitch));
+            sparks.emit(&HEART_HIT_BURST, if heavy { 26 } else { 16 }, k.body.pos, Vec2::Y, k.body.vel * 0.2);
+        } else if steel_hit > 0 {
+            let heavy = steel_hit >= 2;
+            stop.hit(if heavy { 0.07 } else { 0.045 });
+            trauma.0 = (trauma.0 + if heavy { 0.30 } else { 0.18 }).min(1.0);
+        }
         if pool.pending_clang {
             pool.pending_clang = false;
             sounds.write(crate::sound::PlaySound::at("armor_clang", k.body.pos));
-            sparks.emit(&CLANG_SPARKS, 10, k.body.pos, Vec2::Y, k.body.vel * 0.25);
+            sparks.emit(&CLANG_SPARKS, 14, k.body.pos, Vec2::Y, k.body.vel * 0.25);
         }
         if pool.pending_shatter.take().is_some() {
+            stop.hit(0.045);
+            trauma.0 = (trauma.0 + 0.22).min(1.0);
             sounds.write(crate::sound::PlaySound::at("heart_shatter", k.body.pos));
-            sparks.emit(&SHATTER_SPARKS, 9, k.body.pos, Vec2::Y, k.body.vel * 0.2);
+            sparks.emit(&SHATTER_SPARKS, 12, k.body.pos, Vec2::Y, k.body.vel * 0.2);
         }
     }
 }
@@ -1845,17 +1889,24 @@ mod tests {
     #[test]
     fn heart_pool_quantizes_hits_caps_massive_blasts_and_grants_invuln() {
         let mut h = Health { hearts: Some(HeartPool::default()), ..Health::new(100.0) };
-        // Standard hit -> 1 Red Heart (100 -> 80), triggers post-hit i-frames!
-        assert_eq!(h.harm(14.0, Harm::Slash), HEART_HP);
+        h.ward.taken = 2.4; // Wayfarer difficulty baseline
+        // Regular skeleton (9) and armoured skeleton longsword (24) both deal 1 Heart on Wayfarer!
+        assert_eq!(h.harm(24.0, Harm::Slash), HEART_HP);
         assert_eq!(h.hp, 80.0);
+        assert_eq!(h.hearts.as_ref().unwrap().pending_red_hit, 1);
         assert!(h.hearts.as_ref().unwrap().invuln >= 0.9);
         // Second rapid hit inside i-frame window deals 0 damage!
         assert_eq!(h.harm(50.0, Harm::Blunt), 0.0);
         assert_eq!(h.hp, 80.0);
-        // Clear i-frames, take massive point-blank explosion (200 raw) -> capped at 3 hearts max!
+        // Clear i-frames, take Fallen Templar heavy chop (40) -> 2 Hearts!
         h.hearts.as_mut().unwrap().invuln = 0.0;
-        assert_eq!(h.harm(200.0, Harm::Blunt), 3.0 * HEART_HP);
-        assert_eq!(h.hp, 20.0, "massive blast capped at 3 hearts so 5-heart player survives on 1 heart from full");
+        assert_eq!(h.harm(40.0, Harm::Slash), 2.0 * HEART_HP);
+        assert_eq!(h.hp, 40.0);
+        // Reset full, take massive point-blank explosion (180 raw) -> capped at 3 hearts max!
+        h.hp = 100.0;
+        h.hearts.as_mut().unwrap().invuln = 0.0;
+        assert_eq!(h.harm(180.0, Harm::Blunt), 3.0 * HEART_HP);
+        assert_eq!(h.hp, 40.0, "massive blast capped at 3 hearts so 5-heart player survives on 2 hearts from full");
     }
 
     #[test]

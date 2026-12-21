@@ -110,12 +110,13 @@ struct StatusLabel(usize);
 struct Icons([Handle<Image>; SLOTS]);
 
 /// Each vital's icon at each fill (0..=LEVELS), plus intact/battered Steel
-/// Heart images and a dynamic Cracking Heart image updated during DoT.
+/// Heart images, a bright white break-flash image, and a dynamic Cracking Heart image.
 #[derive(Resource)]
 struct PipImages {
     vitals: Vec<Vec<Handle<Image>>>,
     steel_full: Handle<Image>,
     steel_broken: Handle<Image>,
+    break_flash: Handle<Image>,
     cracking: Handle<Image>,
 }
 
@@ -227,11 +228,21 @@ fn cracking_heart_image(base: &Vital, crack: f32, kind: Option<crate::creatures:
     Image::new(Extent3d { width: w * SCALE, height: h * SCALE, depth_or_array_layers: 1 }, TextureDimension::D2, data, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD)
 }
 
+/// Bright white/crimson shatter-flash heart shown briefly on the exact HUD heart
+/// slot(s) that just broke (Hollow Knight mask-break pop).
+const FLASH_HEART: Vital = Vital {
+    art: &HEART,
+    fill: [255, 248, 242],
+    shine: [255, 255, 255],
+    spent: [255, 220, 210],
+};
+
 fn spawn_hud(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     let icons: [Handle<Image>; SLOTS] = std::array::from_fn(|_| images.add(blank()));
     let vitals: Vec<Vec<Handle<Image>>> = VITALS.iter().map(|v| (0..=LEVELS).map(|l| images.add(pip_image(v, l as f32 / LEVELS as f32))).collect()).collect();
     let steel_full = images.add(pip_image(&STEEL_HEART, 1.0));
     let steel_broken = images.add(pip_image(&STEEL_HEART, 0.0));
+    let break_flash = images.add(pip_image(&FLASH_HEART, 1.0));
     let cracking = images.add(pip_image(&VITALS[0], 1.0));
     let nugget = images.add(nugget_image());
     commands
@@ -288,7 +299,7 @@ fn spawn_hud(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
             });
         });
     commands.insert_resource(Icons(icons));
-    commands.insert_resource(PipImages { vitals, steel_full, steel_broken, cracking });
+    commands.insert_resource(PipImages { vitals, steel_full, steel_broken, break_flash, cracking });
 }
 
 /// The HUD's nugget, drawn at the icons' scale.
@@ -352,9 +363,19 @@ fn update_life(deaths: Res<PlayerDeaths>, dying: Res<crate::death::Dying>, playe
 
 type Vitals<'a> = (&'a Health, Option<&'a crate::magic::Mana>, Option<&'a crate::combat::Stamina>);
 
+/// Tracks the exact HUD heart slots that just broke so they flash white for
+/// `0.26 s` (giving crisp Hollow Knight peripheral feedback with zero `-20` text).
+#[derive(Default)]
+struct BreakFlash {
+    prev_red: Option<usize>,
+    prev_steel: Option<usize>,
+    /// `(slot_index, seconds_left)` for each recently broken heart slot.
+    slots: Vec<(usize, f32)>,
+}
+
 /// Each icon shows its share of what it stands for: Red Hearts followed by
-/// Steel Hearts (from armour) + live Cracking Heart overlay during DoT;
-/// mana stars and stamina bolts below.
+/// Steel Hearts (from armour) + live Cracking Heart overlay during DoT +
+/// crisp break-flash pop on hearts that just shattered; mana & stamina below.
 fn update_pips(
     time: Res<Time>,
     pips: Res<PipImages>,
@@ -362,7 +383,14 @@ fn update_pips(
     dying: Res<crate::death::Dying>,
     player: Query<Vitals, With<LocalPlayer>>,
     mut icons: Query<(&Pip, &mut ImageNode, &mut Node)>,
+    mut flash: Local<BreakFlash>,
 ) {
+    let dt = time.delta_secs();
+    for (_, t) in &mut flash.slots {
+        *t -= dt;
+    }
+    flash.slots.retain(|&(_, t)| t > 0.0);
+
     let Ok((h, mana, stamina)) = player.single() else { return };
     let hp = if dying.0.is_some() { 0.0 } else { h.hp.max(0.0) };
     let red_count = (h.max / PER).ceil() as usize;
@@ -376,6 +404,23 @@ fn update_pips(
         None => (0, 0, 0.0, None, false),
     };
     let red_intact = (hp / PER).ceil().clamp(0.0, red_count as f32) as usize;
+    if let Some(prev) = flash.prev_red
+        && red_intact < prev
+    {
+        for idx in red_intact..prev.min(red_count) {
+            flash.slots.push((idx, 0.26));
+        }
+    }
+    if let Some(prev) = flash.prev_steel
+        && steel_cur < prev
+    {
+        for si in steel_cur..prev.min(steel_max) {
+            flash.slots.push((red_count + si, 0.26));
+        }
+    }
+    flash.prev_red = Some(red_intact);
+    flash.prev_steel = Some(steel_cur);
+
     let crack_idx: Option<usize> = if crack > 0.02 {
         if crack_steel && steel_cur > 0 {
             Some(red_count + steel_cur - 1)
@@ -407,7 +452,12 @@ fn update_pips(
             if i >= total {
                 continue;
             }
-            if crack_idx == Some(i) {
+            let flashing = flash.slots.iter().any(|&(idx, t)| idx == i && (t * 24.0) as i32 % 2 == 0);
+            if flashing {
+                if image.image != pips.break_flash {
+                    image.image = pips.break_flash.clone();
+                }
+            } else if crack_idx == Some(i) {
                 if image.image != pips.cracking {
                     image.image = pips.cracking.clone();
                 }

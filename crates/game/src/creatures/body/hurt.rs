@@ -194,9 +194,10 @@ pub fn notice(
                 bleed(&mut sim, k, blood, share, much);
             }
         }
-        // (Numbers only with the option on: `display.rs`.)
+        // (Numbers only with the option on, and never over a HeartPool player:
+        // player hits use Hollow Knight-style hitstop, crack bursts, audio & HUD heart flashes.)
         let crit = std::mem::take(&mut h.crit);
-        if !display.damage_numbers {
+        if !display.damage_numbers || health.hearts.is_some() {
             continue;
         }
         if !crit

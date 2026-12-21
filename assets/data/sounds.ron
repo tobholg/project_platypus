@@ -237,6 +237,7 @@
         // Heart & Steel Armour combat/forge foley.
         "armor_clang": (make: Clang(pitch: 1280, ring: 0.45, length: 0.36, grit: 0.35, muffle: 7200), variants: 4, pitch: 0.08, reverb: 0.25, volume: 0.72),
         "anvil_mend": (make: Clang(pitch: 2150, ring: 0.72, length: 0.68, grit: 0.2, muffle: 9500), variants: 3, pitch: 0.06, reverb: 0.38, volume: 0.78),
+        "player_heart_hit": (make: Thump(from: 210, to: 42, length: 0.26, crack: 0.85), variants: 3, pitch: 0.07, reverb: 0.22, volume: 0.88),
         "heart_shatter": (make: Smash(wood: 0.15, iron: 0.35, clay: 0.85, length: 0.34, pieces: 6), variants: 3, pitch: 0.09, reverb: 0.28, volume: 0.74),
         "vessel_claim": (make: Chime(pitch: 587.3, notes: [0, 4, 7, 12, 16], length: 1.1), variants: 2, pitch: 0.03, reverb: 0.48, volume: 0.75),
 
