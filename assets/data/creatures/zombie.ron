@@ -39,7 +39,7 @@
     // Near you (160 cells), it breaks into a sprint at you, faster than
     // you run: a snarl, then suddenly fast, again and again, and it lunges
     // when it's on you. Further off it jogs, and can be outpaced.
-    spurt: Some((speed: 2.6, secs: 1.8, every: (0.15, 0.4), range: (12.0, 160.0))),
+    spurt: Some((speed: 2.6, secs: 1.8, every: (0.15, 0.4), range: (22.0, 160.0))),
     blood: "rot",
     eyes: (255, 54, 40),
     // A low groan now and then.
@@ -90,6 +90,6 @@
     pace: 0.3,
     brain: (
         kind: "hunter",
-        params: (aggro: 260, close: Walk(keep: 16.0, jump_to_reach: 22), attack: Swing(reach: 20.4, every: 0.9, combo: 1), wander: (speed: 0.25, every: 4.0), senses: (dark: 1.0, hearing: 1.4, smell: 160, memory: 10, behind: 0.6)),
+        params: (aggro: 260, close: Walk(keep: 18.5, jump_to_reach: 22), attack: Swing(reach: 21.5, every: 0.9, combo: 1), wander: (speed: 0.25, every: 4.0), senses: (dark: 1.0, hearing: 1.4, smell: 160, memory: 10, behind: 0.6)),
     ),
 )

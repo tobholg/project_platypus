@@ -743,6 +743,10 @@ fn separate_creatures(
 
     let mut dx_push = vec![0.0f32; list.len()];
     let mut vx_push = vec![0.0f32; list.len()];
+    // Track inward horizontal velocity clamps so sprinting/lunging enemies cannot
+    // bulldoze their hunched heads & torsos through the separation margin.
+    let mut block_right = vec![false; list.len()];
+    let mut block_left = vec![false; list.len()];
 
     for i in 0..list.len() {
         for j in (i + 1)..list.len() {
@@ -753,7 +757,7 @@ fn separate_creatures(
             }
             // Only separate when torsos overlap vertically (jumping over heads stays completely free!).
             let dy = (a.pos.y - b.pos.y).abs();
-            let max_y = (a.half.y + b.half.y) * 0.78;
+            let max_y = (a.half.y + b.half.y) * 0.80;
             if dy >= max_y {
                 continue;
             }
@@ -764,19 +768,8 @@ fn separate_creatures(
                 continue;
             }
 
-            let spacing = if player_vs_enemy {
-                (a.half.x + b.half.x) * 1.15
-            } else if both_enemies {
-                (a.half.x + b.half.x) * 1.0
-            } else {
-                (a.half.x + b.half.x) * 0.85
-            };
             let dx = b.pos.x - a.pos.x;
             let abs_dx = dx.abs();
-            if abs_dx >= spacing {
-                continue;
-            }
-
             let sign = if abs_dx > 0.25 {
                 dx.signum()
             } else if a.player {
@@ -790,41 +783,86 @@ fn separate_creatures(
                 -1.0
             };
 
+            // Forward-lean-aware visual spacing: hunched/forward-leaning enemies
+            // (like zombies whose heads & shoulders project ~10px ahead of their
+            // narrow physics box) get extra front clearance so they clash right
+            // in front of the player's sword guard instead of leaning into them!
+            let visual_front = |e: &Entry, toward_other: f32| -> f32 {
+                if e.player {
+                    e.half.x + 2.5
+                } else {
+                    let facing_other = e.facing * toward_other > 0.0;
+                    let hunched = e.half.x <= 5.0 && e.half.y <= 11.0;
+                    if facing_other && hunched {
+                        e.half.x + 6.0
+                    } else if facing_other {
+                        (e.half.x * 1.55).max(8.5)
+                    } else {
+                        e.half.x + 2.0
+                    }
+                }
+            };
+            let spacing = if player_vs_enemy {
+                visual_front(a, sign) + visual_front(b, -sign)
+            } else if both_enemies {
+                (a.half.x + b.half.x) * 1.15 + 2.0
+            } else {
+                (a.half.x + b.half.x) * 0.85
+            };
+            if abs_dx >= spacing {
+                continue;
+            }
+
             let pen = spacing - abs_dx;
-            let (wa, wb, stiffness) = if player_vs_enemy {
-                // Push mostly the enemy; if the player is against a wall, push 100% enemy so zero corner-crush!
+            let (wa, wb, stiffness, max_step) = if player_vs_enemy {
+                // Firm separation mostly on the enemy; 100% on the enemy if player is against a wall!
                 if a.player {
                     let player_pinned = (sign > 0.0 && a.wall_l) || (sign < 0.0 && a.wall_r);
-                    if player_pinned { (0.0, 1.0, 0.36) } else { (0.16, 0.84, 0.36) }
+                    if player_pinned { (0.0, 1.0, 0.72, 4.5) } else { (0.12, 0.88, 0.72, 4.5) }
                 } else {
                     let player_pinned = (sign > 0.0 && b.wall_r) || (sign < 0.0 && b.wall_l);
-                    if player_pinned { (1.0, 0.0, 0.36) } else { (0.84, 0.16, 0.36) }
+                    if player_pinned { (1.0, 0.0, 0.72, 4.5) } else { (0.88, 0.12, 0.72, 4.5) }
                 }
             } else if both_enemies {
-                (0.5, 0.5, 0.26)
+                (0.5, 0.5, 0.35, 2.5)
             } else {
-                (0.5, 0.5, 0.14)
+                (0.5, 0.5, 0.15, 1.5)
             };
 
-            let step = (pen * stiffness).min(2.2);
+            let step = (pen * stiffness).min(max_step);
             dx_push[i] -= sign * step * wa;
             dx_push[j] += sign * step * wb;
 
-            // Gently damp inward velocity pushing further into each other and nudge apart.
+            // Cancel enemy inward sprint/lunge velocity into the player's personal space!
+            if player_vs_enemy {
+                if !a.player {
+                    if sign > 0.0 { block_right[i] = true; } else { block_left[i] = true; }
+                }
+                if !b.player {
+                    if sign > 0.0 { block_left[j] = true; } else { block_right[j] = true; }
+                }
+            }
+
             let rel_v = (b.vel.x - a.vel.x) * sign;
-            let v_sep = (pen * 11.0 + (-rel_v).max(0.0) * 0.45).min(130.0);
+            let v_sep = (pen * 14.0 + (-rel_v).max(0.0) * 0.65).min(165.0);
             vx_push[i] -= sign * v_sep * wa;
             vx_push[j] += sign * v_sep * wb;
         }
     }
 
     for (idx, item) in list.iter().enumerate() {
-        let pdx = dx_push[idx].clamp(-2.5, 2.5);
-        let pvx = vx_push[idx].clamp(-140.0, 140.0);
-        if pdx.abs() < 0.01 && pvx.abs() < 0.5 {
+        let pdx = dx_push[idx].clamp(-4.8, 4.8);
+        let pvx = vx_push[idx].clamp(-170.0, 170.0);
+        if pdx.abs() < 0.01 && pvx.abs() < 0.5 && !block_left[idx] && !block_right[idx] {
             continue;
         }
         let Ok((_, mut k, ..)) = q.get_mut(item.e) else { continue };
+        if block_right[idx] && k.body.vel.x > 0.0 {
+            k.body.vel.x *= 0.12;
+        }
+        if block_left[idx] && k.body.vel.x < 0.0 {
+            k.body.vel.x *= 0.12;
+        }
         if pdx.abs() >= 0.01 {
             let next_pos = Vec2::new(k.body.pos.x + pdx, k.body.pos.y);
             let lo = (next_pos - k.body.half + Vec2::splat(0.5)).floor().as_ivec2();
@@ -835,7 +873,7 @@ fn separate_creatures(
         }
         // Only apply separation velocity if it doesn't push straight into a solid wall.
         if (pvx < 0.0 && !k.loco.contacts.wall_left) || (pvx > 0.0 && !k.loco.contacts.wall_right) {
-            k.body.vel.x += pvx * DT * 14.0;
+            k.body.vel.x += pvx * DT * 16.0;
         }
     }
 }
