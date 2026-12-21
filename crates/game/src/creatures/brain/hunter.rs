@@ -517,6 +517,8 @@ fn hunt(
                     (None, None, None) if out.is_some() => out.unwrap_or(0.0),
                     // (Jumping at you: toward you, to come down where you are.)
                     (None, None, None) if reaching && !grounded => d.x.signum(),
+                    // Too crowded inside melee stance: ease back a half-step to keep blade/claw reach!
+                    (None, None, None) if d.x.abs() < (k.body.half.x + th.x) * 0.95 && d.y.abs() < *jump_to_reach => -d.x.signum() * 0.45,
                     (None, None, None) if d.x.abs() <= *keep => 0.0,
                     (None, None, None) => d.x.signum(),
                 }

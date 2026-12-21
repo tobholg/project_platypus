@@ -121,10 +121,10 @@ const HARD_LANDING: f32 = 160.0;
 
 /// Walking through loose goo kicks it up: this often (s), this many cells,
 /// this fast (cells a tick), at least this quick on your feet (cells/s).
-const TREAD_EVERY: f32 = 0.12;
-const TREAD_CELLS: usize = 4;
-const TREAD_FLUNG: f32 = 2.2;
-const TREAD_PACE: f32 = 30.0;
+const TREAD_EVERY: f32 = 0.11;
+const TREAD_CELLS: usize = 5;
+const TREAD_FLUNG: f32 = 2.6;
+const TREAD_PACE: f32 = 28.0;
 
 /// The player on foot through goo lying loose (a slime's, knocked off or
 /// spilt: any liquid that bounces, `MaterialDef::bouncy`): it's kicked up
@@ -761,15 +761,52 @@ pub fn digest(
     }
 }
 
-/// What bounces (a blue slime) springs back up as it lands, at a share of
-/// how hard it came down.
-pub fn bounce(mut landed: MessageReader<crate::creatures::Landed>, mut q: Query<(&mut Kinematics, &super::animation::Animator)>) {
+/// - What bounces natively (a blue slime) springs back up as it lands.
+/// - Landing on a fresh loose puddle of bouncy slime goo turns it into a fun
+///   elastic jelly trampoline (rebounding you upward + flinging bouncy drops)!
+pub fn bounce(
+    mut sim: ResMut<SimWorld>,
+    mut landed: MessageReader<crate::creatures::Landed>,
+    mut q: Query<(&mut Kinematics, &super::animation::Animator)>,
+    mut sounds: MessageWriter<crate::sound::PlaySound>,
+) {
     for l in landed.read() {
         let Ok((mut k, anim)) = q.get_mut(l.entity) else { continue };
         let b = anim.def.bounce;
         if b > 0.0 && l.slam > BOUNCE_LEAST {
             k.body.vel.y = l.slam * b;
+            continue;
         }
+        // Elastic slime-puddle trampoline! Check 3 points across feet for loose bouncy goo.
+        if l.slam > 65.0 {
+            let fy = k.body.pos.y - k.body.half.y + 1.0;
+            let on_goo = [-k.body.half.x * 0.6, 0.0, k.body.half.x * 0.6].into_iter().any(|dx| {
+                let p = CellPos::from_world(k.body.pos.x + dx, fy);
+                sim.world.get(p).is_some_and(|c| c.flags & HELD == 0 && sim.world.materials().phys(c.material).bouncy > 0)
+            });
+            if on_goo {
+                k.body.vel.y = (l.slam * 0.62).clamp(115.0, 265.0);
+                sim.world.slosh([k.body.pos.x, fy], [0.0, 1.0], 8, 2.8, 1.2);
+                sounds.write(crate::sound::PlaySound::at("bounce", Vec2::new(k.body.pos.x, fy)).pitch(1.15).volume(0.85));
+            }
+        }
+    }
+}
+
+/// When a slime dies, burst its goo outward into playful bouncing jelly globs
+/// that ricochet off walls & floors before fizzing away over 10–18 seconds!
+pub fn pop_on_death(
+    mut sim: ResMut<SimWorld>,
+    mut died: MessageReader<crate::creatures::Died>,
+    mut sounds: MessageWriter<crate::sound::PlaySound>,
+) {
+    for d in died.read() {
+        if d.def.goo.is_none() {
+            continue;
+        }
+        let pos = d.body.pos;
+        sim.world.slosh([pos.x, pos.y], [0.0, 1.0], 34, 3.8, 1.45);
+        sounds.write(crate::sound::PlaySound::at("pour", pos).pitch(1.25).volume(0.9));
     }
 }
 

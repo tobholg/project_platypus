@@ -87,6 +87,12 @@ pub(crate) fn update_cell(h: &mut Hood, x: i32, y: i32, mut c: Cell) {
     if c.flags & flags::HELD != 0 {
         if c.life == 0 {
             c.flags &= !flags::HELD;
+            // Seed loose decay lifetime once released from a living slime so
+            // spilled goo evaporates cleanly over 10–18 seconds!
+            if p.life_max > 0 {
+                let span = (p.life_max - p.life_min) as u32;
+                c.life = p.life_min + if span > 0 { (h.rng.next_u32() % (span + 1)) as u8 } else { 0 };
+            }
         } else {
             c.life -= 1;
         }

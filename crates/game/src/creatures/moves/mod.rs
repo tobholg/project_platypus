@@ -778,7 +778,17 @@ pub fn run(
             let target = rear.target;
             *rear = Pose { target, ..Pose::blend(&d.from, to, w, p.tremble, d.t) };
         }
-        // A strike, live.
+        // A strike, live (plus lunge stopping so lunging enemies clash cleanly
+        // in front of your guard instead of ghosting onto your torso!).
+        let lunging = p.acts.iter().any(|a| matches!(a, Act::Lunge { .. }));
+        if lunging
+            && let Some(pk) = &target
+            && (pk.pos.x - pos.x).abs() < pk.half.x + k.body.half.x + 2.5
+            && (pk.pos.y - pos.y).abs() < pk.half.y + k.body.half.y
+            && k.body.vel.x * dir.x > 35.0
+        {
+            k.body.vel.x = dir.x * 24.0;
+        }
         for act in &p.acts {
             match act {
                 Act::Strike(s) if !d.struck && f >= s.from => {
@@ -791,6 +801,10 @@ pub fn run(
                         // (Not through a wall: from its body to where it lands on them.)
                         if ((pk.pos - head).abs() - pk.half).max_element() <= s.reach && unwalled(&sim, pos, head.clamp(pk.pos - pk.half, pk.pos + pk.half)) {
                             d.struck = true;
+                            if lunging {
+                                // Halt forward lunge momentum on contact with a crisp slight recoil!
+                                k.body.vel.x = -dir.x * 38.0;
+                            }
                             hits.write(Hit { by: Some(e), target: d.target, damage: s.damage, harm: s.harm, knock: (dir + Vec2::Y * s.up).normalize() * s.knock, stun: s.stun, at: head, dir, weight: s.damage / 12.0, crit: false });
                             if let Some(coat) = &s.coat
                                 && coatings.by_name.contains_key(coat)

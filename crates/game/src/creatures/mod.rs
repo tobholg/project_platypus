@@ -74,13 +74,16 @@ impl Plugin for CreaturesPlugin {
             .add_systems(Update, haunt::haunt.before(crate::camera::follow))
             .add_systems(FixedUpdate, voices.in_set(TickSet::Bodies))
             .add_systems(FixedUpdate, (spurts, bearings).chain().after(brain::BrainSet).before(move_creatures))
+            // Soft elastic body separation (prevents enemies stacking on top of
+            // the player or each other; dash-through & jumping over stay completely free!).
+            .add_systems(FixedUpdate, separate_creatures.after(move_creatures).before(deaths).in_set(TickSet::Bodies))
             // A slime holds its goo round it.
             .add_systems(FixedUpdate, body::goo::hold.after(move_creatures).before(deaths).in_set(TickSet::Bodies))
             .add_systems(FixedUpdate, (body::goo::spike, body::goo::glut_strike).chain().after(brain::BrainSet).before(move_creatures))
             .add_systems(FixedUpdate, body::goo::tread.after(body::goo::hold).in_set(TickSet::Bodies))
             .add_systems(FixedUpdate, body::goo::merge.after(body::goo::hold).before(deaths).in_set(TickSet::Bodies))
             .add_systems(FixedUpdate, (body::goo::engulf, body::goo::digest).chain().after(body::goo::hold).before(deaths).in_set(TickSet::Bodies))
-            .add_systems(FixedUpdate, (body::goo::glut.after(tally).before(deaths), body::goo::bounce.after(move_creatures)).in_set(TickSet::Bodies))
+            .add_systems(FixedUpdate, (body::goo::glut.after(tally).before(deaths), body::goo::bounce.after(move_creatures), body::goo::pop_on_death.after(deaths)).in_set(TickSet::Bodies))
             // The dead come up out of the ground, and burn in the sun.
             .add_systems(FixedUpdate, (body::emerge::emerge, body::emerge::sunburn.before(body::elements::expose)).in_set(TickSet::Bodies))
             .add_systems(Update, body::emerge::draw)
@@ -677,6 +680,165 @@ pub fn free_spot(world: &platypus_sim::World, center: Vec2, half: Vec2, reach: i
 }
 
 const DT: f32 = (1.0 / TICK_HZ) as f32;
+
+/// Hybrid Soft Separation + Dash-Through:
+/// - Keeps grounded hostile enemies cleanly face-to-face with the player and fans
+///   packs of enemies out into a readable frontline instead of overlapping blobs.
+/// - Never hard-pins or corner-traps: dashing (`is_dashing`), dodge i-frames,
+///   jumping over heads, friendly NPCs, and flyers/phasing spirits pass freely,
+///   and wall checks guarantee separation never shoves anyone into solid terrain.
+#[allow(clippy::type_complexity)]
+fn separate_creatures(
+    sim: Res<SimWorld>,
+    mut q: Query<
+        (
+            Entity,
+            &mut Kinematics,
+            &Team,
+            &MoveStats,
+            Has<Phasing>,
+            Has<moves::Held>,
+            Has<player::LocalPlayer>,
+            Option<&crate::combat::Invulnerable>,
+        ),
+        Without<Dormant>,
+    >,
+) {
+    let grid = WorldGrid(&sim.world);
+    // Snapshot lightweight descriptors so we can resolve pairwise separation cleanly.
+    struct Entry {
+        e: Entity,
+        pos: Vec2,
+        half: Vec2,
+        vel: Vec2,
+        facing: f32,
+        wall_l: bool,
+        wall_r: bool,
+        team: Team,
+        player: bool,
+    }
+    let mut list: Vec<Entry> = Vec::new();
+    for (e, k, team, stats, phasing, held, is_player, inv) in &q {
+        if phasing || held || stats.0.fly_speed > 0.0 {
+            continue;
+        }
+        if k.loco.is_dashing() || inv.is_some_and(|i| i.dodge) {
+            continue;
+        }
+        list.push(Entry {
+            e,
+            pos: k.body.pos,
+            half: k.body.half,
+            vel: k.body.vel,
+            facing: k.loco.facing,
+            wall_l: k.loco.contacts.wall_left,
+            wall_r: k.loco.contacts.wall_right,
+            team: *team,
+            player: is_player,
+        });
+    }
+    if list.len() < 2 {
+        return;
+    }
+
+    let mut dx_push = vec![0.0f32; list.len()];
+    let mut vx_push = vec![0.0f32; list.len()];
+
+    for i in 0..list.len() {
+        for j in (i + 1)..list.len() {
+            let (a, b) = (&list[i], &list[j]);
+            // Friendly/Neutral NPCs never block the player!
+            if (a.player && b.team != Team::Enemy) || (b.player && a.team != Team::Enemy) {
+                continue;
+            }
+            // Only separate when torsos overlap vertically (jumping over heads stays completely free!).
+            let dy = (a.pos.y - b.pos.y).abs();
+            let max_y = (a.half.y + b.half.y) * 0.78;
+            if dy >= max_y {
+                continue;
+            }
+            let player_vs_enemy = (a.player && b.team == Team::Enemy) || (b.player && a.team == Team::Enemy);
+            let both_enemies = a.team == Team::Enemy && b.team == Team::Enemy;
+            let both_friendly = !a.player && !b.player && a.team != Team::Enemy && b.team != Team::Enemy;
+            if !player_vs_enemy && !both_enemies && !both_friendly {
+                continue;
+            }
+
+            let spacing = if player_vs_enemy {
+                (a.half.x + b.half.x) * 1.15
+            } else if both_enemies {
+                (a.half.x + b.half.x) * 1.0
+            } else {
+                (a.half.x + b.half.x) * 0.85
+            };
+            let dx = b.pos.x - a.pos.x;
+            let abs_dx = dx.abs();
+            if abs_dx >= spacing {
+                continue;
+            }
+
+            let sign = if abs_dx > 0.25 {
+                dx.signum()
+            } else if a.player {
+                // Dead-center on player: push enemy cleanly onto the side the player faces!
+                if a.facing >= 0.0 { 1.0 } else { -1.0 }
+            } else if b.player {
+                if b.facing >= 0.0 { -1.0 } else { 1.0 }
+            } else if (a.e.to_bits() ^ b.e.to_bits()) & 1 == 0 {
+                1.0
+            } else {
+                -1.0
+            };
+
+            let pen = spacing - abs_dx;
+            let (wa, wb, stiffness) = if player_vs_enemy {
+                // Push mostly the enemy; if the player is against a wall, push 100% enemy so zero corner-crush!
+                if a.player {
+                    let player_pinned = (sign > 0.0 && a.wall_l) || (sign < 0.0 && a.wall_r);
+                    if player_pinned { (0.0, 1.0, 0.36) } else { (0.16, 0.84, 0.36) }
+                } else {
+                    let player_pinned = (sign > 0.0 && b.wall_r) || (sign < 0.0 && b.wall_l);
+                    if player_pinned { (1.0, 0.0, 0.36) } else { (0.84, 0.16, 0.36) }
+                }
+            } else if both_enemies {
+                (0.5, 0.5, 0.26)
+            } else {
+                (0.5, 0.5, 0.14)
+            };
+
+            let step = (pen * stiffness).min(2.2);
+            dx_push[i] -= sign * step * wa;
+            dx_push[j] += sign * step * wb;
+
+            // Gently damp inward velocity pushing further into each other and nudge apart.
+            let rel_v = (b.vel.x - a.vel.x) * sign;
+            let v_sep = (pen * 11.0 + (-rel_v).max(0.0) * 0.45).min(130.0);
+            vx_push[i] -= sign * v_sep * wa;
+            vx_push[j] += sign * v_sep * wb;
+        }
+    }
+
+    for (idx, item) in list.iter().enumerate() {
+        let pdx = dx_push[idx].clamp(-2.5, 2.5);
+        let pvx = vx_push[idx].clamp(-140.0, 140.0);
+        if pdx.abs() < 0.01 && pvx.abs() < 0.5 {
+            continue;
+        }
+        let Ok((_, mut k, ..)) = q.get_mut(item.e) else { continue };
+        if pdx.abs() >= 0.01 {
+            let next_pos = Vec2::new(k.body.pos.x + pdx, k.body.pos.y);
+            let lo = (next_pos - k.body.half + Vec2::splat(0.5)).floor().as_ivec2();
+            let hi = (next_pos + k.body.half - Vec2::splat(0.5)).floor().as_ivec2();
+            if !platypus_physics::body::overlaps_solid(&grid, lo, hi) {
+                k.body.pos.x = next_pos.x;
+            }
+        }
+        // Only apply separation velocity if it doesn't push straight into a solid wall.
+        if (pvx < 0.0 && !k.loco.contacts.wall_left) || (pvx > 0.0 && !k.loco.contacts.wall_right) {
+            k.body.vel.x += pvx * DT * 14.0;
+        }
+    }
+}
 
 /// One movement code path for every creature.
 type Movers<'a> = (Entity, &'a mut Kinematics, &'a MoveStats, &'a Controls, (Option<&'a body::elements::Chilled>, Option<&'a body::elements::Coated>, Has<body::goo::Goo>, Has<Phasing>, Option<&'a mut Tugged>, Option<&'a crate::magic::field::Slowed>), Option<&'a mut FallTrack>, Has<WebWalker>, Option<&'a crate::gear::hook::Rope>, Has<player::LocalPlayer>, Option<&'a mut StepEase>, Has<body::hurt::Faltering>);

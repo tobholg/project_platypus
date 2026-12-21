@@ -521,8 +521,16 @@ impl World {
         for p in surface.into_iter().take(most) {
             let Some(mut cell) = self.get(p) else { continue };
             self.set(p, Cell::AIR);
-            // (Knocked off a slime, it's the slime's no more.)
+            // (Knocked off a slime, it's the slime's no more — seed its loose evaporation lifetime.)
+            let was_held = cell.flags & flags::HELD != 0;
             cell.flags &= !flags::HELD;
+            if was_held {
+                let p = self.materials.phys(cell.material);
+                if p.life_max > 0 {
+                    let span = (p.life_max - p.life_min) as u32;
+                    cell.life = p.life_min + if span > 0 { (rng.next_u32() % (span + 1)) as u8 } else { 0 };
+                }
+            }
             let a = base + (rng.next_u32() as f32 / u32::MAX as f32 * 2.0 - 1.0) * spread;
             let s = speed * (0.35 + 0.65 * rng.next_u32() as f32 / u32::MAX as f32);
             self.particles.push(Particle::new([p.x as f32 + 0.5, p.y as f32 + 0.5], [a.cos() * s, a.sin() * s], cell, 180, Landing::Settle));
