@@ -139,6 +139,18 @@
         "timber": (make: Burst(cutoff: 380, length: 0.45, q: 3.5, body: 55, grit: 0.9), variants: 2, pitch: 0.08, volume: 0.55),
         "log_crack": (make: Impact(body: 120, crack: 0.7, flesh: 260, length: 0.1, muffle: 2400), variants: 4, pitch: 0.12, volume: 0.45, every: 0.04),
         "place": (make: Thud(pitch: 140, drop: 0.2, noise: 0.4, length: 0.08, bright: 2000), variants: 3, pitch: 0.06, volume: 0.35),
+        // Heavy oak dungeon doors: latch click + organic hinge creak on open,
+        // quiet hinge swing + solid oak frame slam & latch catch on close, and
+        // a dull wooden rattle when an enemy pushes on a closed door.
+        "door_open": (make: Door(open: true, length: 0.34, creak: 0.72, latch: 0.85), variants: 4, pitch: 0.07, reverb: 0.14, room: 1.2, volume: 0.58),
+        "door_swing": (make: Door(open: true, length: 0.16, creak: 0.45, latch: 0.0), variants: 3, pitch: 0.08, reverb: 0.10, room: 1.0, volume: 0.30),
+        "door_close": (make: Door(open: false, length: 0.24, creak: 0.38, latch: 1.0), variants: 4, pitch: 0.06, reverb: 0.16, room: 1.4, volume: 0.62),
+        "door_rattle": (make: Door(open: false, length: 0.14, creak: 0.15, latch: 0.9), variants: 3, pitch: 0.09, reverb: 0.12, room: 1.0, volume: 0.45),
+        // Breakable dungeon props: splintering oak crates, booming iron-hooped
+        // barrels, and crisp shattering terracotta clay pots.
+        "crate_smash": (make: Smash(wood: 1.0, hollow: 0.35, clay: 0.0, metal: 0.0, length: 0.34), variants: 5, pitch: 0.08, reverb: 0.14, room: 1.3, volume: 0.74),
+        "barrel_smash": (make: Smash(wood: 0.9, hollow: 0.95, clay: 0.0, metal: 0.65, length: 0.38), variants: 5, pitch: 0.07, reverb: 0.18, room: 1.5, volume: 0.78),
+        "pot_smash": (make: Smash(wood: 0.0, hollow: 0.2, clay: 1.0, metal: 0.0, length: 0.34), variants: 5, pitch: 0.09, reverb: 0.16, room: 1.3, volume: 0.68),
         "craft": (make: Chime(pitch: 700, notes: [0, 7], length: 0.4), volume: 0.35),
         "toast": (make: Chime(pitch: 660, notes: [0, 4, 7, 12], length: 0.9), reverb: 0.3, volume: 0.4),
         // A potion: popped open and drunk (a pop and a fizz, a can opened,

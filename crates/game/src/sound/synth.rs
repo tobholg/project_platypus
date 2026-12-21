@@ -77,6 +77,15 @@ pub enum Make {
     /// (`hiss`, falling as the pressure goes, `length` s) with bubbles
     /// (`bubbles` a second, thinning), nothing harsh over 9 kHz.
     Fizz { pop: f32, hiss: f32, length: f32, #[serde(default)] bubbles: f32 },
+    /// A heavy wooden dungeon door opening (`open: true`, iron latch unbolt +
+    /// organic stick-slip hinge creak + soft wood settle) or closing (`open:
+    /// false`, brief hinge swing + resonant oak frame thump + iron latch click).
+    Door { open: bool, length: f32, #[serde(default = "half")] creak: f32, #[serde(default = "half")] latch: f32 },
+    /// A breakable prop shattering (crate, barrel, or clay pot): initial wood/
+    /// clay snap + hollow body boom (`hollow`) + stereo-panned cascade of
+    /// splintering planks (`wood`), iron-hoop clatter (`metal`), or ceramic
+    /// shard tinkles (`clay`).
+    Smash { #[serde(default)] wood: f32, #[serde(default)] hollow: f32, #[serde(default)] clay: f32, #[serde(default)] metal: f32, length: f32 },
     /// Loops (`length` s): a fire's roar, hiss and crackles (per second).
     Fire { crackle: f32, roar: f32, #[serde(default = "tenth")] hiss: f32 },
     /// A cave: a low rumble, air moving through it, a faint low hum.
@@ -307,6 +316,8 @@ pub fn render(make: &Make, sr: f32, seed: u64, loops: f32) -> Buf {
         Make::Impact { body, crack, flesh, slice, ring, length, muffle } => Buf::mono(impact(*body, *crack, *flesh, *slice, *ring, *length, *muffle, sr, rng)),
         Make::Slash { chop, weight, edge, wet, tear, slice, soft, length, muffle } => Buf::mono(slash(&SlashParts { chop: *chop, weight: *weight, edge: *edge, wet: *wet, tear: *tear, slice: *slice, soft: *soft, length: *length, muffle: *muffle }, sr, rng)),
         Make::Fizz { pop, hiss, length, bubbles } => Buf::mono(fizz(*pop, *hiss, *length, *bubbles, sr, rng)),
+        Make::Door { open, length, creak, latch } => door(*open, *length, *creak, *latch, sr, rng),
+        Make::Smash { wood, hollow, clay, metal, length } => smash(*wood, *hollow, *clay, *metal, *length, sr, rng),
         Make::Cut { low, high, length, tail, tear, snap, meat, crunch, knock } => Buf::mono(cut(&CutParts { low: *low, high: *high, length: *length, tail: *tail, tear: *tear, snap: *snap, meat: *meat, crunch: *crunch, knock: *knock }, sr, rng)),
         Make::Fire { crackle, roar, hiss } => looped(fire(*crackle, *roar, *hiss, total, sr, rng), loops, sr),
         Make::Cave { rumble, wind, hum } => looped(cave(*rumble, *wind, *hum, total, sr, rng), loops, sr),
@@ -1110,6 +1121,204 @@ fn pads(root: f32, chords: &[Vec<f32>], chord: f32, bright: f32, plucks: f32, sc
     b
 }
 
+/// Heavy wooden door foley: iron latch click, organic stick-slip hinge creak
+/// filtered through warm oak body resonances, and frame thump on close.
+fn door(open: bool, length: f32, creak: f32, latch: f32, sr: f32, rng: &mut Rng) -> Buf {
+    let n = frames(length, sr);
+    let mut b = Buf::zeros(n);
+    let mut f_wood1 = Filter::new(Pass::Band, 4.2, sr);
+    let mut f_wood2 = Filter::new(Pass::Band, 5.5, sr);
+    let mut f_iron = Filter::new(Pass::Band, 8.0, sr);
+    let mut f_air = Filter::new(Pass::Low, 0.8, sr);
+    let mut f_thump = Filter::new(Pass::Low, 1.1, sr);
+
+    // Random per-variant creak cadence & hinge pitch so every door feels alive.
+    let creak_rate0 = rng.range(48.0, 74.0);
+    let creak_rate1 = rng.range(30.0, 48.0);
+    let wood_hz1 = rng.range(260.0, 360.0);
+    let wood_hz2 = rng.range(640.0, 860.0);
+    let hinge_hz = rng.range(920.0, 1280.0);
+    let latch_hz1 = rng.range(1450.0, 1850.0);
+    let latch_hz2 = rng.range(2550.0, 3150.0);
+    let thump_hz = rng.range(78.0, 102.0);
+    let mut slip_phase = rng.unit();
+    let mut slip_amp = 0.0f32;
+    let mut thump_phase = 0.0f32;
+
+    for i in 0..n {
+        let t = i as f32 / sr;
+        let u = (t / length.max(0.01)).clamp(0.0, 1.0);
+        let mut s = 0.0f32;
+
+        if open {
+            // 1. Iron latch unbolt click right at the start (0..0.035s).
+            if latch > 0.0 && t < 0.045 {
+                let e = env(t, 0.001, 0.022);
+                let clack = (TAU * latch_hz1 * t).sin() * 0.45 + (TAU * latch_hz2 * t).sin() * 0.30 + rng.noise() * 0.35;
+                let wood_tap = (TAU * 210.0 * t).sin() * env(t, 0.001, 0.018) * 0.45;
+                s += (f_iron.tick(clack, latch_hz1) * 0.85 + wood_tap) * e * latch * 0.72;
+            }
+            // 2. Organic stick-slip wooden hinge creak (0.025..length*0.86).
+            if creak > 0.0 && t > 0.022 && u < 0.88 {
+                let cu = ((t - 0.022) / (length * 0.84).max(0.02)).clamp(0.0, 1.0);
+                let rate = creak_rate0 + (creak_rate1 - creak_rate0) * cu + 9.0 * (TAU * 3.1 * cu).sin();
+                slip_phase += rate / sr;
+                if slip_phase >= 1.0 {
+                    slip_phase -= 1.0;
+                    slip_amp = rng.range(0.65, 1.0);
+                }
+                slip_amp *= (-1.0 / (0.0035 * sr)).exp();
+                let excit = slip_amp * (0.7 + 0.3 * rng.noise());
+                let c_env = (cu * 5.0).min(1.0) * ((1.0 - cu) * 3.2).min(1.0);
+                let w1 = f_wood1.tick(excit, wood_hz1 * (1.0 - 0.14 * cu));
+                let w2 = f_wood2.tick(excit, wood_hz2 * (1.0 - 0.10 * cu));
+                let h_whine = (TAU * hinge_hz * (1.0 - 0.12 * cu) * t).sin() * slip_amp * 0.08;
+                s += (w1 * 0.75 + w2 * 0.48 + h_whine) * c_env * creak * 0.65;
+            }
+            // 3. Soft wooden air-push & hinge settle near end of swing.
+            let air = f_air.tick(rng.noise(), 420.0 + 280.0 * (1.0 - u)) * env(t, 0.05, length * 0.6) * 0.12;
+            let stop_t = t - length * 0.72;
+            if stop_t >= 0.0 && stop_t < 0.08 {
+                let se = env(stop_t, 0.002, 0.045);
+                s += (TAU * thump_hz * 1.15 * stop_t).sin() * se * 0.18;
+            }
+            s += air;
+        } else {
+            // Closing: brief hinge swoop -> solid oak frame slam -> crisp iron latch catch!
+            let slam_at = (length * 0.42).min(0.11);
+            if creak > 0.0 && t < slam_at + 0.01 {
+                let cu = (t / slam_at.max(0.02)).clamp(0.0, 1.0);
+                let rate = creak_rate1 + (creak_rate0 - creak_rate1) * cu;
+                slip_phase += rate / sr;
+                if slip_phase >= 1.0 {
+                    slip_phase -= 1.0;
+                    slip_amp = rng.range(0.55, 0.95);
+                }
+                slip_amp *= (-1.0 / (0.003 * sr)).exp();
+                let excit = slip_amp * (0.7 + 0.3 * rng.noise());
+                let c_env = (cu * 4.0).min(1.0) * (1.0 - cu * 0.4);
+                let w1 = f_wood1.tick(excit, wood_hz1 * 0.92);
+                let w2 = f_wood2.tick(excit, wood_hz2 * 0.90);
+                let air = f_air.tick(rng.noise(), 520.0) * c_env * 0.14;
+                s += ((w1 * 0.65 + w2 * 0.40) * c_env * creak * 0.55) + air;
+            }
+            // Heavy oak-frame slam thump at `slam_at`.
+            let dt_slam = t - slam_at;
+            if dt_slam >= 0.0 {
+                let freq = thump_hz * (1.0 + 0.55 * (-dt_slam * 36.0).exp());
+                thump_phase += TAU * freq / sr;
+                let body = thump_phase.sin() * env(dt_slam, 0.002, 0.095) * 0.72;
+                let panel = (TAU * (thump_hz * 2.25) * dt_slam).sin() * env(dt_slam, 0.001, 0.048) * 0.34;
+                let knock = f_thump.tick(rng.noise(), 950.0 * (-dt_slam * 18.0).exp() + 180.0) * env(dt_slam, 0.001, 0.055) * 0.65;
+                s += (body + panel + knock) * 0.92;
+            }
+            // Crisp metallic latch catch just 18 ms after the door hits the jamb.
+            let dt_latch = t - (slam_at + 0.018);
+            if latch > 0.0 && dt_latch >= 0.0 && dt_latch < 0.04 {
+                let le = env(dt_latch, 0.0008, 0.018);
+                let click = (TAU * latch_hz2 * dt_latch).sin() * 0.45 + (TAU * latch_hz1 * dt_latch).sin() * 0.40 + rng.noise() * 0.35;
+                s += f_iron.tick(click, latch_hz2 * 0.85) * le * latch * 0.62;
+            }
+        }
+        b.add(i, s, rng.noise() * 0.08);
+    }
+    b
+}
+
+/// Multi-layered tactile prop shatter foley:
+/// - `wood`: crisp splintering oak plank snaps & tumbling board clatters (crates/barrels)
+/// - `hollow`: deep resonant barrel/box cavity boom
+/// - `metal`: clattering wrought-iron barrel hoops
+/// - `clay`: brittle terracotta snap + delicate stereo shard tinkles (potted plants)
+fn smash(wood: f32, hollow: f32, clay: f32, metal: f32, length: f32, sr: f32, rng: &mut Rng) -> Buf {
+    let n = frames(length, sr);
+    let mut b = Buf::zeros(n);
+
+    // 1. Primary impact punch (hollow drum boom for barrels, sharp oak thump for crates, clay pop for pots).
+    let base_hz = if hollow > 0.4 {
+        rng.range(88.0, 112.0)
+    } else if clay > 0.4 {
+        rng.range(340.0, 440.0)
+    } else {
+        rng.range(125.0, 160.0)
+    };
+    let mut body_phase = 0.0f32;
+    let mut f_hit = Filter::new(Pass::Band, if hollow > 0.4 { 1.8 } else { 1.1 }, sr);
+    let hit_len = frames(0.14f32.min(length), sr);
+    for i in 0..hit_len {
+        let t = i as f32 / sr;
+        let freq = base_hz * (1.0 + 0.75 * (-t * 42.0).exp());
+        body_phase += TAU * freq / sr;
+        let cavity = body_phase.sin() * env(t, 0.001, if hollow > 0.4 { 0.095 } else { 0.048 }) * (0.45 + 0.65 * hollow);
+        let crack_hz = if clay > 0.4 { 2600.0 } else { 1350.0 };
+        let crack = f_hit.tick(rng.noise(), crack_hz * (-t * 16.0).exp() + 260.0) * env(t, 0.0008, 0.042) * 0.78;
+        b.add(i, (cavity + crack) * 0.85, 0.0);
+    }
+
+    // 2. Staggered wood-fiber splinter snaps + tumbling plank knocks (crates & barrels).
+    if wood > 0.0 {
+        let snaps = 6 + (rng.next() % 4) as usize;
+        for k in 0..snaps {
+            let delay = if k < 2 { rng.range(0.004, 0.025) } else { rng.range(0.022, (length * 0.62).max(0.05)) };
+            let at = frames(delay, sr);
+            let dur = frames(rng.range(0.028, 0.075), sr);
+            let pan = rng.range(-0.65, 0.65);
+            let hz = rng.range(480.0, 2150.0);
+            let knock_hz = rng.range(240.0, 460.0);
+            let amp = wood * rng.range(0.32, 0.72) * (1.0 - delay / length.max(0.1) * 0.55);
+            let mut f = Filter::new(Pass::Band, rng.range(2.2, 4.5), sr);
+            for i in 0..dur {
+                let t = i as f32 / sr;
+                let e = env(t, 0.0007, dur as f32 / sr * 0.55);
+                let snap_n = f.tick(rng.noise(), hz * (1.0 - 0.25 * t * 15.0).max(0.5));
+                let plank = (TAU * knock_hz * t).sin() * env(t, 0.001, 0.022) * 0.42;
+                b.add(at + i, (snap_n * 0.95 + plank) * e * amp, pan);
+            }
+        }
+    }
+
+    // 3. Iron barrel-hoop metallic clatter/twang (barrels).
+    if metal > 0.0 {
+        for _ in 0..2 {
+            let delay = rng.range(0.015, (length * 0.45).max(0.04));
+            let at = frames(delay, sr);
+            let dur = frames(rng.range(0.09, 0.16), sr);
+            let pan = rng.range(-0.55, 0.55);
+            let p0 = rng.range(720.0, 1080.0);
+            let p1 = p0 * rng.range(1.48, 1.72);
+            let amp = metal * rng.range(0.24, 0.42);
+            for i in 0..dur {
+                let t = i as f32 / sr;
+                let e = env(t, 0.001, 0.085);
+                let ring = (TAU * p0 * t).sin() * 0.6 + (TAU * p1 * t).sin() * 0.4 + rng.noise() * 0.18 * env(t, 0.001, 0.015);
+                b.add(at + i, ring * e * amp, pan);
+            }
+        }
+    }
+
+    // 4. Brittle terracotta ceramic shatter + cascading shard tinkles (potted plants).
+    if clay > 0.0 {
+        let shards = 8 + (rng.next() % 5) as usize;
+        for k in 0..shards {
+            let delay = if k < 2 { rng.range(0.002, 0.018) } else { rng.range(0.018, (length * 0.72).max(0.05)) };
+            let at = frames(delay, sr);
+            let dur = frames(rng.range(0.032, 0.085), sr);
+            let pan = rng.range(-0.72, 0.72);
+            let f1 = rng.range(1850.0, 4400.0);
+            let f2 = f1 * rng.range(1.31, 1.62);
+            let amp = clay * rng.range(0.22, 0.55) * (1.0 - delay / length.max(0.1) * 0.45);
+            let mut f = Filter::new(Pass::Band, 5.5, sr);
+            for i in 0..dur {
+                let t = i as f32 / sr;
+                let e = env(t, 0.0005, 0.032);
+                let ping = (TAU * f1 * t).sin() * 0.55 + (TAU * f2 * t).sin() * 0.35 + f.tick(rng.noise(), f1) * 0.45;
+                b.add(at + i, ping * e * amp, pan);
+            }
+        }
+    }
+    b
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1135,6 +1344,10 @@ mod tests {
             Make::Slash { chop: 900.0, weight: 80.0, edge: 0.6, wet: 0.5, tear: 200.0, slice: 0.5, soft: 0.01, length: 0.16, muffle: 5000.0 },
             Make::Cut { low: 900.0, high: 4200.0, length: 0.08, tail: 0.06, tear: 250.0, snap: 0.5, meat: 0.5, crunch: 0.5, knock: 0.3 },
             Make::Fizz { pop: 0.8, hiss: 0.6, length: 0.6, bubbles: 60.0 },
+            Make::Door { open: true, length: 0.34, creak: 0.72, latch: 0.85 },
+            Make::Door { open: false, length: 0.24, creak: 0.45, latch: 1.0 },
+            Make::Smash { wood: 1.0, hollow: 0.8, clay: 0.0, metal: 0.6, length: 0.36 },
+            Make::Smash { wood: 0.0, hollow: 0.2, clay: 1.0, metal: 0.0, length: 0.32 },
             Make::Fire { crackle: 20.0, roar: 0.6, hiss: 0.1 },
             Make::Cave { rumble: 0.6, wind: 0.5, hum: 0.3 },
             Make::Rain { drops: 60.0 },
@@ -1145,7 +1358,7 @@ mod tests {
             Make::Pads { root: 110.0, chords: vec![vec![0.0, 7.0, 16.0], vec![5.0, 9.0, 12.0]], chord: 4.0, bright: 1200.0, plucks: 0.3, scale: vec![0.0, 2.0, 4.0, 7.0, 9.0] },
         ];
         for (i, m) in makes.iter().enumerate() {
-            let loops = if i >= 16 { 6.0 } else { 0.0 };
+            let loops = if i >= 20 { 6.0 } else { 0.0 };
             let mut b = render(m, sr, i as u64, loops);
             assert!(!b.is_empty(), "{m:?}: empty");
             assert!(b.l.iter().chain(&b.r).all(|x| x.is_finite()), "{m:?}: not finite");

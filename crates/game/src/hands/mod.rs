@@ -1493,7 +1493,7 @@ fn begin_close_door(
     v.t = ((1.0 - cur) * SwingingDoor::CLOSE_DURATION).clamp(0.0, SwingingDoor::CLOSE_DURATION * 0.85);
     active.0.retain(|d| (d.min - v.min).length_squared() > 4.0);
     active.0.push(SwingingDoor { min: v.min, max: v.max, opening: false, t: v.t });
-    sounds.write(crate::sound::PlaySound::at("place", (v.min + v.max) * 0.5).pitch(0.52).volume(0.85));
+    sounds.write(crate::sound::PlaySound::at("door_swing", (v.min + v.max) * 0.5).volume(0.75));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1564,7 +1564,7 @@ fn animate_doors(
                     if v.t >= SwingingDoor::CLOSE_DURATION {
                         sim.world.apply_edit(&WorldEdit::ToggleDoor { cell: v.cell });
                         emit_door_dust(&mut sparks, v.min, v.max);
-                        sounds.write(crate::sound::PlaySound::at("place", (v.min + v.max) * 0.5).pitch(0.46));
+                        sounds.write(crate::sound::PlaySound::at("door_close", (v.min + v.max) * 0.5));
                         commands.entity(v.edge).despawn();
                         commands.entity(e).despawn();
                         continue;
@@ -1733,7 +1733,7 @@ pub fn doors(
     if shut {
         sim.world.apply_edit(&WorldEdit::ToggleDoor { cell });
         open_door_visual(&mut commands, &mut images, &mut art, &mut active, &mut sparks, &sim.world, &mut visuals, cell, min, max, k.body.pos.x, false, false);
-        sounds.write(crate::sound::PlaySound::at("place", (min + max) * 0.5).pitch(0.62));
+        sounds.write(crate::sound::PlaySound::at("door_open", (min + max) * 0.5));
     } else {
         // (Not shut on anyone standing in the doorway.)
         if bodies.iter().any(|b| {
@@ -1747,7 +1747,7 @@ pub fn doors(
             begin_close_door(&mut active, &mut v, &mut sounds);
         } else {
             sim.world.apply_edit(&WorldEdit::ToggleDoor { cell });
-            sounds.write(crate::sound::PlaySound::at("place", (min + max) * 0.5).pitch(0.48));
+            sounds.write(crate::sound::PlaySound::at("door_close", (min + max) * 0.5));
         }
     }
 }
@@ -1793,7 +1793,7 @@ fn auto_doors(
         if let Some((min, max, true)) = span(&sim.world, cell) {
             sim.world.apply_edit(&WorldEdit::ToggleDoor { cell });
             open_door_visual(&mut commands, &mut images, &mut art, &mut active, &mut sparks, &sim.world, &mut visuals, cell, min, max, k.body.pos.x, true, false);
-            sounds.write(crate::sound::PlaySound::at("place", (min + max) * 0.5).pitch(0.62));
+            sounds.write(crate::sound::PlaySound::at("door_open", (min + max) * 0.5));
         }
     }
     // 2. Actively hunting humanoid monsters pushing open unlocked dungeon
@@ -1827,12 +1827,12 @@ fn auto_doors(
         let before = entry.1;
         entry.1 += dt;
         if before == 0.0 {
-            sounds.write(crate::sound::PlaySound::at("place", (min + max) * 0.5).pitch(0.42).volume(0.65));
+            sounds.write(crate::sound::PlaySound::at("door_rattle", (min + max) * 0.5));
         }
         if entry.1 >= 0.38 {
             sim.world.apply_edit(&WorldEdit::ToggleDoor { cell });
             open_door_visual(&mut commands, &mut images, &mut art, &mut active, &mut sparks, &sim.world, &mut visuals, cell, min, max, mk.body.pos.x, true, false);
-            sounds.write(crate::sound::PlaySound::at("place", (min + max) * 0.5).pitch(0.60));
+            sounds.write(crate::sound::PlaySound::at("door_open", (min + max) * 0.5).pitch(0.92));
             pushes.remove(&me);
         }
     }

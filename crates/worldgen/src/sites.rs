@@ -969,10 +969,11 @@ impl Canvas {
     fn wooden_door(&mut self, lx_center: i32, y_floor: i32, bg_mat: SiteMat) {
         let bx = (lx_center / 8) * 8;
         let by = (y_floor / 8) * 8;
-        // Clear generous 4-block-wide × 7-block-tall walking passage across the wall.
+        // Clear generous 5-block-wide × 7-block-tall walking passage across the wall
+        // (16 cells clear on both sides so even double-thick room walls never brick a door!).
         // Only fill `bg` inside the doorway jamb (`bx..bx+8`) so exterior doors
         // never protrude a dark background rectangle out into open air!
-        for lx in (bx - 12)..(bx + 20) {
+        for lx in (bx - 16)..(bx + 24) {
             for ly in by..(by + 56) {
                 self.set_fg(lx, ly, SiteMat::Air);
                 if bg_mat != SiteMat::Keep && lx >= bx && lx < bx + 8 && self.get_bg(lx, ly) == SiteMat::Keep {
@@ -981,7 +982,7 @@ impl Canvas {
             }
         }
         // Solid stone floor directly under the door & solid lintel directly above!
-        for lx in (bx - 12)..(bx + 20) {
+        for lx in (bx - 16)..(bx + 24) {
             for ly in (by - 8)..by {
                 self.set_fg(lx, ly, SiteMat::CryptStone);
             }
@@ -1004,7 +1005,7 @@ impl Canvas {
     fn citadel_door(&mut self, lx_center: i32, y_floor: i32, bg_mat: SiteMat) {
         let bx = (lx_center / 8) * 8;
         let by = (y_floor / 8) * 8;
-        for lx in (bx - 12)..(bx + 20) {
+        for lx in (bx - 16)..(bx + 24) {
             for ly in by..(by + 56) {
                 self.set_fg(lx, ly, SiteMat::Air);
                 if bg_mat != SiteMat::Keep && lx >= bx && lx < bx + 8 && self.get_bg(lx, ly) == SiteMat::Keep {
@@ -1012,7 +1013,7 @@ impl Canvas {
                 }
             }
         }
-        for lx in (bx - 12)..(bx + 20) {
+        for lx in (bx - 16)..(bx + 24) {
             for ly in (by - 8)..by {
                 self.set_fg(lx, ly, SiteMat::Ashlar);
             }
@@ -1386,6 +1387,11 @@ impl Canvas {
                             continue;
                         }
                         if let Some(floor_y) = (4..cfg.collapse_y0).rev().find(|&y| self.get_fg(x, y).is_solid() && self.get_fg(x, y + 1) == SiteMat::Air) {
+                            // Never pile collapse rubble directly in front of a doorway!
+                            let near_door = (-18..=18).any(|dx| self.get_fg(x + dx, floor_y + 4) == SiteMat::Door);
+                            if near_door {
+                                continue;
+                            }
                             for dy in 1..=h_here {
                                 if self.get_fg(x, floor_y + dy) == SiteMat::Air {
                                     self.set_fg(x, floor_y + dy, if cfg.charred && ((x + dy) & 3) == 0 { SiteMat::Charcoal } else { SiteMat::Gravel });
@@ -2098,7 +2104,7 @@ fn build_haunted_mansion(seed: u64, cx: i32, surface: &dyn Fn(i32) -> i32) -> Si
     c.rect(1692, s3_y, 1744, s3_y + 40, SiteMat::CryptStone, SiteMat::StoneWall);
     c.stair_run(1740, s3_y + 40, 1812, s3_y, SiteMat::CryptStone);
     c.stair_shaft(2128, 2192, s3_y, s2_y, SiteMat::StoneWall);
-    c.cave_intrusion(seed ^ 0xA1, 1890, s2_y - 24, 52, 26, SiteMat::Stone);
+    c.cave_intrusion(seed ^ 0xA1, 1890, s2_y - 26, 52, 22, SiteMat::Stone);
     c.cave_intrusion(seed ^ 0xA2, 2020, s2_y - 20, 44, 22, SiteMat::Dirt);
     c.spawn(1860, s3_y, Spawn::Creature("zombie_crimson"));
     c.spawn(1980, s3_y, Spawn::Creature("skeleton_mage"));
@@ -2774,8 +2780,6 @@ fn build_ruined_citadel(seed: u64, cx: i32, surface: &dyn Fn(i32) -> i32) -> Sit
 
     c.citadel_door(gh0, y_g, SiteMat::StoneWall);
     c.citadel_door(gh0, y_ramp, SiteMat::StoneWall);
-    c.citadel_door(gh1 - 8, y_g, SiteMat::StoneWall);
-    c.citadel_door(gh1 - 8, y_ramp, SiteMat::StoneWall);
 
     c.spawn(1244, y_g, Spawn::Creature("armored_skeleton"));
     c.spawn(1468, y_g, Spawn::Creature("skeleton_mage"));
@@ -2788,6 +2792,10 @@ fn build_ruined_citadel(seed: u64, cx: i32, surface: &dyn Fn(i32) -> i32) -> Sit
     c.rect(ek0, y_g, ek1, y_f3, SiteMat::Ashlar, SiteMat::StoneWall);
     c.rect(ek0 + 10, y_g, ek1 - 10, y_ramp - 10, SiteMat::Air, SiteMat::StoneWall);
     c.rect(ek0 + 10, y_ramp, ek1 - 10, y_f3 - 10, SiteMat::Air, SiteMat::WoodWall);
+    // Cut the Great Hall <-> East Keep doors AFTER both wings' walls are built so
+    // East Keep's west wall never bricks up the east side of the doorways!
+    c.citadel_door(gh1 - 8, y_g, SiteMat::StoneWall);
+    c.citadel_door(gh1 - 8, y_ramp, SiteMat::StoneWall);
     // Pitched slate roof over the West Scriptorium wing (1680..1928) beside the slender Bell Spire!
     c.pitched_roof(ek0 - 4, sp0 + 8, y_f3, 86, 8, SiteMat::Slate, SiteMat::StoneWall, SiteMat::Timber);
 
@@ -3001,8 +3009,8 @@ fn build_ruined_citadel(seed: u64, cx: i32, surface: &dyn Fn(i32) -> i32) -> Sit
     c.wooden_door(1496, s2_y, SiteMat::StoneWall);
 
     // Descents from Stratum 1 to Stratum 2 (with stone shaft sleeves) + internal split-level shafts!
-    c.rect(540, s2_y + 116, 620, s1_w, SiteMat::CryptStone, SiteMat::StoneWall);
-    c.stair_shaft_with_headroom(552, 608, s2_y, s1_w, 36, SiteMat::StoneWall);
+    c.rect(476, s2_y + 116, 556, s1_w, SiteMat::CryptStone, SiteMat::StoneWall);
+    c.stair_shaft_with_headroom(488, 544, s2_y, s1_w, 36, SiteMat::StoneWall);
     c.rect(1684, s2_hi + 92, 1764, s1_e, SiteMat::CryptStone, SiteMat::StoneWall);
     c.stair_shaft_with_headroom(1696, 1752, s2_hi, s1_e, 36, SiteMat::StoneWall);
     // Weaving split-level staircases linking East Upper Ossuary (`432`) ↔ Lower Spider Aqueduct (`336`)!
@@ -3857,6 +3865,40 @@ mod tests {
     use super::*;
     use std::collections::VecDeque;
 
+    /// Verifies that every single `SiteMat::Door` leaf in a site opens into
+    /// clear, walkable space (at least 12×44 cells free of solid blocks) on BOTH
+    /// its west and east sides — catching any door accidentally bricked over!
+    fn assert_every_door_is_passable_on_both_sides(site: &Site, label: &str) {
+        let mut door_count = 0usize;
+        let mut by = 0;
+        while by + 48 <= site.h {
+            let mut bx = 16;
+            while bx + 24 <= site.w {
+                let is_door_leaf = (0..8).all(|dx| site.fg[by as usize * site.w as usize + (bx + dx) as usize] == SiteMat::Door)
+                    && (by == 0 || site.fg[(by - 1) as usize * site.w as usize + bx as usize] != SiteMat::Door);
+                if is_door_leaf {
+                    door_count += 1;
+                    for (side, x_range) in [("west", (bx - 12)..bx), ("east", (bx + 8)..(bx + 20))] {
+                        for ly in by..(by + 44) {
+                            for lx in x_range.clone() {
+                                let fg = site.fg[ly as usize * site.w as usize + lx as usize];
+                                assert!(
+                                    !fg.is_solid() || fg == SiteMat::Door,
+                                    "{label}: door at ({bx},{by}) is blocked on its {side} side by {fg:?} at ({lx},{ly})!"
+                                );
+                            }
+                        }
+                    }
+                    bx += 8;
+                } else {
+                    bx += 1;
+                }
+            }
+            by += 1;
+        }
+        assert!(door_count > 0, "{label}: expected at least one door");
+    }
+
     /// Coarse 8×8-block player reachability BFS: verifies that a 16×40 player
     /// (walking, opening wooden doors, climbing platforms/stairs, jumping up
     /// to 56 cells = 7 blocks) starting outside the West Courtyard can enter
@@ -3866,6 +3908,7 @@ mod tests {
     fn haunted_manor_is_enterable_and_fully_reachable_without_mining() {
         let flat = |_: i32| 4608;
         let site = build_haunted_mansion(1, 4096, &flat);
+        assert_every_door_is_passable_on_both_sides(&site, "Haunted Manor");
         let bw = (site.w / 8) as usize;
         let bh = (site.h / 8) as usize;
 
@@ -3992,6 +4035,7 @@ mod tests {
     fn ruined_citadel_is_enterable_and_fully_reachable_without_mining() {
         let flat = |_: i32| 4608;
         let site = build_ruined_citadel(1, 4096, &flat);
+        assert_every_door_is_passable_on_both_sides(&site, "Ruined Citadel");
         let bw = (site.w / 8) as usize;
         let bh = (site.h / 8) as usize;
 

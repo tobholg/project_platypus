@@ -570,14 +570,16 @@ fn smash_props(
         sparks.emit(&splinters, 28, pos, bias, Vec2::new(dir.x * 45.0, 25.0));
         sparks.emit(&dust, 15, pos, Vec2::Y, Vec2::ZERO);
 
-        // 4. Crisp layered smash audio + light tactile camera bump!
-        let p_var = 0.92 + u01(&mut rng) * 0.24;
-        if is_pot {
-            sounds.write(crate::sound::PlaySound::at("break", pos).pitch(1.38 * p_var).volume(0.85));
+        // 4. Bespoke material-accurate smash foley + light tactile camera bump!
+        let p_var = 0.93 + u01(&mut rng) * 0.16;
+        let smash_sfx = if is_pot {
+            "pot_smash"
+        } else if def.id == "barrel" {
+            "barrel_smash"
         } else {
-            sounds.write(crate::sound::PlaySound::at("break", pos).pitch(0.95 * p_var).volume(0.90));
-            sounds.write(crate::sound::PlaySound::at("mine_wood", pos).pitch(0.88 * p_var).volume(0.85));
-        }
+            "crate_smash"
+        };
+        sounds.write(crate::sound::PlaySound::at(smash_sfx, pos).pitch(p_var));
         trauma.0 = (trauma.0 + 0.055).min(0.45);
 
         // 5. Loot! Player-placed decorative props return their item; world props
