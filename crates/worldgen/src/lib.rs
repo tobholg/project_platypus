@@ -506,7 +506,8 @@ impl Ids {
             S::Keep | S::Air => self.air,
             S::Stone => self.stone,
             S::Sandstone => self.sandstone,
-            S::CarvedStone | S::FlutedColumn => self.stone,
+            S::CarvedStone | S::FlutedColumn => self.ashlar,
+            S::SculptedStone => self.crypt_stone,
             S::Ashlar => self.ashlar,
             S::CryptStone => self.crypt_stone,
             S::Cobblestone => self.cobblestone,
@@ -1307,33 +1308,70 @@ impl TerrainGen {
 
         // 1. Base material shading.
         match sm {
+            S::SculptedStone => {
+                // Dark weathered gothic sculpted stonework (statues, arch voussoirs,
+                // gravestones): rich 3D directional rim highlight from upper-left,
+                // deep shadow along right/underside silhouettes, organic chisel
+                // grain, vertical drapery/rain streaks, and mossy cracks — ZERO flat gray!
+                let open_l = open_at(-1, 0) || open_at(-2, 0);
+                let open_r = open_at(1, 0) || open_at(2, 0);
+                let open_u = open_at(0, 1) || open_at(0, 2);
+                let open_d = open_at(0, -1) || open_at(0, -2);
+                let deep_l = open_at(-1, 0);
+                let deep_r = open_at(1, 0);
+                let deep_u = open_at(0, 1);
+                let deep_d = open_at(0, -1);
+
+                // Soft 3D sculpted shading: highlight upper-left edges, carve shadow on right/under.
+                let mut relief: i32 = 0;
+                if deep_u { relief += 36; } else if open_u { relief += 18; }
+                if deep_l { relief += 28; } else if open_l { relief += 14; }
+                if deep_r { relief -= 38; } else if open_r { relief -= 18; }
+                if deep_d { relief -= 34; } else if open_d { relief -= 16; }
+
+                // Subtle chiseled vertical drapery folds & weathered micro-fissures.
+                let fold = match (x + (y / 14)) .rem_euclid(7) {
+                    0 => -18,
+                    1 => -8,
+                    3 => 14,
+                    4 => 18,
+                    _ => 0,
+                };
+                let crack_h = hash(&[self.plan.seed, 0x5C1, (x / 5) as u64, (y / 9) as u64]) % 100;
+                let crack = if crack_h < 7 && ((x + y * 2).rem_euclid(5) == 0) { -34 } else { 0 };
+                let coarse = ((hash(&[self.plan.seed, 0x5C2, x.div_euclid(4) as u64, y.div_euclid(4) as u64]) % 29) as i32) - 14;
+                let fine = ((hash(&[self.plan.seed, 0x5C3, x as u64, y as u64]) % 17) as i32) - 8;
+                let base = if back { 132 } else { 156 };
+                c.shade = (base + relief + fold + crack + coarse + fine).clamp(16, 238) as u8;
+            }
             S::FlutedColumn => {
                 // Classical vertical column flutes (5-cell period) + subtle horizontal
-                // drum joints every 18 cells, softly weathered.
+                // drum joints every 18 cells, softly weathered on rich 6-stop ashlar.
                 let phase = x.rem_euclid(5);
                 let flute: i32 = match phase {
-                    0 => -22,
+                    0 => -28,
                     1 => 14,
-                    2 => 26,
+                    2 => 30,
                     3 => 10,
-                    _ => -14,
+                    _ => -18,
                 };
-                let drum_seam = if y.rem_euclid(18) == 0 { -22 } else if y.rem_euclid(18) == 1 { 8 } else { 0 };
-                let grain = ((hash(&[self.plan.seed, 0xF10, x as u64, y as u64]) % 17) as i32) - 8;
-                let base = if back { 138 } else { 172 };
-                c.shade = (base + flute + drum_seam + grain).clamp(24, 240) as u8;
+                let drum_seam = if y.rem_euclid(18) == 0 { -28 } else if y.rem_euclid(18) == 1 { 10 } else { 0 };
+                let grain = ((hash(&[self.plan.seed, 0xF10, x as u64, y as u64]) % 19) as i32) - 9;
+                let base = if back { 134 } else { 166 };
+                c.shade = (base + flute + drum_seam + grain).clamp(20, 240) as u8;
             }
             S::CarvedStone => {
                 // Pale ancient Númenórean / classical dressed stone: large weathered
-                // slabs (22×12) with very gentle worn seams, never harsh bricks.
+                // slabs (22×12) with 3D edge highlights & gentle worn seams on 6-stop ashlar.
                 let row = y.div_euclid(12);
                 let sx = (x + (row & 1) * 11).rem_euclid(22);
                 let sy = y.rem_euclid(12);
-                let seam = if sy == 0 || sx == 0 { -16 } else if sy == 1 { 6 } else { 0 };
-                let slab_var = ((hash(&[self.plan.seed, 0xC49, (x + (row & 1) * 11).div_euclid(22) as u64, row as u64]) % 25) as i32) - 12;
-                let grain = ((hash(&[self.plan.seed, 0xC4A, x as u64, y as u64]) % 15) as i32) - 7;
-                let base = if back { 126 } else { 164 };
-                c.shade = (base + seam + slab_var + grain).clamp(22, 236) as u8;
+                let seam = if sy == 0 || sx == 0 { -26 } else if sy == 1 || sx == 1 { 10 } else { 0 };
+                let edge_lit: i32 = if open_at(0, 1) || open_at(-1, 0) { 18 } else if open_at(1, 0) || open_at(0, -1) { -22 } else { 0 };
+                let slab_var = ((hash(&[self.plan.seed, 0xC49, (x + (row & 1) * 11).div_euclid(22) as u64, row as u64]) % 31) as i32) - 15;
+                let grain = ((hash(&[self.plan.seed, 0xC4A, x as u64, y as u64]) % 17) as i32) - 8;
+                let base = if back { 124 } else { 158 };
+                c.shade = (base + seam + edge_lit + slab_var + grain).clamp(18, 238) as u8;
             }
             _ if self.tiles[c.material.0 as usize].is_some() => {
                 let tile = self.tiles[c.material.0 as usize].as_ref().unwrap();

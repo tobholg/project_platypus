@@ -5,63 +5,63 @@
 (
     size: (44, 53),
     feet: (21.5, 53),
-    outline: (62, 50, 48),
+    outline: (22, 18, 20),
     palette: {
-        'j': (239, 225, 192),   // skull, lit
-        'h': (223, 207, 179),   // skull
-        'H': (184, 163, 148),   // skull, shade
-        'G': (147, 124, 103),   // skull, deep shade
-        'L': (239, 225, 192),   // bone, lit (ribs)
-        't': (223, 207, 179),   // bone (ribs, spine, the upper arm)
-        'T': (184, 163, 148),   // bone, shade
-        'D': (147, 124, 103),   // bone, deep shade
-        'd': (116, 98, 86),     // bone, deepest
-        's': (223, 207, 179),   // bone (the forearm, the hand)
-        'S': (184, 163, 148),   // the forearm, shade
-        'k': (52, 42, 42),      // sockets, the gaps between ribs and teeth
-        'o': (79, 65, 61),      // a rim inside the figure
-        'e': (33, 255, 193),    // its eyes, lit
-        'w': (124, 99, 76),     // leather, wood
-        'W': (100, 76, 54),     // leather, shade
-        'm': (127, 143, 147),   // steel
-        'n': (165, 180, 181),   // steel, lit
-        'v': (112, 122, 88),    // a green mantle
-        'V': (82, 92, 70),      // the mantle, shade
+        'j': (226, 220, 202),   // skull, lit
+        'h': (196, 188, 170),   // skull
+        'H': (146, 138, 126),   // skull, shade
+        'G': (102, 94, 88),     // skull, deep shade
+        'L': (226, 220, 202),   // bone, lit (ribs)
+        't': (196, 188, 170),   // bone (ribs, spine, the upper arm)
+        'T': (146, 138, 126),   // bone, shade
+        'D': (102, 94, 88),     // bone, deep shade
+        'd': (66, 60, 58),      // bone, deepest
+        's': (196, 188, 170),   // bone (the forearm, the hand)
+        'S': (146, 138, 126),   // the forearm, shade
+        'k': (12, 10, 14),      // sockets, the gaps between ribs and teeth
+        'o': (38, 32, 34),      // a rim inside the figure
+        'e': (160, 255, 220),   // its eyes, lit
+        'w': (88, 68, 52),      // leather, wood
+        'W': (62, 46, 34),      // leather, shade
+        'm': (92, 98, 106),     // steel
+        'n': (138, 146, 156),   // steel, lit
+        'v': (76, 86, 62),      // a green mantle
+        'V': (48, 56, 42),      // the mantle, shade
     },
     parts: {
         "head": (rows: [
-            "...hhjjhh...",
-            ".Hhhjjjjjh..",
-            "HHhhjjjjjjh.",
-            "HHkhhhjjjjj.",
-            "GHokhhhhjjk.",
-            "GGHkkkhjhkk.",
-            "dGHkkkkHkkk.",
-            "dGGkkekHkek.",
-            ".dGHkkhkkHh.",
-            "..dGGGhhkhh.",
-            "...Gjkjkjkj.",
-            "...okkkkkkk.",
-            "...GHkhkhkh.",
-            "....GHHhhh..",
-            ".....GGGH...",
+            "...HhjjH....",
+            ".GHhjjjjHh..",
+            "GGHhhjjjjjh.",
+            "dGGHhhhjjjh.",
+            "dGGHkkhhHhh.",
+            "dGHkkkHkkHk.",
+            "dGGkkkHkkkk.",
+            "dGGkekkHkek.",
+            ".dGkkkkHkkH.",
+            "..ddGHhkkhh.",
+            "...Gjkhkhkj.",
+            "...Gkkkkkkk.",
+            "...GHhkhkh..",
+            "....GGGGGH..",
+            ".....GGdd...",
         ]),
         "blink": (rows: [
-            "...hhjjhh...",
-            ".Hhhjjjjjh..",
-            "HHhhjjjjjjh.",
-            "HHkhhhjjjjj.",
-            "GHokhhhhjjk.",
-            "GGHkkkhjhkk.",
-            "dGHkkkkHkkk.",
+            "...HhjjH....",
+            ".GHhjjjjHh..",
+            "GGHhhjjjjjh.",
+            "dGGHhhhjjjh.",
+            "dGGHkkhhHhh.",
+            "dGHkkkHkkHk.",
+            "dGGkkkHkkkk.",
             "dGGkkkkHkkk.",
-            ".dGHkkhkkHh.",
-            "..dGGGhhkhh.",
-            "...Gjkjkjkj.",
-            "...okkkkkkk.",
-            "...GHkhkhkh.",
-            "....GHHhhh..",
-            ".....GGGH...",
+            ".dGkkkkHkkH.",
+            "..ddGHhkkhh.",
+            "...Gjkhkhkj.",
+            "...Gkkkkkkk.",
+            "...GHhkhkh..",
+            "....GGGGGH..",
+            ".....GGdd...",
         ]),
         // Bent forward from the hips: the neck, a narrow ribcage on the spine,
         // the pelvis (the legs hang from it), what it wears.

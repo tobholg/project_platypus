@@ -919,7 +919,9 @@ impl LightGrid {
             }
         }
 
-        // 2. Player 360° line-of-sight shadowcast into interiors, doorways & caves.
+        // 2. Player 360° soft area-source line-of-sight shadowcast into interiors,
+        //    doorways & caves. Casting from a 5-point sub-texel eye kernel produces
+        //    continuous penumbra coverage along diagonal edges instead of binary 0/1 steps.
         let ex = (eye[0] - self.origin.x as f32) / self.texel as f32;
         let ey = (eye[1] - self.origin.y as f32) / self.texel as f32;
         let max_r = ((w * w + h * h) as f32).sqrt();
@@ -933,37 +935,113 @@ impl LightGrid {
                 }
             }
         }
-        const RAYS: usize = 1440;
+        // Filter out any kernel offset that lands inside a solid wall so we never
+        // peek around or through closed doors/walls.
+        let raw_samples = [
+            (0.0f32, 0.0f32, 0.36f32),
+            (-0.62, -0.45, 0.16),
+            (0.62, -0.45, 0.16),
+            (-0.62, 0.45, 0.16),
+            (0.62, 0.45, 0.16),
+        ];
+        let mut samples: [(f32, f32, f32); 5] = [(ex, ey, 0.0); 5];
+        let mut n_samples = 0usize;
+        let mut weight_sum = 0.0f32;
+        for &(ox, oy, wt) in &raw_samples {
+            let sx = ex + ox;
+            let sy = ey + oy;
+            let (tx, ty) = (sx.floor() as i32, sy.floor() as i32);
+            let clear = tx < 0 || tx >= w as i32 || ty < 0 || ty >= h as i32 || self.opacity[ty as usize * w + tx as usize] < 0.45;
+            if clear || n_samples == 0 {
+                samples[n_samples] = (sx, sy, wt);
+                n_samples += 1;
+                weight_sum += wt;
+            }
+        }
+        let mut los = vec![0.0f32; w * h];
+        let mut stamp = vec![0u8; w * h];
+        const RAYS: usize = 720;
         let step = 0.65f32;
         let max_steps = (max_r / step) as usize + 2;
-        for k in 0..RAYS {
-            let ang = (k as f32) * (std::f32::consts::TAU / RAYS as f32);
-            let (sy, sx) = ang.sin_cos();
-            let (mut px, mut py) = (ex, ey);
-            let mut blocked = 0u8;
-            for _ in 0..max_steps {
-                px += sx * step;
-                py += sy * step;
-                let (tx, ty) = (px.floor() as i32, py.floor() as i32);
-                if tx < 0 || tx >= w as i32 || ty < 0 || ty >= h as i32 {
-                    break;
-                }
-                let i = ty as usize * w + tx as usize;
-                if self.opacity[i] >= 0.45 {
-                    if blocked == 0 {
-                        self.vis[i] = 1.0;
-                        blocked = 1;
-                    } else if blocked == 1 {
-                        self.vis[i] = self.vis[i].max(0.7);
+        for (si, &(sx0, sy0, wt)) in samples[..n_samples].iter().enumerate() {
+            let tag = (si + 1) as u8;
+            let w_norm = wt / weight_sum.max(1e-4);
+            let ang_off = (si as f32) * (std::f32::consts::TAU / (RAYS as f32 * n_samples as f32));
+            for k in 0..RAYS {
+                let ang = ang_off + (k as f32) * (std::f32::consts::TAU / RAYS as f32);
+                let (sy, sx) = ang.sin_cos();
+                let (mut px, mut py) = (sx0, sy0);
+                let mut blocked = 0u8;
+                for _ in 0..max_steps {
+                    px += sx * step;
+                    py += sy * step;
+                    let (tx, ty) = (px.floor() as i32, py.floor() as i32);
+                    if tx < 0 || tx >= w as i32 || ty < 0 || ty >= h as i32 {
                         break;
                     }
-                } else {
-                    if blocked > 0 {
-                        break;
+                    let i = ty as usize * w + tx as usize;
+                    if self.opacity[i] >= 0.45 {
+                        if blocked == 0 {
+                            if stamp[i] != tag {
+                                stamp[i] = tag;
+                                los[i] += w_norm;
+                            }
+                            blocked = 1;
+                        } else if blocked == 1 {
+                            if stamp[i] != tag {
+                                stamp[i] = tag;
+                                los[i] += w_norm * 0.72;
+                            }
+                            break;
+                        }
+                    } else {
+                        if blocked > 0 {
+                            break;
+                        }
+                        if stamp[i] != tag {
+                            stamp[i] = tag;
+                            los[i] += w_norm;
+                        }
                     }
-                    self.vis[i] = 1.0;
                 }
             }
+        }
+        for i in 0..w * h {
+            self.vis[i] = self.vis[i].max(los[i].min(1.0));
+        }
+
+        // 3. Two-pass opacity-aware (bilateral) 3×3 Gaussian smooth across open-air
+        //    texels. Eliminates diagonal staircase steps completely while strictly
+        //    refusing to cross solid walls or diagonal wall corners!
+        let mut tmp = vec![0.0f32; w * h];
+        for _ in 0..2 {
+            tmp.copy_from_slice(&self.vis);
+            for y in 1..h.saturating_sub(1) {
+                for x in 1..w.saturating_sub(1) {
+                    let i = y * w + x;
+                    if self.opacity[i] >= 0.45 {
+                        continue;
+                    }
+                    let mut sum = self.vis[i] * 4.0;
+                    let mut wsum = 4.0f32;
+                    // Cardinal open neighbors (weight 2)
+                    let open_l = self.opacity[i - 1] < 0.45;
+                    let open_r = self.opacity[i + 1] < 0.45;
+                    let open_d = self.opacity[i - w] < 0.45;
+                    let open_u = self.opacity[i + w] < 0.45;
+                    if open_l { sum += self.vis[i - 1] * 2.0; wsum += 2.0; }
+                    if open_r { sum += self.vis[i + 1] * 2.0; wsum += 2.0; }
+                    if open_d { sum += self.vis[i - w] * 2.0; wsum += 2.0; }
+                    if open_u { sum += self.vis[i + w] * 2.0; wsum += 2.0; }
+                    // Diagonal open neighbors (weight 1) ONLY if both cardinal bridges are open!
+                    if open_l && open_d && self.opacity[i - w - 1] < 0.45 { sum += self.vis[i - w - 1]; wsum += 1.0; }
+                    if open_r && open_d && self.opacity[i - w + 1] < 0.45 { sum += self.vis[i - w + 1]; wsum += 1.0; }
+                    if open_l && open_u && self.opacity[i + w - 1] < 0.45 { sum += self.vis[i + w - 1]; wsum += 1.0; }
+                    if open_r && open_u && self.opacity[i + w + 1] < 0.45 { sum += self.vis[i + w + 1]; wsum += 1.0; }
+                    tmp[i] = sum / wsum;
+                }
+            }
+            self.vis.copy_from_slice(&tmp);
         }
     }
 
@@ -973,6 +1051,44 @@ impl LightGrid {
     /// before it, for the next frame to ease from.
     pub fn add_direct(&mut self) -> (Vec<Rgb>, Vec<Rgb>) {
         let spread = self.light.clone();
+        // Opacity-aware 3×3 anti-aliasing on `direct` in open air so diagonal
+        // flashlight & shadow edges don't show staircase steps on coarse texels.
+        let (w, h) = (self.w, self.h);
+        if w > 2 && h > 2 && self.direct.iter().any(|d| d[0] > 1e-4 || d[1] > 1e-4 || d[2] > 1e-4) {
+            let src = self.direct.clone();
+            for y in 1..h - 1 {
+                for x in 1..w - 1 {
+                    let i = y * w + x;
+                    if self.opacity[i] >= 0.45 {
+                        continue;
+                    }
+                    let mut acc = src[i].map(|v| v * 4.0);
+                    let mut wsum = 4.0f32;
+                    let open_l = self.opacity[i - 1] < 0.45;
+                    let open_r = self.opacity[i + 1] < 0.45;
+                    let open_d = self.opacity[i - w] < 0.45;
+                    let open_u = self.opacity[i + w] < 0.45;
+                    let mut add = |idx: usize, wt: f32| {
+                        for ch in 0..3 {
+                            acc[ch] += src[idx][ch] * wt;
+                        }
+                        wsum += wt;
+                    };
+                    if open_l { add(i - 1, 2.0); }
+                    if open_r { add(i + 1, 2.0); }
+                    if open_d { add(i - w, 2.0); }
+                    if open_u { add(i + w, 2.0); }
+                    if open_l && open_d && self.opacity[i - w - 1] < 0.45 { add(i - w - 1, 1.0); }
+                    if open_r && open_d && self.opacity[i - w + 1] < 0.45 { add(i - w + 1, 1.0); }
+                    if open_l && open_u && self.opacity[i + w - 1] < 0.45 { add(i + w - 1, 1.0); }
+                    if open_r && open_u && self.opacity[i + w + 1] < 0.45 { add(i + w + 1, 1.0); }
+                    // Blend 60% smoothed + 40% crisp so beams stay vivid without stair-stepping.
+                    for ch in 0..3 {
+                        self.direct[i][ch] = src[i][ch] * 0.4 + (acc[ch] / wsum) * 0.6;
+                    }
+                }
+            }
+        }
         for (l, d) in self.light.iter_mut().zip(&self.direct) {
             max_into(l, *d);
         }
@@ -1502,5 +1618,13 @@ mod tests {
         }
         g.compute_visibility([15.5, 10.5], &open_top);
         assert!(g.vis[11 * 60 + 40] > 0.99, "opening the door reveals the interior room");
+
+        // Verify diagonal LOS shadow edge behind the doorway lintel has smooth
+        // anti-aliased intermediate penumbra values (no hard binary staircase step!).
+        let has_penumbra = (15..23).any(|y| (33..47).any(|x| {
+            let v = g.vis[y * 60 + x];
+            v > 0.05 && v < 0.95
+        }));
+        assert!(has_penumbra, "diagonal LOS shadow edge should have smooth anti-aliased penumbra");
     }
 }

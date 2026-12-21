@@ -30,6 +30,8 @@ pub enum SiteMat {
     Sandstone,
     /// Pale ancient Númenórean / classical dressed monolith stone (large worn slabs).
     CarvedStone,
+    /// Dark mossy gothic sculpted stone (3D-shaded statues, arches, gravestones).
+    SculptedStone,
     /// Classical fluted column stone (vertical Greek/Númenórean fluting grooves).
     FlutedColumn,
     Ashlar,
@@ -77,6 +79,7 @@ impl SiteMat {
             Self::Stone
                 | Self::Sandstone
                 | Self::CarvedStone
+                | Self::SculptedStone
                 | Self::FlutedColumn
                 | Self::Ashlar
                 | Self::CryptStone
@@ -106,6 +109,7 @@ impl SiteMat {
             Self::Stone
                 | Self::Sandstone
                 | Self::CarvedStone
+                | Self::SculptedStone
                 | Self::FlutedColumn
                 | Self::Ashlar
                 | Self::CryptStone
@@ -574,19 +578,27 @@ impl Canvas {
     }
 
     /// Unnerving weathered courtyard / crypt statues rendered purely in `bg`
-    /// so the player walks smoothly past them without snagging or jumping!
+    /// using 3D-shaded mossy `SculptedStone` + weathered `CryptStone` plinths
+    /// so they match the rich organic stonework of the Manor and never snag movement!
     /// - `style 0`: **Weeping Veil** — bowed gaunt figure hiding its face in draped stone hands.
     /// - `style 1`: **Faceless Watcher** — tall hooded sentinel with hollow obsidian-black cowl + crooked staff.
     /// - `style 2`: **Broken Winged Angel / Gargoyle** — kneeling figure with one jagged sweeping feathered wing.
     fn eerie_statue(&mut self, cx: i32, y_base: i32, style: u8, seed: u64) {
-        // Stepped weathered plinth purely in background so you walk right past!
-        for dy in 0..14 {
-            let hw = 16 - (dy / 4) * 2;
+        // Stepped weathered CryptStone masonry plinth purely in background!
+        for dy in 0..16 {
+            let hw = 18 - (dy / 4) * 2;
             for dx in -hw..=hw {
-                self.set_bg(cx + dx, y_base + dy, SiteMat::CarvedStone);
+                let mat = if dy == 15 && (hash(&[seed, 0x5A, (cx + dx) as u64]) % 3 == 0) {
+                    SiteMat::Moss
+                } else if dy < 12 {
+                    SiteMat::CryptStone
+                } else {
+                    SiteMat::SculptedStone
+                };
+                self.set_bg(cx + dx, y_base + dy, mat);
             }
         }
-        let b = y_base + 14;
+        let b = y_base + 16;
         match style % 3 {
             0 => {
                 // Weeping Veil (~84 tall above plinth): gaunt draped robed form,
@@ -594,24 +606,24 @@ impl Canvas {
                 for dy in 0..84 {
                     let t = dy as f32 / 84.0;
                     let (lean, hw) = if t < 0.58 {
-                        ((t * 5.0) as i32, (12.5 - t * 4.5) as i32)
+                        ((t * 5.0) as i32, (13.0 - t * 4.5) as i32)
                     } else if t < 0.78 {
                         let st = (t - 0.58) / 0.20;
                         let swell = (st * std::f32::consts::PI).sin();
-                        (3 + (st * 3.0) as i32, (8.0 + swell * 4.5) as i32)
+                        (3 + (st * 3.0) as i32, (8.5 + swell * 4.5) as i32)
                     } else {
                         let ht = (t - 0.78) / 0.22;
                         (6 + (ht * 2.0) as i32, (7.5 * (1.0 - ht * ht).max(0.0).sqrt()).max(1.0) as i32)
                     };
                     for dx in -hw..=hw {
-                        let fold = (dx + lean).rem_euclid(4) == 0;
                         let face_void = t > 0.77 && t < 0.91 && dx >= 1 && dx <= hw - 1;
+                        let moss_cap = t > 0.62 && t < 0.76 && dx < -hw + 2 && (hash(&[seed, 0x5B, (cx + dx) as u64, dy as u64]) % 3 == 0);
                         let m = if face_void {
                             SiteMat::Obsidian
-                        } else if fold && t < 0.68 {
-                            SiteMat::FlutedColumn
+                        } else if moss_cap {
+                            SiteMat::Moss
                         } else {
-                            SiteMat::CarvedStone
+                            SiteMat::SculptedStone
                         };
                         self.set_bg(cx + dx + lean, b + dy, m);
                     }
@@ -619,26 +631,27 @@ impl Canvas {
             }
             1 => {
                 // Faceless Hooded Watcher (~96 tall above plinth): tall draped mantle,
-                // pointed gothic hood with deep obsidian void + crooked slate staff.
+                // pointed gothic hood with deep obsidian void + crooked wrought-iron staff.
                 for dy in 0..96 {
                     let t = dy as f32 / 96.0;
                     let hw = if t < 0.62 {
-                        (13.0 - t * 4.0) as i32
+                        (13.5 - t * 4.0) as i32
                     } else if t < 0.76 {
                         let st = (t - 0.62) / 0.14;
-                        (9.0 + (st * std::f32::consts::PI).sin() * 3.5) as i32
+                        (9.5 + (st * std::f32::consts::PI).sin() * 3.5) as i32
                     } else {
                         let ht = (t - 0.76) / 0.24;
                         (8.5 * (1.0 - ht).powf(0.75)).max(1.0) as i32
                     };
                     for dx in -hw..=hw {
                         let hood_void = t > 0.78 && t < 0.91 && dx.abs() <= 3;
+                        let moss_cap = t > 0.68 && t < 0.78 && dx < -hw + 2 && (hash(&[seed, 0x5C, (cx + dx) as u64, dy as u64]) % 3 == 0);
                         let m = if hood_void {
                             SiteMat::Obsidian
-                        } else if dx.abs() % 4 == 0 && t < 0.66 {
-                            SiteMat::FlutedColumn
+                        } else if moss_cap {
+                            SiteMat::Moss
                         } else {
-                            SiteMat::CarvedStone
+                            SiteMat::SculptedStone
                         };
                         self.set_bg(cx + dx, b + dy, m);
                     }
@@ -646,14 +659,14 @@ impl Canvas {
                 let dir = if seed & 1 == 0 { 1 } else { -1 };
                 let sx = cx + dir * 15;
                 for dy in 0..94 {
-                    self.set_bg(sx, b + dy, SiteMat::Slate);
+                    self.set_bg(sx, b + dy, SiteMat::Basalt);
                     self.set_bg(sx + dir, b + dy, SiteMat::Slate);
                 }
                 for a in 0..10 {
                     let ang = (a as f32 / 9.0) * std::f32::consts::PI;
                     let kx = sx - dir * ((1.0 - ang.cos()) * 5.0) as i32;
                     let ky = b + 94 + (ang.sin() * 7.0) as i32;
-                    self.set_bg(kx, ky, SiteMat::Slate);
+                    self.set_bg(kx, ky, SiteMat::Basalt);
                     self.set_bg(kx + dir, ky, SiteMat::Slate);
                 }
             }
@@ -664,7 +677,7 @@ impl Canvas {
                 for dy in 0..74 {
                     let t = dy as f32 / 74.0;
                     let hw = if t < 0.56 {
-                        (12.5 - t * 4.0) as i32
+                        (13.0 - t * 4.0) as i32
                     } else if t < 0.74 {
                         let st = (t - 0.56) / 0.18;
                         (8.5 + (st * std::f32::consts::PI).sin() * 3.0) as i32
@@ -675,10 +688,8 @@ impl Canvas {
                     for dx in -hw..=hw {
                         let m = if t > 0.76 && t < 0.88 && dx == dir * 2 {
                             SiteMat::Obsidian
-                        } else if dx.abs() % 4 == 0 && t < 0.58 {
-                            SiteMat::FlutedColumn
                         } else {
-                            SiteMat::CarvedStone
+                            SiteMat::SculptedStone
                         };
                         self.set_bg(cx + dx, b + dy, m);
                     }
@@ -691,55 +702,206 @@ impl Canvas {
                     for ly in wy0..=wy1.max(wy0) {
                         let feather_gap = (step > 8) && (step % 5 == 0) && ly < wy0 + 7;
                         if !feather_gap {
-                            self.set_bg(wx, ly, if step % 3 == 0 { SiteMat::FlutedColumn } else { SiteMat::CarvedStone });
+                            let moss = ly == wy1 && (hash(&[seed, 0x5D, wx as u64]) % 4 == 0);
+                            self.set_bg(wx, ly, if moss { SiteMat::Moss } else { SiteMat::SculptedStone });
                         }
                     }
                 }
                 for step in 0..11 {
                     let wx = cx - dir * (8 + step);
                     for ly in (b + 36)..(b + 48 - step / 2) {
-                        self.set_bg(wx, ly, SiteMat::CarvedStone);
+                        self.set_bg(wx, ly, SiteMat::SculptedStone);
                     }
                 }
             }
         }
     }
 
-    /// Towering gothic courtyard gate archway rendered in `bg` so the player
-    /// walks effortlessly right beneath it into the dead courtyard.
+    /// Towering gothic courtyard gate archway rendered in `bg` using real
+    /// weathered `CryptStone` masonry piers, `SculptedStone` arch voussoirs,
+    /// wrought-iron `Basalt` portcullis teeth overhead, and creeping moss/webs.
     fn courtyard_gate(&mut self, cx: i32, y_base: i32) {
         for side in [-1i32, 1] {
-            let px = cx + side * 34;
-            for ly in y_base..(y_base + 116) {
-                for dx in -10..=10 {
-                    self.set_bg(px + dx, ly, SiteMat::CarvedStone);
+            let px = cx + side * 36;
+            // Stepped weathered masonry plinth + tall brick pier.
+            for ly in y_base..(y_base + 12) {
+                for dx in -14..=14 {
+                    self.set_bg(px + dx, ly, SiteMat::CryptStone);
                 }
             }
-            // Pointed finial pinnacle atop each gate pier.
-            for dy in 0..24 {
-                let hw = ((24 - dy) * 8 / 24).max(1);
-                for dx in -hw..=hw {
-                    self.set_bg(px + dx, y_base + 116 + dy, SiteMat::Slate);
+            for ly in (y_base + 12)..(y_base + 118) {
+                for dx in -11i32..=11 {
+                    // Slight organic stone edge chipping near top of piers.
+                    if ly > y_base + 98 && dx.abs() == 11 && ((ly + px) % 5 == 0) {
+                        continue;
+                    }
+                    self.set_bg(px + dx, ly, SiteMat::CryptStone);
                 }
+            }
+            // Carved stone cornice band beneath spire cap.
+            for ly in (y_base + 116)..(y_base + 122) {
+                for dx in -13..=13 {
+                    self.set_bg(px + dx, ly, SiteMat::SculptedStone);
+                }
+            }
+            // Pointed gothic dark-slate pinnacle atop each gate pier.
+            for dy in 0..28 {
+                let hw = ((28 - dy) * 9 / 28).max(1);
+                for dx in -hw..=hw {
+                    self.set_bg(px + dx, y_base + 122 + dy, SiteMat::Slate);
+                }
+            }
+            // Iron finial spike on spire peak.
+            for dy in 0..8 {
+                self.set_bg(px, y_base + 150 + dy, SiteMat::Basalt);
             }
         }
-        // Overhead pointed stone arch spanning the courtyard entrance (bg).
-        for dx in -34i32..=34 {
-            if let Some(inner) = Self::arch_y(dx, 26, 62, 86) {
-                for ly in (y_base + inner)..(y_base + 104) {
-                    self.set_bg(cx + dx, ly, SiteMat::CarvedStone);
+        // Overhead pointed stone arch spanning the courtyard entrance (`CryptStone` + `SculptedStone` trim).
+        for dx in -36i32..=36 {
+            if let Some(inner) = Self::arch_y(dx, 26, 62, 88) {
+                let top = y_base + 106 + if dx.abs() < 12 { 6 - dx.abs() / 2 } else { 0 };
+                for ly in (y_base + inner)..top {
+                    let is_voussoir = ly < y_base + inner + 6 || ly >= top - 4;
+                    self.set_bg(cx + dx, ly, if is_voussoir { SiteMat::SculptedStone } else { SiteMat::CryptStone });
+                }
+                // Rusted wrought-iron portcullis spikes hanging from the top of the archway!
+                if dx.abs() <= 22 && dx.rem_euclid(6) == 0 {
+                    let tooth_len = 10 + (dx.abs() % 5);
+                    for dy in 1..=tooth_len {
+                        self.set_bg(cx + dx, y_base + inner - dy, SiteMat::Basalt);
+                    }
+                }
+                // Creeping moss & cobwebs along upper arch edge.
+                if (dx + 7).rem_euclid(9) == 0 {
+                    for dy in 0..5 {
+                        self.set_bg(cx + dx, top - dy, SiteMat::Moss);
+                    }
                 }
             }
         }
     }
 
-    /// Weathered leaning gravestone in `bg` (zero snagging).
+    /// Low crumbling mossy stone parapet & rusted wrought-iron spear fence in `bg`,
+    /// tying the courtyard together into cohesive gothic estate grounds (zero snagging!).
+    fn courtyard_fence(&mut self, x0: i32, x1: i32, y_base: i32, seed: u64) {
+        for lx in x0..x1 {
+            // Broken undulating stone dwarf-wall (10–20 cells tall, with crumbled gaps).
+            let wave = (hash(&[seed, 0xFE1, (lx / 14) as u64]) % 11) as i32;
+            let gap = (hash(&[seed, 0xFE2, (lx / 28) as u64]) % 10) == 0;
+            let wall_h = if gap { 6 + (wave % 4) } else { 14 + wave / 2 };
+            for dy in 0..wall_h {
+                if self.get_bg(lx, y_base + dy) == SiteMat::Air || self.get_bg(lx, y_base + dy) == SiteMat::Keep {
+                    let mat = if dy == wall_h - 1 && (hash(&[seed, 0xFE3, lx as u64]) % 3 == 0) {
+                        SiteMat::Moss
+                    } else if dy >= wall_h - 3 {
+                        SiteMat::SculptedStone
+                    } else {
+                        SiteMat::CryptStone
+                    };
+                    self.set_bg(lx, y_base + dy, mat);
+                }
+            }
+            // Wrought-iron spear pickets rising above the wall every 9 cells (some bent/broken!).
+            if !gap && lx.rem_euclid(9) == 0 {
+                let broken = (hash(&[seed, 0xFE4, lx as u64]) % 5) == 0;
+                let h_iron = if broken { 12 + (hash(&[seed, 0xFE5, lx as u64]) % 10) as i32 } else { 28 };
+                let lean = if broken { ((hash(&[seed, 0xFE6, lx as u64]) % 3) as i32) - 1 } else { 0 };
+                for dy in 0..h_iron {
+                    let px = lx + (dy * lean) / 14;
+                    if self.get_bg(px, y_base + wall_h + dy) == SiteMat::Air {
+                        self.set_bg(px, y_base + wall_h + dy, SiteMat::Basalt);
+                    }
+                }
+                // Cross-bar & gothic spearhead finial on intact pickets.
+                if !broken {
+                    for dx in -4..=4 {
+                        if self.get_bg(lx + dx, y_base + wall_h + 20) == SiteMat::Air {
+                            self.set_bg(lx + dx, y_base + wall_h + 20, SiteMat::Basalt);
+                        }
+                    }
+                    if self.get_bg(lx - 1, y_base + wall_h + h_iron - 3) == SiteMat::Air {
+                        self.set_bg(lx - 1, y_base + wall_h + h_iron - 3, SiteMat::Basalt);
+                    }
+                    if self.get_bg(lx + 1, y_base + wall_h + h_iron - 3) == SiteMat::Air {
+                        self.set_bg(lx + 1, y_base + wall_h + h_iron - 3, SiteMat::Basalt);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Gnarled, leafless dead twisted tree rendered purely in `bg` (`Timber` +
+    /// hanging moss/cobweb wisps) for eerie gothic courtyard silhouettes.
+    fn dead_tree(&mut self, cx: i32, y_base: i32, h: i32, lean_dir: i32, seed: u64) {
+        // Flared gnarled roots & curved trunk.
+        for dy in 0..h {
+            let t = dy as f32 / h.max(1) as f32;
+            let curve = ((t * std::f32::consts::PI * 1.1).sin() * 9.0 * lean_dir as f32) as i32;
+            let hw = if dy < 10 {
+                (7 - dy / 2).max(3)
+            } else {
+                ((5.0 * (1.0 - t * 0.72)).round() as i32).max(1)
+            };
+            for dx in -hw..=hw {
+                let lx = cx + curve + dx;
+                if self.get_bg(lx, y_base + dy) == SiteMat::Air {
+                    self.set_bg(lx, y_base + dy, SiteMat::Timber);
+                }
+            }
+        }
+        // Crooked forked leafless branches reaching outward & upward.
+        let branches: [(f32, i32, i32, i32); 5] = [
+            (0.48, -1, 34, 22),
+            (0.60, 1, 38, 26),
+            (0.74, -1, 28, 24),
+            (0.84, 1, 24, 20),
+            (0.95, lean_dir, 18, 22),
+        ];
+        for (bi, &(frac, dir, blen, brise)) in branches.iter().enumerate() {
+            let sy = (h as f32 * frac) as i32;
+            let scurve = ((frac * std::f32::consts::PI * 1.1).sin() * 9.0 * lean_dir as f32) as i32;
+            let sx = cx + scurve;
+            for step in 0..blen {
+                let u = step as f32 / blen as f32;
+                let bx = sx + dir * step;
+                let kink = if step > blen / 2 { ((hash(&[seed, bi as u64, 0x77]) % 5) as i32) - 2 } else { 0 };
+                let by = y_base + sy + ((u * brise as f32) + (u * u * 8.0)) as i32 + kink;
+                let thick = if u < 0.45 { 2 } else { 1 };
+                for d in 0..thick {
+                    if self.get_bg(bx, by + d) == SiteMat::Air {
+                        self.set_bg(bx, by + d, SiteMat::Timber);
+                    }
+                }
+                // Secondary twig + occasional hanging moss/cobweb wisp!
+                if step == (blen * 3) / 5 {
+                    for tw in 0..12 {
+                        let tx = bx + dir * (tw / 2);
+                        let ty = by + tw;
+                        if self.get_bg(tx, ty) == SiteMat::Air {
+                            self.set_bg(tx, ty, SiteMat::Timber);
+                        }
+                    }
+                }
+                if step > 10 && step % 11 == 0 && (hash(&[seed, bx as u64, by as u64]) % 2 == 0) {
+                    let drop = 5 + (hash(&[seed, 0x79, bx as u64]) % 9) as i32;
+                    for d in 1..=drop {
+                        if self.get_bg(bx, by - d) == SiteMat::Air {
+                            self.set_bg(bx, by - d, SiteMat::Moss);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Weathered leaning gravestone in `bg` using 3D-shaded `SculptedStone` + moss cap.
     fn gravestone(&mut self, cx: i32, y_base: i32, h: i32, tilt: i32) {
         for dy in 0..h {
             let lean = (dy * tilt) / h.max(1);
             let hw = if dy > h - 5 { 4 - (dy - (h - 5)) / 2 } else { 5 };
             for dx in -hw..=hw {
-                self.set_bg(cx + dx + lean, y_base + dy, SiteMat::CarvedStone);
+                let mat = if dy == h - 1 && dx <= 0 { SiteMat::Moss } else { SiteMat::SculptedStone };
+                self.set_bg(cx + dx + lean, y_base + dy, mat);
             }
         }
     }
@@ -1547,17 +1709,23 @@ fn build_haunted_mansion(seed: u64, cx: i32, surface: &dyn Fn(i32) -> i32) -> Si
             }
         }
     }
-    // Towering Gothic Gate Arch (all bg — walk right beneath it!).
+    // Low crumbling mossy parapet & wrought-iron fence spanning the dead estate grounds (bg).
+    c.courtyard_fence(144, sp0, y_g, seed ^ 0x10);
+    // Two gnarled leafless twisted dead trees framing the gate & courtyard statues (bg).
+    c.dead_tree(162, y_g, 118, 1, seed ^ 0x14);
+    c.dead_tree(412, y_g, 104, -1, seed ^ 0x15);
+    // Towering Gothic Gate Arch (weathered CryptStone + wrought-iron portcullis teeth in bg!).
     c.courtyard_gate(108, y_g);
-    // Three Unnerving Weathered Statues lining the dead courtyard (all bg!).
-    c.eerie_statue(208, y_g, 0, seed ^ 0x11); // Weeping Veil
-    c.eerie_statue(348, y_g, 1, seed ^ 0x12); // Faceless Hooded Watcher
-    c.eerie_statue(468, y_g, 2, seed ^ 0x13); // Broken Winged Angel / Gargoyle
+    // Three Unnerving 3D-Sculpted Statues lining the dead courtyard (all bg!).
+    c.eerie_statue(224, y_g, 0, seed ^ 0x11); // Weeping Veil
+    c.eerie_statue(352, y_g, 1, seed ^ 0x12); // Faceless Hooded Watcher
+    c.eerie_statue(476, y_g, 2, seed ^ 0x13); // Broken Winged Angel / Gargoyle
     // Tilted mossy gravestones in bg along the courtyard verge.
-    for (gx, gh, gt) in [(164, 22, -2), (254, 26, 3), (398, 20, -3), (422, 24, 2)] {
+    for (gx, gh, gt) in [(184, 22, -2), (258, 26, 3), (394, 20, -3), (434, 24, 2)] {
         c.gravestone(gx, y_g, gh, gt);
     }
     c.spawn(144, y_g, Spawn::Prop("candle")); // lone eerie flame at the outer gate
+    c.spawn(504, y_g, Spawn::Prop("candle")); // dim candle flickering by the Manor front door
 
     // Abandoned Courtyard Well (x: 280..312): vertical Elden Ring shortcut rising
     // all the way up from Stratum 4's Deep Ossuary! Purely bg canopy & rim above
@@ -1566,14 +1734,15 @@ fn build_haunted_mansion(seed: u64, cx: i32, surface: &dyn Fn(i32) -> i32) -> Si
     c.rect(well_cx - 24, 56, well_cx + 24, y_g, SiteMat::CryptStone, SiteMat::StoneWall);
     c.stair_shaft_with_headroom(well_cx - 16, well_cx + 16, 64, y_g - 8, 0, SiteMat::StoneWall);
     c.rect_fg(well_cx - 16, y_g - 8, well_cx + 16, y_g, SiteMat::CrackedStone);
-    // Delicate bg stone well rim + timber posts + peaked slate canopy over open sky.
-    c.rect_bg(well_cx - 20, y_g, well_cx + 20, y_g + 12, SiteMat::CarvedStone);
-    c.rect_bg(well_cx - 16, y_g + 12, well_cx - 13, y_g + 42, SiteMat::Timber);
-    c.rect_bg(well_cx + 13, y_g + 12, well_cx + 16, y_g + 42, SiteMat::Timber);
-    for dy in 0..10 {
-        let hw = 22 - dy * 2;
+    // Weathered CryptStone well rim + timber posts + peaked slate canopy over open sky.
+    c.rect_bg(well_cx - 20, y_g, well_cx + 20, y_g + 12, SiteMat::CryptStone);
+    c.rect_bg(well_cx - 22, y_g + 12, well_cx + 22, y_g + 15, SiteMat::SculptedStone);
+    c.rect_bg(well_cx - 16, y_g + 15, well_cx - 13, y_g + 44, SiteMat::Timber);
+    c.rect_bg(well_cx + 13, y_g + 15, well_cx + 16, y_g + 44, SiteMat::Timber);
+    for dy in 0..11 {
+        let hw = 23 - dy * 2;
         for dx in -hw..=hw {
-            c.set_bg(well_cx + dx, y_g + 40 + dy, SiteMat::Slate);
+            c.set_bg(well_cx + dx, y_g + 42 + dy, SiteMat::Slate);
         }
     }
 
