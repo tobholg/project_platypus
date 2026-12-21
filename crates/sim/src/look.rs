@@ -494,26 +494,59 @@ fn art(tile: &Tile, x: i32, y: i32, a: Around) -> f32 {
         Art::Door => {
             let b = BLOCK;
             let (cx, cy) = (x.rem_euclid(b), y.rem_euclid(b));
-            // Which part of the door: what's above it and below it isn't
-            // door.
+            // Which part of the door: what's above it and below it isn't door.
             let top = a.n || a.other[0];
             let bottom = a.s || a.other[1];
-            if (top && cy == b - 2) || (bottom && cy == 1) {
-                return index(if cx == 0 || cx == b - 1 { 7 } else if cy == b - 2 { 9 } else { 8 });
+            let total = a.above + a.below + 1;
+            // Top carved timber header lintel & bottom threshold sill.
+            if top && cy == b - 1 {
+                return index(0);
             }
-            // (Its ring at a hand's height: the block above its bottom one;
-            // a door of two, its top.)
-            let ring = a.below == 1 || (a.below == 0 && a.above == 0 && !bottom);
-            if ring && (5..=6).contains(&cx) && (3..=4).contains(&cy) {
-                return index(if cy == 4 && cx == 5 { 11 } else { 10 });
+            if top && cy == b - 2 {
+                return index(if cx == 0 || cx == b - 1 { 0 } else if cx == 2 { 3 } else { 1 });
             }
-            if cx == 4 {
-                return index(1);
+            if bottom && cy == 0 {
+                return index(if cx == 0 || cx == b - 1 { 0 } else { 1 });
             }
-            let board = (cx >= 4) as i64;
-            let tone = 3 + (roll(&[x.div_euclid(b) as i64, board, 66]) * 2.0) as i32;
-            let grain = ((y as f32 * 0.7 + cx as f32 * 1.3).sin() > 0.6) as i32;
-            index(tone + if cx == 1 || cx == 5 { 1 } else { 0 } - grain)
+            // Waist-height forged-iron escutcheon + protruding antique brass handles on both sides.
+            let knob_block = if total >= 5 { 2 } else if total >= 3 { 1 } else { 0 };
+            if a.below == knob_block {
+                if (cx == 0 || cx == b - 1) && (3..=4).contains(&cy) {
+                    return index(if cy == 4 { 11 } else { 10 });
+                }
+                if (cx == 1 || cx == b - 2) && (2..=5).contains(&cy) {
+                    return index(if cy == 5 { 8 } else { 7 });
+                }
+            }
+            // Recessed outer jamb shadow along the wall interface (`cx == 0` and `cx == 7`).
+            if cx == 0 || cx == b - 1 {
+                return index(if (y.rem_euclid(5) == 0) && (cx == 0) { 1 } else { 0 });
+            }
+            // Heavy wrought-iron hinge/brace bands wrapping the edge-on door leaf.
+            let iron_band = (top && (1..=2).contains(&cy))
+                || (bottom && (5..=6).contains(&cy))
+                || (total >= 5 && a.above == 2 && (3..=4).contains(&cy));
+            if iron_band {
+                let top_edge = (top && cy == 2) || (bottom && cy == 6) || (total >= 5 && a.above == 2 && cy == 4);
+                if cx == 1 || cx == b - 2 {
+                    return index(7);
+                }
+                if top_edge && (cx == 2 || cx == 5) {
+                    return index(9); // steel rivet catchlight
+                }
+                return index(if top_edge { 8 } else { 7 });
+            }
+            // Solid 6px edge-on aged oak door slab (`cx == 1..=6`) with bevel & subtle vertical grain.
+            let grain = ((y as f32 * 0.55 + cx as f32 * 1.7).sin() > 0.65) as i32;
+            let plank_var = (roll(&[x.div_euclid(b) as i64, (cx / 2) as i64, 66]) * 1.4) as i32;
+            match cx {
+                1 => index(1 + grain),
+                2 => index((4 + plank_var - grain).clamp(3, 5)),
+                3 => index((3 + plank_var - grain).clamp(2, 4)),
+                4 => index((3 - grain).clamp(2, 4)),
+                5 => index(2 + (1 - grain).min(plank_var)),
+                _ => index(1),
+            }
         }
         Art::Leaded { size } => {
             let (u, v) = ((x + y).rem_euclid(size), (x - y).rem_euclid(size));

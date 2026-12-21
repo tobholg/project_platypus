@@ -1822,6 +1822,7 @@ fn apply_hits(
     // a swarm's bites all land at once.)
     let mut graced = std::collections::HashSet::new();
     for h in hits.read() {
+        let attacker_x = h.by.and_then(|a| (a != h.target).then(|| q.get(a).ok().map(|(ak, ..)| ak.body.pos.x)).flatten());
         let Ok((mut k, mut health, sturdy, _, inv, player)) = q.get_mut(h.target) else { continue };
         if inv.is_some_and(|i| i.left > 0.0) || graced.contains(&h.target) {
             continue;
@@ -1848,10 +1849,15 @@ fn apply_hits(
         //   paid), or guard broken if stamina runs dry.
         let mut guarded: Option<bool> = None;
         let mut parried_by: Option<(Entity, Vec2)> = None;
+        let from_front = if let Some(ax) = attacker_x {
+            (ax - k.body.pos.x) * k.loco.facing >= -1.0 && h.dir.x * k.loco.facing <= 0.25
+        } else {
+            (h.at.x - k.body.pos.x) * k.loco.facing >= 0.0 && h.dir.x * k.loco.facing <= 0.15
+        };
         if let (Ok((mut g, mut st, eq)), Some(items)) = (guards.get_mut(h.target), items.as_deref())
             && g.raised
             && let Some(shield) = crate::gear::shield::active_def(items, eq, &g)
-            && (h.at.x - k.body.pos.x) * k.loco.facing >= -2.0
+            && from_front
         {
             let at = k.body.pos + Vec2::new(k.loco.facing * k.body.half.x, 0.0);
             if g.parry > 0.0 {
@@ -2062,14 +2068,18 @@ fn draw(
             d.y.atan2(d.x.abs()).to_degrees()
         };
         let mut burning = None;
+        let mut guard_offset = Vec3::ZERO;
         let (turned, facing, angle, thrust) = match w {
             Held::Blade(w) => {
                 let (angle, thrust) = if let Some(s) = swing {
                     (s.angle, s.thrust)
                 } else if guard.is_some_and(|g| g.raised && g.sword) {
-                    // Defensive blade guard pose (higher & forward; crisp parry angle).
-                    let parry_tuck = if guard.is_some_and(|g| g.parry > 0.0) { 4.5 } else { 2.5 };
-                    (64.0, parry_tuck)
+                    // Protective vertical guard wall held cleanly IN FRONT of the player's torso,
+                    // snapping slightly forward & steeper during the 0.20s timed deflect window!
+                    let parrying = guard.is_some_and(|g| g.parry > 0.0);
+                    let fwd = k.body.half.x + if parrying { 4.5 } else { 3.0 };
+                    guard_offset = Vec3::new(k.loco.facing * fwd, -4.0, 0.04);
+                    (if parrying { 78.0 } else { 72.0 }, 0.0)
                 } else {
                     (weapons.def(w).rest, 0.0)
                 };
@@ -2125,7 +2135,7 @@ fn draw(
                 }
             }
         }
-        tf.translation = local + (dir * thrust).extend(0.03);
+        tf.translation = local + (dir * thrust).extend(0.03) + guard_offset;
         *vis = if hidden_by_door { Visibility::Hidden } else { Visibility::Inherited };
         if let Held::Pointer(i) = w
             && let Some(tip) = weapons.pointers[i].0.tip

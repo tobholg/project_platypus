@@ -498,6 +498,11 @@ pub(crate) fn cell_rgba(mats: &MaterialTable, c: Cell, ambient: i32, dim: f32, l
         return flame_rgba(ph, c, lx, ly);
     }
     let mut rgba = mats.color(c);
+    // Open doorway passable interior (`door_ajar` sentinel index 15): transparent so
+    // the wide swinging gothic door leaf renders cleanly without a 6px slab in the opening.
+    if ph.kind == Kind::Plant && ph.hardness == 22 && c.shade >= 240 && mats.def(c.material).name == "door_open" {
+        return [0, 0, 0, 0];
+    }
     // Gas is a haze: what's behind it shows through (thicker, the more
     // light it stops).
     if ph.kind == Kind::Gas {

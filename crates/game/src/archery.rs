@@ -382,11 +382,11 @@ fn fly(
                 if !struck {
                     continue;
                 }
-                // Guarding or timed-parrying an incoming arrow from the front!
+                // Guarding or timed-parrying an incoming arrow strictly from the front!
                 if let (Ok((mut g, mut st, eq)), Some(items)) = (guards.get_mut(te), items.as_deref())
                     && g.raised
                     && crate::gear::shield::active_def(items, eq, &g).is_some()
-                    && dir.x * tk.loco.facing < 0.25
+                    && dir.x * tk.loco.facing < -0.05
                 {
                     if g.parry > 0.0 {
                         // PERFECT ARROW DEFLECT: send it right back at the shooter!

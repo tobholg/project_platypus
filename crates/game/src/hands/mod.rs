@@ -147,6 +147,7 @@ impl Plugin for HandsPlugin {
             .init_resource::<Hand>()
             .init_resource::<HandInput>()
             .init_resource::<ActiveDoors>()
+            .init_resource::<DoorArt>()
             .add_systems(Startup, build_items)
             .add_systems(PreUpdate, (q_is_right.after(bevy::input::InputSystems), sample_input.after(crate::camera::track_cursor).after(bevy::ui::UiSystems::Focus)).chain())
             .add_systems(Update, (toggle_dev, select, wield, give_start, outline.run_if(play), mark, icons::make_icons, icons::reload_icons, dress_bombs, doors, auto_doors, animate_doors, beds))
@@ -957,11 +958,7 @@ fn door_spot(world: &World, from: Vec2, cursor: Vec2) -> Option<CellPos> {
 }
 
 /// Right-click a door within reach, or Q (`chests::INTERACT`): open it,
-/// or shut it (not on someone standing in it). Q with no door under the
-/// cursor takes the nearest within reach (unless a chest is nearer: that
-/// opens instead).
-#[allow(clippy::too_many_arguments)]
-/// Active swinging door animations, read both by `animate_doors` (leaf visual)
+/// Active swinging door animations, read both by `animate_doors`
 /// and `light::compute_light` (synchronized LOS room reveal as the door swings!).
 #[derive(Clone, Copy, Debug)]
 pub struct SwingingDoor {
@@ -972,112 +969,733 @@ pub struct SwingingDoor {
 }
 
 impl SwingingDoor {
-    pub const DURATION: f32 = 0.26;
-    /// Smooth 0..1 progress (0 = shut, 1 = fully open).
+    pub const DURATION: f32 = 0.28;
+    pub const CLOSE_DURATION: f32 = 0.22;
+    /// Smooth 0..1 progress (0 = shut, 1 = wide open).
     pub fn openness(&self) -> f32 {
-        let u = (self.t / Self::DURATION).clamp(0.0, 1.0);
-        let smooth = u * u * (3.0 - 2.0 * u);
-        if self.opening { smooth } else { 1.0 - smooth }
+        let dur = if self.opening { Self::DURATION } else { Self::CLOSE_DURATION };
+        let u = (self.t / dur).clamp(0.0, 1.0);
+        if self.opening {
+            1.0 - (1.0 - u).powi(3)
+        } else {
+            1.0 - u * u * (3.0 - 2.0 * u)
+        }
     }
 }
 
 #[derive(Resource, Default, Clone)]
 pub struct ActiveDoors(pub Vec<SwingingDoor>);
 
-#[derive(Component)]
-struct DoorLeafVisual {
-    min: Vec2,
-    max: Vec2,
-    opening: bool,
-    t: f32,
+/// Cached nearest-neighbor pixel-art textures for wide gothic door faces and
+/// turning door thickness edges, keyed by door height in cells (e.g. 48 or 24).
+#[derive(Resource, Default)]
+pub struct DoorArt {
+    faces: std::collections::HashMap<u32, Handle<Image>>,
+    edges: std::collections::HashMap<u32, Handle<Image>>,
 }
 
-fn spawn_door_swing(
-    commands: &mut Commands,
-    active: &mut ActiveDoors,
-    sparks: &mut crate::vfx::Sparks,
-    min: Vec2,
-    max: Vec2,
-    opening: bool,
-) {
-    active.0.retain(|d| (d.min - min).length_squared() > 4.0);
-    active.0.push(SwingingDoor { min, max, opening, t: 0.0 });
-    let mid = (min + max) * 0.5;
-    let h = (max.y - min.y).max(8.0);
-    commands.spawn((
-        Name::new("DoorSwingLeaf"),
-        DoorLeafVisual { min, max, opening, t: 0.0 },
-        Sprite {
-            color: Color::srgba(0.42, 0.27, 0.16, 0.96),
-            custom_size: Some(Vec2::new(if opening { 8.0 } else { 2.0 }, h)),
-            ..default()
-        },
-        Transform::from_xyz(mid.x, mid.y, 11.4),
-    ));
+impl DoorArt {
+    pub fn face_width(h: u32) -> u32 {
+        ((h as f32 * 0.54).round() as u32).clamp(14, 28)
+    }
+
+    fn face(&mut self, images: &mut Assets<Image>, h: u32) -> Handle<Image> {
+        self.faces
+            .entry(h)
+            .or_insert_with(|| images.add(make_door_face_image(Self::face_width(h), h)))
+            .clone()
+    }
+
+    fn edge(&mut self, images: &mut Assets<Image>, h: u32) -> Handle<Image> {
+        self.edges.entry(h).or_insert_with(|| images.add(make_door_edge_image(h))).clone()
+    }
+}
+
+/// Generates a hand-crafted pixel-art gothic oak door panel (`w × h`), hinge on the
+/// left (`x = 0`), latch/handle on the right (`x = w - 1`). Flipped horizontally
+/// when swinging left so iron strap hinges always stay anchored on the hinge jamb!
+pub fn make_door_face_image(w: u32, h: u32) -> Image {
+    let (wi, hi) = (w as i32, h as i32);
+    let mut px = vec![0u8; (w * h * 4) as usize];
+    let mut put = |x: i32, y_up: i32, rgba: [u8; 4]| {
+        if x < 0 || x >= wi || y_up < 0 || y_up >= hi {
+            return;
+        }
+        let row = (hi - 1 - y_up) as usize;
+        let i = (row * w as usize + x as usize) * 4;
+        px[i..i + 4].copy_from_slice(&rgba);
+    };
+
+    const OUTLINE: [u8; 4] = [14, 10, 8, 255];
+    const DEEP_RECESS: [u8; 4] = [24, 16, 11, 255];
+    const DARK_OAK: [u8; 4] = [44, 30, 20, 255];
+    const MID_OAK: [u8; 4] = [66, 45, 30, 255];
+    const WARM_OAK: [u8; 4] = [84, 59, 39, 255];
+    const LIT_BEVEL: [u8; 4] = [108, 78, 52, 255];
+    const IRON_DARK: [u8; 4] = [26, 28, 34, 255];
+    const IRON_MID: [u8; 4] = [52, 56, 66, 255];
+    const IRON_LIT: [u8; 4] = [90, 96, 110, 255];
+    const RIVET: [u8; 4] = [122, 128, 142, 255];
+    const BRASS_DARK: [u8; 4] = [116, 86, 38, 255];
+    const BRASS_LIT: [u8; 4] = [174, 138, 66, 255];
+
+    let stile = if wi >= 22 { 3 } else { 2 };
+    let rail_top = if hi >= 36 { 4 } else { 3 };
+    let rail_bot = if hi >= 36 { 4 } else { 3 };
+    let mid_y = (hi * 42) / 100;
+    let rail_mid_lo = mid_y - 2;
+    let rail_mid_hi = mid_y + 1;
+
+    // 1. Base aged oak planks + stiles + rails + outer frame outline.
+    for y in 0..hi {
+        for x in 0..wi {
+            if x == 0 || x == wi - 1 || y == 0 || y == hi - 1 {
+                put(x, y, OUTLINE);
+                continue;
+            }
+            let in_stile = x <= stile || x >= wi - 1 - stile;
+            let in_rail = y >= hi - 1 - rail_top || y <= rail_bot || (y >= rail_mid_lo && y <= rail_mid_hi);
+            let h_val = platypus_sim::rng::hash(&[0xD00A, (x / 2) as u64, (y / 3) as u64]);
+            let grain = ((y as f32 * 0.45 + x as f32 * 1.1).sin() > 0.55) as i32;
+            let c = if in_stile || in_rail {
+                // Raised outer frame timber with subtle top/left catchlight.
+                if y == hi - 2 || x == 1 {
+                    LIT_BEVEL
+                } else if y == 1 || x == wi - 2 {
+                    DARK_OAK
+                } else if (h_val % 5) == 0 {
+                    WARM_OAK
+                } else if grain > 0 {
+                    DARK_OAK
+                } else {
+                    MID_OAK
+                }
+            } else {
+                // Interior vertical tongue-and-groove oak planks.
+                let seam = (x - stile).rem_euclid(4) == 0;
+                if seam {
+                    DEEP_RECESS
+                } else {
+                    let plank_idx = ((x - stile) / 4) as u64;
+                    let p_tone = (platypus_sim::rng::hash(&[0xB0A8, plank_idx]) % 3) as i32;
+                    match (p_tone - grain).clamp(-1, 2) {
+                        -1 => DARK_OAK,
+                        0 => MID_OAK,
+                        1 => WARM_OAK,
+                        _ => MID_OAK,
+                    }
+                }
+            };
+            put(x, y, c);
+        }
+    }
+
+    // 2. Gothic pointed-arch upper recessed panel + rectangular lower wainscot panel.
+    let px0 = stile + 1;
+    let px1 = wi - 2 - stile;
+    let up_y0 = rail_mid_hi + 2;
+    let up_y1 = hi - 2 - rail_top;
+    if px1 - px0 >= 5 && up_y1 - up_y0 >= 6 {
+        let mid_x = (px0 + px1) as f32 * 0.5;
+        let half_w = (px1 - px0) as f32 * 0.5;
+        let arch_start = if hi >= 32 { up_y1 - ((up_y1 - up_y0) / 3).max(4) } else { up_y1 + 1 };
+        let inside_upper = |x: i32, y: i32| -> bool {
+            if x < px0 || x > px1 || y < up_y0 || y > up_y1 {
+                return false;
+            }
+            if y <= arch_start {
+                return true;
+            }
+            let frac = (y - arch_start) as f32 / (up_y1 - arch_start).max(1) as f32;
+            // Pointed gothic lancet curve.
+            let max_dx = half_w * (1.0 - frac * frac * 0.85 - frac * 0.15);
+            (x as f32 - mid_x).abs() <= max_dx + 0.35
+        };
+        for y in up_y0..=up_y1 {
+            for x in px0..=px1 {
+                if !inside_upper(x, y) {
+                    continue;
+                }
+                let top_edge = !inside_upper(x, y + 1);
+                let left_edge = !inside_upper(x - 1, y);
+                let bot_edge = !inside_upper(x, y - 1);
+                let right_edge = !inside_upper(x + 1, y);
+                if top_edge || left_edge {
+                    put(x, y, DEEP_RECESS);
+                } else if bot_edge || right_edge {
+                    put(x, y, LIT_BEVEL);
+                } else {
+                    // Recessed darker plank interior so gothic relief pops!
+                    let seam = (x - px0).rem_euclid(4) == 0 && x != px0;
+                    let grain = ((y as f32 * 0.6 + x as f32 * 1.4).sin() > 0.6) as i32;
+                    put(x, y, if seam { OUTLINE } else if grain > 0 { DEEP_RECESS } else { DARK_OAK });
+                }
+            }
+        }
+    }
+
+    let lo_y0 = rail_bot + 2;
+    let lo_y1 = rail_mid_lo - 2;
+    if px1 - px0 >= 5 && lo_y1 - lo_y0 >= 4 {
+        for y in lo_y0..=lo_y1 {
+            for x in px0..=px1 {
+                if y == lo_y1 || x == px0 {
+                    put(x, y, DEEP_RECESS);
+                } else if y == lo_y0 || x == px1 {
+                    put(x, y, LIT_BEVEL);
+                } else {
+                    let seam = (x - px0).rem_euclid(4) == 0 && x != px0;
+                    put(x, y, if seam { OUTLINE } else { DARK_OAK });
+                }
+            }
+        }
+    }
+
+    // 3. Forged wrought-iron strap hinges anchored on the left (hinge side `x = 0`)!
+    let strap_len = ((wi as f32 * 0.68).round() as i32).clamp(8, wi - 4);
+    let straps = [((hi * 76) / 100).min(hi - 4), ((hi * 20) / 100).max(3)];
+    for &sy in &straps {
+        // Hinge knuckle curl right on the hinge edge.
+        for dy in -1..=2 {
+            put(0, sy + dy, IRON_DARK);
+            put(1, sy + dy, if dy == 1 { IRON_LIT } else { IRON_MID });
+        }
+        // Horizontal iron strap tapering to a gothic spear-tip.
+        for x in 1..strap_len {
+            let tip = x >= strap_len - 3;
+            // Drop shadow directly below the iron strap.
+            put(x, sy - 1, OUTLINE);
+            put(x, sy, IRON_DARK);
+            put(x, sy + 1, if tip && x == strap_len - 1 { IRON_DARK } else { IRON_MID });
+            if !tip || x == strap_len - 3 {
+                put(x, sy + 2, IRON_LIT);
+            }
+            // Fleur/spear flare near the tip on tall doors.
+            if hi >= 34 && x == strap_len - 3 {
+                put(x, sy + 3, IRON_MID);
+                put(x, sy - 1, IRON_DARK);
+            }
+            // Hammered steel rivets spaced along the strap.
+            if x >= 4 && x <= strap_len - 4 && (x - 4) % 4 == 0 {
+                put(x, sy + 1, RIVET);
+            }
+        }
+    }
+
+    // 4. Forged iron corner L-brackets on latch corners (tall gothic doors).
+    if hi >= 36 && wi >= 20 {
+        for &(cy, dy) in &[(hi - 2, -1), (1, 1)] {
+            for k in 0..4 {
+                put(wi - 2 - k, cy, IRON_MID);
+                put(wi - 2 - k, cy + dy, IRON_DARK);
+                put(wi - 2, cy + dy * k, IRON_MID);
+                put(wi - 3, cy + dy * k, IRON_DARK);
+            }
+            put(wi - 2, cy, IRON_LIT);
+        }
+    }
+
+    // 5. Forged iron escutcheon plate + keyhole + antique brass drop-ring handle (latch side).
+    let hx = wi - 4;
+    let hy = mid_y;
+    for dy in -3i32..=3 {
+        for dx in -1i32..=1 {
+            if dy.abs() == 3 && dx != 0 {
+                continue;
+            }
+            let c = if dx == 0 && dy == 1 {
+                OUTLINE // keyhole!
+            } else if dy == 2 || dx == -1 {
+                IRON_LIT
+            } else {
+                IRON_DARK
+            };
+            put(hx + dx, hy + dy, c);
+        }
+    }
+    // Tarnished antique brass drop-ring hanging below the latch boss.
+    put(hx, hy - 1, BRASS_LIT);
+    put(hx - 1, hy - 2, BRASS_LIT);
+    put(hx + 1, hy - 2, BRASS_DARK);
+    put(hx - 1, hy - 3, BRASS_DARK);
+    put(hx + 1, hy - 3, BRASS_DARK);
+    put(hx, hy - 4, BRASS_LIT);
+    put(hx, hy - 3, OUTLINE); // hole inside ring
+
+    let mut image = Image::new(
+        bevy::render::render_resource::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        bevy::render::render_resource::TextureDimension::D2,
+        px,
+        bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+        bevy::asset::RenderAssetUsages::RENDER_WORLD,
+    );
+    image.sampler = bevy::image::ImageSampler::nearest();
+    image
+}
+
+/// Generates the `6 × h` edge-on oak door thickness strip shown during the 3D swing
+/// (`0° → 90°`) so the closed door edge seamlessly unfolds into the wide gothic face.
+fn make_door_edge_image(h: u32) -> Image {
+    let (w, hi) = (6u32, h as i32);
+    let mut px = vec![0u8; (w * h * 4) as usize];
+    let mut put = |x: i32, y_up: i32, rgba: [u8; 4]| {
+        if x < 0 || x >= w as i32 || y_up < 0 || y_up >= hi {
+            return;
+        }
+        let row = (hi - 1 - y_up) as usize;
+        let i = (row * w as usize + x as usize) * 4;
+        px[i..i + 4].copy_from_slice(&rgba);
+    };
+    let straps = [((hi * 76) / 100).min(hi - 4), ((hi * 20) / 100).max(3)];
+    for y in 0..hi {
+        let on_strap = straps.iter().any(|&sy| y >= sy && y <= sy + 1);
+        for x in 0..6 {
+            let c = if y == 0 || y == hi - 1 {
+                [14, 10, 8, 255]
+            } else if on_strap {
+                if x == 1 || x == 4 { [90, 96, 110, 255] } else { [46, 50, 60, 255] }
+            } else {
+                match x {
+                    0 => [28, 19, 13, 255],
+                    1 => [96, 68, 45, 255],
+                    2 | 3 => [66, 45, 30, 255],
+                    4 => [46, 31, 21, 255],
+                    _ => [24, 16, 11, 255],
+                }
+            };
+            put(x, y, c);
+        }
+    }
+    let mut image = Image::new(
+        bevy::render::render_resource::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        bevy::render::render_resource::TextureDimension::D2,
+        px,
+        bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+        bevy::asset::RenderAssetUsages::RENDER_WORLD,
+    );
+    image.sampler = bevy::image::ImageSampler::nearest();
+    image
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum DoorPhase {
+    Opening,
+    Open,
+    Closing,
+}
+
+/// A swinging or wide-open gothic wooden door leaf rendered at `Z = -0.25`
+/// (in front of background walls, recessed behind foreground stone, characters,
+/// furniture, and dynamic lighting/LOS!).
+#[derive(Component)]
+pub struct DoorVisual {
+    pub cell: CellPos,
+    pub min: Vec2,
+    pub max: Vec2,
+    /// `+1.0` swings wide open to the right, `-1.0` swings wide open to the left.
+    pub dir: f32,
+    pub full_w: f32,
+    pub auto_close: bool,
+    phase: DoorPhase,
+    t: f32,
+    edge: Entity,
+}
+
+#[derive(Component)]
+struct DoorEdgeVisual;
+
+/// Behind foreground solid walls (`0.0`), furniture (`5.9`), creatures (`10..11`),
+/// and light/LOS (`15.0`), but cleanly in front of background walls (`-1.0`).
+const Z_DOOR_FACE: f32 = -0.25;
+const Z_DOOR_EDGE: f32 = -0.24;
+
+impl DoorVisual {
+    fn hinge_x(&self) -> f32 {
+        if self.dir > 0.0 { self.max.x - 1.0 } else { self.min.x + 1.0 }
+    }
+
+    fn openness(&self) -> f32 {
+        match self.phase {
+            DoorPhase::Open => 1.0,
+            DoorPhase::Opening => {
+                let u = (self.t / SwingingDoor::DURATION).clamp(0.0, 1.0);
+                1.0 - (1.0 - u).powi(3)
+            }
+            DoorPhase::Closing => {
+                let u = (self.t / SwingingDoor::CLOSE_DURATION).clamp(0.0, 1.0);
+                1.0 - u * u * (3.0 - 2.0 * u)
+            }
+        }
+    }
+
+    /// True if `pt` (world coords) lies over either the doorway opening OR the
+    /// wide swung-open wooden door leaf itself (so RMB clicking the wide door shuts it!).
+    pub fn contains(&self, pt: Vec2) -> bool {
+        if pt.y < self.min.y || pt.y > self.max.y {
+            return false;
+        }
+        if pt.x >= self.min.x && pt.x <= self.max.x {
+            return true;
+        }
+        let open = self.openness();
+        let face_w = self.full_w * (open * std::f32::consts::FRAC_PI_2).sin();
+        let hinge = self.hinge_x();
+        let (x0, x1) = if self.dir > 0.0 { (hinge, hinge + face_w) } else { (hinge - face_w, hinge) };
+        pt.x >= x0 && pt.x <= x1
+    }
+}
+
+/// Checks whether the room side `dir` (`+1.0` right / `-1.0` left) next to a doorway
+/// has clear air space for the wide door leaf to swing into.
+fn swing_side_clear(world: &World, min: Vec2, max: Vec2, dir: f32) -> bool {
+    let start_x = if dir > 0.0 { max.x as i32 + 1 } else { min.x as i32 - 2 };
+    let y0 = min.y as i32 + 6;
+    let y1 = (max.y as i32 - 6).max(y0 + 1);
+    let mut solid = 0;
+    let mut total = 0;
+    for step in (0..18).step_by(3) {
+        let x = start_x + (dir as i32) * step;
+        for y in (y0..y1).step_by(6) {
+            total += 1;
+            if world.is_solid(CellPos::new(x, y)) {
+                solid += 1;
+            }
+        }
+    }
+    total == 0 || solid * 3 < total
+}
+
+fn choose_swing_dir(world: &World, min: Vec2, max: Vec2, opener_x: f32) -> f32 {
+    let mid_x = (min.x + max.x) * 0.5;
+    let preferred = if opener_x <= mid_x { 1.0 } else { -1.0 };
+    if swing_side_clear(world, min, max, preferred) {
+        preferred
+    } else if swing_side_clear(world, min, max, -preferred) {
+        -preferred
+    } else {
+        preferred
+    }
+}
+
+fn emit_door_dust(sparks: &mut crate::vfx::Sparks, min: Vec2, max: Vec2) {
+    let mid_x = (min.x + max.x) * 0.5;
     let dust = crate::magic::runes::Emitter {
-        count: 8.0,
-        life: (0.18, 0.42),
-        colors: vec![(130, 116, 98), (94, 82, 70)],
-        speed: 22.0,
+        count: 6.0,
+        life: (0.16, 0.36),
+        colors: vec![(126, 112, 94), (88, 76, 64)],
+        speed: 18.0,
         spread: std::f32::consts::PI,
-        gravity: 30.0,
+        gravity: 28.0,
         drag: 3.0,
-        size: 1.3,
+        size: 1.2,
         jitter: 4.0,
         glow: false,
     };
-    sparks.emit(&dust, 6, Vec2::new(mid.x, min.y + 4.0), Vec2::Y, Vec2::ZERO);
+    sparks.emit(&dust, 5, Vec2::new(mid_x, min.y + 3.0), Vec2::Y, Vec2::ZERO);
 }
 
+#[allow(clippy::too_many_arguments)]
+fn open_door_visual(
+    commands: &mut Commands,
+    images: &mut Assets<Image>,
+    art: &mut DoorArt,
+    active: &mut ActiveDoors,
+    sparks: &mut crate::vfx::Sparks,
+    world: &World,
+    existing: &mut Query<(Entity, &mut DoorVisual)>,
+    cell: CellPos,
+    min: Vec2,
+    max: Vec2,
+    opener_x: f32,
+    auto_close: bool,
+    immediate: bool,
+) {
+    // Reuse if a visual for this doorway is already mid-close or open.
+    for (_, mut v) in existing.iter_mut() {
+        if (v.min - min).length_squared() < 4.0 {
+            let cur = v.openness();
+            v.auto_close = auto_close;
+            v.phase = if immediate { DoorPhase::Open } else { DoorPhase::Opening };
+            v.t = if immediate { SwingingDoor::DURATION } else { (1.0 - (1.0 - cur).cbrt()) * SwingingDoor::DURATION };
+            if !immediate {
+                active.0.retain(|d| (d.min - min).length_squared() > 4.0);
+                active.0.push(SwingingDoor { min, max, opening: true, t: v.t });
+            }
+            return;
+        }
+    }
+    let dir = choose_swing_dir(world, min, max, opener_x);
+    let h = ((max.y - min.y).round() as u32).max(8);
+    let full_w = DoorArt::face_width(h) as f32;
+    let face_img = art.face(images, h);
+    let edge_img = art.edge(images, h);
+    let mid_y = (min.y + max.y) * 0.5;
+    let hinge_x = if dir > 0.0 { max.x - 1.0 } else { min.x + 1.0 };
+    let initial_face_w = if immediate { full_w } else { 0.01 };
+    let initial_edge_w = if immediate { 0.01 } else { 6.0 };
+
+    let edge = commands
+        .spawn((
+            Name::new("DoorEdge"),
+            DoorEdgeVisual,
+            Sprite {
+                image: edge_img,
+                custom_size: Some(Vec2::new(initial_edge_w, h as f32)),
+                ..default()
+            },
+            Transform::from_xyz(hinge_x - dir * initial_edge_w * 0.5, mid_y, Z_DOOR_EDGE),
+            if immediate { Visibility::Hidden } else { Visibility::Visible },
+        ))
+        .id();
+
+    commands.spawn((
+        Name::new("DoorLeaf"),
+        DoorVisual {
+            cell,
+            min,
+            max,
+            dir,
+            full_w,
+            auto_close,
+            phase: if immediate { DoorPhase::Open } else { DoorPhase::Opening },
+            t: if immediate { SwingingDoor::DURATION } else { 0.0 },
+            edge,
+        },
+        Sprite {
+            image: face_img,
+            flip_x: dir < 0.0,
+            color: Color::srgb(0.88, 0.88, 0.88),
+            custom_size: Some(Vec2::new(initial_face_w, h as f32)),
+            ..default()
+        },
+        Transform::from_xyz(hinge_x + dir * initial_face_w * 0.5, mid_y, Z_DOOR_FACE),
+        if immediate { Visibility::Visible } else { Visibility::Hidden },
+    ));
+
+    if !immediate {
+        active.0.retain(|d| (d.min - min).length_squared() > 4.0);
+        active.0.push(SwingingDoor { min, max, opening: true, t: 0.0 });
+        emit_door_dust(sparks, min, max);
+    }
+}
+
+fn begin_close_door(
+    active: &mut ActiveDoors,
+    v: &mut DoorVisual,
+    sounds: &mut MessageWriter<crate::sound::PlaySound>,
+) {
+    if v.phase == DoorPhase::Closing {
+        return;
+    }
+    let cur = v.openness();
+    v.phase = DoorPhase::Closing;
+    v.t = ((1.0 - cur) * SwingingDoor::CLOSE_DURATION).clamp(0.0, SwingingDoor::CLOSE_DURATION * 0.85);
+    active.0.retain(|d| (d.min - v.min).length_squared() > 4.0);
+    active.0.push(SwingingDoor { min: v.min, max: v.max, opening: false, t: v.t });
+    sounds.write(crate::sound::PlaySound::at("place", (v.min + v.max) * 0.5).pitch(0.52).volume(0.85));
+}
+
+#[allow(clippy::too_many_arguments)]
 fn animate_doors(
     mut commands: Commands,
     time: Res<Time>,
+    mut sim: ResMut<SimWorld>,
+    mut images: ResMut<Assets<Image>>,
+    mut art: ResMut<DoorArt>,
     mut active: ResMut<ActiveDoors>,
-    mut leaves: Query<(Entity, &mut DoorLeafVisual, &mut Sprite, &mut Transform)>,
+    mut sparks: ResMut<crate::vfx::Sparks>,
+    mut sounds: MessageWriter<crate::sound::PlaySound>,
+    player: Query<&Kinematics, With<LocalPlayer>>,
+    bodies: Query<&Kinematics, With<Creature>>,
+    mut visuals: Query<(Entity, &mut DoorVisual, &mut Sprite, &mut Transform, &mut Visibility), Without<DoorEdgeVisual>>,
+    mut edges: Query<(&mut Sprite, &mut Transform, &mut Visibility), With<DoorEdgeVisual>>,
+    mut scan_timer: Local<f32>,
 ) {
     let dt = time.delta_secs();
     for d in &mut active.0 {
         d.t += dt;
     }
-    active.0.retain(|d| d.t < SwingingDoor::DURATION);
+    active.0.retain(|d| d.t < if d.opening { SwingingDoor::DURATION } else { SwingingDoor::CLOSE_DURATION });
 
-    for (e, mut leaf, mut sp, mut tf) in &mut leaves {
-        leaf.t += dt;
-        if leaf.t >= SwingingDoor::DURATION {
+    let blocked = |min: Vec2, max: Vec2, pad: f32| {
+        bodies.iter().any(|b| {
+            let (bl, bh) = (b.body.pos - b.body.half, b.body.pos + b.body.half);
+            bl.x < max.x + pad && bh.x > min.x - pad && bl.y < max.y && bh.y > min.y
+        })
+    };
+
+    for (e, mut v, mut sp, mut tf, mut vis) in &mut visuals {
+        // Validate that the doorway still exists and is open in the sim world.
+        let Some((_, shut)) = sim.world.door_at(v.cell) else {
+            commands.entity(v.edge).despawn();
+            commands.entity(e).despawn();
+            continue;
+        };
+        if shut {
+            commands.entity(v.edge).despawn();
             commands.entity(e).despawn();
             continue;
         }
-        let u = (leaf.t / SwingingDoor::DURATION).clamp(0.0, 1.0);
-        let smooth = u * u * (3.0 - 2.0 * u);
-        let open = if leaf.opening { smooth } else { 1.0 - smooth };
-        let w = (8.0 * (1.0 - 0.72 * open)).max(2.0);
-        let h = (leaf.max.y - leaf.min.y).max(8.0);
-        let hinge_x = leaf.min.x + 1.0;
-        let shade = 1.0 - 0.38 * open;
-        sp.custom_size = Some(Vec2::new(w, h));
-        sp.color = Color::srgba(0.45 * shade, 0.29 * shade, 0.17 * shade, 0.96 * (1.0 - 0.25 * open));
-        tf.translation.x = hinge_x + w * 0.5;
+
+        match v.phase {
+            DoorPhase::Opening => {
+                v.t += dt;
+                if v.t >= SwingingDoor::DURATION {
+                    v.t = SwingingDoor::DURATION;
+                    v.phase = DoorPhase::Open;
+                }
+            }
+            DoorPhase::Open => {
+                if v.auto_close && !blocked(v.min, v.max, DOOR_CLEAR) {
+                    begin_close_door(&mut active, &mut v, &mut sounds);
+                }
+            }
+            DoorPhase::Closing => {
+                // If anyone steps back into the doorway mid-close, swing smoothly back open!
+                if blocked(v.min, v.max, 1.5) {
+                    let cur = v.openness();
+                    v.phase = DoorPhase::Opening;
+                    v.t = (1.0 - (1.0 - cur).cbrt()) * SwingingDoor::DURATION;
+                    active.0.retain(|d| (d.min - v.min).length_squared() > 4.0);
+                    active.0.push(SwingingDoor { min: v.min, max: v.max, opening: true, t: v.t });
+                } else {
+                    v.t += dt;
+                    if v.t >= SwingingDoor::CLOSE_DURATION {
+                        sim.world.apply_edit(&WorldEdit::ToggleDoor { cell: v.cell });
+                        emit_door_dust(&mut sparks, v.min, v.max);
+                        sounds.write(crate::sound::PlaySound::at("place", (v.min + v.max) * 0.5).pitch(0.46));
+                        commands.entity(v.edge).despawn();
+                        commands.entity(e).despawn();
+                        continue;
+                    }
+                }
+            }
+        }
+
+        // 3D hinge projection (`θ ∈ [0, π/2]`):
+        // - Face width unfolds from `0` → `full_w` (`~26px` wide!) as `sin(θ)`
+        // - Edge thickness foreshortens from `6px` → `0` as `cos(θ)`
+        let open = v.openness();
+        let theta = open * std::f32::consts::FRAC_PI_2;
+        let face_w = v.full_w * theta.sin();
+        let edge_w = 6.0 * theta.cos();
+        let h = (v.max.y - v.min.y).max(8.0);
+        let hinge_x = v.hinge_x();
+        let mid_y = (v.min.y + v.max.y) * 0.5;
+
+        if face_w >= 0.6 {
+            *vis = Visibility::Visible;
+            sp.custom_size = Some(Vec2::new(face_w, h));
+            sp.flip_x = v.dir < 0.0;
+            // Subtle directional shading as the door rotates into view, settling at 0.88 against the wall.
+            let shade = 0.72 + 0.16 * theta.sin();
+            sp.color = Color::srgb(shade, shade, shade);
+            tf.translation = Vec3::new(hinge_x + v.dir * face_w * 0.5, mid_y, Z_DOOR_FACE);
+        } else {
+            *vis = Visibility::Hidden;
+        }
+
+        if let Ok((mut esp, mut etf, mut evis)) = edges.get_mut(v.edge) {
+            if edge_w >= 0.5 {
+                *evis = Visibility::Visible;
+                esp.custom_size = Some(Vec2::new(edge_w, h));
+                let eshade = 0.85 + 0.15 * theta.cos();
+                esp.color = Color::srgb(eshade, eshade, eshade);
+                etf.translation = Vec3::new(hinge_x - v.dir * edge_w * 0.5, mid_y, Z_DOOR_EDGE);
+            } else {
+                *evis = Visibility::Hidden;
+            }
+        }
+    }
+
+    // Periodic hydration: if a save loaded with already-open doors nearby, spawn their wide leaves!
+    *scan_timer += dt;
+    if *scan_timer >= 0.5 {
+        *scan_timer = 0.0;
+        if let Ok(pk) = player.single() {
+            let pcell = CellPos::from_world(pk.body.pos.x, pk.body.pos.y);
+            let (pbx, pby) = (pcell.x.div_euclid(BLOCK), pcell.y.div_euclid(BLOCK));
+            let mut seen_mins: Vec<Vec2> = visuals.iter().map(|(_, v, ..)| v.min).collect();
+            for dx in -28..=28 {
+                for dy in -18..=18 {
+                    let probe = CellPos::new((pbx + dx) * BLOCK + 2, (pby + dy) * BLOCK + 4);
+                    let Some((blocks, false)) = sim.world.door_at(probe) else { continue };
+                    let (lo, hi) = (blocks[0], blocks[blocks.len() - 1]);
+                    let min = Vec2::new((lo.x * BLOCK) as f32, (lo.y * BLOCK) as f32);
+                    if seen_mins.iter().any(|m| (*m - min).length_squared() < 4.0) {
+                        continue;
+                    }
+                    seen_mins.push(min);
+                    let max = Vec2::new(((hi.x + 1) * BLOCK) as f32, ((hi.y + 1) * BLOCK) as f32);
+                    let dir = choose_swing_dir(&sim.world, min, max, pk.body.pos.x);
+                    let h = ((max.y - min.y).round() as u32).max(8);
+                    let full_w = DoorArt::face_width(h) as f32;
+                    let face_img = art.face(&mut images, h);
+                    let edge_img = art.edge(&mut images, h);
+                    let mid_y = (min.y + max.y) * 0.5;
+                    let hinge_x = if dir > 0.0 { max.x - 1.0 } else { min.x + 1.0 };
+                    let edge = commands
+                        .spawn((
+                            Name::new("DoorEdge"),
+                            DoorEdgeVisual,
+                            Sprite { image: edge_img, custom_size: Some(Vec2::new(0.01, h as f32)), ..default() },
+                            Transform::from_xyz(hinge_x, mid_y, Z_DOOR_EDGE),
+                            Visibility::Hidden,
+                        ))
+                        .id();
+                    commands.spawn((
+                        Name::new("DoorLeaf"),
+                        DoorVisual {
+                            cell: probe,
+                            min,
+                            max,
+                            dir,
+                            full_w,
+                            auto_close: false,
+                            phase: DoorPhase::Open,
+                            t: SwingingDoor::DURATION,
+                            edge,
+                        },
+                        Sprite {
+                            image: face_img,
+                            flip_x: dir < 0.0,
+                            color: Color::srgb(0.88, 0.88, 0.88),
+                            custom_size: Some(Vec2::new(full_w, h as f32)),
+                            ..default()
+                        },
+                        Transform::from_xyz(hinge_x + dir * full_w * 0.5, mid_y, Z_DOOR_FACE),
+                    ));
+                }
+            }
+        }
     }
 }
 
-/// Right-click a door within reach, or Q (`chests::INTERACT`): actively open it
-/// (leaves it propped open!) or shut it.
-#[allow(clippy::too_many_arguments)]
+/// Right-click a door (or its wide open leaf!) within reach, or Q (`chests::INTERACT`):
+/// actively open it (leaves it propped wide open!) or swing it shut.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn doors(
     mut commands: Commands,
-    mouse: Res<ButtonInput<MouseButton>>,
-    keys: Res<ButtonInput<KeyCode>>,
-    dev: Res<crate::hands::DevTools>,
+    (mouse, keys, dev, cursor, over_ui): (
+        Res<ButtonInput<MouseButton>>,
+        Res<ButtonInput<KeyCode>>,
+        Res<crate::hands::DevTools>,
+        Res<crate::camera::CursorWorld>,
+        Res<crate::dev::PointerOverUi>,
+    ),
+    (mut sim, mut images, mut art, mut active, mut sparks): (
+        ResMut<SimWorld>,
+        ResMut<Assets<Image>>,
+        ResMut<DoorArt>,
+        ResMut<ActiveDoors>,
+        ResMut<crate::vfx::Sparks>,
+    ),
     containers: Query<&Kinematics, With<chests::Container>>,
-    cursor: Res<crate::camera::CursorWorld>,
-    over_ui: Res<crate::dev::PointerOverUi>,
-    mut sim: ResMut<SimWorld>,
     player: Query<&Kinematics, With<LocalPlayer>>,
     bodies: Query<&Kinematics, With<Creature>>,
     crafting: Res<crate::craft::Crafting>,
     stations: Query<(&crate::craft::Station, &Kinematics)>,
-    mut active: ResMut<ActiveDoors>,
-    mut sparks: ResMut<crate::vfx::Sparks>,
+    mut visuals: Query<(Entity, &mut DoorVisual)>,
     mut sounds: MessageWriter<crate::sound::PlaySound>,
 ) {
     let key = keys.just_pressed(chests::INTERACT) && !dev.0;
@@ -1086,7 +1704,13 @@ pub fn doors(
     }
     let (Some(at), Ok(k)) = (cursor.0, player.single()) else { return };
     let reach = 6.0 * BLOCK as f32;
-    let under = (at.distance(k.body.pos) <= reach).then(|| CellPos::from_world(at.x, at.y)).filter(|&c| sim.world.door_at(c).is_some());
+    let under_world = (at.distance(k.body.pos) <= reach)
+        .then(|| CellPos::from_world(at.x, at.y))
+        .filter(|&c| sim.world.door_at(c).is_some());
+    let under_leaf = (at.distance(k.body.pos) <= reach + 24.0)
+        .then(|| visuals.iter().find(|(_, v)| v.contains(at)).map(|(_, v)| v.cell))
+        .flatten();
+    let under = under_world.or(under_leaf);
     // (Q, nothing under the cursor: the nearest door in reach; not if a
     // chest's nearer, or a bed.)
     let cell = match under {
@@ -1105,17 +1729,26 @@ pub fn doors(
     let Some((blocks, shut)) = sim.world.door_at(cell) else { return };
     let (lo, hi) = (blocks[0], blocks[blocks.len() - 1]);
     let (min, max) = (Vec2::new((lo.x * BLOCK) as f32, (lo.y * BLOCK) as f32), Vec2::new(((hi.x + 1) * BLOCK) as f32, ((hi.y + 1) * BLOCK) as f32));
-    // (Not shut on anyone in the doorway.)
-    if !shut && bodies.iter().any(|b| {
-        let (bl, bh) = (b.body.pos - b.body.half, b.body.pos + b.body.half);
-        bl.x < max.x && bh.x > min.x && bl.y < max.y && bh.y > min.y
-    }) {
-        return;
+    if shut {
+        sim.world.apply_edit(&WorldEdit::ToggleDoor { cell });
+        open_door_visual(&mut commands, &mut images, &mut art, &mut active, &mut sparks, &sim.world, &mut visuals, cell, min, max, k.body.pos.x, false, false);
+        sounds.write(crate::sound::PlaySound::at("place", (min + max) * 0.5).pitch(0.62));
+    } else {
+        // (Not shut on anyone standing in the doorway.)
+        if bodies.iter().any(|b| {
+            let (bl, bh) = (b.body.pos - b.body.half, b.body.pos + b.body.half);
+            bl.x < max.x && bh.x > min.x && bl.y < max.y && bh.y > min.y
+        }) {
+            return;
+        }
+        if let Some((_, mut v)) = visuals.iter_mut().find(|(_, v)| (v.min - min).length_squared() < 4.0) {
+            v.auto_close = false;
+            begin_close_door(&mut active, &mut v, &mut sounds);
+        } else {
+            sim.world.apply_edit(&WorldEdit::ToggleDoor { cell });
+            sounds.write(crate::sound::PlaySound::at("place", (min + max) * 0.5).pitch(0.48));
+        }
     }
-    sim.world.apply_edit(&WorldEdit::ToggleDoor { cell });
-    spawn_door_swing(&mut commands, &mut active, &mut sparks, min, max, shut);
-    let mid = (min + max) / 2.0;
-    sounds.write(crate::sound::PlaySound::at("place", mid).pitch(if shut { 0.62 } else { 0.50 }));
 }
 
 /// How near a door (cells, from the player's side) opens it as they walk
@@ -1123,18 +1756,21 @@ pub fn doors(
 const DOOR_NEAR: f32 = 3.5;
 const DOOR_CLEAR: f32 = 12.0;
 
-/// - Walking into a shut door swings it open and automatically closes it behind
-///   you once clear (doors opened manually via RMB/Q stay open!).
+/// - Walking into a shut door swings it wide open and marks `auto_close: true`
+///   so `animate_doors` smoothly swings it shut behind you once clear
+///   (doors opened manually via RMB/Q stay propped wide open!).
 /// - Humanoid monsters chasing into unlocked non-player-built doors rattle them
-///   briefly (`0.38s`) and push them open!
+///   briefly (`0.38s`) and push them wide open!
 #[allow(clippy::too_many_arguments)]
 fn auto_doors(
     mut commands: Commands,
     time: Res<Time>,
     mut sim: ResMut<SimWorld>,
+    mut images: ResMut<Assets<Image>>,
+    mut art: ResMut<DoorArt>,
     player: Query<(&Kinematics, Option<&Controls>), With<LocalPlayer>>,
     monsters: Query<(Entity, &Kinematics, Option<&Controls>, Option<&crate::creatures::body::animation::Animator>), (With<Creature>, Without<LocalPlayer>)>,
-    mut swung: Local<Vec<CellPos>>,
+    mut visuals: Query<(Entity, &mut DoorVisual)>,
     mut pushes: Local<std::collections::HashMap<Entity, (CellPos, f32)>>,
     mut active: ResMut<ActiveDoors>,
     mut sparks: ResMut<crate::vfx::Sparks>,
@@ -1148,38 +1784,15 @@ fn auto_doors(
             (Vec2::new((lo.x * BLOCK) as f32, (lo.y * BLOCK) as f32), Vec2::new(((hi.x + 1) * BLOCK) as f32, ((hi.y + 1) * BLOCK) as f32), shut)
         })
     };
-    // Shut behind them: nobody within `DOOR_CLEAR` of the doorway.
-    let mut i = 0;
-    while i < swung.len() {
-        let cell = swung[i];
-        let Some((min, max, shut)) = span(&sim.world, cell).filter(|s| !s.2) else {
-            swung.swap_remove(i);
-            continue;
-        };
-        let _ = shut;
-        let near = |b: &Kinematics| {
-            let (bl, bh) = (b.body.pos - b.body.half, b.body.pos + b.body.half);
-            bl.x < max.x + DOOR_CLEAR && bh.x > min.x - DOOR_CLEAR && bl.y < max.y && bh.y > min.y
-        };
-        if near(k) || monsters.iter().any(|(_, b, _, _)| near(b)) {
-            i += 1;
-            continue;
-        }
-        sim.world.apply_edit(&WorldEdit::ToggleDoor { cell });
-        spawn_door_swing(&mut commands, &mut active, &mut sparks, min, max, false);
-        sounds.write(crate::sound::PlaySound::at("place", (min + max) / 2.0).pitch(0.50));
-        swung.swap_remove(i);
-    }
-    // 1. Player walking into a shut door: swings open & queues auto-close.
+    // 1. Player walking into a shut door: swings wide open & auto-closes once clear.
     if let Some(want) = controls.map(|c| c.0.move_x).filter(|w| w.abs() > 0.3) {
         let dir = want.signum();
         let ahead = k.body.pos + Vec2::new(dir * (k.body.half.x + DOOR_NEAR), 0.0);
         let cell = CellPos::from_world(ahead.x, ahead.y);
         if let Some((min, max, true)) = span(&sim.world, cell) {
             sim.world.apply_edit(&WorldEdit::ToggleDoor { cell });
-            spawn_door_swing(&mut commands, &mut active, &mut sparks, min, max, true);
-            sounds.write(crate::sound::PlaySound::at("place", (min + max) / 2.0).pitch(0.62));
-            swung.push(cell);
+            open_door_visual(&mut commands, &mut images, &mut art, &mut active, &mut sparks, &sim.world, &mut visuals, cell, min, max, k.body.pos.x, true, false);
+            sounds.write(crate::sound::PlaySound::at("place", (min + max) * 0.5).pitch(0.62));
         }
     }
     // 2. Humanoid monsters pushing open unlocked dungeon (non-player-built) doors!
@@ -1208,13 +1821,12 @@ fn auto_doors(
         let before = entry.1;
         entry.1 += dt;
         if before == 0.0 {
-            sounds.write(crate::sound::PlaySound::at("place", (min + max) / 2.0).pitch(0.42).volume(0.65));
+            sounds.write(crate::sound::PlaySound::at("place", (min + max) * 0.5).pitch(0.42).volume(0.65));
         }
         if entry.1 >= 0.38 {
             sim.world.apply_edit(&WorldEdit::ToggleDoor { cell });
-            spawn_door_swing(&mut commands, &mut active, &mut sparks, min, max, true);
-            sounds.write(crate::sound::PlaySound::at("place", (min + max) / 2.0).pitch(0.60));
-            swung.push(cell);
+            open_door_visual(&mut commands, &mut images, &mut art, &mut active, &mut sparks, &sim.world, &mut visuals, cell, min, max, mk.body.pos.x, true, false);
+            sounds.write(crate::sound::PlaySound::at("place", (min + max) * 0.5).pitch(0.60));
             pushes.remove(&me);
         }
     }

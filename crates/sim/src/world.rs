@@ -1255,29 +1255,28 @@ impl World {
 
     /// An open door's cell (`cx`, `cy` in its block, of its `top` or
     /// `bottom` block), as a colour of `door_open`'s (the door's own
-    /// sixteen), or none (air): the door's edge at its hinge, lit, and its
-    /// leaf swung back from it, seen at a slant: narrower, in the dark
-    /// woods, its iron bands on it, an outline round it. All of it lets a
-    /// body through.
+    /// sixteen), or none (air): a clean timber header lintel, thin threshold,
+    /// and recessed jamb edge, while the passable interior uses index `15`
+    /// (rendered transparent by the client so the wide swinging door leaf
+    /// sprite takes over cleanly without a 6px slab cluttering the opening).
     fn door_ajar(cx: i32, cy: i32, top: bool, bottom: bool) -> Option<u8> {
         let b = BLOCK;
         if cx >= 6 {
             return None;
         }
-        if (top && cy == b - 1) || (bottom && cy == 0) || cx == 0 || cx == 5 {
+        if top && cy == b - 1 {
             return Some(0);
         }
-        if cx == 1 {
-            return Some(if cy % 4 == 1 { 5 } else { 6 });
+        if top && cy == b - 2 {
+            return Some(1);
         }
-        if (top && cy == b - 3) || (bottom && cy == 2) {
-            return Some(if cx == 4 { 7 } else { 8 });
+        if bottom && cy == 0 {
+            return Some(0);
         }
-        Some(match cx {
-            2 => 1,
-            3 => 3,
-            _ => 2,
-        })
+        if cx == 0 {
+            return Some(if cy % 4 == 0 { 1 } else { 0 });
+        }
+        Some(15)
     }
 
     /// Open a shut door (its edge at its hinge and its leaf swung back:

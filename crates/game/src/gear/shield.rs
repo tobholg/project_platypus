@@ -170,6 +170,7 @@ pub fn raise(
     cursor: Res<crate::camera::CursorWorld>,
     sim: Res<crate::world::SimWorld>,
     (open, over, dev): (Res<crate::hands::ui::InventoryOpen>, Res<crate::dev::PointerOverUi>, Res<crate::hands::DevTools>),
+    open_doors: Query<&crate::hands::DoorVisual>,
     mut player: Query<(Entity, &Kinematics, &Equipment, &Inventory, Option<&mut Guard>, Option<&mut Stamina>), With<LocalPlayer>>,
 ) {
     let Some(items) = items else { return };
@@ -189,8 +190,9 @@ pub fn raise(
     let busy = held_use.is_some_and(|u| matches!(u, Use::Focus { .. } | Use::Vessel { .. }));
     let melee_in_hand = held_use.is_some_and(|u| matches!(u, Use::Melee(_)));
     let on_door = cursor.0.is_some_and(|at| {
-        at.distance(k.body.pos) <= 6.0 * platypus_sim::edit::BLOCK as f32
-            && sim.world.door_at(platypus_sim::CellPos::from_world(at.x, at.y)).is_some()
+        at.distance(k.body.pos) <= 6.0 * platypus_sim::edit::BLOCK as f32 + 24.0
+            && (sim.world.door_at(platypus_sim::CellPos::from_world(at.x, at.y)).is_some()
+                || open_doors.iter().any(|d| d.contains(at)))
     });
     let Some(mut stamina) = stamina else { return };
     let def = shield.or_else(|| melee_in_hand.then_some(SWORD_GUARD));

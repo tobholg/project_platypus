@@ -41,16 +41,34 @@ pub fn wrap(a: f32) -> f32 {
     (a + std::f32::consts::PI).rem_euclid(tau) - std::f32::consts::PI
 }
 
-/// Spinning in the air; down, upright again.
-pub fn spin(time: Res<Time>, mut q: Query<(&Kinematics, &mut Tumble)>) {
+/// Spinning in the air; down (or airborne flyers/phasing spirits), righted upright again.
+pub fn spin(
+    time: Res<Time>,
+    mut q: Query<(&Kinematics, &mut Tumble, Has<crate::creatures::Phasing>, Option<&crate::creatures::MoveStats>)>,
+) {
     let dt = time.delta_secs();
-    for (k, mut t) in &mut q {
+    for (k, mut t, phasing, stats) in &mut q {
+        let flyer = phasing || stats.is_some_and(|s| s.0.fly_speed > 0.0);
         // (Down and not rising: the tick it's knocked it's still on its
         // feet, going up.)
         let down = k.loco.grounded() && k.body.vel.y <= 0.0;
-        if !down && t.omega != 0.0 {
+        if flyer {
+            // Spectral/flying creatures (wraiths, bats, etc.) never land on the ground,
+            // so damp spin quickly and smoothly right them upright instead of locking crooked!
+            if t.omega.abs() > 0.5 {
+                t.angle = wrap(t.angle + t.omega * dt * 0.45);
+                t.omega *= (-dt * 8.0).exp();
+            } else {
+                t.omega = 0.0;
+            }
+            t.angle = wrap(t.angle) * (-dt * RIGHTING * 0.65).exp();
+            if t.angle.abs() < 0.01 && t.omega.abs() < 0.05 {
+                t.angle = 0.0;
+                t.omega = 0.0;
+            }
+        } else if !down && t.omega.abs() > 0.35 {
             t.angle = wrap(t.angle + t.omega * dt);
-            t.omega *= (1.0 - 0.4 * dt).max(0.0);
+            t.omega *= (1.0 - 0.5 * dt).max(0.0);
         } else if t.angle != 0.0 || t.omega != 0.0 {
             t.omega = 0.0;
             t.angle = wrap(t.angle) * (-dt * RIGHTING).exp();
