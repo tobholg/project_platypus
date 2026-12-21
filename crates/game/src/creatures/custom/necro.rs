@@ -732,8 +732,8 @@ fn draw(
     mut canvas: ResMut<NecroCanvas>,
     mut images: ResMut<Assets<Image>>,
     camera: Query<(&GlobalTransform, &ChunkLoader), With<MainCamera>>,
-    q: Query<(Entity, &Necro)>,
-    raised: Query<(&RaisedBy, &Kinematics), Without<crate::creatures::Dormant>>,
+    q: Query<(Entity, &Necro), Without<crate::creatures::Shrouded>>,
+    raised: Query<(&RaisedBy, &Kinematics), (Without<crate::creatures::Dormant>, Without<crate::creatures::Shrouded>)>,
     time: Res<Time>,
     mut sprites: CanvasSprites,
 ) {

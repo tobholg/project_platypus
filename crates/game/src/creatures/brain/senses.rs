@@ -177,6 +177,31 @@ struct Noise {
 const SURE_LANDED: f32 = 0.3;
 const SURE_RUNNING: f32 = 1.6;
 
+/// Count how many 3-cell samples along `a..b` pass through solid walls or
+/// closed doors so sound, smell, and alert shouts naturally muffle through
+/// closed doors and stop at thick stone walls.
+fn wall_thickness(sim: &SimWorld, a: Vec2, b: Vec2) -> u32 {
+    let d = b - a;
+    let dist = d.length();
+    if dist < 4.0 {
+        return 0;
+    }
+    let step = 3.0f32;
+    let n = (dist / step).floor() as i32;
+    let dir = d / dist;
+    let mut hits = 0u32;
+    for i in 1..n {
+        let p = a + dir * (i as f32 * step);
+        if sim.world.is_solid(platypus_sim::CellPos::from_world(p.x, p.y)) {
+            hits += 1;
+            if hits > 6 {
+                break;
+            }
+        }
+    }
+    hits
+}
+
 /// How lit a spot is for seeing it (0 dark, 1 broad day): daylight under
 /// open sky near the surface (no rock over it), and light sources near it
 /// (a torch carried or planted, glowing things).
@@ -299,7 +324,8 @@ pub fn perceive(
             let back = a.wary != Wary::Hunting && (at.x - pos.x) * k.loco.facing < 0.0;
             let see = sight * (0.25 + 0.75 * (s.dark + (1.0 - s.dark) * light)) * if back { s.behind } else { 1.0 };
             let seen = a.told && ours || d < see && crate::creatures::moves::clear(&sim, eye, at);
-            let smelled = s.smell > 0.0 && d < s.smell && share < 0.75;
+            // Scent doesn't pass freely through closed doors or solid walls.
+            let smelled = s.smell > 0.0 && d < s.smell && share < 0.75 && wall_thickness(&sim, pos, at) <= 1;
             if (seen || smelled) && best.is_none_or(|b| d < b.2) {
                 // (Close in its sight, or smelled: no doubt about it.)
                 best = Some((q, at, d, smelled || d < see * 0.45, light));
@@ -340,20 +366,52 @@ pub fn perceive(
             }
         }
         // Heard: it comes to look (not when it's already on the hunt);
-        // heard enough (feet running on), it hunts the sound.
-        if matches!(a.wary, Wary::Idle | Wary::Suspicious | Wary::Searching)
-            && !a.senses_it
-            && let Some(n) = noises.iter().filter(|n| n.at.distance(pos) < n.reach * s.hearing).min_by(|x, y| x.at.distance(pos).total_cmp(&y.at.distance(pos)))
-        {
-            a.last = n.at;
-            a.glimpse += n.sure;
-            if a.glimpse >= 1.0 {
-                a.unseen = 0.0;
-                a.set(Wary::Hunting);
-            } else if a.wary == Wary::Idle {
-                a.set(Wary::Suspicious);
+        // heard enough (feet running on), it hunts the sound. Solid walls &
+        // closed doors naturally muffle footsteps and cap them at Suspicious
+        // so enemies in sealed rooms don't blindly aggro through closed doors!
+        if matches!(a.wary, Wary::Idle | Wary::Suspicious | Wary::Searching) && !a.senses_it {
+            let mut best_noise: Option<(&Noise, f32, u32)> = None;
+            for n in &noises {
+                let d = n.at.distance(pos);
+                let max_r = n.reach * s.hearing;
+                if d >= max_r {
+                    continue;
+                }
+                let walls = wall_thickness(&sim, pos, n.at);
+                let muffle = if walls == 0 {
+                    1.0
+                } else if walls <= 3 {
+                    // Thin wall / closed wooden door: heavily muffle footsteps,
+                    // let loud combat/blasts carry faintly through.
+                    if n.sure > 0.0 { 0.30 } else { 0.55 }
+                } else {
+                    // Thick stone wall: block footsteps; only huge blasts rumble through.
+                    if n.sure == 0.0 && n.reach >= 250.0 { 0.35 } else { 0.0 }
+                };
+                if d < max_r * muffle && best_noise.is_none_or(|b| d < b.1) {
+                    best_noise = Some((n, d, walls));
+                }
             }
-            a.since = 0.0;
+            if let Some((n, _, walls)) = best_noise {
+                a.last = n.at;
+                if walls == 0 {
+                    a.glimpse += n.sure;
+                    if a.glimpse >= 1.0 {
+                        a.unseen = 0.0;
+                        a.set(Wary::Hunting);
+                    } else if a.wary == Wary::Idle {
+                        a.set(Wary::Suspicious);
+                    }
+                } else {
+                    // Muffled sound through a closed door/wall makes the creature
+                    // alert inside its room without triggering full blind-rush Hunting.
+                    a.glimpse = (a.glimpse + n.sure * 0.35).min(0.65);
+                    if a.wary == Wary::Idle {
+                        a.set(Wary::Suspicious);
+                    }
+                }
+                a.since = 0.0;
+            }
         }
         // Struck: it goes for whatever's near enough to have done it.
         if struck.contains(&e) {
@@ -446,6 +504,7 @@ pub fn perceive(
             c.from != e
                 && (pack.is_some_and(|p| c.pack == Some(p.id)) && c.at.distance(k.body.pos) < super::tactics::PACK_CALL
                     || c.reach > 0.0 && c.kind.is_some() && kind.map(|k| &k.kind) == c.kind.as_ref() && c.at.distance(k.body.pos) < c.reach)
+                && wall_thickness(&sim, c.at, k.body.pos) <= 3
         });
         if let Some(c) = heard {
             a.target = c.target;

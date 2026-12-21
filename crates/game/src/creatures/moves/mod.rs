@@ -362,6 +362,13 @@ pub struct Moves {
     doing: Option<Doing>,
 }
 
+impl Moves {
+    /// True if this creature has at least one configured active move (lunge, bite, spit, etc.).
+    pub fn has_moves(&self) -> bool {
+        !self.ids.is_empty()
+    }
+}
+
 /// Busy with an attack of its own (a custom creature's: a wraith's chain
 /// lash): no move starts till it's off.
 #[derive(Component, Debug)]
@@ -779,15 +786,19 @@ pub fn run(
             *rear = Pose { target, ..Pose::blend(&d.from, to, w, p.tremble, d.t) };
         }
         // A strike, live (plus reach-aware lunge stopping so lunging enemies
-        // clash cleanly at their strike reach instead of ghosting onto your torso!).
+        // clash cleanly inside their actual strike hitbox instead of either
+        // stopping short or ghosting onto your torso!).
         let lunging = p.acts.iter().any(|a| matches!(a, Act::Lunge { .. }));
         if lunging && let Some(pk) = &target {
             let strike_reach = p.acts.iter().filter_map(|a| match a {
-                Act::Strike(s) => Some(s.at + s.reach * 0.45),
-                Act::Grab(g) => Some(g.at + g.reach * 0.35),
+                Act::Strike(s) => Some(s.at + s.reach),
+                Act::Grab(g) => Some(g.at + g.reach),
                 _ => None,
-            }).fold(0.0f32, f32::max);
-            let stop_dist = (pk.half.x + k.body.half.x + 15.0).max(strike_reach);
+            }).reduce(f32::max);
+            let stop_dist = match strike_reach {
+                Some(sr) => (sr + pk.half.x - 3.5).clamp(pk.half.x + k.body.half.x + 1.5, pk.half.x + k.body.half.x + 15.0),
+                None => pk.half.x + k.body.half.x + 8.0,
+            };
             let toward_dx = (pk.pos.x - pos.x) * dir.x;
             if toward_dx > -4.0
                 && toward_dx < stop_dist

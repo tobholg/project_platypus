@@ -874,7 +874,7 @@ fn disc(px: &mut crate::canvas::Pixels, c: Vec2, r: f32, fill: [u8; 4], lit: [u8
     }
 }
 
-fn draw(mut commands: Commands, mut canvas: ResMut<HalberdCanvas>, mut images: ResMut<Assets<Image>>, camera: Query<(&GlobalTransform, &ChunkLoader), With<MainCamera>>, q: Query<(&Templar, &GlobalTransform, &Kinematics)>, mut sprites: CanvasSprites) {
+fn draw(mut commands: Commands, mut canvas: ResMut<HalberdCanvas>, mut images: ResMut<Assets<Image>>, camera: Query<(&GlobalTransform, &ChunkLoader), With<MainCamera>>, q: Query<(&Templar, &GlobalTransform, &Kinematics), Without<crate::creatures::Shrouded>>, mut sprites: CanvasSprites) {
     let Ok((cam, loader)) = camera.single() else { return };
     let any = q.iter().any(|(o, ..)| o.started);
     let Some(mut px) = canvas.0.frame(&mut commands, &mut images, &mut sprites, cam.translation().truncate(), loader.half_extent, any) else { return };

@@ -785,6 +785,7 @@ fn touch(
     mut commands: Commands,
     coatings: Res<crate::creatures::body::elements::Coatings>,
     mut hits: MessageWriter<Hit>,
+    mut recoil: MessageWriter<Recoil>,
     mut touchers: Query<Toucher, (Without<crate::creatures::Dormant>, Without<crate::creatures::Disguised>)>,
     mut bodies: Query<Touched, With<Health>>,
     factions: Query<&crate::creatures::factions::Faction>,
@@ -832,6 +833,10 @@ fn touch(
                 i.left = 0.0;
             }
             hits.write(Hit { by: Some(me), target: e, damage: t.damage, harm: t.harm, knock: push, stun: t.stun, at: k.body.pos + d * 0.5, dir: d.normalize_or(Vec2::X), weight: t.damage / 12.0, crit: false });
+            // Crisp nip/bump recoil on the toucher so rats and slimes bounce
+            // cleanly back a step after biting instead of gluing onto your boots!
+            let back_x = if d.x.abs() > 0.1 { -d.x.signum() } else { -k.loco.facing };
+            recoil.write(Recoil { who: me, add: Vec2::new(back_x * 85.0, 40.0), pogo: None, dive: None });
             if let Some(LastingName(name)) = t.coat.filter(|n| coatings.by_name.contains_key(n.0)) {
                 crate::creatures::body::elements::stain(&mut commands, e, name, 0.5, &coatings);
             }
@@ -2052,7 +2057,6 @@ fn draw(
     mut commands: Commands,
     weapons: Option<Res<Weapons>>,
     lights: Res<crate::light::LightSettings>,
-    sim: Res<crate::world::SimWorld>,
     holders: Query<Holder>,
     mut sprites: Query<(&mut Sprite, &mut Transform, &mut Visibility, Option<&mut crate::light::torch::Flame>), With<WeaponSprite>>,
     items: Option<Res<crate::hands::items::Items>>,
@@ -2160,23 +2164,8 @@ fn draw(
         } else {
             sp.color = Color::WHITE;
         }
-        // Prevent enemy blades from poking visibly through closed wooden doors!
-        let mut hidden_by_door = false;
-        if !is_player {
-            let door_id = sim.world.materials().id("door");
-            if let Some(door_id) = door_id {
-                let origin = k.body.pos + local.truncate();
-                for step in [6.0f32, 12.0, 18.0] {
-                    let probe = origin + dir * (thrust + step);
-                    if sim.world.get(CellPos::from_world(probe.x, probe.y)).is_some_and(|c| c.material == door_id) {
-                        hidden_by_door = true;
-                        break;
-                    }
-                }
-            }
-        }
         tf.translation = local + (dir * thrust).extend(0.03) + guard_offset;
-        *vis = if hidden_by_door { Visibility::Hidden } else { Visibility::Inherited };
+        *vis = Visibility::Inherited;
         if let Held::Pointer(i) = w
             && let Some(tip) = weapons.pointers[i].0.tip
         {

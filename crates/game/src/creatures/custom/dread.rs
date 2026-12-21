@@ -766,7 +766,7 @@ fn disc(px: &mut crate::canvas::Pixels, c: Vec2, r: f32, col: [u8; 4], rim: [u8;
 
 /// The ball (iron, lit from above, spikes), its chain from the hand
 /// (sagging when slack), the chains it wears; its orbs swelling.
-fn draw(mut commands: Commands, mut canvas: ResMut<FlailCanvas>, mut images: ResMut<Assets<Image>>, camera: Query<(&GlobalTransform, &ChunkLoader), With<MainCamera>>, q: Query<&Dread>, mut sprites: CanvasSprites) {
+fn draw(mut commands: Commands, mut canvas: ResMut<FlailCanvas>, mut images: ResMut<Assets<Image>>, camera: Query<(&GlobalTransform, &ChunkLoader), With<MainCamera>>, q: Query<&Dread, Without<crate::creatures::Shrouded>>, mut sprites: CanvasSprites) {
     let Ok((cam, loader)) = camera.single() else { return };
     let any = q.iter().any(|d| d.started);
     let Some(mut px) = canvas.0.frame(&mut commands, &mut images, &mut sprites, cam.translation().truncate(), loader.half_extent, any) else { return };

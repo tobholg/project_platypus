@@ -428,13 +428,19 @@ fn hunt(
                 None
             }
         };
+        let touch_only = matches!(h.attack, Attack::Touch) && moves.is_none_or(|mv| !mv.has_moves());
         let mut move_x: f32 = match (&h.close, target) {
             // On foot at it: up to `ideal_keep` off (scaled to actual weapon
             // reach so swordsmen/clawers fight at proper striking distance
             // instead of crowding onto the player), its weapon's combo when near.
             (Close::Walk { keep, jump_to_reach }, Some((t, _, th))) => {
                 let d = t - pos;
-                let min_stance = k.body.half.x + th.x + 15.0;
+                let body_sum = k.body.half.x + th.x;
+                let min_stance = match h.attack {
+                    Attack::Swing { reach, .. } if reach > 0.0 => (body_sum + 15.0).min((reach - 3.0).max(body_sum + 2.0)),
+                    _ if touch_only => (body_sum - 1.0).max(4.0),
+                    _ => body_sum + 8.0,
+                };
                 let ideal_keep = match h.attack {
                     Attack::Swing { reach, .. } if reach > 0.0 => keep.max(reach * 0.88).min(reach - 1.5).max(min_stance),
                     _ => keep.max(min_stance),
@@ -454,7 +460,17 @@ fn hunt(
                 if steer.is_some() && !way.whole && d.y > *jump_to_reach && d.x.abs() < OUT_FROM_UNDER as f32 {
                     steer = None;
                 }
-                let reaching = steer.is_none() && d.y > *jump_to_reach && d.x.abs() < keep + JUMP_ACROSS;
+                let door_id = sim.world.materials().id("door");
+                let face_dir = if d.x.abs() > 0.5 { d.x.signum() } else { k.loco.facing };
+                let door_ahead = door_id.is_some_and(|did| {
+                    let probe_y = pos.y;
+                    [k.body.half.x + 3.0, k.body.half.x + 9.0, k.body.half.x + 15.0].into_iter().any(|off| {
+                        sim.world
+                            .get(platypus_sim::CellPos::from_world(pos.x + face_dir * off, probe_y))
+                            .is_some_and(|cell| cell.material == did)
+                    })
+                });
+                let reaching = !door_ahead && steer.is_none() && d.y > *jump_to_reach && d.x.abs() < keep + JUMP_ACROSS;
                 let open = |x: f32| {
                     let head = pos.y + k.body.half.y;
                     let up = (t.y - th.y + k.body.half.y * 2.0 - head).max(2.0) as i32;
@@ -465,6 +481,10 @@ fn hunt(
                     out = (1..=OUT_FROM_UNDER / 2).map(|i| i as f32 * 2.0).find_map(|dx| [d.x.signum(), -d.x.signum()].into_iter().find(|&side| side != 0.0 && open(pos.x + side * (dx + k.body.half.x))));
                 }
                 jump = reaching && grounded && out.is_none();
+                // Never jump frantically against a closed door via pathfinder steer either!
+                if door_ahead && let Some(s) = &mut steer {
+                    s.jump = false;
+                }
                 if let Attack::Swing { reach, every, combo } = h.attack {
                     // (Coming at you, it swings as it comes: begun far
                     // enough out that the blow lands as it gets there, not
@@ -507,6 +527,9 @@ fn hunt(
                     // (Swinging, it comes on in to `ideal_keep`, then stands
                     // its ground so its blade/claws land at proper reach.)
                     _ if swinging => if d.x.abs() > ideal_keep && d.y.abs() < *jump_to_reach { d.x.signum() * SWING_CLOSING } else { 0.0 },
+                    // Merely suspicious/searching near a closed door: hold poised
+                    // inside the room rather than pressing into the door wood.
+                    _ if door_ahead && blind => 0.0,
                     (Some(s), ..) => s.move_x,
                     (None, Some(f), _) => {
                         let gx = t.x + f * hold.unwrap_or(ideal_keep + FLANK_PAST) - pos.x;
@@ -671,11 +694,12 @@ fn hunt(
                         if grounded && tick >= m.next {
                             let dir = match (target, steer) {
                                 (Some((t, _, th)), _) => {
-                                    // Aim to land cleanly in front of the player rather
-                                    // than dead-center on top of their body.
-                                    let stand = k.body.half.x + th.x + 10.0;
+                                    // Touch-only hoppers (slimes) close to flush body
+                                    // contact so their bump hits; strike-move hoppers
+                                    // (mimics) land right at chomp reach.
+                                    let stand = if touch_only { k.body.half.x + th.x - 1.5 } else { k.body.half.x + th.x + 6.5 };
                                     let dx = t.x - pos.x;
-                                    if dx.abs() < stand * 0.82 {
+                                    if !touch_only && dx.abs() < stand * 0.82 {
                                         if dx.abs() > 0.25 { -dx.signum() * 0.65 } else { -k.loco.facing * 0.65 }
                                     } else {
                                         dx.signum()
@@ -706,10 +730,10 @@ fn hunt(
                         match target {
                             _ if grounded => mx,
                             Some((t, _, th)) => {
-                                let stand = k.body.half.x + th.x + 9.5;
+                                let stand = if touch_only { (k.body.half.x + th.x - 1.5).max(2.0) } else { k.body.half.x + th.x + 6.5 };
                                 let side = if pos.x >= t.x { 1.0 } else { -1.0 };
                                 let gx = t.x + side * stand - pos.x;
-                                if gx.abs() > 3.5 { gx.signum() } else { 0.0 }
+                                if gx.abs() > 2.5 { gx.signum() } else { 0.0 }
                             }
                             None => c.0.move_x,
                         }
@@ -739,13 +763,19 @@ fn hunt(
                         move_y = s.move_y;
                     }
                 }
-                let ideal_keep = keep.max(k.body.half.x + th.x + 10.5);
+                let ideal_keep = if touch_only {
+                    keep.max((k.body.half.x + th.x - 1.5).max(3.0))
+                } else {
+                    keep.max(k.body.half.x + th.x + 7.5)
+                };
                 let clinging = k.loco.clinging();
                 // (On a ceiling, near enough across that it would go no
                 // nearer (its `keep`): it lets go, down at you.)
                 let over_you = clinging == Some(Vec2::Y) && d.y < 0.0 && d.x.abs() < ideal_keep + 4.0;
-                // Only pounce when at true pounce range (not already crowded on top of the player).
-                let near = d.length() < *pounce_range && d.x.abs() >= ideal_keep * 0.85;
+                // Only pounce when at true pounce range (touch-only critters like
+                // rats pounce cleanly from just outside body contact!).
+                let min_pounce = if touch_only { k.body.half.x + th.x + 1.0 } else { ideal_keep * 0.85 };
+                let near = d.length() < *pounce_range && d.x.abs() >= min_pounce;
                 if tick >= m.next && (over_you || (near && (grounded || clinging.is_some()))) {
                     jump = true;
                     m.next = tick + ticks(pounce_every * (0.7 + 0.6 * unit(&sim, id, 1)));
@@ -761,7 +791,7 @@ fn hunt(
                         let gx = t.x + side * back - pos.x;
                         if gx.abs() < 6.0 { 0.0 } else { gx.signum() }
                     }
-                    (None, _) if clinging.is_none() && !backed_to_wall && d.x.abs() < ideal_keep - 3.5 && d.y.abs() < 26.0 => {
+                    (None, _) if !touch_only && clinging.is_none() && !backed_to_wall && d.x.abs() < ideal_keep - 3.5 && d.y.abs() < 26.0 => {
                         let away = if d.x.abs() > 0.25 { -d.x.signum() } else { -k.loco.facing };
                         away * 0.55
                     }

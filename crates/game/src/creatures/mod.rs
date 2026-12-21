@@ -67,6 +67,7 @@ impl Plugin for CreaturesPlugin {
             .add_systems(FixedUpdate, body::rise::seek.after(brain::BrainSet).before(move_creatures))
             .add_systems(FixedUpdate, (body::elements::struck, body::elements::zapped, blasted, pelted).after(TickSet::Cells))
             .add_systems(PostUpdate, interpolate.before(TransformSystems::Propagate))
+            .add_systems(PostUpdate, shroud_creatures.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
             .add_systems(Update, (body::rise::assemble, body::rise::tint_waking))
             .add_systems(PreUpdate, dormancy)
             .add_systems(Update, body::tumble::spin.before(body::animation::animate))
@@ -106,6 +107,56 @@ const DORMANT_FAR: f32 = 1_400.0;
 /// (`hunter`), no touch; its own code says when it's itself.
 #[derive(Component)]
 pub struct Disguised;
+
+/// Currently hidden behind the player's line-of-sight darkness shroud (e.g.,
+/// inside a sealed room behind a closed door or rock wall). Hiding the whole
+/// entity hierarchy prevents long swords, staves, limbs, alert marks, and
+/// procedural chains/halberds from poking visibly into lit hallways!
+#[derive(Component)]
+pub struct Shrouded {
+    hid_vis: bool,
+}
+
+#[allow(clippy::type_complexity)]
+fn shroud_creatures(
+    mut commands: Commands,
+    shroud: Res<crate::light::VisibilityShroud>,
+    mut q: Query<
+        (Entity, &Kinematics, &mut Visibility, Option<&Shrouded>),
+        (
+            With<Creature>,
+            Without<player::LocalPlayer>,
+            Without<body::rise::Assembling>,
+            Without<body::emerge::Emerging>,
+            Without<Disguised>,
+        ),
+    >,
+) {
+    for (e, k, mut vis, shrouded) in &mut q {
+        let p = k.body.pos;
+        let hy = k.body.half.y * 0.65;
+        let v = shroud
+            .at(p)
+            .max(shroud.at(Vec2::new(p.x, p.y + hy)))
+            .max(shroud.at(Vec2::new(p.x, p.y - hy)));
+        match shrouded {
+            None if v < 0.08 => {
+                let hid_vis = *vis != Visibility::Hidden;
+                if hid_vis {
+                    *vis = Visibility::Hidden;
+                }
+                commands.entity(e).insert(Shrouded { hid_vis });
+            }
+            Some(s) if v >= 0.10 => {
+                if s.hid_vis {
+                    *vis = Visibility::Inherited;
+                }
+                commands.entity(e).remove::<Shrouded>();
+            }
+            _ => {}
+        }
+    }
+}
 
 /// Goes through rock and everything (a wraith): it moves as its velocity
 /// says, no gravity, nothing in the way (its own code steers it).
@@ -681,9 +732,63 @@ pub fn free_spot(world: &platypus_sim::World, center: Vec2, half: Vec2, reach: i
 
 const DT: f32 = (1.0 / TICK_HZ) as f32;
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum AttackStyle {
+    /// Armed melee swing with explicit reach (skeletons, zombies, orcs, trolls).
+    Swing(f32),
+    /// Active strike/bite moves from `moves.ron` (spiders, mimics, centipedes, crabs).
+    MoveStrike,
+    /// Pure body-contact `Touch` attacker (rats, slimes, spiderlings): must be
+    /// able to reach flush body contact (`half_a + half_b`) so its bite/bump lands!
+    TouchOnly,
+    /// Ranged / caster / non-melee.
+    Other,
+}
+
+/// Compute the center-to-center player-vs-enemy separation distance tailored to
+/// the enemy's actual attack class so:
+/// - Armed fighters (skeletons, zombies) fight at natural blade/claw range
+///   without ever being held outside their own swing reach;
+/// - Pure `Touch` attackers (rats, slimes, spiderlings) can always reach flush
+///   contact (`half_a + half_b - 0.5 <= half_a + half_b + 0.75`) to bite/bump
+///   while still never walking dead-center inside the player's torso!
+fn combat_spacing(
+    p_half: Vec2,
+    e_half: Vec2,
+    e_facing_player: bool,
+    style: AttackStyle,
+) -> f32 {
+    let body_sum = p_half.x + e_half.x;
+    match style {
+        AttackStyle::TouchOnly => (body_sum - 0.5).max(4.0),
+        AttackStyle::MoveStrike => body_sum + 8.5,
+        AttackStyle::Swing(reach) => {
+            let p_front = p_half.x + 6.0;
+            let hunched = e_half.x <= 5.0 && e_half.y >= 8.0 && e_half.y <= 11.5;
+            let e_front = if e_facing_player && hunched {
+                e_half.x + 11.5
+            } else if e_facing_player {
+                (e_half.x + 9.5).max(e_half.x * 2.1)
+            } else {
+                e_half.x + 5.5
+            };
+            let visual = p_front + e_front;
+            // Never exceed the enemy's own swing reach (with 3 cells margin)!
+            visual.min((reach - 3.0).max(body_sum + 2.0))
+        }
+        AttackStyle::Other => {
+            let p_front = p_half.x + 6.0;
+            let e_front = if e_facing_player { (e_half.x + 8.5).max(e_half.x * 1.8) } else { e_half.x + 5.0 };
+            p_front + e_front
+        }
+    }
+}
+
 /// Hybrid Soft Separation + Dash-Through:
-/// - Keeps grounded hostile enemies cleanly face-to-face with the player and fans
-///   packs of enemies out into a readable frontline instead of overlapping blobs.
+/// - Keeps grounded hostile enemies cleanly face-to-face with the player at a
+///   distance derived from how each enemy actually attacks (blade reach for
+///   armed humanoids, strike reach for beasts, flush contact for touch critters).
+/// - Fans enemy packs out into a readable frontline instead of overlapping blobs.
 /// - Never hard-pins or corner-traps: dashing (`is_dashing`), dodge i-frames,
 ///   jumping over heads, friendly NPCs, and flyers/phasing spirits pass freely,
 ///   and wall checks guarantee separation never shoves anyone into solid terrain.
@@ -700,6 +805,7 @@ fn separate_creatures(
             Has<moves::Held>,
             Has<player::LocalPlayer>,
             Option<&crate::combat::Invulnerable>,
+            (Option<&brain::hunter::Hunter>, Option<&moves::Moves>, Has<crate::combat::Touch>),
         ),
         (
             With<Creature>,
@@ -724,15 +830,29 @@ fn separate_creatures(
         wall_r: bool,
         team: Team,
         player: bool,
+        style: AttackStyle,
     }
     let mut list: Vec<Entry> = Vec::new();
-    for (e, k, team, stats, phasing, held, is_player, inv) in &q {
+    for (e, k, team, stats, phasing, held, is_player, inv, (hunter, mv, has_touch)) in &q {
         if phasing || held || stats.0.fly_speed > 0.0 {
             continue;
         }
         if k.loco.is_dashing() || inv.is_some_and(|i| i.dodge) {
             continue;
         }
+        let style = if is_player {
+            AttackStyle::Other
+        } else if let Some(brain::hunter::Attack::Swing { reach, .. }) = hunter.map(|h| &h.attack)
+            && *reach > 0.0
+        {
+            AttackStyle::Swing(*reach)
+        } else if mv.is_some_and(|m| m.has_moves()) {
+            AttackStyle::MoveStrike
+        } else if has_touch {
+            AttackStyle::TouchOnly
+        } else {
+            AttackStyle::Other
+        };
         list.push(Entry {
             e,
             pos: k.body.pos,
@@ -743,6 +863,7 @@ fn separate_creatures(
             wall_r: k.loco.contacts.wall_right,
             team: *team,
             player: is_player,
+            style,
         });
     }
     if list.len() < 2 {
@@ -802,37 +923,19 @@ fn separate_creatures(
                 -1.0
             };
 
-            // True visual-width spacing: accounts for 44–60px wide humanoid sprites,
-            // outstretched zombie heads/claws, and raised sword guards so bodies
-            // fight at clean blade-clash distance (~26–28 cells for humanoids, ~21
-            // for small critters) instead of overlapping or leaning into each other.
-            let visual_front = |e: &Entry, toward_other: f32| -> f32 {
-                if e.player {
-                    e.half.x + 6.0
-                } else {
-                    let facing_other = e.facing * toward_other > 0.0;
-                    let hunched = e.half.x <= 5.0 && e.half.y >= 8.0 && e.half.y <= 11.5;
-                    let small = e.half.x <= 4.0 && e.half.y <= 7.5;
-                    if small {
-                        e.half.x + 6.5
-                    } else if facing_other && hunched {
-                        // 60px-wide hunched zombies project their head & arms far forward.
-                        e.half.x + 11.5
-                    } else if facing_other {
-                        (e.half.x + 9.5).max(e.half.x * 2.1)
-                    } else {
-                        e.half.x + 5.5
-                    }
-                }
-            };
             let spacing = if enemy_on_player_head {
                 a.half.x + b.half.x + 7.0
             } else if player_vs_enemy {
-                visual_front(a, sign) + visual_front(b, -sign)
+                let (p, en, e_toward_p) = if a.player { (a, b, -sign) } else { (b, a, sign) };
+                combat_spacing(p.half, en.half, en.facing * e_toward_p > 0.0, en.style)
             } else if both_enemies {
-                // Keep packs of enemies spaced out into a readable frontline
-                // (~28–32 cells for humanoids) instead of stacking into a blob!
-                (a.half.x + b.half.x) * 2.1 + 9.0
+                if a.style == AttackStyle::TouchOnly && b.style == AttackStyle::TouchOnly {
+                    // Tight lively pack spacing for rats/slimes/spiderlings.
+                    a.half.x + b.half.x + 5.0
+                } else {
+                    // Keep armed humanoid packs spaced into a readable frontline (~28–32 cells).
+                    (a.half.x + b.half.x) * 2.1 + 9.0
+                }
             } else {
                 (a.half.x + b.half.x) * 0.9
             };
@@ -1436,5 +1539,39 @@ pub(crate) fn interpolate(time: Res<Time<Fixed>>, virt: Res<Time<Virtual>>, mut 
             e.0 = if e.0 < 0.0 { (e.0 + go).min(0.0) } else { (e.0 - go).max(0.0) };
             tf.translation.y += e.0;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn separation_never_prevents_touch_or_strike_enemies_from_hitting_player() {
+        let player = Vec2::new(5.5, 14.5);
+        // Pure Touch attackers (rats, lithe rats, slimes, spiderlings):
+        // combat::touch triggers at <= half_a + half_b + 0.75.
+        for (name, half) in [
+            ("rat", Vec2::new(12.0, 6.0)),
+            ("rat_lithe", Vec2::new(7.0, 5.5)),
+            ("slime", Vec2::new(10.5, 7.5)),
+            ("spiderling", Vec2::new(4.0, 3.0)),
+        ] {
+            let s = combat_spacing(player, half, true, AttackStyle::TouchOnly);
+            let touch_max = player.x + half.x + 0.75;
+            assert!(s <= touch_max - 1.0, "{name} spacing ({s}) must stay strictly inside touch hitbox ({touch_max})");
+            assert!(s >= player.x + half.x - 1.0, "{name} spacing ({s}) must keep flush contact without center overlap");
+        }
+        // Move-strike beasts (spiders, mimics, centipedes):
+        let spider_s = combat_spacing(player, Vec2::new(12.0, 9.0), true, AttackStyle::MoveStrike);
+        assert!(spider_s < 20.0 + 10.0 + player.x, "spider bite must reach past spacing ({spider_s})");
+        let mimic_s = combat_spacing(player, Vec2::new(8.0, 8.0), true, AttackStyle::MoveStrike);
+        assert!(mimic_s < 9.0 + 10.0 + player.x, "mimic chomp must reach past spacing ({mimic_s})");
+
+        // Armed humanoids (skeletons, zombies): wide visual stance yet strictly inside swing reach!
+        let skel_s = combat_spacing(player, Vec2::new(5.5, 14.5), true, AttackStyle::Swing(34.0));
+        assert!(skel_s >= 24.0 && skel_s <= 31.0, "skeleton fights at clean sword range ({skel_s})");
+        let zomb_s = combat_spacing(player, Vec2::new(4.5, 9.5), true, AttackStyle::Swing(29.0));
+        assert!(zomb_s >= 24.0 && zomb_s <= 26.5, "zombie fights at clean claw range ({zomb_s})");
     }
 }
