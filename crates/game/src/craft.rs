@@ -68,6 +68,26 @@ pub struct StationDef {
     /// How big that fire is (a torch's 1).
     #[serde(default)]
     pub flame_share: Option<f32>,
+    /// Can be smashed in one satisfying weapon swing or explosion (crates,
+    /// barrels, pots), scattering tumbling wood/clay debris and occasional loot.
+    #[serde(default)]
+    pub breakable: bool,
+}
+
+/// Marks a station placed by the player (so smashing a player-placed decorative
+/// crate/barrel returns its item instead of rolling dungeon loot).
+#[derive(Component)]
+pub struct PlayerPlaced;
+
+/// Tumbling plank / barrel-stave / iron-hoop / clay shard launched when a
+/// breakable prop shatters; bounces cleanly off floors and fades out.
+#[derive(Component)]
+struct PropShard {
+    vel: Vec2,
+    omega: f32,
+    age: f32,
+    life: f32,
+    rgb: [f32; 3],
 }
 
 /// How near a campfire you rest by it (cells).
@@ -171,6 +191,16 @@ impl Crafting {
     /// A station set down with its feet at `feet` (`flip`: mirrored,
     /// facing left).
     pub fn spawn(&self, commands: &mut Commands, kind: usize, feet: Vec2, flip: bool) {
+        self.spawn_inner(commands, kind, feet, flip, false);
+    }
+
+    /// A station placed by the player (breaking a decorative crate/barrel
+    /// returns its item instead of rolling dungeon loot).
+    pub fn spawn_placed(&self, commands: &mut Commands, kind: usize, feet: Vec2, flip: bool) {
+        self.spawn_inner(commands, kind, feet, flip, true);
+    }
+
+    fn spawn_inner(&self, commands: &mut Commands, kind: usize, feet: Vec2, flip: bool, placed: bool) {
         let def = &self.stations[kind];
         let (w, h) = def.size();
         let size = Vec2::new(w as f32, h as f32);
@@ -182,6 +212,9 @@ impl Crafting {
             Sprite { flip_x: flip, ..Sprite::from_image(self.art[kind].clone()) },
             Transform::from_translation(centre.extend(if def.mount == Mount::Wall { Z - 0.4 } else { Z })),
         ));
+        if placed {
+            e.insert(PlayerPlaced);
+        }
         // (Hung or on a wall: it stays where it's put.)
         if def.mount == Mount::Floor {
             e.insert(Thrown { bounce: 0.0, slide: 0.75 });
@@ -314,8 +347,9 @@ impl Plugin for CraftPlugin {
         app.insert_resource(Crafting { reach: file.reach, stations: file.stations, recipes: file.recipes, art: Vec::new(), watch: Watched::new(path) })
             .add_systems(Startup, make_art)
             .add_message::<CraftRequest>()
-            .add_systems(Update, (reload, craft))
-            .add_systems(FixedUpdate, rest.in_set(crate::world::TickSet::Bodies));
+            .add_systems(Update, (reload, craft, fly_shards))
+            .add_systems(FixedUpdate, rest.in_set(crate::world::TickSet::Bodies))
+            .add_systems(FixedUpdate, smash_props.after(crate::combat::Hits).in_set(crate::world::TickSet::Bodies));
     }
 }
 
@@ -408,6 +442,247 @@ fn craft(
         }
         *progress.crafted.entry(r.makes.clone()).or_default() += 1;
         info!("crafted {} x{}", r.makes, r.count);
+    }
+}
+
+/// Smash breakable props (crates, barrels, potted plants) on weapon swings or
+/// explosions: launches tumbling oak planks / barrel hoops / clay shards,
+/// splinter & dust bursts, crisp layered SFX, and occasional rewarding loot
+/// (glittering gold coins, a pulsing heart, or handy dungeon supplies).
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn smash_props(
+    mut commands: Commands,
+    crafting: Res<Crafting>,
+    sim: Res<crate::world::SimWorld>,
+    blades: Res<crate::combat::LiveBlades>,
+    mut blasts: MessageReader<crate::fx::Explosion>,
+    stations: Query<(Entity, &Station, &Kinematics, Has<PlayerPlaced>)>,
+    player: Query<&crate::creatures::Health, With<LocalPlayer>>,
+    items: Option<Res<Items>>,
+    mut sparks: ResMut<crate::vfx::Sparks>,
+    mut sounds: MessageWriter<crate::sound::PlaySound>,
+    mut trauma: ResMut<crate::fx::Trauma>,
+    mut gold: ResMut<crate::gold::GoldQueue>,
+    mut hearts: ResMut<crate::hearts::DropHeart>,
+) {
+    let blasts: Vec<crate::fx::Explosion> = blasts.read().copied().collect();
+    if blades.0.is_empty() && blasts.is_empty() {
+        return;
+    }
+    let hp_share = player.single().ok().map_or(1.0, |h| (h.hp / h.max.max(1.0)).clamp(0.0, 1.0));
+    let mut smashed = 0usize;
+
+    for (entity, station, k, placed) in &stations {
+        let Some(def) = crafting.stations.get(station.kind) else { continue };
+        if !def.breakable {
+            continue;
+        }
+        let pos = k.body.pos;
+        let pad = k.body.half + Vec2::splat(3.0);
+
+        // Check weapon swings first (biased along slash direction), then explosions.
+        let mut hit_dir: Option<Vec2> = None;
+        for b in &blades.0 {
+            if b.cells.iter().any(|&c| (c - pos).abs().cmple(pad).all()) {
+                hit_dir = Some(b.dir);
+                break;
+            }
+        }
+        if hit_dir.is_none() {
+            for b in &blasts {
+                if pos.distance(b.at) < b.radius * 1.65 + 14.0 {
+                    hit_dir = Some((pos - b.at).normalize_or(Vec2::Y));
+                    break;
+                }
+            }
+        }
+        let Some(dir) = hit_dir else { continue };
+        smashed += 1;
+
+        let seed = platypus_sim::rng::hash(&[sim.world.seed(), sim.world.tick(), pos.x.to_bits() as u64, pos.y.to_bits() as u64, entity.to_bits()]);
+        let mut rng = platypus_sim::rng::Rng::seeded(&[seed]);
+        let u01 = |r: &mut platypus_sim::rng::Rng| (r.next_u32() % 10_000) as f32 / 10_000.0;
+
+        // 1. Sample rich shard & splinter colors directly from the prop's own palette.
+        let is_pot = def.id == "potted_plant";
+        let shard_palette: Vec<(u8, u8, u8)> = if is_pot {
+            vec![(170, 86, 52), (200, 110, 70), (220, 136, 92), (80, 168, 70), (54, 130, 54)]
+        } else if def.id == "barrel" {
+            vec![(176, 124, 70), (140, 96, 52), (104, 68, 38), (70, 44, 24), (112, 114, 124)]
+        } else {
+            vec![(206, 156, 96), (176, 124, 70), (140, 96, 52), (104, 68, 38), (120, 120, 130)]
+        };
+
+        // 2. Spawn 7–10 physical tumbling boards / barrel staves / clay shards!
+        let n_shards = 7 + (rng.next_u32() % 4) as usize;
+        let bias = Vec2::new(dir.x.clamp(-1.0, 1.0) * 0.75, (dir.y * 0.35 + 0.85).clamp(0.45, 1.2)).normalize_or(Vec2::Y);
+        for i in 0..n_shards {
+            let col = shard_palette[(rng.next_u32() as usize) % shard_palette.len()];
+            let (sw, sh) = if is_pot {
+                if i < 3 { (3.5 + u01(&mut rng) * 2.5, 2.5 + u01(&mut rng) * 2.0) } else { (2.5 + u01(&mut rng) * 2.0, 2.0 + u01(&mut rng) * 1.5) }
+            } else if i % 4 == 3 && def.id == "barrel" {
+                // Dark iron barrel hoop fragment
+                (6.0 + u01(&mut rng) * 3.0, 1.8)
+            } else {
+                // Broken wooden plank / barrel stave
+                (5.5 + u01(&mut rng) * 5.0, 2.0 + u01(&mut rng) * 1.4)
+            };
+            let spread = (u01(&mut rng) - 0.5) * 1.8;
+            let launch = Vec2::from_angle(spread).rotate(bias);
+            let spd = 85.0 + u01(&mut rng) * 145.0;
+            let vel = Vec2::new(launch.x * spd + dir.x * 55.0, (launch.y * spd).abs() + 45.0 + u01(&mut rng) * 65.0);
+            let off = Vec2::new((u01(&mut rng) - 0.5) * k.body.half.x * 1.4, (u01(&mut rng) - 0.5) * k.body.half.y * 1.4);
+            let omega = (u01(&mut rng) - 0.5) * 22.0 + dir.x * 7.0;
+            let life = 1.5 + u01(&mut rng) * 1.0;
+            let rgb = [col.0 as f32 / 255.0, col.1 as f32 / 255.0, col.2 as f32 / 255.0];
+            commands.spawn((
+                PropShard { vel, omega, age: 0.0, life, rgb },
+                Sprite::from_color(Color::srgb(rgb[0], rgb[1], rgb[2]), Vec2::new(sw, sh)),
+                Transform::from_translation((pos + off).extend(Z + 1.2)).with_rotation(Quat::from_rotation_z(u01(&mut rng) * std::f32::consts::TAU)),
+            ));
+        }
+
+        // 3. Flying splinters + billowing old-wood dust puff!
+        let splinters = crate::magic::runes::Emitter {
+            count: 0.0,
+            life: (0.35, 0.85),
+            colors: shard_palette,
+            speed: 145.0,
+            spread: 1.45,
+            gravity: 370.0,
+            drag: 1.5,
+            size: 1.5,
+            jitter: 6.0,
+            glow: false,
+        };
+        let dust = crate::magic::runes::Emitter {
+            count: 0.0,
+            life: (0.45, 1.05),
+            colors: vec![(190, 176, 154), (156, 144, 126), (124, 114, 102)],
+            speed: 42.0,
+            spread: std::f32::consts::PI,
+            gravity: -14.0,
+            drag: 3.2,
+            size: 2.3,
+            jitter: 7.0,
+            glow: false,
+        };
+        sparks.emit(&splinters, 28, pos, bias, Vec2::new(dir.x * 45.0, 25.0));
+        sparks.emit(&dust, 15, pos, Vec2::Y, Vec2::ZERO);
+
+        // 4. Crisp layered smash audio + light tactile camera bump!
+        let p_var = 0.92 + u01(&mut rng) * 0.24;
+        if is_pot {
+            sounds.write(crate::sound::PlaySound::at("break", pos).pitch(1.38 * p_var).volume(0.85));
+        } else {
+            sounds.write(crate::sound::PlaySound::at("break", pos).pitch(0.95 * p_var).volume(0.90));
+            sounds.write(crate::sound::PlaySound::at("mine_wood", pos).pitch(0.88 * p_var).volume(0.85));
+        }
+        trauma.0 = (trauma.0 + 0.055).min(0.45);
+
+        // 5. Loot! Player-placed decorative props return their item; world props
+        //    occasionally burst out gold, a heart, or handy dungeon supplies (~42% total).
+        if placed {
+            if let Some(items) = items.as_deref()
+                && let Some(id) = items.id(&def.id)
+            {
+                crate::hands::spawn_drop(&mut commands, items, pos, Stack::new(id, 1));
+            }
+        } else {
+            let roll = u01(&mut rng);
+            // Higher chance of a clutch heart when injured (0% at full HP).
+            let heart_odds = if hp_share >= 0.96 {
+                0.0
+            } else if hp_share < 0.50 {
+                0.22
+            } else {
+                0.11
+            };
+            let gold_odds = 0.22;
+            let supply_odds = 0.10;
+            if roll < heart_odds {
+                let golden = hp_share < 0.35 && u01(&mut rng) < 0.20;
+                hearts.0.push((pos + Vec2::Y * 4.0, golden));
+            } else if roll < heart_odds + gold_odds {
+                let coins = 7 + (rng.next_u32() % 13);
+                gold.burst.push((pos + Vec2::Y * 3.0, coins));
+                sounds.write(crate::sound::PlaySound::at("gold", pos).pitch(1.0 + u01(&mut rng) * 0.14).volume(0.65));
+            } else if roll < heart_odds + gold_odds + supply_odds
+                && let Some(items) = items.as_deref()
+            {
+                let pick = u01(&mut rng);
+                let (item_id, count) = if pick < 0.36 {
+                    ("torch", 1 + (rng.next_u32() % 2))
+                } else if pick < 0.68 {
+                    ("arrow", 3 + (rng.next_u32() % 4))
+                } else if pick < 0.84 {
+                    ("healroot", 1)
+                } else if pick < 0.94 {
+                    ("bomb", 1)
+                } else {
+                    ("small_health_potion", 1)
+                };
+                if let Some(id) = items.id(item_id) {
+                    crate::hands::spawn_drop(&mut commands, items, pos + Vec2::Y * 4.0, Stack::new(id, count));
+                }
+            }
+        }
+
+        commands.entity(entity).despawn();
+    }
+    let _ = smashed;
+}
+
+/// Simulate tumbling wood boards, barrel hoops, and clay shards bouncing off
+/// dungeon floors and fading cleanly after resting.
+fn fly_shards(
+    mut commands: Commands,
+    time: Res<Time>,
+    sim: Res<crate::world::SimWorld>,
+    mut q: Query<(Entity, &mut PropShard, &mut Transform, &mut Sprite)>,
+) {
+    let dt = time.delta_secs().min(0.05);
+    for (e, mut s, mut tf, mut sp) in &mut q {
+        s.age += dt;
+        if s.age >= s.life {
+            commands.entity(e).despawn();
+            continue;
+        }
+        s.vel.y -= 480.0 * dt;
+        s.vel.x *= (1.0 - 0.6 * dt).max(0.0);
+        let cur = tf.translation.truncate();
+        let nx = cur.x + s.vel.x * dt;
+        let ny = cur.y + s.vel.y * dt;
+
+        // Simple solid-cell bounce off floor & walls so planks clatter onto the floor!
+        let hit_x = sim.world.is_solid(platypus_sim::CellPos::from_world(nx, cur.y));
+        if hit_x {
+            s.vel.x = -s.vel.x * 0.45;
+            s.omega = -s.omega * 0.6;
+        } else {
+            tf.translation.x = nx;
+        }
+        let hit_y = sim.world.is_solid(platypus_sim::CellPos::from_world(tf.translation.x, ny));
+        if hit_y {
+            if s.vel.y < -35.0 {
+                s.vel.y = -s.vel.y * 0.36;
+                s.vel.x *= 0.72;
+                s.omega *= 0.65;
+            } else {
+                s.vel.y = 0.0;
+                s.vel.x *= (1.0 - 8.0 * dt).max(0.0);
+                s.omega *= (1.0 - 10.0 * dt).max(0.0);
+            }
+        } else {
+            tf.translation.y = ny;
+        }
+        tf.rotate_z(s.omega * dt);
+
+        let fade_start = s.life * 0.62;
+        if s.age > fade_start {
+            let a = (1.0 - (s.age - fade_start) / (s.life - fade_start)).clamp(0.0, 1.0);
+            sp.color = Color::srgba(s.rgb[0], s.rgb[1], s.rgb[2], a);
+        }
     }
 }
 

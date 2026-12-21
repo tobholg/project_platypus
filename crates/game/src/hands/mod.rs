@@ -906,7 +906,7 @@ fn use_hands(
             let tried = crafting.try_place(&sim.world, cursor, kind).within(from, PLACE_REACH);
             let Some(feet) = set_down(&mut commands, &mut sim, &items, &tried, &mut toasts) else { return };
             // (Facing you: the pictures face right.)
-            crafting.spawn(&mut commands, kind, feet, from.x < feet.x);
+            crafting.spawn_placed(&mut commands, kind, feet, from.x < feet.x);
             inv.take(slot, 1);
         }
         Use::Door if clicked => {

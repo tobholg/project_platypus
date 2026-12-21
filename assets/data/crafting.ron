@@ -317,7 +317,7 @@
                 "oLllldoooooooooooooooooooooooooooooooooooLlldo",
                 "oLllldo.................................oLlldo",
             ], bed: true),
-        (id: "barrel", name: "Barrel",
+        (id: "barrel", name: "Barrel", breakable: true,
             palette: {'o': (30, 20, 12), 'L': (176, 124, 70), 'l': (140, 96, 52), 'd': (104, 68, 38), 'D': (70, 44, 24), 'i': (64, 64, 72), 'I': (120, 120, 130)},
             art: [
                 "...oooooooooooo...",
@@ -344,7 +344,7 @@
                 "..oldLlldLlldLlo..",
                 "...oooooooooooo...",
             ]),
-        (id: "crate", name: "Crate",
+        (id: "crate", name: "Crate", breakable: true,
             palette: {'o': (30, 20, 12), 'H': (206, 156, 96), 'L': (176, 124, 70), 'l': (140, 96, 52), 'd': (104, 68, 38), 'D': (70, 44, 24), 'I': (120, 120, 130)},
             art: [
                 "ooooooooooooooooooo",
@@ -367,7 +367,7 @@
                 "odddddddddddddddddo",
                 "ooooooooooooooooooo",
             ]),
-        (id: "potted_plant", name: "Potted plant",
+        (id: "potted_plant", name: "Potted plant", breakable: true,
             palette: {'o': (24, 20, 14), 'T': (170, 86, 52), 'U': (200, 110, 70), 'u': (220, 136, 92), 'G': (54, 130, 54), 'g': (80, 168, 70), 'K': (36, 92, 40)},
             art: [
                 "........o.........",
