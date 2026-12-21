@@ -256,9 +256,9 @@
             colors: [(70, 90, 92), (90, 200, 196), (120, 240, 226), (170, 255, 244)]),
         (name: "glowworm_silk", kind: Plant, hangs: true, density: 20, hardness: 1, flammability: 40, ignites_at: 250, burn_time: 6, opacity: 6, glow: (4, 24, 28), pulse: 140,
             colors: [(40, 60, 62), (70, 150, 146), (110, 220, 210), (180, 255, 246)]),
-        // Crystal caves: crystals grow into the chambers and stud the walls.
+        // Crystal caves & outcrops: smoky dark-fantasy quartz with crisp ice-white specular facets.
         (name: "crystal", loot: Gem,     kind: Static, density: 2650, hardness: 70, crumbles_into: "gravel", glow: (18, 30, 42), opacity: 10, optics: (ior: 1.55, disperse: 0.45, reflect: 0.05, tint: (230, 238, 255), mirror: true), shimmer: 255,
-            colors: [(140, 200, 240), (180, 230, 255), (225, 245, 255), (205, 185, 250)]),
+            colors: [(58, 72, 108), (94, 128, 182), (144, 188, 228), (198, 226, 250), (244, 249, 255)]),
         // Toxic grottos: a glowing crust over the rock (acid in the pools). What
         // the acid has already left: it eats no further (inert), so the pools stay.
         (name: "toxic_crust", kind: Static, density: 2200, hardness: 30, inert: true, crumbles_into: "gravel", glow: (6, 22, 3),

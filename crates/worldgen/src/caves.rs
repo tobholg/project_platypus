@@ -109,13 +109,8 @@ impl Area {
     }
 }
 
-/// A crystal growing into a chamber: a triangle from its base on the wall
-/// to its tip.
-#[derive(Clone, Debug)]
-pub struct Spike {
-    pub base: [(f32, f32); 2],
-    pub tip: (f32, f32),
-}
+/// A crystal cluster growing into a chamber (`crate::crystal::Cluster`).
+pub type CrystalCluster = crate::crystal::Cluster;
 
 /// A chamber's room, floor to ceiling, as its ellipse has it, that a
 /// mushroom can count on: the real, ragged walls (0.68 to 1.32 of its
@@ -186,7 +181,7 @@ pub struct Chamber {
     pub pool: Option<(Pool, f32)>,
     /// The underground biome it's in, if any.
     pub zone: Option<Zone>,
-    pub spikes: Vec<Spike>,
+    pub crystals: Vec<CrystalCluster>,
     pub mushrooms: Vec<Mushroom>,
     pub shelves: Vec<Shelf>,
     /// One of the start valley's caverns (something's: `lairs`).
@@ -286,8 +281,11 @@ pub struct Caves {
 /// What grows out of a cave's wall.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Growth {
-    /// A crystal hanging into a chamber (or standing in it).
-    Crystal,
+    /// A faceted crystal prism hanging into or jutting out of a chamber (with
+    /// its structural 3D facet shade).
+    Crystal(u8),
+    /// Dark fractured mineral root collar anchoring a crystal bouquet into rock.
+    CrystalCollar,
     /// A bracket fungus (a platform).
     Shelf,
     /// A rock ledge in a steep tunnel.
@@ -533,7 +531,7 @@ impl Caves {
                 }
                 let (kx, ky) = key(x, y);
                 grid.entry((kx, ky)).or_default().push(chambers.len());
-                chambers.push(Chamber { x, y, rx, ry, pool: None, zone: None, spikes: Vec::new(), mushrooms: Vec::new(), shelves: Vec::new(), start: true, roof: None, gas: None });
+                chambers.push(Chamber { x, y, rx, ry, pool: None, zone: None, crystals: Vec::new(), mushrooms: Vec::new(), shelves: Vec::new(), start: true, roof: None, gas: None });
                 break;
             }
         }
@@ -583,7 +581,7 @@ impl Caves {
                 p => p,
             };
             grid.entry((kx, ky)).or_default().push(chambers.len());
-            chambers.push(Chamber { x, y, rx, ry, pool, zone, spikes: Vec::new(), mushrooms: Vec::new(), shelves: Vec::new(), start: false, roof: None, gas: None });
+            chambers.push(Chamber { x, y, rx, ry, pool, zone, crystals: Vec::new(), mushrooms: Vec::new(), shelves: Vec::new(), start: false, roof: None, gas: None });
         }
 
         // Great lake halls, each inside one stretch of the water table (one
@@ -878,34 +876,92 @@ impl Caves {
                 ways[b as usize].push((q1.1 - q0.1).atan2(q1.0 - q0.0));
             }
         }
-        for (c, ways) in chambers.iter_mut().zip(&ways) {
+        let rim = Perlin::new((seed as u32) ^ 0xC0FE);
+        for (ci, (c, ways)) in chambers.iter_mut().zip(&ways).enumerate() {
             match c.zone {
                 Some(Zone::Crystal) => {
-                    // Straight down from the ceiling, mostly; a few short ones
-                    // up from the floor (they're in the way there).
-                    for _ in 0..(5.0 + c.rx / 15.0) as usize {
-                        let u = range(&mut rng, (-0.8, 0.8));
-                        let ceiling = unit(&mut rng) < 0.8;
-                        let h = (1.0 - u * u).sqrt();
-                        let a = if ceiling { (h).atan2(u) } else { (-h).atan2(u) };
+                    // Radiating hexagonal quartz bouquets sprouting organically
+                    // from ceilings (~52%), side walls (~30%), and floors (~18%),
+                    // anchored directly on the chamber's ragged rim!
+                    let clusters = (4.0 + (c.rx + c.ry) / 26.0) as usize;
+                    let k = ((c.rx + c.ry) as f64 / 2.0 / 90.0).max(0.8);
+                    for _ in 0..clusters {
+                        let pick = unit(&mut rng);
+                        let ang = if pick < 0.52 {
+                            // Ceiling chandelier arc
+                            range(&mut rng, (0.35, std::f32::consts::PI - 0.35))
+                        } else if pick < 0.82 {
+                            // Splayed side wall prism fan (left or right)
+                            if unit(&mut rng) < 0.5 {
+                                range(&mut rng, (-0.32, 0.32))
+                            } else {
+                                std::f32::consts::PI + range(&mut rng, (-0.32, 0.32))
+                            }
+                        } else {
+                            // Compact floor crystal rosette
+                            -std::f32::consts::FRAC_PI_2 + range(&mut rng, (-0.75, 0.75))
+                        };
                         let clear = ways.iter().all(|w| {
-                            let d = (a - w).rem_euclid(std::f32::consts::TAU);
-                            d.min(std::f32::consts::TAU - d) > 0.4
+                            let d = (ang - w).rem_euclid(std::f32::consts::TAU);
+                            d.min(std::f32::consts::TAU - d) > 0.42
                         });
                         if !clear {
                             continue;
                         }
-                        let x = c.x + c.rx * u;
-                        // (From deep enough in the rock that the ragged edge
-                        // can't leave its root hanging.)
-                        let (wall, room) = (c.ry * h * 1.33, 2.0 * c.ry * h);
-                        let (base_y, len, half) = if ceiling {
-                            (c.y + wall, -(c.ry * h * 0.33 + room * range(&mut rng, (0.25, 0.5))), range(&mut rng, (3.75, 10.5)))
+                        let (dx, dy) = (ang.cos(), ang.sin());
+                        let a64 = ang as f64;
+                        let n = rim.get([a64.cos() * k, a64.sin() * k, ci as f64 * 0.37]) * 0.85
+                            + rim.get([a64.cos() * k * 2.5, a64.sin() * k * 2.5, ci as f64 * 0.37 + 9.1]) * 0.15;
+                        let rim_r = 1.0 + 0.32 * n as f32;
+                        let wx = c.x + c.rx * dx * rim_r;
+                        let wy = c.y + c.ry * dy * rim_r;
+                        // Inward normal pointing into the open chamber.
+                        let (ix, iy) = (-dx / c.rx.max(1.0), -dy / c.ry.max(1.0));
+                        let ilen = ix.hypot(iy).max(1e-4);
+                        let axis = (ix / ilen, iy / ilen);
+                        let room = (c.rx.min(c.ry) * 1.65).max(24.0);
+                        let (main_len, main_half, sec, back) = if pick < 0.52 {
+                            // Hanging ceiling chandelier
+                            (
+                                (room * range(&mut rng, (0.24, 0.48))).clamp(18.0, 56.0),
+                                range(&mut rng, (4.2, 8.8)),
+                                2 + (rng.next_u32() % 3) as usize,
+                                2 + (rng.next_u32() % 3) as usize,
+                            )
+                        } else if pick < 0.82 {
+                            // Wall-mounted splayed prism fan
+                            (
+                                (room * range(&mut rng, (0.18, 0.36))).clamp(15.0, 38.0),
+                                range(&mut rng, (3.4, 6.8)),
+                                2 + (rng.next_u32() % 2) as usize,
+                                2 + (rng.next_u32() % 2) as usize,
+                            )
                         } else {
-                            (c.y - wall, c.ry * h * 0.33 + room * range(&mut rng, (0.06, 0.14)), range(&mut rng, (3.0, 6.0)))
+                            // Floor crystal rosette (compact so movement stays smooth)
+                            (
+                                (room * range(&mut rng, (0.12, 0.24))).clamp(11.0, 24.0),
+                                range(&mut rng, (3.0, 5.6)),
+                                2 + (rng.next_u32() % 2) as usize,
+                                2 + (rng.next_u32() % 2) as usize,
+                            )
                         };
-                        let tip = (x + range(&mut rng, (-0.12, 0.12)) * len.abs(), base_y + len);
-                        c.spikes.push(Spike { base: [(x - half, base_y), (x + half, base_y)], tip });
+                        let anchor = (wx - axis.0 * 2.0, wy - axis.1 * 2.0);
+                        let root_cell = ((wx - axis.0 * 5.0) as i32, (wy - axis.1 * 5.0) as i32);
+                        let collar_rx = main_half * 1.9 + 2.5;
+                        let collar_ry = main_half * 1.3 + 2.0;
+                        c.crystals.push(CrystalCluster::build_bouquet(
+                            &mut rng,
+                            anchor,
+                            root_cell,
+                            axis,
+                            main_len,
+                            main_half,
+                            collar_rx,
+                            collar_ry,
+                            sec,
+                            back,
+                            false,
+                        ));
                     }
                 }
                 Some(Zone::Fungal) => {
@@ -999,7 +1055,7 @@ impl Caves {
                 }
             }
         }
-        let mut caves = Caves { areas, halls, seas: g.seas.to_vec(), chambers, tunnels, pockets: Vec::new(), bins, pocket_bins: HashMap::new(), rim: Perlin::new((seed as u32) ^ 0xC0FE) };
+        let mut caves = Caves { areas, halls, seas: g.seas.to_vec(), chambers, tunnels, pockets: Vec::new(), bins, pocket_bins: HashMap::new(), rim };
         caves.settle();
         caves.perch(seed, g);
         caves
@@ -1269,9 +1325,14 @@ impl Caves {
             {
                 seam = true;
             }
-            if let Some(s) = c.spikes.iter().find(|s| in_triangle(p, s.base[0], s.base[1], s.tip)) {
-                let root = ((s.base[0].0 + s.base[1].0) / 2.0, (s.base[0].1 + s.base[1].1) / 2.0);
-                return Some(Open::Grown { what: Growth::Crystal, root: (root.0 as i32, root.1 as i32), inside });
+            for cl in &c.crystals {
+                if let Some(hit) = cl.sample_fg(p.0, p.1) {
+                    let what = match hit {
+                        crate::crystal::ClusterHit::Crystal(shade) => Growth::Crystal(shade),
+                        crate::crystal::ClusterHit::Collar => Growth::CrystalCollar,
+                    };
+                    return Some(Open::Grown { what, root: cl.root, inside });
+                }
             }
             if !inside {
                 continue;
@@ -1325,6 +1386,25 @@ impl Caves {
         loose.or(seam.then_some(Open::Seam)).or(lining.then_some(Open::Lining))
     }
 
+    /// Recessed background crystal prisms behind cave crystal bouquets: returns
+    /// `(facet_shade, root_cell)` so `background_of` can render 3D geode depth.
+    pub fn crystal_bg_at(&self, x: i32, y: i32) -> Option<(u8, (i32, i32))> {
+        let (chambers, _) = self.bins.get(&(x.div_euclid(CHUNK), y.div_euclid(CHUNK)))?;
+        let (xf, yf) = (x as f32 + 0.5, y as f32 + 0.5);
+        for &i in chambers {
+            let c = &self.chambers[i as usize];
+            if c.crystals.is_empty() {
+                continue;
+            }
+            for cl in &c.crystals {
+                if let Some(shade) = cl.sample_bg(xf, yf) {
+                    return Some((shade, cl.root));
+                }
+            }
+        }
+        None
+    }
+
     /// A chamber's ragged edge in the direction (dx, dy) from its middle (in
     /// its radii): 0.7 … 1.3. Measured around the outline, so a chamber is
     /// open all the way from its middle to its edge: no rock inside it.
@@ -1337,14 +1417,6 @@ impl Caves {
         let n = self.rim.get([a.cos() * k, a.sin() * k, i as f64 * 0.37]) * 0.85 + self.rim.get([a.cos() * k * 2.5, a.sin() * k * 2.5, i as f64 * 0.37 + 9.1]) * 0.15;
         1.0 + 0.32 * n as f32
     }
-}
-
-fn in_triangle(p: (f32, f32), a: (f32, f32), b: (f32, f32), c: (f32, f32)) -> bool {
-    let side = |p: (f32, f32), a: (f32, f32), b: (f32, f32)| (b.0 - a.0) * (p.1 - a.1) - (b.1 - a.1) * (p.0 - a.0);
-    let (d1, d2, d3) = (side(p, a, b), side(p, b, c), side(p, c, a));
-    let neg = d1 < 0.0 || d2 < 0.0 || d3 < 0.0;
-    let pos = d1 > 0.0 || d2 > 0.0 || d3 > 0.0;
-    !(neg && pos)
 }
 
 /// Steep tunnels get a ledge now and then: in each `LEDGE_EVERY` cells up

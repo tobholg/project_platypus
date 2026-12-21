@@ -12,6 +12,7 @@ use platypus_sim::{BLOCK, CHUNK, CHUNK_AREA, Cell, CellPos, Chunk, ChunkPos, Cli
 pub mod arena;
 pub mod biome;
 pub mod caves;
+pub mod crystal;
 pub mod flora;
 pub mod islands;
 pub mod space;
@@ -1520,6 +1521,17 @@ impl TerrainGen {
             return (i.air, None);
         }
         let depth = self.surface_at(x) - y;
+        if depth <= 14
+            && let Some(shade) = self.plan.spire_bg_at(x, y)
+        {
+            return (i.crystal, Some(shade));
+        }
+        if depth > 24
+            && let Some((shade, root)) = self.plan.caves.crystal_bg_at(x, y)
+            && self.rooted(root)
+        {
+            return (i.crystal, Some(shade));
+        }
         if depth > 24
             && let Some((m, foot)) = self.plan.caves.mushroom_at(x, y)
             && self.rooted(foot)
@@ -1742,9 +1754,19 @@ impl TerrainGen {
         // The ground's own temperature: snow and ice where it's freezing.
         let cold = plan.climate.ambient(x, surface) <= 0;
         if depth <= 0 {
-            // A crystal spire standing on the land (the optics arc).
-            if plan.spire_at(x, y) {
-                return i.crystal;
+            // An erupted crystal outcrop (faceted hexagonal prisms + fractured
+            // dark mineral collar mound: the optics arc).
+            if let Some(hit) = plan.spire_cell_at(x, y) {
+                return match hit {
+                    crystal::ClusterHit::Crystal(_) => i.crystal,
+                    crystal::ClusterHit::Collar => {
+                        if hash(&[plan.seed, 0xC011, (x >> 1) as u64, (y >> 1) as u64]).is_multiple_of(4) {
+                            i.slate
+                        } else {
+                            i.basalt
+                        }
+                    }
+                };
             }
             if let Some(w) = plan.water_at(x)
                 && y < w
@@ -2250,9 +2272,21 @@ impl TerrainGen {
                         }
                     }
                     caves::Zone::Crystal => {
-                        // Studs of three by three, two deep.
-                        if rock(m) && near_open(lx, ly, 2) && hash(&[self.plan.seed, 0xC7A1, x.div_euclid(3) as u64, y.div_euclid(3) as u64]).is_multiple_of(5) {
-                            set(cells, lx, ly, i.crystal, rng.next_u8());
+                        // Organic diagonal druzy crystal veins studding cave walls
+                        // (faceted shade: bright crystalline edge facing open air,
+                        // smoky mineral core deeper into the rock).
+                        if rock(m) && near_open(lx, ly, 2) {
+                            let diag = (x + y).div_euclid(4) as u64;
+                            let cross = (x - y).div_euclid(5) as u64;
+                            if hash(&[self.plan.seed, 0xC7A1, diag, cross]).is_multiple_of(5) {
+                                let exposed = near_open(lx, ly, 1);
+                                let facet = if exposed {
+                                    170 + (hash(&[self.plan.seed, 0xC7A2, x as u64, y as u64]) % 78) as u8
+                                } else {
+                                    58 + (hash(&[self.plan.seed, 0xC7A2, x as u64, y as u64]) % 72) as u8
+                                };
+                                set(cells, lx, ly, i.crystal, facet);
+                            }
                         }
                     }
                     caves::Zone::Toxic => {
@@ -2681,7 +2715,8 @@ impl TerrainGen {
                 caves::Open::Grown { what, root, inside } => {
                     if self.rooted(root) {
                         return match what {
-                            caves::Growth::Crystal => Some(i.crystal),
+                            caves::Growth::Crystal(_) => Some(i.crystal),
+                            caves::Growth::CrystalCollar => Some(if hash(&[plan.seed, 0xC012, (x >> 1) as u64, (y >> 1) as u64]).is_multiple_of(3) { i.slate } else { i.basalt }),
                             caves::Growth::Shelf => Some(i.fungus_shelf),
                             caves::Growth::Ledge => None,
                         };
@@ -3020,6 +3055,13 @@ impl ChunkGenerator for TerrainGen {
                 let structure = self.plan.structures.glyph_at(x, y).map(|(_, kind)| kind);
                 let site = self.plan.sites.cell_at(x, y);
                 let mut front = make(m, &mut rng, lx, ly);
+                if m == self.ids.crystal {
+                    if let Some(crystal::ClusterHit::Crystal(shade)) = self.plan.spire_cell_at(x, y) {
+                        front.shade = shade;
+                    } else if let Some(caves::Open::Grown { what: caves::Growth::Crystal(shade), .. }) = self.plan.caves.at(x, y) {
+                        front.shade = shade;
+                    }
+                }
                 if let Some(kind) = structure
                     && self.tiles[m.0 as usize].is_some()
                 {

@@ -1009,11 +1009,39 @@ impl WorldPlan {
         self.rugged[self.wrap(x) as usize]
     }
 
-    /// Is a cell in a crystal spire?
+    /// Is a cell in an overworld crystal outcrop?
     pub fn spire_at(&self, x: i32, y: i32) -> bool {
+        matches!(self.spire_cell_at(x, y), Some(crate::crystal::ClusterHit::Crystal(_)))
+    }
+
+    /// Foreground hit for an overworld crystal outcrop: either a faceted
+    /// `Crystal(shade)` prism or its dark fractured mineral vent `Collar`.
+    pub fn spire_cell_at(&self, x: i32, y: i32) -> Option<crate::crystal::ClusterHit> {
         let xf = self.wrap(x) as f32 + 0.5;
+        let yf = y as f32 + 0.5;
         let from = self.spires.partition_point(|s| s.x < xf - SPIRE_REACH);
-        self.spires[from..].iter().take_while(|s| s.x <= xf + SPIRE_REACH).any(|s| s.holds(xf, y as f32 + 0.5))
+        let mut collar = false;
+        for s in self.spires[from..].iter().take_while(|s| s.x <= xf + SPIRE_REACH) {
+            match s.cluster.sample_fg(xf, yf) {
+                Some(crate::crystal::ClusterHit::Crystal(shade)) => return Some(crate::crystal::ClusterHit::Crystal(shade)),
+                Some(crate::crystal::ClusterHit::Collar) => collar = true,
+                None => {}
+            }
+        }
+        collar.then_some(crate::crystal::ClusterHit::Collar)
+    }
+
+    /// Recessed background crystal prisms behind an overworld crystal outcrop.
+    pub fn spire_bg_at(&self, x: i32, y: i32) -> Option<u8> {
+        let xf = self.wrap(x) as f32 + 0.5;
+        let yf = y as f32 + 0.5;
+        let from = self.spires.partition_point(|s| s.x < xf - SPIRE_REACH);
+        for s in self.spires[from..].iter().take_while(|s| s.x <= xf + SPIRE_REACH) {
+            if let Some(shade) = s.cluster.sample_bg(xf, yf) {
+                return Some(shade);
+            }
+        }
+        None
     }
 
     /// The sky island over a column, if any.
@@ -1690,9 +1718,10 @@ fn talus(h: &mut [f64], k: f64) {
     }
 }
 
-/// A crystal spire (the optics arc): a tall thin triangle of crystal from
-/// its base, sunk a little into the ground, up to its tip, leaning. In the
-/// sun it bends light and splits it into its colours across the land.
+/// An erupted overworld crystal outcrop (the optics arc): a fractured dark
+/// mineral vent sprouting a radiating bouquet of faceted hexagonal quartz
+/// prisms (plus recessed background depth prisms). In sunlight its angled
+/// terminations bend light and split prismatic rainbows across the land.
 #[derive(Clone, Debug)]
 pub struct Spire {
     pub x: f32,
@@ -1701,28 +1730,21 @@ pub struct Spire {
     pub half: f32,
     /// Cells across per cell up.
     pub lean: f32,
+    pub cluster: crate::crystal::Cluster,
 }
 
-impl Spire {
-    fn holds(&self, x: f32, y: f32) -> bool {
-        let t = (y - self.base) / self.height;
-        (0.0..=1.0).contains(&t) && (x - (self.x + self.lean * self.height * t)).abs() <= self.half * (1.0 - t)
-    }
-}
-
-/// How far from its base's middle a spire reaches across, at most (cells).
-const SPIRE_REACH: f32 = 60.0;
-/// A spire cluster every so often across the mountains, deserts and tundra
-/// (cells, large world), this likely at each place, of 1–4 spires.
+/// How far from an outcrop's center its splayed bouquet can reach across (cells).
+const SPIRE_REACH: f32 = 105.0;
+/// An outcrop every so often across the mountains, deserts and tundra
+/// (cells, large world), this likely at each place, of 1–2 erupted tors.
 const SPIRE_STEP: (f64, f64) = (700.0, 1_500.0);
 const SPIRE_CHANCE: f64 = 0.55;
-const SPIRE_HEIGHT: (f64, f64) = (45.0, 120.0);
-const SPIRE_HALF: (f64, f64) = (5.0, 12.0);
+const SPIRE_HEIGHT: (f64, f64) = (48.0, 114.0);
+const SPIRE_HALF: (f64, f64) = (5.5, 11.0);
 
-/// Crystal spires on the mountains, deserts and tundra: in clusters on
-/// fairly level ground (not over water, not near the start), each sunk a
-/// little into the ground. Their own random stream, so the rest of the
-/// world is as it was.
+/// Crystal outcrops on the mountains, deserts and tundra: erupted quartz
+/// bouquets rooted in fractured dark-stone mineral vents on fairly level
+/// ground (not over water, not near the start).
 #[allow(clippy::too_many_arguments)]
 fn plan_spires(seed: u64, surface: &[i32], biomes: &[Biome], water: &[i32], mid: i32, ocean_w: i32, sw: f64, sh: f64) -> Vec<Spire> {
     let mut rng = Rng::seeded(&[seed, 0x5917E]);
@@ -1736,13 +1758,35 @@ fn plan_spires(seed: u64, surface: &[i32], biomes: &[Biome], water: &[i32], mid:
             && (x - mid).abs() > (1_500.0 * sw) as i32
             && (surface[at(x + 20)] - surface[at(x - 20)]).abs() < 45;
         if fits && unit(&mut rng) < SPIRE_CHANCE {
-            for _ in 0..1 + rng.next_u32() % 4 {
-                let sx = x + (range(&mut rng, (-30.0, 30.0)) * sw) as i32;
+            let tors = 1 + (rng.next_u32() % 2) as usize;
+            for k in 0..tors {
+                let off = if tors == 1 { 0.0 } else if k == 0 { -24.0 } else { 24.0 };
+                let sx = x + ((off + range(&mut rng, (-12.0, 12.0))) * sw) as i32;
                 let half = range(&mut rng, SPIRE_HALF) as f32;
                 let height = (range(&mut rng, SPIRE_HEIGHT) * sh) as f32;
-                let lean = range(&mut rng, (-0.3, 0.3)) as f32;
-                let lo = (sx - half as i32..=sx + half as i32).map(|c| surface[at(c)]).min().unwrap_or(surface[at(sx)]);
-                out.push(Spire { x: sx as f32 + 0.5, base: lo as f32 - 6.0, height, half, lean });
+                let lean = range(&mut rng, (-0.28, 0.28)) as f32;
+                let lo = (sx - half as i32 - 6..=sx + half as i32 + 6).map(|c| surface[at(c)]).min().unwrap_or(surface[at(sx)]);
+                let base = lo as f32 - 3.0;
+                let axis_len = lean.hypot(1.0);
+                let axis = (lean / axis_len, 1.0 / axis_len);
+                let collar_rx = (half * 2.1 + 6.0).clamp(15.0, 26.0);
+                let collar_ry = (half * 0.95 + 3.5).clamp(7.5, 13.5);
+                let secondary = 3 + (rng.next_u32() % 3) as usize;
+                let back = 3 + (rng.next_u32() % 3) as usize;
+                let cluster = crate::crystal::Cluster::build_bouquet(
+                    &mut rng,
+                    (sx as f32 + 0.5, base),
+                    (sx, lo - 6),
+                    axis,
+                    height,
+                    half,
+                    collar_rx,
+                    collar_ry,
+                    secondary,
+                    back,
+                    true,
+                );
+                out.push(Spire { x: sx as f32 + 0.5, base, height, half, lean, cluster });
             }
         }
         x += (range(&mut rng, SPIRE_STEP) * sw) as i32;
