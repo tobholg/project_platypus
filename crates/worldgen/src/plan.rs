@@ -814,8 +814,12 @@ impl WorldPlan {
             scale,
             taken_x: &|x, m| {
                 structures.near_column(x, m)
-                    || mouths.iter().any(|&mx| (mx - x).abs() <= m + 120)
-                    || spires.iter().any(|s| (s.x as i32 - x).abs() <= m + 40)
+                    || mouths.iter().any(|&mx| (mx - x).abs() <= m + 24)
+                    || spires.iter().any(|s| (s.x as i32 - x).abs() <= m + 24)
+            },
+            near_sea: &|x, y, rx, ry| {
+                caves.seas.iter().any(|s| (x as f32 - s.x).abs() < s.rx + rx as f32 + 120.0 && (y as f32 - s.y).abs() < s.ry + ry as f32 + 120.0)
+                    || caves.halls.iter().any(|h| (x as f32 - h.x).abs() < h.rx + rx as f32 + 80.0 && (y as f32 - h.y).abs() < h.ry + ry as f32 + 80.0)
             },
         });
         // (Perched pockets sealed from the chasms, structures and sites too.)

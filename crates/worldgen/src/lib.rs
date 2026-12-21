@@ -503,6 +503,9 @@ impl Ids {
         use sites::SiteMat as S;
         match m {
             S::Keep | S::Air => self.air,
+            S::Stone => self.stone,
+            S::Sandstone => self.sandstone,
+            S::CarvedStone | S::FlutedColumn => self.stone,
             S::Ashlar => self.ashlar,
             S::CryptStone => self.crypt_stone,
             S::Cobblestone => self.cobblestone,
@@ -1275,20 +1278,22 @@ impl TerrainGen {
         Some(c)
     }
 
-    /// Shade a cell belonging to a `sites::Site` with tile patterns (mortar,
-    /// shingles, mullions) without 8×8 corner-rounding distortion on gothic
-    /// arches and curved tracery, plus subtle organic grime & edge relief.
-    fn site_cell(&self, mut c: Cell, x: i32, y: i32, site: &sites::Site, back: bool) -> Cell {
-        let Some(tile) = &self.tiles[c.material.0 as usize] else { return c };
-        // Use square tile shading (`round: 0.0`, `outline: false`) so curved
-        // cell-accurate arches and pitched roofs keep their true silhouettes,
-        // then add subtle 1-cell dark edge outline on foreground exteriors.
-        let flat = platypus_sim::look::Tile { round: 0.0, outline: false, ..tile.clone() };
+    /// Shade a cell belonging to a `sites::Site` with weathered, painterly
+    /// dark-fantasy stonework:
+    /// - Classical `FlutedColumn` gets smooth vertical Greek/Númenórean fluting
+    ///   grooves without brick lines.
+    /// - `CarvedStone` renders as pale ancient monolithic dressed stone with
+    ///   subtle large-slab joints (20×12 cells) rather than sharp 8×8 bricks.
+    /// - Tiled masonry softens harsh mortar contrast, drops sharp 1px bevels,
+    ///   and layers organic multi-scale patina, vertical damp rain-streaks,
+    ///   and soft ambient occlusion near crevices and undersides.
+    fn site_cell(&self, mut c: Cell, x: i32, y: i32, sm: sites::SiteMat, site: &sites::Site, back: bool) -> Cell {
+        use sites::SiteMat as S;
         let open_at = |dx: i32, dy: i32| -> bool {
             match site.cell_at(x + dx, y + dy) {
                 Some((fg, bg)) => {
                     if back {
-                        bg == sites::SiteMat::Keep || bg == sites::SiteMat::Air
+                        bg == S::Keep || bg == S::Air
                     } else {
                         !fg.is_solid()
                     }
@@ -1296,36 +1301,108 @@ impl TerrainGen {
                 None => true,
             }
         };
-        let a = platypus_sim::look::Around {
-            n: open_at(0, 1),
-            s: open_at(0, -1),
-            w: open_at(-1, 0),
-            e: open_at(1, 0),
-            nw: open_at(-1, 1),
-            ne: open_at(1, 1),
-            sw: open_at(-1, -1),
-            se: open_at(1, -1),
-            other: [false; 4],
-            below: 0,
-            above: 0,
-        };
-        if let Some(shade) = platypus_sim::look::shade(&flat, x, y, a) {
-            c.shade = shade;
-        }
-        if !back && (a.n || a.s || a.w || a.e) {
-            // Crisp dark-fantasy 1-cell masonry silhouette edge (lighter on
-            // sunlit top edge, darker on shadowed underside).
-            if a.n && !a.s {
-                c.shade = c.shade.saturating_add(16).min(245);
-            } else if a.s {
-                c.shade = c.shade.saturating_sub(26).max(12);
-            } else {
-                c.shade = c.shade.saturating_sub(14).max(16);
+
+        // 1. Base material shading.
+        match sm {
+            S::FlutedColumn => {
+                // Classical vertical column flutes (5-cell period) + subtle horizontal
+                // drum joints every 18 cells, softly weathered.
+                let phase = x.rem_euclid(5);
+                let flute: i32 = match phase {
+                    0 => -22,
+                    1 => 14,
+                    2 => 26,
+                    3 => 10,
+                    _ => -14,
+                };
+                let drum_seam = if y.rem_euclid(18) == 0 { -22 } else if y.rem_euclid(18) == 1 { 8 } else { 0 };
+                let grain = ((hash(&[self.plan.seed, 0xF10, x as u64, y as u64]) % 17) as i32) - 8;
+                let base = if back { 138 } else { 172 };
+                c.shade = (base + flute + drum_seam + grain).clamp(24, 240) as u8;
+            }
+            S::CarvedStone => {
+                // Pale ancient Númenórean / classical dressed stone: large weathered
+                // slabs (22×12) with very gentle worn seams, never harsh bricks.
+                let row = y.div_euclid(12);
+                let sx = (x + (row & 1) * 11).rem_euclid(22);
+                let sy = y.rem_euclid(12);
+                let seam = if sy == 0 || sx == 0 { -16 } else if sy == 1 { 6 } else { 0 };
+                let slab_var = ((hash(&[self.plan.seed, 0xC49, (x + (row & 1) * 11).div_euclid(22) as u64, row as u64]) % 25) as i32) - 12;
+                let grain = ((hash(&[self.plan.seed, 0xC4A, x as u64, y as u64]) % 15) as i32) - 7;
+                let base = if back { 126 } else { 164 };
+                c.shade = (base + seam + slab_var + grain).clamp(22, 236) as u8;
+            }
+            _ if self.tiles[c.material.0 as usize].is_some() => {
+                let tile = self.tiles[c.material.0 as usize].as_ref().unwrap();
+                let flat = platypus_sim::look::Tile { round: 0.0, outline: false, ..tile.clone() };
+                let a = platypus_sim::look::Around {
+                    n: open_at(0, 1),
+                    s: open_at(0, -1),
+                    w: open_at(-1, 0),
+                    e: open_at(1, 0),
+                    nw: open_at(-1, 1),
+                    ne: open_at(1, 1),
+                    sw: open_at(-1, -1),
+                    se: open_at(1, -1),
+                    other: [false; 4],
+                    below: 0,
+                    above: 0,
+                };
+                if let Some(shade) = platypus_sim::look::shade(&flat, x, y, a) {
+                    // Soften overly sharp 8×8 brick mortar contrast on weathered stone
+                    // while keeping glass/wood crisp.
+                    let soften = matches!(sm, S::Ashlar | S::CryptStone | S::StoneWall | S::Cobblestone | S::Brick);
+                    c.shade = if soften {
+                        ((shade as u16 * 72 + 122 * 28) / 100) as u8
+                    } else {
+                        shade
+                    };
+                }
+            }
+            _ => {
+                // Natural stone / slate / basalt / sandstone inside sites: fine organic grain.
+                let block_var = ((hash(&[self.plan.seed, 0xC4B, x.div_euclid(5) as u64, y.div_euclid(4) as u64]) % 23) as i32) - 11;
+                let fine = ((hash(&[self.plan.seed, 0xC4C, x as u64, y as u64]) % 13) as i32) - 6;
+                c.shade = (c.shade as i32 + block_var + fine).clamp(20, 236) as u8;
             }
         }
-        let blotch = (hash(&[self.plan.seed, 0xC43, x.div_euclid(4) as u64, y.div_euclid(4) as u64]) % 10_000) as f32 / 10_000.0;
+
+        // Skip patina/streaks on glowing glass, crystals, water, or plants.
+        if matches!(sm, S::LeadedGlass | S::StainedGlass | S::RoseGlass | S::Glass | S::Crystal | S::Water | S::Oil | S::Moss | S::GlowVine | S::Cobweb | S::TallGrass) {
+            return c;
+        }
+
+        // 2. Soft underside shadow & gentle weathered edge falloff (no sharp bright rim!).
+        if !back {
+            if open_at(0, -1) {
+                c.shade = c.shade.saturating_sub(18).max(16);
+            } else if open_at(0, -2) {
+                c.shade = c.shade.saturating_sub(8).max(18);
+            }
+        } else {
+            // Subtle interior AO where background wall meets foreground walls/ceilings.
+            let near_fg = |dx: i32, dy: i32| site.cell_at(x + dx, y + dy).is_some_and(|(fg, _)| fg.is_solid());
+            let mut ao = 0u8;
+            if near_fg(0, 1) || near_fg(0, 2) {
+                ao += 16;
+            }
+            if near_fg(0, -1) || near_fg(0, -2) {
+                ao += 12;
+            }
+            if near_fg(-1, 0) || near_fg(1, 0) || near_fg(-2, 0) || near_fg(2, 0) {
+                ao += 10;
+            }
+            c.shade = c.shade.saturating_sub(ao).max(12);
+        }
+
+        // 3. Organic dampness: vertical rain-streaks (stretched in y) + broad mottled patina.
+        let streak = (hash(&[self.plan.seed, 0xC44, x.div_euclid(3) as u64, y.div_euclid(18) as u64]) % 1000) as f32 / 1000.0;
+        if streak < site.grime * 0.9 {
+            c.shade = c.shade.saturating_sub(16).max(12);
+        }
+        let blotch = (hash(&[self.plan.seed, 0xC43, x.div_euclid(7) as u64, y.div_euclid(7) as u64]) % 1000) as f32 / 1000.0;
         if blotch < site.grime {
-            c.shade = c.shade.saturating_sub(18).max(10);
+            c.shade = c.shade.saturating_sub(14).max(10);
         }
         c
     }
@@ -2856,9 +2933,9 @@ impl ChunkGenerator for TerrainGen {
                     front = self.structure_cell(front, x, y, kind, false, a).unwrap_or(Cell::AIR);
                 } else if let Some((fg, _, s)) = site
                     && fg != sites::SiteMat::Keep
-                    && self.tiles[m.0 as usize].is_some()
+                    && fg != sites::SiteMat::Air
                 {
-                    front = self.site_cell(front, x, y, s, false);
+                    front = self.site_cell(front, x, y, fg, s, false);
                 }
                 cells.push(front);
                 let mut tag = 0;
@@ -2876,9 +2953,9 @@ impl ChunkGenerator for TerrainGen {
                     back = self.structure_cell(back, x, y, kind, true, a).unwrap_or(Cell::AIR);
                 } else if let Some((_, bg_m, s)) = site
                     && bg_m != sites::SiteMat::Keep
-                    && self.tiles[b.0 as usize].is_some()
+                    && bg_m != sites::SiteMat::Air
                 {
-                    back = self.site_cell(back, x, y, s, true);
+                    back = self.site_cell(back, x, y, bg_m, s, true);
                 }
                 bg.push(back);
             }
