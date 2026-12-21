@@ -257,6 +257,14 @@ impl Sites {
         self.list.iter().any(|s| x >= s.x0 - margin && x < s.x0 + s.w + margin)
     }
 
+    /// True if `(x, y)` lies inside the footprint of any generated site
+    /// (Haunted Manor, courtyard, crypt, deep mine, ruins, etc.).
+    pub fn contains(&self, x: i32, y: i32) -> bool {
+        self.list
+            .iter()
+            .any(|s| x >= s.x0 - 16 && x < s.x0 + s.w + 16 && y >= s.y0 - 16 && y < s.y0 + s.h + 16)
+    }
+
     pub fn surface_blocks(&self, x: i32, margin: i32) -> bool {
         self.list.iter().filter(|s| s.kind != SiteKind::SunkenColonnade).any(|s| x >= s.x0 - margin && x < s.x0 + s.w + margin)
     }

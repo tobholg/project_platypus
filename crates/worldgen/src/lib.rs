@@ -161,6 +161,13 @@ pub trait ChunkGenerator: Send + Sync {
         None
     }
 
+    /// True if `(x, y)` lies inside a constructed site/dungeon footprint
+    /// (manor, courtyard, crypt, deep mine, ruins, etc.), so wild ambient
+    /// critters like rabbits and fireflies stay out of them.
+    fn in_site(&self, _x: i32, _y: i32) -> bool {
+        false
+    }
+
     /// Named places (a spider nest's middle), for tools and tests.
     fn landmarks(&self) -> Vec<(CellPos, String)> {
         Vec::new()
@@ -2826,6 +2833,14 @@ impl ChunkGenerator for TerrainGen {
             caves::Zone::Crystal => "crystal",
             caves::Zone::Toxic => "toxic",
         })
+    }
+
+    fn in_site(&self, x: i32, y: i32) -> bool {
+        let wx = self.plan.wrap(x);
+        self.plan.sites.contains(wx, y)
+            || self.plan.structures.list.iter().any(|s| {
+                s.pieces.iter().any(|p| wx >= p.x && wx < p.x + p.w * BLOCK && y >= p.y && y < p.y + p.h * BLOCK)
+            })
     }
 
     fn surface_hint(&self, x: i32) -> Option<i32> {

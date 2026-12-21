@@ -685,6 +685,30 @@ fn ambient(
             }),
         };
         let Some(mut at) = spot else { continue };
+        // Never spawn wild ambient life (rabbits, fireflies, birds, generic
+        // cave critters, etc.) inside constructed sites (Haunted Manor,
+        // courtyard, crypt, deep mine, ruins, etc.) — they have curated spawns.
+        if sim.generator.in_site(at.x as i32, at.y as i32) {
+            continue;
+        }
+        // Surface & shore wildlife (rabbits, fireflies, birds, frogs, surface
+        // slimes) also never spawn indoors (built background walls or solid
+        // overhead roofs like basements, houses, or tunnels).
+        if matches!(h.place, Place::Surface | Place::Shore) {
+            let (ax, ay) = (at.x as i32, at.y as i32);
+            let walled_bg = world
+                .get_bg(CellPos::new(ax, ay + 4))
+                .is_some_and(|bg| !bg.is_air() && mats.def(bg.material).wall);
+            let roofed = (8..=120).step_by(4).any(|dy| {
+                world.get(CellPos::new(ax, ay + dy)).is_some_and(|c| {
+                    let ph = mats.phys(c.material);
+                    !c.is_air() && ph.kind == Kind::Static && !ph.object
+                })
+            });
+            if walled_bg || roofed {
+                continue;
+            }
+        }
         // (What comes up out of the ground: only through soft ground round
         // it, where its pit goes, not rock; the ground there as it lies,
         // up or down a little, on a slope or among roots.)
