@@ -47,6 +47,11 @@ impl Signs {
     pub fn heat(&self) -> f32 {
         self.felt[Harm::Fire as usize]
     }
+
+    /// How much of a given harm kind it's felt lately (0..1).
+    pub fn felt(&self, harm: Harm) -> f32 {
+        self.felt[harm as usize]
+    }
 }
 
 const FELT_FOR: f32 = 0.5;
