@@ -316,6 +316,10 @@ struct Flash {
     color: Rgb,
     age: f32,
     life: f32,
+    /// World-cell radius over which this flash pierces the player's
+    /// line-of-sight darkness shroud (set for explosions so underground bombs
+    /// visibly light up the blast and what it destroys).
+    reveal_radius: f32,
 }
 
 #[derive(Resource, Default)]
@@ -466,31 +470,34 @@ fn collect_flashes(
     mut flares: MessageReader<crate::fx::Flare>,
 ) {
     for f in flares.read() {
-        flashes.0.push(Flash { at: f.at, color: f.color, age: 0.0, life: f.life });
+        flashes.0.push(Flash { at: f.at, color: f.color, age: 0.0, life: f.life, reveal_radius: 0.0 });
     }
     // A double jump's cloud glows a moment (it shows in the dark).
     for j in puffs.read() {
-        flashes.0.push(Flash { at: j.at, color: [0.85, 1.0, 1.4], age: 0.0, life: 0.6 });
+        flashes.0.push(Flash { at: j.at, color: [0.85, 1.0, 1.4], age: 0.0, life: 0.6, reveal_radius: 0.0 });
     }
     for e in blasts.read() {
-        let k = (e.radius / 30.0).min(2.0);
-        // (A big one lights the place up longer.)
-        flashes.0.push(Flash { at: e.at, color: [1.3 * k, 0.95 * k, 0.55 * k], age: 0.0, life: 0.45 * (e.radius / 12.0).clamp(1.0, 2.0) });
+        let k = (e.radius / 26.0).clamp(0.6, 2.4);
+        // Blasts burn bright and linger (~0.9–1.65s) while piercing the
+        // underground darkness shroud so you see the detonation and crater.
+        let life = 0.90 * (e.radius / 12.0).clamp(1.0, 1.85);
+        let reveal_radius = (e.radius * 4.5).clamp(56.0, 260.0);
+        flashes.0.push(Flash { at: e.at, color: [2.1 * k, 1.45 * k, 0.78 * k], age: 0.0, life, reveal_radius });
     }
     for Lightning(s) in bolts.read() {
-        flashes.0.push(Flash { at: Vec2::new(s.hit.x as f32, s.hit.y as f32 + 6.0), color: [1.4, 1.45, 1.7], age: 0.0, life: 0.4 });
+        flashes.0.push(Flash { at: Vec2::new(s.hit.x as f32, s.hit.y as f32 + 6.0), color: [1.4, 1.45, 1.7], age: 0.0, life: 0.4, reveal_radius: 0.0 });
         for p in s.charged.iter().step_by(120).take(24) {
-            flashes.0.push(Flash { at: Vec2::new(p.x as f32, p.y as f32), color: [0.35, 0.5, 0.9], age: 0.0, life: 0.3 });
+            flashes.0.push(Flash { at: Vec2::new(p.x as f32, p.y as f32), color: [0.35, 0.5, 0.9], age: 0.0, life: 0.3, reveal_radius: 0.0 });
         }
     }
     for crate::fx::Zapped(z) in zaps.read() {
         let mid = Vec2::new((z.from.x + z.to.x) as f32 / 2.0, (z.from.y + z.to.y) as f32 / 2.0);
         for at in [mid, Vec2::new(z.to.x as f32, z.to.y as f32)] {
-            flashes.0.push(Flash { at, color: [0.8, 0.85, 1.1], age: 0.0, life: 0.25 });
+            flashes.0.push(Flash { at, color: [0.8, 0.85, 1.1], age: 0.0, life: 0.25, reveal_radius: 0.0 });
         }
         // A charged pool lights up along its length.
         for p in z.charged.iter().step_by(120).take(24) {
-            flashes.0.push(Flash { at: Vec2::new(p.x as f32, p.y as f32), color: [0.35, 0.5, 0.9], age: 0.0, life: 0.3 });
+            flashes.0.push(Flash { at: Vec2::new(p.x as f32, p.y as f32), color: [0.35, 0.5, 0.9], age: 0.0, life: 0.3, reveal_radius: 0.0 });
         }
     }
     let dt = time.delta_secs();
@@ -1092,9 +1099,28 @@ fn compute_light(
         let f = (1.0 - src.flicker * (1.0 - fire_flicker(time.elapsed_secs(), i as u64 + 7))) * gutter;
         g.seed_point([p.x, p.y], [src.color[0] * f, src.color[1] * f.powf(1.5), src.color[2] * f * f]);
     }
+    let mut blast_reveals: Vec<([f32; 2], f32, f32)> = Vec::new();
     for f in &flashes.0 {
-        let k = 1.0 - f.age / f.life;
-        g.seed_point([f.at.x, f.at.y], f.color.map(|c| c * k));
+        let t = (f.age / f.life).clamp(0.0, 1.0);
+        if f.reveal_radius > 0.0 {
+            let light_k = (1.0 - t).powf(1.35);
+            g.seed_point([f.at.x, f.at.y], f.color.map(|c| c * light_k));
+            g.seed_emit([f.at.x, f.at.y], f.color.map(|c| c * light_k * 0.42));
+            // Small fireball ring inside the blast cavity so fiery light pours
+            // evenly across the freshly carved crater walls & debris.
+            let r = (f.reveal_radius * 0.14).clamp(4.0, 24.0);
+            let ring_c = f.color.map(|c| c * light_k * 0.70);
+            for (dx, dy) in [(r, 0.0), (-r, 0.0), (0.0, r), (0.0, -r)] {
+                g.seed_point([f.at.x + dx, f.at.y + dy], ring_c);
+            }
+            // Instant full reveal through the darkness shroud during peak blast
+            // & shockwave, then smoothly fading back to pitch black.
+            let vis_k = if t < 0.35 { 1.0 } else { ((1.0 - t) / 0.65).powf(1.35) };
+            blast_reveals.push(([f.at.x, f.at.y], f.reveal_radius, vis_k));
+        } else {
+            let k = 1.0 - t;
+            g.seed_point([f.at.x, f.at.y], f.color.map(|c| c * k));
+        }
     }
 
     phase("main: seeds", t4);
@@ -1148,6 +1174,7 @@ fn compute_light(
         if let Some(eye) = player_eye {
             g.compute_visibility(eye, &open_top);
         }
+        let blast_vis = (!blast_reveals.is_empty()).then(|| g.blast_visibility(&blast_reveals));
         phase("task: solve", tp);
         let tp = Instant::now();
         // (`PLATYPUS_EASE_BEAMS=1`: beams eased with the rest, as before:
@@ -1175,7 +1202,7 @@ fn compute_light(
                 for x in 0..w {
                     let idx = y * w + x;
                     let (l, gl, c) = (g.light[idx], g.glow[idx], g.caustic[idx]);
-                    let v = g.vis[idx];
+                    let v = g.vis[idx].max(blast_vis.as_ref().map_or(0.0, |bv| bv[idx]));
                     let ray = sun.as_ref().map_or([0.0; 3], |s| s[idx]);
                     let i = x * 4;
                     // (Unseen enclosed interiors/basements are shrouded to true

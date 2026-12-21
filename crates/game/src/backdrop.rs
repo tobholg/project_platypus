@@ -40,18 +40,18 @@ impl Plugin for BackdropPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins((Material2dPlugin::<RangeMaterial>::default(), Material2dPlugin::<CloudMaterial>::default(), Material2dPlugin::<SkyMaterial>::default(), Material2dPlugin::<ReflectMaterial>::default()))
             .insert_resource(Backdrops::new())
+            .insert_resource(UndergroundBackdrop::new())
             .add_systems(Startup, (sky_setup, gradient_setup, void_setup, picture_setup))
-            .add_systems(PostUpdate, (tiles, place, gradient, void, sky, picture).chain().after(crate::camera::follow).before(bevy::transform::TransformSystems::Propagate));
+            .add_systems(PostUpdate, (tiles, place, underground_backdrop, gradient, void, sky, picture).chain().after(crate::camera::follow).before(bevy::transform::TransformSystems::Propagate));
     }
 }
 
-/// The surface's layers, far to near: their shares of the camera's motion
-/// across run from the farthest's to the nearest's (far, so little), up
-/// and down far less (the ranges sit still in the view however high or
-/// low on the surface you are); their feet step down to the ground by
-/// `FEET_STEP` a layer (cells).
+/// The surface's layers, far to near: X parallax stays subtle for distant scale,
+/// while Y parallax is higher on nearer hills/meadows (`0.14 .. 0.44`) so the
+/// ground backdrop feels firmly anchored to the terrain instead of bobbing wildly
+/// against the foreground on every jump or hill!
 const PARALLAX: (f32, f32) = (0.01, 0.04);
-const PARALLAX_Y: (f32, f32) = (0.004, 0.015);
+const PARALLAX_Y: (f32, f32) = (0.14, 0.44);
 const FEET_STEP: f32 = 18.0;
 /// The layers (and the far clouds) keep up with the camera only this far
 /// over the ground (cells): higher (up in the sky, on the cloud deck),
@@ -68,7 +68,7 @@ fn layer_at(k: usize, n: usize) -> (f32, f32, f32) {
 /// The far clouds: their share of the camera's motion, how fast they
 /// drift (cells a second). (How high: their look's `clouds.foot`.)
 const CLOUD_PARALLAX: f32 = 0.008;
-const CLOUD_PARALLAX_Y: f32 = 0.004;
+const CLOUD_PARALLAX_Y: f32 = 0.08;
 /// The sea of clouds: its share of the camera's motion across, and how
 /// much of the way from where you are to its height it seems to lie
 /// (a world with no high air's layers: far, a little); its strip's rows.
@@ -489,13 +489,26 @@ impl Cover<'_> {
     }
 }
 
-/// The looks' shares: the look of the biome the camera is in, whole (as
-/// Terraria: crossing into a biome, its look fades in over a moment, not
-/// spread along the ground as you walk).
+/// Spatial multi-sample biome blending: samples a wide 7-point Gaussian window
+/// (±480 cells around the camera) so biome backdrops gently begin crossfading
+/// long before you step across the border, eliminating abrupt popping!
 fn targets(bd: &Backdrops, sim: &SimWorld, x: f32) -> Vec<f32> {
-    let name = bd.biomes.for_biome(sim.generator.biome_hint(x as i32).unwrap_or("forest"));
-    let i = bd.looks.iter().position(|v| v.name == name).unwrap_or(0);
-    (0..bd.looks.len()).map(|v| if v == i { 1.0 } else { 0.0 }).collect()
+    let mut out = vec![0.0f32; bd.looks.len()];
+    const SAMPLES: [(f32, f32); 7] = [
+        (-480.0, 0.06),
+        (-320.0, 0.12),
+        (-160.0, 0.18),
+        (0.0, 0.28),
+        (160.0, 0.18),
+        (320.0, 0.12),
+        (480.0, 0.06),
+    ];
+    for &(dx, weight) in &SAMPLES {
+        let name = bd.biomes.for_biome(sim.generator.biome_hint((x + dx) as i32).unwrap_or("forest"));
+        let i = bd.looks.iter().position(|v| v.name == name).unwrap_or(0);
+        out[i] += weight;
+    }
+    out
 }
 
 /// Tiles in view made, far ones dropped; the surface's (the looks
@@ -515,9 +528,19 @@ fn tiles(
     let (tf, loader) = *cam;
     let c = tf.translation.truncate();
     let half = loader.half_extent;
-    // The ground where the camera is, eased (a cliff isn't a jolt).
-    let ground = sim.generator.surface_hint(c.x as i32).map_or(c.y - 90.0, |g| g as f32);
-    bd.ground = Some(bd.ground.map_or(ground, |g| g + (ground - g) * 0.05));
+    // Wide rolling ground average (±160 cells) with time-based smoothing so small
+    // hills, ditches, and cliffs never make the backdrop horizon lurch vertically!
+    let mut g_sum = 0.0f32;
+    let mut g_n = 0.0f32;
+    for dx in [-160, -80, 0, 80, 160] {
+        if let Some(s) = sim.generator.surface_hint(c.x as i32 + dx) {
+            g_sum += s as f32;
+            g_n += 1.0;
+        }
+    }
+    let ground = if g_n > 0.0 { g_sum / g_n } else { c.y - 90.0 };
+    let g_ease = 1.0 - (-time.delta_secs() / 1.1).exp();
+    bd.ground = Some(bd.ground.map_or(ground, |g| g + (ground - g) * g_ease));
     let g = bd.ground.unwrap_or(ground);
     bd.shown = (1.0 - (g - c.y - 60.0) / 120.0).clamp(0.0, 1.0);
     bd.sea = sim.generator.cloud_sea();
@@ -528,12 +551,12 @@ fn tiles(
     if let Some(sky) = bd.sky {
         bd.cirrus += time.delta_secs() * CIRRUS_SPEED * crate::sky::jet_at(&sim, c.x, (sky.jet.0 + sky.jet.1) as f32 / 2.0);
     }
-    // The looks' shares, eased (about a second to change over).
+    // Luxurious 1.6s biome crossfade on top of the wide spatial kernel!
     let target = targets(&bd, &sim, c.x);
-    let ease = 1.0 - (-time.delta_secs() / 0.35).exp();
+    let ease = 1.0 - (-time.delta_secs() / 1.6).exp();
     for (w, t) in bd.weights.iter_mut().zip(&target) {
         *w += (t - *w) * ease;
-        if *w < 0.01 && *t == 0.0 {
+        if *w < 0.008 && *t == 0.0 {
             *w = 0.0;
         }
     }
@@ -713,7 +736,12 @@ fn place(
             Part::Land => (1.0 - key.k as f32 * 0.18).max(0.3),
             Part::Clouds | Part::Sea | Part::Cirrus => 0.8,
         };
-        let alpha = bd.shown * bd.weights[key.v] * (1.0 - haze * far).max(0.0);
+        // Opacity-preserving biome crossfade: boost underlying look's alpha
+        // slightly during mid-blend (`powf(0.62)`) so the sky never awkwardly
+        // bleeds through solid mountain silhouettes mid-transition!
+        let w = bd.weights[key.v];
+        let blend_w = if key.part == Part::Land { w.powf(0.62) } else { w };
+        let alpha = bd.shown * blend_w * (1.0 - haze * far).max(0.0);
         // (A range's skirt under its last row. The sea from over it, its
         // skirt under it; from under it, upside down, its skirt over it;
         // the two crossing over as you pass through its height.)
@@ -1003,6 +1031,204 @@ fn picture(
             view: Vec4::new(c.x - view.x / 2.0, c.y - view.y / 2.0, view.x, view.y),
             strength: Vec4::new(MIRROR * bd.shown, 0.0, 0.0, 0.0),
         };
+    }
+}
+
+// ---- layered parallax subterranean cavern depths ----
+
+const UG_TILE_PX: usize = 160;
+const UG_TILE_WORLD: f32 = 240.0; // 1.5x world cells per texel for monumental subterranean scale
+const UG_PARALLAX: [f32; 2] = [0.06, 0.15];
+const UG_Z: [f32; 2] = [-2.86, -2.74];
+const UG_SHADE: [f32; 2] = [0.46, 0.72];
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct UgKey {
+    band: usize,
+    layer: usize,
+    tx: i64,
+    ty: i64,
+}
+
+struct UgTile {
+    entity: Entity,
+    image: Handle<Image>,
+}
+
+#[derive(Resource)]
+struct UndergroundBackdrop {
+    bands: Arc<Vec<platypus_backdrop::depths::Band>>,
+    weights: Vec<f32>,
+    tiles: HashMap<UgKey, UgTile>,
+    making: HashMap<UgKey, Task<Vec<u8>>>,
+}
+
+impl UndergroundBackdrop {
+    fn new() -> Self {
+        let bands = Arc::new(platypus_backdrop::depths::bands());
+        let mut weights = vec![0.0; bands.len()];
+        if weights.len() > 1 {
+            weights[1] = 1.0; // stone default
+        } else if !weights.is_empty() {
+            weights[0] = 1.0;
+        }
+        Self { bands, weights, tiles: HashMap::new(), making: HashMap::new() }
+    }
+
+    fn band_index(&self, sim: &SimWorld, x: i32, y: i32) -> usize {
+        let want = match sim.generator.zone_at(x, y) {
+            Some("fungal") => "fungal",
+            Some("crystal") => "crystal",
+            Some("toxic") => "toxic",
+            _ => match sim.generator.band_hint(y) {
+                Some("underground") | Some("surface") => "dirt",
+                Some("deep") => "deep",
+                Some("underworld") => "underworld",
+                _ => "stone",
+            },
+        };
+        self.bands.iter().position(|b| b.name == want).unwrap_or(1.min(self.bands.len().saturating_sub(1)))
+    }
+}
+
+/// Renders a 2-layer parallax subterranean cavern backdrop (distant stalactites,
+/// basalt pillars, hanging roots, fungal domes, crystal clusters, and lava cracks)
+/// behind open underground voids — replacing the flat dark rectangle + fake stars!
+#[allow(clippy::too_many_arguments)]
+fn underground_backdrop(
+    mut commands: Commands,
+    time: Res<Time>,
+    bd: Res<Backdrops>,
+    sim: Res<SimWorld>,
+    mut ug: ResMut<UndergroundBackdrop>,
+    mut images: ResMut<Assets<Image>>,
+    cam: Single<(&Transform, &ChunkLoader), With<MainCamera>>,
+    mut sprites: Query<(&mut Transform, &mut Sprite, &mut Visibility), Without<MainCamera>>,
+) {
+    let deep = 1.0 - bd.shown;
+    if deep <= 0.01 {
+        for tile in ug.tiles.values() {
+            if let Ok((_, _, mut vis)) = sprites.get_mut(tile.entity) {
+                vis.set_if_neq(Visibility::Hidden);
+            }
+        }
+        return;
+    }
+
+    let (tf, loader) = *cam;
+    let c = tf.translation.truncate();
+    let half = loader.half_extent;
+
+    // Smoothly crossfade depth/biome bands over 1.8 seconds as you descend or enter a zone.
+    let target_idx = ug.band_index(&sim, c.x as i32, c.y as i32);
+    let ease = 1.0 - (-time.delta_secs() / 1.8).exp();
+    for (i, w) in ug.weights.iter_mut().enumerate() {
+        let t = if i == target_idx { 1.0 } else { 0.0 };
+        *w += (t - *w) * ease;
+        if *w < 0.01 && t == 0.0 {
+            *w = 0.0;
+        }
+    }
+
+    let seed = sim.world.seed();
+    let pool = AsyncComputeTaskPool::get();
+    let mut want: Vec<UgKey> = Vec::new();
+    for b in (0..ug.bands.len()).filter(|&i| ug.weights[i] > 0.0) {
+        for layer in 0..2 {
+            let p = UG_PARALLAX[layer];
+            let shift = c * (1.0 - p);
+            let lo = c - half - shift - Vec2::splat(64.0);
+            let hi = c + half - shift + Vec2::splat(64.0);
+            let tx0 = (lo.x / UG_TILE_WORLD).floor() as i64;
+            let tx1 = (hi.x / UG_TILE_WORLD).floor() as i64;
+            let ty0 = (lo.y / UG_TILE_WORLD).floor() as i64;
+            let ty1 = (hi.y / UG_TILE_WORLD).floor() as i64;
+            for ty in ty0..=ty1 {
+                for tx in tx0..=tx1 {
+                    want.push(UgKey { band: b, layer, tx, ty });
+                }
+            }
+        }
+    }
+
+    for &key in &want {
+        if ug.tiles.contains_key(&key) || ug.making.contains_key(&key) {
+            continue;
+        }
+        if ug.making.len() >= 3 {
+            break;
+        }
+        let bands = ug.bands.clone();
+        let task = pool.spawn(async move {
+            let band = &bands[key.band];
+            // Note: `band_tile` uses y-down coordinates; map world tile ty cleanly (negated so world-up joins seamlessly!).
+            let x0 = key.tx * UG_TILE_PX as i64 + (key.layer as i64 * 4177);
+            let y0 = -(key.ty + 1) * UG_TILE_PX as i64 + (key.layer as i64 * 1931);
+            let (mut rgba, glow) = platypus_backdrop::depths::band_tile(band, key.layer, x0, y0, UG_TILE_PX, UG_TILE_PX, seed);
+            // Gently bake distant subterranean feature glow (mushrooms, crystals, lava cracks, glowworms) into the tile.
+            for (c_px, g_px) in rgba.chunks_exact_mut(4).zip(glow.chunks_exact(4)) {
+                let ga = g_px[3] as f32 / 255.0;
+                if ga > 0.01 {
+                    for k in 0..3 {
+                        c_px[k] = (c_px[k] as f32 + g_px[k] as f32 * ga * 0.75).min(255.0) as u8;
+                    }
+                    c_px[3] = c_px[3].max((ga * 220.0) as u8);
+                }
+            }
+            rgba
+        });
+        ug.making.insert(key, task);
+    }
+
+    let stale: Vec<UgKey> = ug
+        .tiles
+        .keys()
+        .filter(|k| !want.iter().any(|w| w.band == k.band && w.layer == k.layer && (w.tx - k.tx).abs() <= 1 && (w.ty - k.ty).abs() <= 1))
+        .copied()
+        .collect();
+    for key in stale {
+        if let Some(tile) = ug.tiles.remove(&key) {
+            commands.entity(tile.entity).despawn();
+            images.remove(tile.image.id());
+        }
+    }
+
+    let ready: Vec<(UgKey, Vec<u8>)> = ug.making.iter_mut().filter_map(|(k, t)| block_on(poll_once(t)).map(|px| (*k, px))).collect();
+    for (key, px) in ready {
+        ug.making.remove(&key);
+        let mut image = Image::new(
+            Extent3d { width: UG_TILE_PX as u32, height: UG_TILE_PX as u32, depth_or_array_layers: 1 },
+            TextureDimension::D2,
+            px,
+            TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::RENDER_WORLD,
+        );
+        image.sampler = bevy::image::ImageSampler::nearest();
+        let handle = images.add(image);
+        let z = UG_Z[key.layer] + key.band as f32 * 0.002;
+        let entity = commands
+            .spawn((
+                Name::new("Underground cavern layer"),
+                Sprite { image: handle.clone(), custom_size: Some(Vec2::splat(UG_TILE_WORLD)), ..default() },
+                Transform::from_xyz(0.0, 0.0, z),
+            ))
+            .id();
+        ug.tiles.insert(key, UgTile { entity, image: handle });
+    }
+
+    for (&key, tile) in &ug.tiles {
+        let p = UG_PARALLAX[key.layer];
+        let shift = c * (1.0 - p);
+        let wx = (key.tx as f32 + 0.5) * UG_TILE_WORLD + shift.x;
+        let wy = (key.ty as f32 + 0.5) * UG_TILE_WORLD + shift.y;
+        let shade = UG_SHADE[key.layer];
+        let alpha = deep * ug.weights[key.band].powf(0.65);
+        if let Ok((mut stf, mut sp, mut vis)) = sprites.get_mut(tile.entity) {
+            stf.translation.x = wx;
+            stf.translation.y = wy;
+            sp.color = Color::srgba(shade, shade, shade, alpha);
+            vis.set_if_neq(if alpha > 0.01 { Visibility::Inherited } else { Visibility::Hidden });
+        }
     }
 }
 
@@ -1385,38 +1611,37 @@ fn sky(
             }
         }
     }
-    // Underground: a few faint twinkles far off in the void (Siofra's,
-    // but sparse and very dim, one pixel each), where the cave is open to
-    // it, barely drifting with the camera (very far: 2 % of its motion), each fading in
-    // and out on its own slow beat; the zone's colour.
+    // Underground: ONLY show sparse bioluminescent spores/crystal glints in special
+    // luminous zones (`fungal`, `crystal`, `underworld`), NOT generic starfield dots
+    // in normal rock caves, crypts, or mines (which now show layered cavern depths!).
     let deep = 1.0 - surface;
     if deep > 0.01 {
-        let tint = match sim.generator.zone_at(c.x as i32, c.y as i32) {
-            Some("fungal") => [0.55, 1.0, 0.88],
-            Some("crystal") => [0.85, 0.7, 1.0],
-            Some("toxic") => [0.8, 1.0, 0.55],
-            _ if sim.generator.band_hint(c.y as i32) == Some("underworld") => [1.0, 0.6, 0.35],
-            _ => [0.7, 0.85, 1.0],
+        let zone = sim.generator.zone_at(c.x as i32, c.y as i32);
+        let band = sim.generator.band_hint(c.y as i32);
+        let special_tint = match zone {
+            Some("fungal") => Some([0.45, 0.95, 0.82]),
+            Some("crystal") => Some([0.82, 0.64, 1.0]),
+            _ if band == Some("underworld") => Some([1.0, 0.52, 0.25]),
+            _ => None,
         };
-        // (Twinkle space: world = it + the camera × (1 − TWINKLE_PARALLAX).)
-        let shift = c * (1.0 - TWINKLE_PARALLAX);
-        let (lo, hi) = (origin - shift, origin + Vec2::new(vw, vh) - shift);
-        for by in (lo.y / TWINKLE_CELL).floor() as i64..=(hi.y / TWINKLE_CELL).floor() as i64 {
-            for bx in (lo.x / TWINKLE_CELL).floor() as i64..=(hi.x / TWINKLE_CELL).floor() as i64 {
-                let h = platypus_sim::rng::hash(&[bx as u64, by as u64, 0x7_1111]);
-                if h % 1000 >= TWINKLE_CHANCE {
-                    continue;
+        if let Some(tint) = special_tint {
+            let shift = c * (1.0 - TWINKLE_PARALLAX);
+            let (lo, hi) = (origin - shift, origin + Vec2::new(vw, vh) - shift);
+            for by in (lo.y / TWINKLE_CELL).floor() as i64..=(hi.y / TWINKLE_CELL).floor() as i64 {
+                for bx in (lo.x / TWINKLE_CELL).floor() as i64..=(hi.x / TWINKLE_CELL).floor() as i64 {
+                    let h = platypus_sim::rng::hash(&[bx as u64, by as u64, 0x7_1111]);
+                    if h % 1000 >= (TWINKLE_CHANCE / 2) {
+                        continue;
+                    }
+                    let r = |k: u64| ((h >> (k * 10)) % 1024) as f32 / 1024.0;
+                    let at = Vec2::new((bx as f32 + r(1)) * TWINKLE_CELL, (by as f32 + r(2)) * TWINKLE_CELL) + shift;
+                    if !open(at) {
+                        continue;
+                    }
+                    let beat = (t * (0.15 + 0.35 * r(3)) + r(4) * std::f32::consts::TAU).sin();
+                    let a = (0.2 + 0.8 * (beat * 0.5 + 0.5).powi(2)) * (0.12 + 0.24 * r(5).powi(2)) * deep;
+                    put(at.x - origin.x, at.y - origin.y, tint.map(|v| v * 0.65 + 0.1), a);
                 }
-                let r = |k: u64| ((h >> (k * 10)) % 1024) as f32 / 1024.0;
-                let at = Vec2::new((bx as f32 + r(1)) * TWINKLE_CELL, (by as f32 + r(2)) * TWINKLE_CELL) + shift;
-                if !open(at) {
-                    continue;
-                }
-                // Mostly dark, now and then a slow swell.
-                let beat = (t * (0.15 + 0.35 * r(3)) + r(4) * std::f32::consts::TAU).sin();
-                // (Far off: dim, and their colour half lost in the dark.)
-                let a = (0.2 + 0.8 * (beat * 0.5 + 0.5).powi(2)) * (0.1 + 0.2 * r(5).powi(2)) * deep;
-                put(at.x - origin.x, at.y - origin.y, tint.map(|v| v * 0.6 + 0.1), a);
             }
         }
     }

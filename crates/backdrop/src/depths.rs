@@ -271,9 +271,10 @@ pub fn bands() -> Vec<Band> {
         Band { name: "deep", dark: rgb(28, 30, 40), light: rgb(96, 100, 124), rock: Rock::Basalt, haze: rgb(18, 20, 30), open: 0.46, features: &[Feature::Glowworms], glow: rgb(90, 230, 220) },
         // Over the underworld: dark red rock, lava in its cracks.
         Band { name: "underworld", dark: rgb(46, 22, 20), light: rgb(140, 70, 50), rock: Rock::Cobble, haze: rgb(60, 20, 12), open: 0.5, features: &[Feature::Cracks, Feature::Spikes], glow: rgb(255, 120, 40) },
-        // Zones: fungal (teal, mushrooms), crystal (violet), ice.
+        // Zones: fungal (teal, mushrooms), crystal (violet), toxic (moss-green), ice.
         Band { name: "fungal", dark: rgb(30, 50, 54), light: rgb(90, 140, 136), rock: Rock::Cobble, haze: rgb(16, 36, 40), open: 0.5, features: &[Feature::Mushrooms], glow: rgb(80, 255, 200) },
         Band { name: "crystal", dark: rgb(40, 34, 60), light: rgb(120, 106, 160), rock: Rock::Cobble, haze: rgb(26, 20, 44), open: 0.48, features: &[Feature::Crystals], glow: rgb(190, 120, 255) },
+        Band { name: "toxic", dark: rgb(28, 44, 24), light: rgb(84, 124, 62), rock: Rock::Strata, haze: rgb(18, 32, 14), open: 0.48, features: &[Feature::Spikes, Feature::Roots], glow: rgb(120, 220, 70) },
         Band { name: "ice", dark: rgb(60, 84, 110), light: rgb(170, 206, 232), rock: Rock::Ice, haze: rgb(36, 52, 76), open: 0.48, features: &[Feature::Icicles], glow: rgb(160, 220, 255) },
     ]
 }

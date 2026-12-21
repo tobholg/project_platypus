@@ -1045,6 +1045,141 @@ impl LightGrid {
         }
     }
 
+    /// Compute an instantaneous shroud-piercing visibility mask for active
+    /// explosions (`(world_pos, reveal_radius_cells, strength 0..1)`).
+    ///
+    /// Casts rays outward from each detonation center so blasts illuminate the
+    /// cavern, corridor, flying debris, and freshly carved crater rim even
+    /// through the player's line-of-sight darkness shroud—without X-raying
+    /// through thick solid walls into unrelated hidden chambers.
+    pub fn blast_visibility(&self, blasts: &[([f32; 2], f32, f32)]) -> Vec<f32> {
+        let (w, h) = (self.w, self.h);
+        let mut out = vec![0.0f32; w * h];
+        if w == 0 || h == 0 || blasts.is_empty() {
+            return out;
+        }
+        let mut min_x = w;
+        let mut max_x = 0usize;
+        let mut min_y = h;
+        let mut max_y = 0usize;
+        const RAYS: usize = 180;
+        let step = 0.65f32;
+
+        for &(pos, radius_cells, strength) in blasts {
+            if strength <= 0.005 || radius_cells <= 1.0 {
+                continue;
+            }
+            let bx = (pos[0] - self.origin.x as f32) / self.texel as f32;
+            let by = (pos[1] - self.origin.y as f32) / self.texel as f32;
+            let r_tex = (radius_cells / self.texel as f32).max(2.5);
+            if bx + r_tex < 0.0 || bx - r_tex >= w as f32 || by + r_tex < 0.0 || by - r_tex >= h as f32 {
+                continue;
+            }
+            let x0 = ((bx - r_tex - 2.0).floor() as i32).clamp(0, w as i32 - 1) as usize;
+            let x1 = ((bx + r_tex + 2.0).ceil() as i32).clamp(0, w as i32 - 1) as usize;
+            let y0 = ((by - r_tex - 2.0).floor() as i32).clamp(0, h as i32 - 1) as usize;
+            let y1 = ((by + r_tex + 2.0).ceil() as i32).clamp(0, h as i32 - 1) as usize;
+            min_x = min_x.min(x0);
+            max_x = max_x.max(x1);
+            min_y = min_y.min(y0);
+            max_y = max_y.max(y1);
+
+            // 1. Blast fireball & crater core bubble: always flashes clearly
+            //    even inside tight rubble/tunnels so the detonation core is
+            //    never swallowed by rock occlusion.
+            let core_r = (r_tex * 0.34).max(2.5);
+            let cx0 = ((bx - core_r).floor() as i32).clamp(0, w as i32 - 1) as usize;
+            let cx1 = ((bx + core_r).ceil() as i32).clamp(0, w as i32 - 1) as usize;
+            let cy0 = ((by - core_r).floor() as i32).clamp(0, h as i32 - 1) as usize;
+            let cy1 = ((by + core_r).ceil() as i32).clamp(0, h as i32 - 1) as usize;
+            for ty in cy0..=cy1 {
+                for tx in cx0..=cx1 {
+                    let d = ((tx as f32 + 0.5 - bx).hypot(ty as f32 + 0.5 - by) / core_r).clamp(0.0, 1.0);
+                    let v = (1.0 - d * d * d) * strength;
+                    let idx = ty * w + tx;
+                    out[idx] = out[idx].max(v);
+                }
+            }
+
+            // 2. 360° raycast from the blast center across the blasted cavity
+            //    and 2–3 texels into the newly exposed rocky crater rim.
+            let max_steps = (r_tex / step) as usize + 2;
+            let inner = r_tex * 0.55;
+            let outer_span = (r_tex - inner).max(1.0);
+            for k in 0..RAYS {
+                let ang = (k as f32) * (std::f32::consts::TAU / RAYS as f32);
+                let (sy, sx) = ang.sin_cos();
+                let (mut px, mut py) = (bx, by);
+                let mut blocked = 0u8;
+                for s in 1..=max_steps {
+                    px += sx * step;
+                    py += sy * step;
+                    let dist = s as f32 * step;
+                    if dist > r_tex {
+                        break;
+                    }
+                    let (tx, ty) = (px.floor() as i32, py.floor() as i32);
+                    if tx < 0 || tx >= w as i32 || ty < 0 || ty >= h as i32 {
+                        break;
+                    }
+                    let t = ((dist - inner) / outer_span).clamp(0.0, 1.0);
+                    let radial = 1.0 - t * t * (3.0 - 2.0 * t);
+                    let idx = ty as usize * w + tx as usize;
+                    if self.opacity[idx] >= 0.45 {
+                        let wall_mul = match blocked {
+                            0 => 1.0,
+                            1 => 0.82,
+                            2 => 0.42,
+                            _ => break,
+                        };
+                        out[idx] = out[idx].max(radial * wall_mul * strength);
+                        blocked += 1;
+                    } else {
+                        if blocked > 0 {
+                            break;
+                        }
+                        out[idx] = out[idx].max(radial * strength);
+                    }
+                }
+            }
+        }
+
+        // 3. Single bounded opacity-aware 3×3 smooth so blast reveal edges are
+        //    silky smooth without crossing solid walls.
+        if min_x < max_x && min_y < max_y {
+            let mut tmp = out.clone();
+            let y_lo = min_y.max(1);
+            let y_hi = max_y.min(h.saturating_sub(2));
+            let x_lo = min_x.max(1);
+            let x_hi = max_x.min(w.saturating_sub(2));
+            for y in y_lo..=y_hi {
+                for x in x_lo..=x_hi {
+                    let i = y * w + x;
+                    if self.opacity[i] >= 0.45 {
+                        continue;
+                    }
+                    let mut sum = out[i] * 4.0;
+                    let mut wsum = 4.0f32;
+                    let open_l = self.opacity[i - 1] < 0.45;
+                    let open_r = self.opacity[i + 1] < 0.45;
+                    let open_d = self.opacity[i - w] < 0.45;
+                    let open_u = self.opacity[i + w] < 0.45;
+                    if open_l { sum += out[i - 1] * 2.0; wsum += 2.0; }
+                    if open_r { sum += out[i + 1] * 2.0; wsum += 2.0; }
+                    if open_d { sum += out[i - w] * 2.0; wsum += 2.0; }
+                    if open_u { sum += out[i + w] * 2.0; wsum += 2.0; }
+                    if open_l && open_d && self.opacity[i - w - 1] < 0.45 { sum += out[i - w - 1]; wsum += 1.0; }
+                    if open_r && open_d && self.opacity[i - w + 1] < 0.45 { sum += out[i - w + 1]; wsum += 1.0; }
+                    if open_l && open_u && self.opacity[i + w - 1] < 0.45 { sum += out[i + w - 1]; wsum += 1.0; }
+                    if open_r && open_u && self.opacity[i + w + 1] < 0.45 { sum += out[i + w + 1]; wsum += 1.0; }
+                    tmp[i] = sum / wsum;
+                }
+            }
+            return tmp;
+        }
+        out
+    }
+
     /// The beams' direct light over what's spread, once that's eased (a
     /// beam is sharp: eased, a moving one left a fading trail behind it, a
     /// falling player's flashlight smeared up the screen). Kept: the light
@@ -1627,5 +1762,29 @@ mod tests {
             v > 0.05 && v < 0.95
         }));
         assert!(has_penumbra, "diagonal LOS shadow edge should have smooth anti-aliased penumbra");
+    }
+
+    #[test]
+    fn explosions_pierce_darkness_shroud_inside_cave_without_xraying_thick_walls() {
+        // Two sealed underground caverns separated by a thick solid rock wall (x 28..35):
+        // West cavern (x 8..28, y 8..24) where a bomb detonates at (18, 16).
+        // East cavern (x 35..52, y 8..24) hidden behind the thick wall.
+        // Player stands far away with no LOS into either cavern.
+        let mut g = grid(&[
+            (0, 0, 60, 8),   // floor
+            (0, 24, 60, 40), // thick overburden roof
+            (0, 8, 8, 24),   // outer west rock
+            (28, 8, 35, 24), // thick dividing wall
+            (52, 8, 60, 24), // outer east rock
+        ]);
+        let open_top = vec![0.0; 60];
+        g.compute_visibility([3.5, 36.5], &open_top);
+        assert!(g.vis[16 * 60 + 18] < 0.01, "unseen cave starts shrouded in pitch black");
+
+        let bvis = g.blast_visibility(&[([18.5, 16.5], 30.0, 1.0)]);
+        assert!(bvis[16 * 60 + 18] > 0.95, "blast center lights up right through darkness");
+        assert!(bvis[16 * 60 + 26] > 0.70, "cavern air around blast is revealed");
+        assert!(bvis[16 * 60 + 28] > 0.60, "exposed crater rock rim is revealed");
+        assert!(bvis[16 * 60 + 44] < 0.01, "unrelated chamber behind thick solid wall stays dark (got {})", bvis[16 * 60 + 44]);
     }
 }

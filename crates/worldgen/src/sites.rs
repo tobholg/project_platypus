@@ -2348,268 +2348,384 @@ fn build_haunted_mansion(seed: u64, cx: i32, surface: &dyn Fn(i32) -> i32) -> Si
 }
 
 // ---------------------------------------------------------------------------
-// 4. Ancient Númenórean / Classical Colonnade Ruin (Overworld — LOTR / Greek)
-//    Weathered pale stepped terrace half-buried in grass, towering fluted
-//    columns (half holding a fractured pediment/architrave, others snapped
-//    with fallen tilted column drums resting in moss & wildflowers!), plus a
-//    hidden cracked-stone reliquary crypt below.
+// 4. Ancient Númenórean / Classical Colonnade Ruin (Open Overworld — LOTR/Greek)
+//    100% open-air walkable landmark: low stepped stylobate terrace + 4–7 tall
+//    background fluted columns (half supporting a fractured background
+//    architrave & pediment, others snapped with fallen drums in the grass).
+//    Zero solid side walls, zero hidden underground rooms!
 // ---------------------------------------------------------------------------
 
 fn build_ancient_colonnade(seed: u64, cx: i32, surface: &dyn Fn(i32) -> i32) -> Site {
-    let w = 330;
-    let h = 205;
+    let col_n = 4 + (seed % 4) as usize; // 4..=7 columns for wide architectural variety!
+    let spacing = 36 + ((seed >> 2) % 10) as i32; // 36..45 cells between columns
+    let span = (col_n as i32 - 1) * spacing;
+    let w = (span + 132).clamp(240, 410);
+    let col_h = 74 + ((seed >> 5) % 30) as i32; // 74..103 cells tall
+    let h = col_h + 110;
     let ground = surface(cx);
-    let y_floor = 54;
+    let y_floor = 46;
     let x0 = cx - w / 2;
     let y0 = ground - y_floor;
     let mut c = Canvas::new(x0, y0, w, h);
 
-    // Broad stepped classical stylobate terrace sunk organically into the hill.
-    c.foundation(24, w - 24, y_floor, SiteMat::CarvedStone, surface);
-    c.rect(28, y_floor - 4, w - 28, y_floor + 4, SiteMat::CarvedStone, SiteMat::CarvedStone);
-    c.rect(42, y_floor + 4, w - 42, y_floor + 10, SiteMat::CarvedStone, SiteMat::CarvedStone);
-    let deck = y_floor + 10;
+    // Gentle low walkable stepped classical stylobate sunk organically into terrain.
+    c.foundation(22, w - 22, y_floor, SiteMat::CarvedStone, surface);
+    c.rect(24, y_floor - 3, w - 24, y_floor + 3, SiteMat::CarvedStone, SiteMat::CarvedStone);
+    c.rect(38, y_floor + 3, w - 38, y_floor + 7, SiteMat::CarvedStone, SiteMat::CarvedStone);
+    let deck = y_floor + 7;
 
-    // Hidden ancient stone burial niche under the center terrace (cracked slab).
-    c.vaulted_chamber(w / 2 - 44, 12, w / 2 + 44, y_floor + 2, 7, 10, SiteMat::CarvedStone, SiteMat::StoneWall);
-    c.rect_fg(w / 2 - 12, y_floor - 4, w / 2 + 12, deck, SiteMat::CrackedStone);
-    c.spawn(w / 2, 20, Spawn::Chest);
-    c.spawn(w / 2 - 22, 20, Spawn::Creature("skeleton"));
-
-    // Six grand fluted classical columns!
-    // Left half stands intact supporting a broken carved architrave + half-pediment;
-    // right half has dramatically snapped columns with fallen tilted drums!
-    let col_h = 92;
-    let xs = [66, 108, 150, 192, 234, 274];
-    let intact_n = 3 + (seed % 2) as usize; // 3 or 4 intact columns on one side
-    let flip = (seed >> 3) & 1 == 1;
+    let first_x = (w - span) / 2;
+    let intact_n = (2 + ((seed >> 8) as usize % (col_n.saturating_sub(1)).max(1))).min(col_n);
+    let flip = (seed >> 11) & 1 == 1;
     let arch_y = deck + col_h;
 
-    for (i, &col_x) in xs.iter().enumerate() {
-        let ord = if flip { xs.len() - 1 - i } else { i };
+    for i in 0..col_n {
+        let col_x = first_x + i as i32 * spacing;
+        let ord = if flip { col_n - 1 - i } else { i };
         if ord < intact_n {
+            // Background-only fluted column: monumental silhouette, completely walkable!
             c.classical_column(col_x, deck, col_h, 7, None, true, seed ^ i as u64);
         } else {
-            let bh = match ord - intact_n {
-                0 => 56 + (seed as i32 % 14),
-                1 => 32 + (seed as i32 % 12),
-                _ => 22,
-            };
-            c.classical_column(col_x, deck, col_h, 7, Some(bh), false, seed ^ (i as u64 + 7));
-            // Fallen broken column drum resting tilted in the moss & rubble beside it!
-            let dir = if flip { -1 } else { 1 };
-            let drum_x = (col_x + dir * 20).clamp(24, w - 24);
-            let tilt = if (i & 1) == 0 { 0.24 } else { -0.32 };
-            c.fallen_drum(drum_x, deck + 6, 15, 6, tilt);
+            let bh = (20 + (hash(&[seed, i as u64, 0xC01]) % (col_h as u64 - 28).max(12)) as i32).min(col_h - 14);
+            // Background-only snapped column stub so nothing blocks walking across the plaza!
+            c.classical_column(col_x, deck, col_h, 7, Some(bh), true, seed ^ (i as u64 + 7));
+            if (hash(&[seed, i as u64, 0xD71]) % 3) != 0 {
+                let dir = if flip { -1 } else { 1 };
+                let drum_x = (col_x + dir * 16).clamp(28, w - 28);
+                let tilt = if (i & 1) == 0 { 0.24 } else { -0.32 };
+                c.fallen_drum(drum_x, deck + 5, 13, 5, tilt);
+            }
         }
     }
 
-    // Broken carved entablature & half-collapsed triangular classical pediment
-    // resting solidly on the background columns (rendered in bg/fg cleanly so
-    // nothing floats disconnected in mid-air when physics wakes!).
+    // Open-air fractured background entablature & triangular classical pediment
+    // (foreground stays Air/Keep so sky shines cleanly through and nothing floats solid).
     let (e0, e1) = if flip {
-        (xs[xs.len() - intact_n] - 16, xs[xs.len() - 1] + 18)
+        (first_x + (col_n - intact_n) as i32 * spacing - 14, first_x + (col_n - 1) as i32 * spacing + 16)
     } else {
-        (xs[0] - 18, xs[intact_n - 1] + 16)
+        (first_x - 16, first_x + (intact_n - 1) as i32 * spacing + 14)
     };
-    // Make the outer corner column foreground solid so the pediment is physically
-    // grounded to the terrace!
-    let anchor_col = if flip { xs[xs.len() - 1] } else { xs[0] };
-    c.classical_column(anchor_col, deck, col_h, 7, None, false, seed ^ 99);
-    c.rect(e0, arch_y, e1, arch_y + 14, SiteMat::CarvedStone, SiteMat::CarvedStone);
-    let ped_cx = w / 2;
-    let ped_half = (xs[5] - xs[0]) / 2 + 18;
-    for lx in e0..=e1 {
-        let d = (lx - ped_cx).abs();
-        let ph = (28 * (ped_half - d).max(0)) / ped_half.max(1);
-        for dy in 0..ph {
-            let mat = if dy >= ph - 4 { SiteMat::CarvedStone } else { SiteMat::Stone };
-            c.set(lx, arch_y + 14 + dy, mat, mat);
+    c.rect(e0, arch_y, e1, arch_y + 12, SiteMat::Keep, SiteMat::CarvedStone);
+    if (seed >> 13) & 1 == 0 {
+        let ped_cx = (e0 + e1) / 2;
+        let ped_half = ((e1 - e0) / 2).max(12);
+        let ped_h = 22 + ((seed >> 15) % 10) as i32;
+        for lx in e0..=e1 {
+            let d = (lx - ped_cx).abs();
+            let ph = (ped_h * (ped_half - d).max(0)) / ped_half;
+            for dy in 0..ph {
+                c.set_bg(lx, arch_y + 12 + dy, SiteMat::CarvedStone);
+            }
         }
     }
-
-    // Distant fallen rubble & broken sentinel plinth at the center of the ruin.
-    c.broken_statue(w / 2, deck, 56, seed ^ 0x44);
-    c.spawn(xs[1], deck, Spawn::Prop("candle"));
+    // Optional open-air weathered statue or vigil candle & chest on the plaza!
+    if (seed >> 17) & 1 == 0 {
+        c.eerie_statue(w / 2, deck, ((seed >> 11) % 3) as u8, seed ^ 0x44);
+    } else {
+        c.broken_statue(w / 2, deck, 52, seed ^ 0x44);
+    }
+    if (seed >> 19) % 3 == 0 {
+        c.spawn(w / 2 + 24, deck, Spawn::Chest);
+    }
+    c.spawn(first_x + spacing / 2, deck, Spawn::Prop("candle"));
     c.marker(w / 2, deck + 6, SiteMarkerKind::Lore("ancient_colonnade"));
     c.marker(w / 2, deck + 4, SiteMarkerKind::Shrine);
 
-    c.weather(seed, Weather { collapse: 0.14, collapse_y0: arch_y + 8, wear: 0.34, erode: 0.44, moss: 0.50, vines: 0.09, glow_vines: false, webs: 0.08, charred: false });
+    c.weather(seed, Weather { collapse: 0.12, collapse_y0: arch_y + 6, wear: 0.34, erode: 0.44, moss: 0.52, vines: 0.08, glow_vines: false, webs: 0.04, charred: false });
     c.finish(SiteKind::AncientColonnade, (cx, ground), 0.20, 0.28)
 }
 
 // ---------------------------------------------------------------------------
-// 5. Fallen Monolith & Classical Arch (Small LOTR Crossroads Ruin)
+// 5. Open Triumphal Archway & Wayside Sentinel (Small LOTR Crossroads Ruin)
+//    Completely open background stone archway you stride straight through,
+//    flanked by weathered sentinel statuary & fallen column drums. No solid
+//    walls, no hidden niches!
 // ---------------------------------------------------------------------------
 
 fn build_fallen_monolith(seed: u64, cx: i32, surface: &dyn Fn(i32) -> i32) -> Site {
-    let w = 168;
-    let h = 156;
+    let w = 184 + ((seed % 3) as i32) * 18;
+    let arch_h = 62 + ((seed >> 3) % 22) as i32;
+    let h = arch_h + 90;
     let ground = surface(cx);
-    let y_floor = 40;
+    let y_floor = 38;
     let x0 = cx - w / 2;
     let y0 = ground - y_floor;
     let mut c = Canvas::new(x0, y0, w, h);
 
     let scx = w / 2;
+    let flip = (seed >> 6) & 1 == 1;
     c.foundation(22, w - 22, y_floor, SiteMat::CarvedStone, surface);
     c.rect(24, y_floor - 3, w - 24, y_floor + 4, SiteMat::CarvedStone, SiteMat::CarvedStone);
     let deck = y_floor + 4;
 
-    // Monumental ancient semicircular stone archway (weathered, open to sky, one
-    // side partially collapsed) + broken Númenórean sentinel beside it!
-    let arch_cx = scx - 16;
-    c.rect(arch_cx - 32, deck, arch_cx + 32, deck + 72, SiteMat::CarvedStone, SiteMat::CarvedStone);
-    c.round_arch_cut(arch_cx, deck, 20, 42, SiteMat::Keep);
-    // Sculpt ancient weathered gable crown above the arch.
-    for dx in -34i32..=34 {
-        let ph = (16 * (34 - dx.abs())) / 34;
-        for dy in 0..ph {
-            c.set(arch_cx + dx, deck + 72 + dy, SiteMat::CarvedStone, SiteMat::CarvedStone);
+    // Monumental ancient semicircular stone archway rendered strictly in the
+    // background (`SiteMat::Keep` in foreground) so the player walks right through!
+    let arch_cx = if flip { scx + 18 } else { scx - 18 };
+    let arch_hw = 28 + ((seed >> 8) % 8) as i32;
+    let cut_r = arch_hw - 10;
+    c.rect(arch_cx - arch_hw, deck, arch_cx + arch_hw, deck + arch_h, SiteMat::Keep, SiteMat::CarvedStone);
+    // Punch open semicircular sky-lit portal through the background masonry!
+    for dx in -cut_r..=cut_r {
+        if let Some(top) = Canvas::round_arch_y(dx, cut_r, arch_h - 14) {
+            for ly in deck..(deck + top) {
+                c.set(arch_cx + dx, ly, SiteMat::Keep, SiteMat::Keep);
+            }
         }
     }
-    // Weathered broken hooded sentinel statue & fallen column drum on the right!
-    c.broken_statue(scx + 36, deck, 64, seed ^ 0x55);
-    c.fallen_drum(scx + 12, deck + 5, 13, 5, 0.28);
-
-    // Hidden cracked-stone offering niche below the arch.
-    c.rect(arch_cx - 14, y_floor - 20, arch_cx + 14, y_floor - 4, SiteMat::Air, SiteMat::StoneWall);
-    c.rect(arch_cx - 18, y_floor - 24, arch_cx + 18, y_floor - 20, SiteMat::CarvedStone, SiteMat::CarvedStone);
-    c.rect_fg(arch_cx - 10, y_floor - 4, arch_cx + 10, deck, SiteMat::CrackedStone);
-    if hash(&[seed, 0x54, cx as u64]).is_multiple_of(2) {
-        c.spawn(arch_cx, y_floor - 19, Spawn::Chest);
+    // Weathered classical gable crown above the archway (background only).
+    for dx in -(arch_hw + 2)..=(arch_hw + 2) {
+        let ph = (15 * (arch_hw + 2 - dx.abs())) / (arch_hw + 2).max(1);
+        for dy in 0..ph {
+            c.set_bg(arch_cx + dx, deck + arch_h + dy, SiteMat::CarvedStone);
+        }
     }
+    // Flanking weathered sentinel statue & fallen drum on the opposite side!
+    let stat_x = if flip { scx - 36 } else { scx + 36 };
+    c.eerie_statue(stat_x, deck, ((seed >> 12) % 3) as u8, seed ^ 0x55);
+    c.fallen_drum(scx + if flip { -10 } else { 10 }, deck + 4, 12, 5, if flip { -0.26 } else { 0.26 });
 
-    c.spawn(arch_cx, deck, Spawn::Prop("candle"));
+    if hash(&[seed, 0x54, cx as u64]).is_multiple_of(2) {
+        c.spawn(arch_cx, deck, Spawn::Chest);
+    }
+    c.spawn(arch_cx + if flip { -14 } else { 14 }, deck, Spawn::Prop("candle"));
     c.marker(arch_cx, deck + 8, SiteMarkerKind::Shrine);
-    c.marker(scx + 36, deck + 8, SiteMarkerKind::Lore("fallen_monolith"));
+    c.marker(stat_x, deck + 8, SiteMarkerKind::Lore("fallen_monolith"));
 
-    c.weather(seed, Weather { collapse: 0.34, collapse_y0: deck + 58, wear: 0.36, erode: 0.50, moss: 0.52, vines: 0.11, glow_vines: false, webs: 0.06, charred: false });
+    c.weather(seed, Weather { collapse: 0.22, collapse_y0: deck + arch_h - 12, wear: 0.36, erode: 0.48, moss: 0.52, vines: 0.10, glow_vines: false, webs: 0.04, charred: false });
     c.finish(SiteKind::FallenMonolith, (cx, ground), 0.22, 0.28)
 }
 
 // ---------------------------------------------------------------------------
-// 6. Ancient Watch-Keep (Weathertop / Amon Sûl Battered Ring-Keep)
+// 6. Open Crowned Rotunda / Hilltop Plinth (Weathertop Open-Air Ruin)
+//    Completely open-air hilltop stone drum with slender background columns,
+//    a sheared asymmetric broken ring-lintel overhead, and climbable platforms
+//    to an open sky-lit lookout chest — ZERO solid enclosing side walls!
 // ---------------------------------------------------------------------------
 
 fn build_watchtower(seed: u64, cx: i32, surface: &dyn Fn(i32) -> i32) -> Site {
-    let w = 200;
-    let h = 285;
+    let w = 216;
+    let top_h = 112 + ((seed >> 2) % 44) as i32; // 112..155 cells tall
+    let h = top_h + 95;
     let ground = surface(cx);
-    let y_floor = 58;
+    let y_floor = 46;
     let x0 = cx - w / 2;
     let y0 = ground - y_floor;
     let mut c = Canvas::new(x0, y0, w, h);
 
     let tcx = w / 2;
-    let top_y = y_floor + 190;
-    c.foundation(tcx - 62, tcx + 62, y_floor, SiteMat::CarvedStone, surface);
+    let deck = y_floor + 6;
+    let top_y = deck + top_h;
+    c.foundation(tcx - 66, tcx + 66, y_floor, SiteMat::CarvedStone, surface);
+    c.rect(tcx - 64, y_floor - 3, tcx + 64, y_floor + 2, SiteMat::CarvedStone, SiteMat::CarvedStone);
+    c.rect(tcx - 52, y_floor + 2, tcx + 52, deck, SiteMat::CarvedStone, SiteMat::CarvedStone);
 
-    // Underground cellar vault beneath the watch-keep.
-    c.vaulted_chamber(tcx - 46, 12, tcx + 46, y_floor + 2, 8, 12, SiteMat::CryptStone, SiteMat::StoneWall);
-    c.rect_fg(tcx - 10, y_floor - 6, tcx + 10, y_floor + 2, SiteMat::CrackedStone);
-    c.spawn(tcx, 20, Spawn::Chest);
-    c.spawn(tcx - 20, 20, Spawn::Creature("skeleton"));
-
-    // Battered tapered ancient stone ring-keep (wider at base, narrowing as it climbs!).
-    for ly in y_floor..top_y {
-        let t = (ly - y_floor) as f32 / (top_y - y_floor) as f32;
-        let outer_hw = (54.0 - t * 12.0).round() as i32;
-        let inner_hw = outer_hw - 10;
-        for dx in -outer_hw..=outer_hw {
-            let m = if dx.abs() < inner_hw { SiteMat::Air } else { SiteMat::CarvedStone };
-            c.set(tcx + dx, ly, m, SiteMat::StoneWall);
-        }
+    // Open-air ring of towering fluted background columns (ZERO solid side walls!).
+    let flip = (seed >> 5) & 1 == 1;
+    let cols = [-44, -16, 16, 44];
+    for (i, &dx) in cols.iter().enumerate() {
+        let d = if flip { -dx } else { dx };
+        let broken = if i == 3 { Some((top_h * 58) / 100) } else if i == 2 && (seed >> 7) & 1 == 1 { Some((top_h * 78) / 100) } else { None };
+        c.classical_column(tcx + d, deck, top_h, 6, broken, true, seed ^ i as u64);
     }
-    // Weathered asymmetrical broken upper ring crown (one side sheared much lower!).
-    for dx in -44i32..=44 {
-        let diag = (dx + 22) / 3;
-        let rim = top_y + 10 - diag.max(0);
-        for ly in rim..(top_y + 20) {
-            c.set(tcx + dx, ly, SiteMat::Air, SiteMat::Keep);
-        }
+    // Partial shattered background entablature ring across the standing side!
+    let (r0, r1) = if flip { (tcx - 24, tcx + 52) } else { (tcx - 52, tcx + 24) };
+    c.rect(r0, top_y, r1, top_y + 12, SiteMat::Keep, SiteMat::CarvedStone);
+    c.fallen_drum(tcx + if flip { -68 } else { 68 }, y_floor + 5, 13, 5, -0.28);
+
+    // Open climbable weathered platforms ascending to an exposed sky-lit lookout!
+    c.platform(tcx - 34, tcx + 12, deck + 36);
+    c.platform(tcx - 10, tcx + 36, deck + 72);
+    if top_h >= 125 {
+        c.platform(tcx - 32, tcx + 14, deck + 108);
+        c.spawn(tcx - 8, deck + 111, Spawn::Chest);
+    } else {
+        c.spawn(tcx + 12, deck + 75, Spawn::Chest);
     }
-    // Grounded arched openings punched cleanly through the lower ring-keep wall
-    // (leaving sturdy stone buttress piers grounded on the exterior!).
-    c.buttress(tcx - 54, y_floor, 90, -1, 14, SiteMat::CarvedStone);
-    c.buttress(tcx + 54, y_floor, 90, 1, 14, SiteMat::CarvedStone);
-    c.round_arch_cut(tcx - 49, y_floor, 10, 36, SiteMat::Keep);
-    c.round_arch_cut(tcx + 49, y_floor, 10, 36, SiteMat::Keep);
-    // Re-ground outer pier footing beneath both buttresses so outer walls sit firmly.
-    c.rect(tcx - 68, y_floor - 4, tcx - 58, y_floor + 54, SiteMat::CarvedStone, SiteMat::CarvedStone);
-    c.rect(tcx + 58, y_floor - 4, tcx + 68, y_floor + 54, SiteMat::CarvedStone, SiteMat::CarvedStone);
-    c.fallen_drum(tcx + 80, y_floor + 5, 14, 6, -0.30);
+    c.spawn(tcx + 12, deck, Spawn::Prop("candle"));
+    c.spawn(tcx - 14, deck + 75, Spawn::Creature("skeleton_archer"));
+    c.marker(tcx, deck + 4, SiteMarkerKind::Lore("ancient_watchkeep"));
 
-    c.platform(tcx - 38, tcx + 12, y_floor + 48);
-    c.platform(tcx - 12, tcx + 36, y_floor + 98);
-    c.platform(tcx - 34, tcx + 16, y_floor + 146);
-    c.lancet_window(tcx, y_floor + 64, 5, 30, SiteMat::CarvedStone, SiteMat::LeadedGlass);
-    c.lancet_window(tcx, y_floor + 122, 5, 30, SiteMat::CarvedStone, SiteMat::LeadedGlass);
-
-    c.spawn(tcx + 12, y_floor, Spawn::Prop("candle"));
-    c.spawn(tcx - 14, y_floor + 102, Spawn::Creature("skeleton_archer"));
-    c.spawn(tcx - 8, y_floor + 150, Spawn::Chest);
-    c.marker(tcx, y_floor + 4, SiteMarkerKind::Lore("ancient_watchkeep"));
-
-    c.weather(seed, Weather { collapse: 0.36, collapse_y0: top_y - 34, wear: 0.40, erode: 0.48, moss: 0.44, vines: 0.08, glow_vines: false, webs: 0.25, charred: false });
+    c.weather(seed, Weather { collapse: 0.18, collapse_y0: top_y - 6, wear: 0.36, erode: 0.44, moss: 0.48, vines: 0.08, glow_vines: false, webs: 0.08, charred: false });
     c.finish(SiteKind::Watchtower, (cx, ground), 0.22, 0.28)
 }
 
 // ---------------------------------------------------------------------------
-// 7. Ancient Stone Viaduct / Broken Bridge (Númenórean Semicircular Arches)
+// 7. Open Ruined Aqueduct / Viaduct Span (Númenórean Semicircular Arches)
+//    All tall piers & semicircular arches are background masonry so you walk
+//    effortlessly beneath the soaring open spans, while the fractured upper
+//    causeway deck is walkable if you climb or leap onto it!
 // ---------------------------------------------------------------------------
 
 fn build_broken_bridge(seed: u64, cx: i32, surface: &dyn Fn(i32) -> i32) -> Site {
-    let w = 264;
+    let arches = 2 + (seed % 2) as i32; // 2 or 3 arches
+    let span = 84;
+    let w = arches * span + 96;
     let h = 156;
-    let left_y = surface(cx - 110);
-    let right_y = surface(cx + 110);
-    let deck_world = left_y.max(right_y) + 20;
-    let deck_ly = 100;
+    let left_y = surface(cx - w / 2 + 24);
+    let right_y = surface(cx + w / 2 - 24);
+    let deck_world = left_y.max(right_y) + 46;
+    let deck_ly = 98;
     let x0 = cx - w / 2;
     let y0 = deck_world - deck_ly;
     let mut c = Canvas::new(x0, y0, w, h);
 
-    for px in [16, 118, 222] {
-        c.foundation(px, px + 26, deck_ly, SiteMat::CarvedStone, surface);
+    // Tall background stone piers descending to natural ground (walk right past them!).
+    for k in 0..=arches {
+        let px = 36 + k * span;
+        for dx in -11..=11 {
+            let lx = px + dx;
+            let ground_ly = (surface(x0 + lx) - y0).clamp(4, deck_ly - 8);
+            for ly in (ground_ly - 6).max(2)..deck_ly {
+                c.set_bg(lx, ly, SiteMat::CarvedStone);
+            }
+        }
     }
-    c.rect(8, deck_ly - 14, w - 8, deck_ly, SiteMat::CarvedStone, SiteMat::CarvedStone);
-    c.rect(12, deck_ly, w - 12, deck_ly + 8, SiteMat::Stone, SiteMat::Keep);
-
-    // Semicircular classical stone spans carved cleanly ABOVE natural ground!
-    for acx in [80i32, 184] {
-        for dx in -38i32..=38 {
+    // Background arch spandrels + walkable upper fractured stone causeway!
+    c.rect(22, deck_ly - 22, w - 22, deck_ly - 6, SiteMat::Keep, SiteMat::CarvedStone);
+    c.rect(18, deck_ly - 6, w - 18, deck_ly + 3, SiteMat::CarvedStone, SiteMat::CarvedStone);
+    for k in 0..arches {
+        let acx = 36 + k * span + span / 2;
+        for dx in -30i32..=30 {
             let lx = acx + dx;
-            let ground_ly = (surface(x0 + lx) - y0).max(8);
-            if let Some(top) = Canvas::round_arch_y(dx, 38, 48) {
-                for ly in ground_ly..top.min(deck_ly - 10) {
-                    c.set(lx, ly, SiteMat::Air, SiteMat::Keep);
+            let ground_ly = (surface(x0 + lx) - y0).max(4);
+            if let Some(top) = Canvas::round_arch_y(dx, 30, 34) {
+                for ly in ground_ly..(deck_ly - 34 + top).min(deck_ly - 8) {
+                    c.set(lx, ly, SiteMat::Keep, SiteMat::Keep);
                 }
             }
         }
     }
-    // Collapsed central span + fallen rubble directly atop the cracked central pier.
-    for lx in 114i32..150 {
-        let d = (lx - 132).abs();
-        let cut = 20 - d / 2;
-        for ly in (deck_ly - cut).max(deck_ly - 20)..=(deck_ly + 10) {
+    // Dramatic collapsed gap in the upper causeway deck!
+    let gap_cx = w / 2 + if (seed >> 4) & 1 == 0 { 0 } else { span / 2 };
+    for lx in (gap_cx - 18).max(24)..(gap_cx + 18).min(w - 24) {
+        let d = (lx - gap_cx).abs();
+        let cut = 18 - d / 2;
+        for ly in (deck_ly - cut).max(deck_ly - 18)..=(deck_ly + 8) {
             c.set(lx, ly, SiteMat::Air, SiteMat::Keep);
         }
     }
-    for lx in 120i32..144 {
-        let d = (lx - 132).abs() as f32 / 13.0;
-        let mh = (7.0f32 * (1.0 - d * d)).max(0.0) as i32;
-        if let Some(pier_y) = (10..deck_ly).rev().find(|&y| c.get_fg(lx, y).is_solid()) {
-            for dy in 1..=mh {
-                c.set_fg(lx, pier_y + dy, SiteMat::Gravel);
-            }
+    let mid_g = (surface(cx) - y0).clamp(6, deck_ly - 24);
+    c.fallen_drum(w / 2, mid_g + 4, 14, 5, 0.22);
+    c.spawn(36 + span / 2, (surface(x0 + 36 + span / 2) - y0).clamp(8, deck_ly - 20), Spawn::Chest);
+    c.spawn(w - 36 - span / 2, (surface(x0 + w - 36 - span / 2) - y0).clamp(8, deck_ly - 20), Spawn::Creature("skeleton"));
+
+    c.weather(seed, Weather { collapse: 0.20, collapse_y0: deck_ly - 4, wear: 0.36, erode: 0.46, moss: 0.50, vines: 0.12, glow_vines: false, webs: 0.06, charred: false });
+    c.finish(SiteKind::BrokenBridge, (cx, deck_world), 0.20, 0.26)
+}
+
+// ---------------------------------------------------------------------------
+// 7b. Sunken Amphitheater / Stepped Agora (Open-Air Classical Plaza Ruin)
+//     Broad stepped ancient stone tiers, flanking broken fluted columns in
+//     background, central mossy altar plinth with shattered obelisk & vigil!
+// ---------------------------------------------------------------------------
+
+fn build_sunken_amphitheater(seed: u64, cx: i32, surface: &dyn Fn(i32) -> i32) -> Site {
+    let w = 310 + ((seed % 3) as i32) * 24;
+    let h = 175;
+    let ground = surface(cx);
+    let y_floor = 46;
+    let x0 = cx - w / 2;
+    let y0 = ground - y_floor;
+    let mut c = Canvas::new(x0, y0, w, h);
+
+    let scx = w / 2;
+    c.foundation(24, w - 24, y_floor, SiteMat::CarvedStone, surface);
+    // Low stepped amphitheater seating tiers rising gently on left & right (100% walkable!).
+    c.rect(24, y_floor - 3, w - 24, y_floor + 3, SiteMat::CarvedStone, SiteMat::CarvedStone);
+    let tiers = [(28, 80, 4), (28, 56, 8), (w - 80, w - 28, 4), (w - 56, w - 28, 8)];
+    for &(tx0, tx1, th) in &tiers {
+        c.rect(tx0, y_floor + 3, tx1, y_floor + 3 + th, SiteMat::CarvedStone, SiteMat::CarvedStone);
+    }
+    let deck = y_floor + 3;
+
+    // Central raised mossy altar dais + fractured obelisk spire in background!
+    c.rect(scx - 24, deck, scx + 24, deck + 5, SiteMat::CarvedStone, SiteMat::CarvedStone);
+    let ob_h = 54 + ((seed >> 4) % 24) as i32;
+    for ly in (deck + 5)..(deck + 5 + ob_h) {
+        let t = (ly - (deck + 5)) as f32 / ob_h as f32;
+        let hw = (7.5 - t * 3.5).round() as i32;
+        for dx in -hw..=hw {
+            c.set_bg(scx + dx, ly, SiteMat::CarvedStone);
         }
     }
-    c.spawn(80, (surface(x0 + 80) - y0).clamp(8, deck_ly - 20), Spawn::Chest);
-    c.spawn(184, (surface(x0 + 184) - y0).clamp(8, deck_ly - 20), Spawn::Creature("skeleton"));
+    // Flanking background fluted columns (one broken low, one standing tall).
+    let flip = (seed >> 7) & 1 == 1;
+    let left_col = scx - 76;
+    let right_col = scx + 76;
+    c.classical_column(left_col, deck + 4, 78, 7, if flip { Some(38) } else { None }, true, seed ^ 0xA1);
+    c.classical_column(right_col, deck + 4, 78, 7, if flip { None } else { Some(44) }, true, seed ^ 0xA2);
+    c.fallen_drum(scx + if flip { -44 } else { 44 }, deck + 4, 13, 5, 0.25);
 
-    c.weather(seed, Weather { collapse: 0.22, collapse_y0: deck_ly - 4, wear: 0.38, erode: 0.48, moss: 0.50, vines: 0.10, glow_vines: false, webs: 0.10, charred: false });
-    c.finish(SiteKind::BrokenBridge, (cx, deck_world), 0.20, 0.26)
+    c.spawn(scx - 12, deck + 5, Spawn::Prop("candle"));
+    c.spawn(scx + 12, deck + 5, Spawn::Prop("candle"));
+    if (seed >> 9) & 1 == 0 {
+        c.spawn(scx, deck + 5, Spawn::Chest);
+    } else {
+        c.eerie_statue(scx + if flip { 44 } else { -44 }, deck, ((seed >> 13) % 3) as u8, seed ^ 0xA9);
+    }
+    c.marker(scx, deck + 8, SiteMarkerKind::Shrine);
+    c.marker(scx, deck + 8, SiteMarkerKind::Lore("ancient_amphitheater"));
+
+    c.weather(seed, Weather { collapse: 0.16, collapse_y0: deck + 44, wear: 0.36, erode: 0.46, moss: 0.56, vines: 0.08, glow_vines: false, webs: 0.03, charred: false });
+    c.finish(SiteKind::AncientColonnade, (cx, ground), 0.20, 0.28)
+}
+
+// ---------------------------------------------------------------------------
+// 7c. Standing Stones / Monolith Ring (Open-Air Ancient Megalith Circle)
+//     3–5 towering carved pale monoliths in the background (varied heights,
+//     one snapped diagonally with a fallen stone slab beside it) over a mossy
+//     stone terrace — stark open silhouette against sky & sunset!
+// ---------------------------------------------------------------------------
+
+fn build_standing_stones(seed: u64, cx: i32, surface: &dyn Fn(i32) -> i32) -> Site {
+    let n = 3 + (seed % 3) as usize; // 3..=5 monoliths
+    let w = 210 + (n as i32 - 3) * 38;
+    let h = 175;
+    let ground = surface(cx);
+    let y_floor = 42;
+    let x0 = cx - w / 2;
+    let y0 = ground - y_floor;
+    let mut c = Canvas::new(x0, y0, w, h);
+
+    let scx = w / 2;
+    c.foundation(28, w - 28, y_floor, SiteMat::CarvedStone, surface);
+    c.rect(32, y_floor - 2, w - 32, y_floor + 3, SiteMat::CarvedStone, SiteMat::CarvedStone);
+    let deck = y_floor + 3;
+
+    let span = w - 88;
+    for i in 0..n {
+        let mx = 44 + (i as i32 * span) / (n as i32 - 1).max(1);
+        let h_m = 48 + (hash(&[seed, i as u64, 0x570E]) % 46) as i32; // 48..93 tall
+        let snapped = i == (seed as usize % n);
+        let actual_h = if snapped { h_m / 2 } else { h_m };
+        let lean = ((hash(&[seed, i as u64, 0x1E4]) % 3) as i32 - 1) as f32 * 0.08;
+        for dy in 0..actual_h {
+            let t = dy as f32 / h_m as f32;
+            let hw = (8.0 - t * 3.0).round() as i32;
+            let shift = (dy as f32 * lean).round() as i32;
+            for dx in -hw..=hw {
+                // Slight diagonal fracture cut on the snapped monolith!
+                if snapped && dy > actual_h - 6 && dx + (dy - (actual_h - 6)) > 2 {
+                    continue;
+                }
+                c.set_bg(mx + shift + dx, deck + dy, SiteMat::CarvedStone);
+            }
+        }
+        if snapped {
+            c.fallen_drum((mx + 18).clamp(32, w - 32), deck + 4, 15, 5, 0.22);
+        }
+    }
+    // Mossy central offering stone + candle (and occasional open-air relic chest).
+    c.rect(scx - 10, deck, scx + 10, deck + 5, SiteMat::CarvedStone, SiteMat::CarvedStone);
+    c.spawn(scx, deck + 5, Spawn::Prop("candle"));
+    if (seed >> 11) % 3 == 0 {
+        c.spawn(scx + 18, deck, Spawn::Chest);
+    }
+    c.marker(scx, deck + 8, SiteMarkerKind::Shrine);
+    c.marker(scx, deck + 8, SiteMarkerKind::Lore("standing_stones"));
+
+    c.weather(seed, Weather { collapse: 0.14, collapse_y0: deck + 46, wear: 0.42, erode: 0.52, moss: 0.58, vines: 0.06, glow_vines: false, webs: 0.02, charred: false });
+    c.finish(SiteKind::FallenMonolith, (cx, ground), 0.24, 0.30)
 }
 
 // ---------------------------------------------------------------------------
@@ -2834,39 +2950,48 @@ pub fn plan_ruins(ctx: &PlanCtx<'_>, mut out: Vec<Site>) -> Sites {
             && !list.iter().any(|s| s.kind != SiteKind::SunkenColonnade && cx + half + 120 > s.x0 && cx - half - 120 < s.x0 + s.w)
     };
 
-    // 4. Ancient Overworld Ruins (Númenórean Colonnades, Fallen Monoliths,
-    //    Weathertop Watch-Keeps, Ancient Viaduct Bridges) strewn across the wilds!
-    let ruin_target = (ctx.scale.count * 16.0).round().clamp(8.0, 56.0) as usize;
+    // 4. Open-Air Ancient Overworld Ruins (6 distinct Númenórean/classical archetypes:
+    //    Shattered Colonnades, Triumphal Archways, Open Crowned Rotundas, Ruined
+    //    Aqueducts, Sunken Amphitheaters, Standing Stone Circles) — 100% open & walkable!
+    let ruin_target = (ctx.scale.count * 18.0).round().clamp(10.0, 62.0) as usize;
     let mut ruins = 0;
     for _ in 0..ruin_target * 55 {
         if ruins >= ruin_target {
             break;
         }
         let x = pick_i32(&mut rng, ctx.ocean_w + 450, ctx.width - ctx.ocean_w - 450);
-        if (x - ctx.mid).abs() < 560 {
+        if (x - ctx.mid).abs() < 520 {
             continue;
         }
         let b = ctx.biomes[x as usize];
         if b == Biome::Ocean {
             continue;
         }
-        let pick = ruins % 4;
         let s = hash(&[ctx.seed, 0x404, ruins as u64]);
+        let pick = (ruins + (s as usize % 3)) % 6;
         match pick {
-            0 if !matches!(b, Biome::Mountains | Biome::Tundra) && dry(x - 175, x + 175) && flat_enough(x, 155, 42) && clear(x, 180, &out) => {
+            0 if !matches!(b, Biome::Mountains | Biome::Tundra) && dry(x - 195, x + 195) && flat_enough(x, 170, 44) && clear(x, 200, &out) => {
                 out.push(build_ancient_colonnade(s, x, &at));
                 ruins += 1;
             }
-            1 if dry(x - 95, x + 95) && flat_enough(x, 82, 32) && clear(x, 100, &out) => {
+            1 if dry(x - 110, x + 110) && flat_enough(x, 95, 34) && clear(x, 115, &out) => {
                 out.push(build_fallen_monolith(s, x, &at));
                 ruins += 1;
             }
-            2 if dry(x - 110, x + 110) && flat_enough(x, 95, 40) && clear(x, 120, &out) => {
+            2 if dry(x - 115, x + 115) && flat_enough(x, 100, 42) && clear(x, 120, &out) => {
                 out.push(build_watchtower(s, x, &at));
                 ruins += 1;
             }
-            3 if !matches!(b, Biome::Mountains | Biome::Tundra) && dry(x - 140, x + 140) && flat_enough(x, 125, 52) && clear(x, 145, &out) => {
+            3 if !matches!(b, Biome::Mountains | Biome::Tundra) && dry(x - 175, x + 175) && flat_enough(x, 155, 52) && clear(x, 180, &out) => {
                 out.push(build_broken_bridge(s, x, &at));
+                ruins += 1;
+            }
+            4 if !matches!(b, Biome::Mountains | Biome::Tundra) && dry(x - 180, x + 180) && flat_enough(x, 160, 42) && clear(x, 185, &out) => {
+                out.push(build_sunken_amphitheater(s, x, &at));
+                ruins += 1;
+            }
+            5 if dry(x - 140, x + 140) && flat_enough(x, 120, 40) && clear(x, 145, &out) => {
+                out.push(build_standing_stones(s, x, &at));
                 ruins += 1;
             }
             _ => {}

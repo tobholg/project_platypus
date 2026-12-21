@@ -1531,6 +1531,15 @@ impl TerrainGen {
                 caves::Shroom::Glow => (i.mushroom_glow, None),
             };
         }
+        // Huge deep cavern interiors: leave background open to the 2-layer
+        // parallax subterranean cavern depths (keeping an organic rocky wall
+        // rim framing cavern edges).
+        if depth > 200 {
+            let band = self.plan.rock_band(x, y);
+            if self.cavern_open_bg(x, y, depth, band) {
+                return (i.air, None);
+            }
+        }
         let wall = if depth > 24 { self.rock(x, y, self.plan.rock_band(x, y)) } else if depth > 9 { i.dirt } else { i.air };
         (wall, None)
     }
@@ -2699,6 +2708,36 @@ impl TerrainGen {
 
     /// The caverns' and the deep's huge chambers (noise), and what fills
     /// them.
+    /// Fast interior-contour check for huge deep caverns: true well inside a
+    /// natural cavern chamber (`base > 0.33`, vs `0.22` for foreground rock),
+    /// leaving an organic rocky wall rim around cavern edges while opening the
+    /// interior to the 2-layer parallax subterranean cavern backdrop.
+    fn cavern_open_bg(&self, x: i32, y: i32, depth: i32, band: Band) -> bool {
+        if !matches!(band, Band::Caverns | Band::Deep) || depth <= 200 {
+            return false;
+        }
+        let plan = &*self.plan;
+        let (lo, top) = plan.band_span(Band::Caverns);
+        let span = SEAL_FADE * (top - lo) as f64;
+        let floor = if plan.near_floor(y, span as i32 + 8) { plan.caverns_floor(x) } else { lo };
+        let yf = y as f64;
+        let fade = if band == Band::Caverns {
+            ((top as f64 - yf) / 450.0).min((yf - (floor + SEAL) as f64) / span).clamp(0.0, 1.0)
+        } else {
+            (((floor - SEAL) as f64 - yf) / span).clamp(0.0, 1.0)
+        };
+        if fade <= 0.34 {
+            return false;
+        }
+        let xf = x as f64;
+        let plain = self.seam(xf, |xf| self.caverns.get([xf / 1.6, yf]));
+        let table = plan.water_table(x) as f64;
+        let great = GREAT_CHAMBER.0 * self.grand;
+        let wet = if band == Band::Caverns { ((table + GREAT_CHAMBER.2 - yf) / (2.0 * GREAT_CHAMBER.2)).clamp(0.0, 1.0) } else { 0.0 };
+        let big = if wet > 0.0 { (self.seam(xf, |xf| self.great.get([xf / (1.6 * great) + 5_000.0, yf / great + 7_000.0])) - GREAT_CHAMBER.1) * wet } else { -1.0 };
+        plain.max(big) * fade > 0.33
+    }
+
     fn cavern(&self, x: i32, y: i32, depth: i32, band: Band) -> Option<MaterialId> {
         let i = &self.ids;
         let plan = &*self.plan;
