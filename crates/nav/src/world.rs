@@ -34,7 +34,23 @@ impl Grid for WorldGrid<'_> {
         match self.0.get(CellPos::new(x, y)) {
             None => Occupancy::Solid,
             // (Sand still falling, a stream of it: you walk through.)
-            Some(c) => self.class(c),
+            Some(c) => {
+                let occ = self.class(c);
+                // Thin layers of loose light debris (wood chips, charcoal, broken
+                // twigs) resting directly on top of water shouldn't act like a solid
+                // bridge under a creature's feet — dunk straight through into liquid!
+                if occ == Occupancy::Solid && c.flags & platypus_sim::cell::flags::LOOSE != 0 {
+                    let ph = self.0.materials().phys(c.material);
+                    if ph.density < 1000
+                        && (1..=3).any(|d| {
+                            self.0.get(CellPos::new(x, y - d)).is_some_and(|b| self.0.materials().phys(b.material).kind == Kind::Liquid)
+                        })
+                    {
+                        return Occupancy::Liquid;
+                    }
+                }
+                occ
+            }
         }
     }
 }

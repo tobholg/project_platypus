@@ -67,22 +67,41 @@ const WARD_AGAIN: f32 = 0.25;
 #[derive(Component)]
 pub struct Warding;
 
-/// The player's guard: raised now; broken (seconds till it can rise again).
+/// The player's guard: raised now; broken (seconds till it can rise again);
+/// `parry`: timed deflect window (seconds left on a fresh raise); `sword`:
+/// guarding with a melee blade rather than an off-hand shield; `riposte`:
+/// critical counter window earned from a successful timed deflect.
 #[derive(Component, Default, Clone, Copy, Debug)]
 pub struct Guard {
     pub raised: bool,
     pub broken: f32,
+    pub parry: f32,
+    pub sword: bool,
+    pub riposte: f32,
 }
 
-/// Walking with a shield up: this share of the speed.
+/// Walking with a shield or blade raised: this share of the speed.
 pub const GUARD_PACE: f32 = 0.5;
 /// A broken guard: down this long, and you stagger this long.
 const BROKEN: f32 = 1.2;
 pub const BROKEN_STAGGER: f32 = 0.5;
+/// Timed deflect / parry window (seconds) on freshly pressing RMB.
+pub const PARRY_WINDOW: f32 = 0.20;
+/// Window (seconds) after a timed deflect where your next melee strike is a
+/// high-damage critical riposte.
+pub const RIPOSTE_WINDOW: f32 = 0.90;
+/// Emergency blade-guard stats when holding RMB with a melee weapon and no
+/// shield (more chip & stamina cost than a real shield, rewarding timed parries!).
+pub const SWORD_GUARD: ShieldDef = ShieldDef { guard: 0.60, stability: 1.65, drain: 8.5 };
 
 /// The shield worn in the off hand, if any.
 pub fn worn(items: &Items, eq: &Equipment) -> Option<ShieldDef> {
     eq.worn[OFF_HAND].and_then(|s| items.def(s.item).gear.as_ref()?.shield)
+}
+
+/// The active guard definition: worn shield first, else sword-guard when raising a blade.
+pub fn active_def(items: &Items, eq: &Equipment, guard: &Guard) -> Option<ShieldDef> {
+    worn(items, eq).or_else(|| guard.sword.then_some(SWORD_GUARD))
 }
 
 /// The ward worn in the off hand, if any.
@@ -138,8 +157,9 @@ pub fn ward(
     }
 }
 
-/// The right button raises it, while there's stamina and the guard isn't
-/// broken; up, it drinks stamina.
+/// The right button raises a shield or melee blade guard while there's stamina
+/// and the guard isn't broken; freshly pressing RMB opens a crisp timed deflect
+/// (parry) window. Right-clicking directly on an interactive door yields to the door.
 #[allow(clippy::too_many_arguments)]
 pub fn raise(
     mut commands: Commands,
@@ -147,25 +167,44 @@ pub fn raise(
     mouse: Res<ButtonInput<MouseButton>>,
     items: Option<Res<Items>>,
     hand: Res<crate::hands::Hand>,
+    cursor: Res<crate::camera::CursorWorld>,
+    sim: Res<crate::world::SimWorld>,
     (open, over, dev): (Res<crate::hands::ui::InventoryOpen>, Res<crate::dev::PointerOverUi>, Res<crate::hands::DevTools>),
-    mut player: Query<(Entity, &Equipment, &Inventory, Option<&mut Guard>, Option<&mut Stamina>), With<LocalPlayer>>,
+    mut player: Query<(Entity, &Kinematics, &Equipment, &Inventory, Option<&mut Guard>, Option<&mut Stamina>), With<LocalPlayer>>,
 ) {
     let Some(items) = items else { return };
-    let Ok((e, eq, inv, guard, stamina)) = player.single_mut() else { return };
+    let Ok((e, k, eq, inv, guard, stamina)) = player.single_mut() else { return };
     let Some(mut guard) = guard else {
         commands.entity(e).insert(Guard::default());
         return;
     };
     let dt = time.delta_secs();
     guard.broken = (guard.broken - dt).max(0.0);
+    guard.parry = (guard.parry - dt).max(0.0);
+    guard.riposte = (guard.riposte - dt).max(0.0);
     let shield = worn(&items, eq);
+    let held_use = inv.slots.get(hand.active()).copied().flatten().map(|s| &items.def(s.item).use_);
     // (What's in hand that wants the right button keeps it: a focus's
     // second spell, a vessel's scoop.)
-    let busy = inv.slots.get(hand.active()).copied().flatten().is_some_and(|s| matches!(items.def(s.item).use_, Use::Focus { .. } | Use::Vessel { .. }));
+    let busy = held_use.is_some_and(|u| matches!(u, Use::Focus { .. } | Use::Vessel { .. }));
+    let melee_in_hand = held_use.is_some_and(|u| matches!(u, Use::Melee(_)));
+    let on_door = cursor.0.is_some_and(|at| {
+        at.distance(k.body.pos) <= 6.0 * platypus_sim::edit::BLOCK as f32
+            && sim.world.door_at(platypus_sim::CellPos::from_world(at.x, at.y)).is_some()
+    });
     let Some(mut stamina) = stamina else { return };
-    let want = shield.is_some() && mouse.pressed(MouseButton::Right) && !busy && !open.0 && !over.0 && !dev.0;
+    let def = shield.or_else(|| melee_in_hand.then_some(SWORD_GUARD));
+    let can_raise = def.is_some() && !busy && !open.0 && !over.0 && !dev.0 && !on_door;
+    let was_raised = guard.raised;
+    let want = can_raise && mouse.pressed(MouseButton::Right);
     guard.raised = want && guard.broken <= 0.0 && stamina.cur > 0.0;
-    if let (true, Some(s)) = (guard.raised, shield) {
+    guard.sword = guard.raised && shield.is_none() && melee_in_hand;
+    if guard.raised && !was_raised && mouse.just_pressed(MouseButton::Right) {
+        guard.parry = PARRY_WINDOW;
+    } else if !guard.raised {
+        guard.parry = 0.0;
+    }
+    if let (true, Some(s)) = (guard.raised, def) {
         stamina.spend(s.drain * dt);
     }
 }

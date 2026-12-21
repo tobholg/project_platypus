@@ -1143,7 +1143,8 @@ impl LightGrid {
                 ease(&mut self.light[i], prev.light[j]);
                 ease(&mut self.glow[i], prev.glow[j]);
                 let pv = prev.vis[j];
-                let vk = if self.vis[i] > pv { rise.max(0.28) } else { fall.min(0.18) };
+                // Smooth cinematic reveal/close synced with swinging door leaves (~0.26s).
+                let vk = if self.vis[i] > pv { rise.clamp(0.14, 0.22) } else { fall.clamp(0.10, 0.16) };
                 self.vis[i] = pv + (self.vis[i] - pv) * vk;
             }
         }

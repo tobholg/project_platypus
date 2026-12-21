@@ -39,6 +39,7 @@
             (item: "slow_wand", weight: 1, count: (1, 1)),
             (item: "leather_cap", weight: 4, count: (1, 1)),
             (item: "leather_boots", weight: 4, count: (1, 1)),
+            (item: "climbing_claws", weight: 3, count: (1, 1)),
             (item: "ring_of_vigour", weight: 2, count: (1, 1)),
             (item: "lucky_coin", weight: 1, count: (1, 1)),
         ]),

@@ -612,10 +612,22 @@ fn hunt(
                 steer.x
             }
             (Close::Swoop { hover, .. }, None) => {
-                let steer = flit(&sim, id, tick, &mut m, pos, *hover, home, h.leash);
-                move_y = if steer.y == 0.0 { 0.15 } else { steer.y };
-                let go = march(marching, pos.x);
-                if go != 0.0 { go } else { steer.x }
+                // Dark ceiling-roost ambush: when idle indoors/underground with a
+                // ceiling overhead, cling silently up against the rafters instead of
+                // buzzing around in plain sight!
+                let ceil = (6..=110).step_by(6).find(|&dy| {
+                    sim.world.get(platypus_sim::CellPos::from_world(pos.x, pos.y + dy as f32))
+                        .is_some_and(|c| matches!(sim.world.materials().phys(c.material).kind, platypus_sim::Kind::Static | platypus_sim::Kind::Powder))
+                });
+                if let Some(dy) = ceil {
+                    move_y = if dy > 10 { 0.45 } else { 0.05 };
+                    0.0
+                } else {
+                    let steer = flit(&sim, id, tick, &mut m, pos, *hover, home, h.leash);
+                    move_y = if steer.y == 0.0 { 0.15 } else { steer.y };
+                    let go = march(marching, pos.x);
+                    if go != 0.0 { go } else { steer.x }
+                }
             }
             // Hopping: down, it waits; a hop at it every so often. Not a
             // straight way there: along the way as the way says.

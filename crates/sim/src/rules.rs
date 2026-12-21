@@ -1027,6 +1027,38 @@ fn flow(h: &mut Hood, x: i32, y: i32, mut c: Cell, p: &MatPhys) -> bool {
             return true;
         }
     }
+    // Multi-liquid interface realism (budgeted via `rest` so pools still sleep!):
+    // 1. Immiscible buoyant slicks (e.g. oil over water): a lighter liquid pinned
+    //    beside a heavier liquid slides sideways across the heavier pool's surface
+    //    to flatten into a realistic top film.
+    // 2. Miscible gentle swirling (similar-density liquids like blood/acid in water):
+    //    freshly disturbed cells swirl laterally before settling by density.
+    if rest < p.rest_limit && p.viscosity < 140 {
+        for dir in [first, -first] {
+            let Some(nb) = h.get(x + dir, y) else { continue };
+            if nb.is_air() || nb.material == c.material || nb.flags & flags::HELD != 0 {
+                continue;
+            }
+            let np = *h.mats.phys(nb.material);
+            if np.kind != Kind::Liquid || np.viscosity >= 160 {
+                continue;
+            }
+            let ddiff = (p.density as i32) - (np.density as i32);
+            let spread_on_top = ddiff < -60
+                && h.get(x, y - 1).is_some_and(|b| !b.is_air() && h.mats.phys(b.material).kind == Kind::Liquid && h.mats.phys(b.material).density > p.density)
+                && h.get(x + dir, y + 1).is_some_and(|a| a.is_air() || h.mats.phys(a.material).density < np.density);
+            let reacts = h.mats.reactions(c.material).iter().any(|r| r.partner == nb.material)
+                || h.mats.reactions(nb.material).iter().any(|r| r.partner == c.material);
+            let swirl_mix = !reacts && ddiff.abs() <= 140 && rest < 4 && h.rng.chance(48);
+            if spread_on_top || swirl_mix {
+                if dir < 0 { c.flags |= flags::FLOW_LEFT } else { c.flags &= !flags::FLOW_LEFT }
+                c.flags = flags::with_rest(c.flags, (rest + 2).min(flags::REST_MAX));
+                c.vy = 0;
+                swap_to(h, x, y, x + dir, y, c);
+                return true;
+            }
+        }
+    }
     // Out of sloshes at a step's edge: doze a while before sleeping, looking
     // again now and then. Water further along may drain (far from here,
     // without waking this cell) and open a drop within reach.

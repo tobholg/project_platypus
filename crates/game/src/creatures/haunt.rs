@@ -100,19 +100,57 @@ impl Haunts {
     }
 }
 
-/// Where the ghosts are, for the light; and their cold on the world.
-pub fn haunt(time: Res<Time>, mut haunts: ResMut<Haunts>, mut sim: ResMut<SimWorld>, mut last: Local<f32>, ghosts: Query<(&Animator, &Kinematics), Without<super::Dormant>>) {
+/// Where the ghosts are, for the light; and their organic creeping grave-chill
+/// on the world (drifting irregular tendrils + cold mist rather than a hard
+/// pulsing circle!).
+pub fn haunt(
+    time: Res<Time>,
+    mut haunts: ResMut<Haunts>,
+    mut sim: ResMut<SimWorld>,
+    mut sparks: ResMut<crate::vfx::Sparks>,
+    mut last: Local<f32>,
+    ghosts: Query<(Entity, &Animator, &Kinematics), Without<super::Dormant>>,
+) {
     haunts.at.clear();
     let now = time.elapsed_secs();
     let chill = now - *last >= CHILL_EVERY;
     if chill {
         *last = now;
     }
-    for (anim, k) in &ghosts {
+    let mist = crate::magic::runes::Emitter {
+        count: 3.0,
+        life: (0.45, 1.1),
+        colors: vec![(175, 215, 245), (118, 158, 204), (68, 92, 132)],
+        speed: 14.0,
+        spread: std::f32::consts::PI,
+        gravity: -12.0,
+        drag: 2.2,
+        size: 1.5,
+        jitter: 14.0,
+        glow: false,
+    };
+    for (e, anim, k) in &ghosts {
         let Some(h) = anim.def.haunt else { continue };
         haunts.at.push((k.body.pos, h.reach));
         if chill && h.chill.0 > 0 {
-            sim.queue(platypus_sim::WorldEdit::Heat { center: platypus_sim::CellPos::from_world(k.body.pos.x, k.body.pos.y), radius: h.chill.0, amount: h.chill.1 });
+            let max_r = h.chill.0 as f32;
+            let tick = (now * 4.0) as u64;
+            let id = e.to_bits();
+            // 3 small drifting organic frost wisps trailing/swirling irregularly
+            // around the ghost instead of stamping one giant geometric circle!
+            for k_i in 0..3u64 {
+                let h1 = platypus_sim::rng::hash(&[id, tick, k_i, 0xC01D]);
+                let ang = (h1 % 3600) as f32 * (std::f32::consts::TAU / 3600.0);
+                let dist = ((h1 >> 16) % 1000) as f32 / 1000.0 * (max_r * 0.72);
+                let wisp_r = (6 + ((h1 >> 28) % 8) as i32).min(h.chill.0);
+                let p = k.body.pos + Vec2::from_angle(ang) * dist - k.body.vel.normalize_or_zero() * 8.0;
+                sim.queue(platypus_sim::WorldEdit::Heat {
+                    center: platypus_sim::CellPos::from_world(p.x, p.y),
+                    radius: wisp_r,
+                    amount: (h.chill.1 as f32 * 0.65) as i16,
+                });
+            }
+            sparks.emit(&mist, 3, k.body.pos, Vec2::Y, k.body.vel * 0.25);
         }
     }
 }

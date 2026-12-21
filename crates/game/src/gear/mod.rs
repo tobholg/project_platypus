@@ -138,6 +138,9 @@ pub struct GearDef {
     /// A ward, in the off hand: a repulsor round you held up (`shield.rs`).
     #[serde(default)]
     pub ward: Option<shield::WardDef>,
+    /// Grants wall-slide and wall-jump when worn (Climbing Claws).
+    #[serde(default)]
+    pub wall_jump: bool,
 }
 
 /// Rocket boots: `time` s of thrust (refilled on landing), `thrust`
@@ -390,6 +393,7 @@ pub(crate) fn apply(items: Option<Res<Items>>, rules: Res<GearRules>, creatures:
         m.run_speed *= total.mult(Stat::MoveSpeed) * pace.map_or(1.0, |p| p.0);
         m.jump_height *= total.mult(Stat::JumpHeight);
         m.air_jumps = (m.air_jumps as f32 + total.get(Stat::AirJumps)).round().clamp(0.0, 9.0) as u8;
+        m.wall_jump = m.wall_jump || eq.pieces(&items).any(|s| items.def(s.item).gear.as_ref().is_some_and(|g| g.wall_jump));
         // Rocket boots (the best worn).
         if let Some(r) = eq.pieces(&items).filter_map(|s| items.def(s.item).gear.as_ref()?.rocket.as_ref()).max_by(|a, b| a.time.total_cmp(&b.time)) {
             m.rocket_time = r.time;

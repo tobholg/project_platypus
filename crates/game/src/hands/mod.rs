@@ -146,9 +146,10 @@ impl Plugin for HandsPlugin {
             .init_resource::<DevTools>()
             .init_resource::<Hand>()
             .init_resource::<HandInput>()
+            .init_resource::<ActiveDoors>()
             .add_systems(Startup, build_items)
             .add_systems(PreUpdate, (q_is_right.after(bevy::input::InputSystems), sample_input.after(crate::camera::track_cursor).after(bevy::ui::UiSystems::Focus)).chain())
-            .add_systems(Update, (toggle_dev, select, wield, give_start, outline.run_if(play), mark, icons::make_icons, icons::reload_icons, dress_bombs, doors, auto_doors, beds))
+            .add_systems(Update, (toggle_dev, select, wield, give_start, outline.run_if(play), mark, icons::make_icons, icons::reload_icons, dress_bombs, doors, auto_doors, animate_doors, beds))
             .add_systems(FixedUpdate, use_hands.run_if(play).in_set(TickSet::Intent))
             .add_systems(FixedUpdate, collect.after(crate::props::fly).in_set(TickSet::Bodies))
             .add_plugins((ui::UiPlugin, chests::ChestsPlugin, corpses::CorpsesPlugin, filter::FilterPlugin));
@@ -960,7 +961,110 @@ fn door_spot(world: &World, from: Vec2, cursor: Vec2) -> Option<CellPos> {
 /// cursor takes the nearest within reach (unless a chest is nearer: that
 /// opens instead).
 #[allow(clippy::too_many_arguments)]
+/// Active swinging door animations, read both by `animate_doors` (leaf visual)
+/// and `light::compute_light` (synchronized LOS room reveal as the door swings!).
+#[derive(Clone, Copy, Debug)]
+pub struct SwingingDoor {
+    pub min: Vec2,
+    pub max: Vec2,
+    pub opening: bool,
+    pub t: f32,
+}
+
+impl SwingingDoor {
+    pub const DURATION: f32 = 0.26;
+    /// Smooth 0..1 progress (0 = shut, 1 = fully open).
+    pub fn openness(&self) -> f32 {
+        let u = (self.t / Self::DURATION).clamp(0.0, 1.0);
+        let smooth = u * u * (3.0 - 2.0 * u);
+        if self.opening { smooth } else { 1.0 - smooth }
+    }
+}
+
+#[derive(Resource, Default, Clone)]
+pub struct ActiveDoors(pub Vec<SwingingDoor>);
+
+#[derive(Component)]
+struct DoorLeafVisual {
+    min: Vec2,
+    max: Vec2,
+    opening: bool,
+    t: f32,
+}
+
+fn spawn_door_swing(
+    commands: &mut Commands,
+    active: &mut ActiveDoors,
+    sparks: &mut crate::vfx::Sparks,
+    min: Vec2,
+    max: Vec2,
+    opening: bool,
+) {
+    active.0.retain(|d| (d.min - min).length_squared() > 4.0);
+    active.0.push(SwingingDoor { min, max, opening, t: 0.0 });
+    let mid = (min + max) * 0.5;
+    let h = (max.y - min.y).max(8.0);
+    commands.spawn((
+        Name::new("DoorSwingLeaf"),
+        DoorLeafVisual { min, max, opening, t: 0.0 },
+        Sprite {
+            color: Color::srgba(0.42, 0.27, 0.16, 0.96),
+            custom_size: Some(Vec2::new(if opening { 8.0 } else { 2.0 }, h)),
+            ..default()
+        },
+        Transform::from_xyz(mid.x, mid.y, 11.4),
+    ));
+    let dust = crate::magic::runes::Emitter {
+        count: 8.0,
+        life: (0.18, 0.42),
+        colors: vec![(130, 116, 98), (94, 82, 70)],
+        speed: 22.0,
+        spread: std::f32::consts::PI,
+        gravity: 30.0,
+        drag: 3.0,
+        size: 1.3,
+        jitter: 4.0,
+        glow: false,
+    };
+    sparks.emit(&dust, 6, Vec2::new(mid.x, min.y + 4.0), Vec2::Y, Vec2::ZERO);
+}
+
+fn animate_doors(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut active: ResMut<ActiveDoors>,
+    mut leaves: Query<(Entity, &mut DoorLeafVisual, &mut Sprite, &mut Transform)>,
+) {
+    let dt = time.delta_secs();
+    for d in &mut active.0 {
+        d.t += dt;
+    }
+    active.0.retain(|d| d.t < SwingingDoor::DURATION);
+
+    for (e, mut leaf, mut sp, mut tf) in &mut leaves {
+        leaf.t += dt;
+        if leaf.t >= SwingingDoor::DURATION {
+            commands.entity(e).despawn();
+            continue;
+        }
+        let u = (leaf.t / SwingingDoor::DURATION).clamp(0.0, 1.0);
+        let smooth = u * u * (3.0 - 2.0 * u);
+        let open = if leaf.opening { smooth } else { 1.0 - smooth };
+        let w = (8.0 * (1.0 - 0.72 * open)).max(2.0);
+        let h = (leaf.max.y - leaf.min.y).max(8.0);
+        let hinge_x = leaf.min.x + 1.0;
+        let shade = 1.0 - 0.38 * open;
+        sp.custom_size = Some(Vec2::new(w, h));
+        sp.color = Color::srgba(0.45 * shade, 0.29 * shade, 0.17 * shade, 0.96 * (1.0 - 0.25 * open));
+        tf.translation.x = hinge_x + w * 0.5;
+    }
+}
+
+/// Right-click a door within reach, or Q (`chests::INTERACT`): actively open it
+/// (leaves it propped open!) or shut it.
+#[allow(clippy::too_many_arguments)]
 pub fn doors(
+    mut commands: Commands,
     mouse: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
     dev: Res<crate::hands::DevTools>,
@@ -972,6 +1076,8 @@ pub fn doors(
     bodies: Query<&Kinematics, With<Creature>>,
     crafting: Res<crate::craft::Crafting>,
     stations: Query<(&crate::craft::Station, &Kinematics)>,
+    mut active: ResMut<ActiveDoors>,
+    mut sparks: ResMut<crate::vfx::Sparks>,
     mut sounds: MessageWriter<crate::sound::PlaySound>,
 ) {
     let key = keys.just_pressed(chests::INTERACT) && !dev.0;
@@ -1007,26 +1113,34 @@ pub fn doors(
         return;
     }
     sim.world.apply_edit(&WorldEdit::ToggleDoor { cell });
+    spawn_door_swing(&mut commands, &mut active, &mut sparks, min, max, shut);
     let mid = (min + max) / 2.0;
-    sounds.write(crate::sound::PlaySound::at("place", mid).pitch(if shut { 0.8 } else { 0.65 }));
+    sounds.write(crate::sound::PlaySound::at("place", mid).pitch(if shut { 0.62 } else { 0.50 }));
 }
 
 /// How near a door (cells, from the player's side) opens it as they walk
 /// at it, and how far clear of it everyone must be before it swings shut.
-const DOOR_NEAR: f32 = 3.0;
-const DOOR_CLEAR: f32 = 10.0;
+const DOOR_NEAR: f32 = 3.5;
+const DOOR_CLEAR: f32 = 12.0;
 
-/// A shut door the player walks into opens for them, as Terraria's do, and
-/// shuts behind them once nobody's in or near the doorway (only a door
-/// that opened this way: one opened by hand stays as it was left). A
-/// monster can't: a shut door keeps it out.
+/// - Walking into a shut door swings it open and automatically closes it behind
+///   you once clear (doors opened manually via RMB/Q stay open!).
+/// - Humanoid monsters chasing into unlocked non-player-built doors rattle them
+///   briefly (`0.38s`) and push them open!
+#[allow(clippy::too_many_arguments)]
 fn auto_doors(
+    mut commands: Commands,
+    time: Res<Time>,
     mut sim: ResMut<SimWorld>,
     player: Query<(&Kinematics, Option<&Controls>), With<LocalPlayer>>,
-    bodies: Query<&Kinematics, With<Creature>>,
+    monsters: Query<(Entity, &Kinematics, Option<&Controls>, Option<&crate::creatures::body::animation::Animator>), (With<Creature>, Without<LocalPlayer>)>,
     mut swung: Local<Vec<CellPos>>,
+    mut pushes: Local<std::collections::HashMap<Entity, (CellPos, f32)>>,
+    mut active: ResMut<ActiveDoors>,
+    mut sparks: ResMut<crate::vfx::Sparks>,
     mut sounds: MessageWriter<crate::sound::PlaySound>,
 ) {
+    let dt = time.delta_secs();
     let Ok((k, controls)) = player.single() else { return };
     let span = |world: &World, cell: CellPos| {
         world.door_at(cell).map(|(blocks, shut)| {
@@ -1047,23 +1161,64 @@ fn auto_doors(
             let (bl, bh) = (b.body.pos - b.body.half, b.body.pos + b.body.half);
             bl.x < max.x + DOOR_CLEAR && bh.x > min.x - DOOR_CLEAR && bl.y < max.y && bh.y > min.y
         };
-        if near(k) || bodies.iter().any(near) {
+        if near(k) || monsters.iter().any(|(_, b, _, _)| near(b)) {
             i += 1;
             continue;
         }
         sim.world.apply_edit(&WorldEdit::ToggleDoor { cell });
-        sounds.write(crate::sound::PlaySound::at("place", (min + max) / 2.0).pitch(0.65));
+        spawn_door_swing(&mut commands, &mut active, &mut sparks, min, max, false);
+        sounds.write(crate::sound::PlaySound::at("place", (min + max) / 2.0).pitch(0.50));
         swung.swap_remove(i);
     }
-    // Walking at a shut door: it opens.
-    let want = controls.map_or(0.0, |c| c.0.move_x);
-    let dir = if want.abs() > 0.3 { want.signum() } else { return };
-    let ahead = k.body.pos + Vec2::new(dir * (k.body.half.x + DOOR_NEAR), 0.0);
-    let cell = CellPos::from_world(ahead.x, ahead.y);
-    let Some((min, max, true)) = span(&sim.world, cell) else { return };
-    sim.world.apply_edit(&WorldEdit::ToggleDoor { cell });
-    sounds.write(crate::sound::PlaySound::at("place", (min + max) / 2.0).pitch(0.8));
-    swung.push(cell);
+    // 1. Player walking into a shut door: swings open & queues auto-close.
+    if let Some(want) = controls.map(|c| c.0.move_x).filter(|w| w.abs() > 0.3) {
+        let dir = want.signum();
+        let ahead = k.body.pos + Vec2::new(dir * (k.body.half.x + DOOR_NEAR), 0.0);
+        let cell = CellPos::from_world(ahead.x, ahead.y);
+        if let Some((min, max, true)) = span(&sim.world, cell) {
+            sim.world.apply_edit(&WorldEdit::ToggleDoor { cell });
+            spawn_door_swing(&mut commands, &mut active, &mut sparks, min, max, true);
+            sounds.write(crate::sound::PlaySound::at("place", (min + max) / 2.0).pitch(0.62));
+            swung.push(cell);
+        }
+    }
+    // 2. Humanoid monsters pushing open unlocked dungeon (non-player-built) doors!
+    let mut active_pushers = std::collections::HashSet::new();
+    for (me, mk, mctrl, anim) in &monsters {
+        let humanoid = anim.is_some_and(|a| {
+            let kind = a.def.kind.as_deref().unwrap_or("");
+            (kind == "humanoid" || kind == "undead") && (a.def.rig.is_some() || a.def.legs.is_some())
+        });
+        if !humanoid {
+            continue;
+        }
+        let Some(want) = mctrl.map(|c| c.0.move_x).filter(|w| w.abs() > 0.2) else { continue };
+        let dir = want.signum();
+        let ahead = mk.body.pos + Vec2::new(dir * (mk.body.half.x + DOOR_NEAR + 2.0), 0.0);
+        let cell = CellPos::from_world(ahead.x, ahead.y);
+        let Some((min, max, true)) = span(&sim.world, cell) else { continue };
+        if sim.world.door_player_built(cell) {
+            continue;
+        }
+        active_pushers.insert(me);
+        let entry = pushes.entry(me).or_insert((cell, 0.0));
+        if entry.0 != cell {
+            *entry = (cell, 0.0);
+        }
+        let before = entry.1;
+        entry.1 += dt;
+        if before == 0.0 {
+            sounds.write(crate::sound::PlaySound::at("place", (min + max) / 2.0).pitch(0.42).volume(0.65));
+        }
+        if entry.1 >= 0.38 {
+            sim.world.apply_edit(&WorldEdit::ToggleDoor { cell });
+            spawn_door_swing(&mut commands, &mut active, &mut sparks, min, max, true);
+            sounds.write(crate::sound::PlaySound::at("place", (min + max) / 2.0).pitch(0.60));
+            swung.push(cell);
+            pushes.remove(&me);
+        }
+    }
+    pushes.retain(|e, _| active_pushers.contains(e));
 }
 
 /// The nearest door within `reach` of `pos`, by its blocks' middles, and

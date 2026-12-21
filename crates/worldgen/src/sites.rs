@@ -577,140 +577,185 @@ impl Canvas {
         }
     }
 
-    /// Unnerving weathered courtyard / crypt statues rendered purely in `bg`
-    /// using 3D-shaded mossy `SculptedStone` + weathered `CryptStone` plinths
-    /// so they match the rich organic stonework of the Manor and never snag movement!
-    /// - `style 0`: **Weeping Veil** — bowed gaunt figure hiding its face in draped stone hands.
-    /// - `style 1`: **Faceless Watcher** — tall hooded sentinel with hollow obsidian-black cowl + crooked staff.
-    /// - `style 2`: **Broken Winged Angel / Gargoyle** — kneeling figure with one jagged sweeping feathered wing.
+    /// Hand-crafted pixel-art gothic horror courtyard/crypt statues stamped into
+    /// `bg` at 2×2 cells per art pixel (~44×92 cells) using multi-material carved
+    /// stone (`SculptedStone`, `CryptStone`, `Slate`, `Obsidian`, `Basalt`, `Moss`)
+    /// so silhouettes read with true sculptural detail and zero movement snagging!
+    /// - `style 0`: **The Weeping Saint** — gaunt draped mourner hiding its hollow face in praying stone hands.
+    /// - `style 1`: **The Hooded Reaper** — towering pointed-cowl phantom clutching a tall curved iron scythe.
+    /// - `style 2`: **The Fallen Winged Sentinel** — crouched broken-winged angel/gargoyle over a planted greatsword.
     fn eerie_statue(&mut self, cx: i32, y_base: i32, style: u8, seed: u64) {
-        // Stepped weathered CryptStone masonry plinth purely in background!
-        for dy in 0..16 {
-            let hw = 18 - (dy / 4) * 2;
-            for dx in -hw..=hw {
-                let mat = if dy == 15 && (hash(&[seed, 0x5A, (cx + dx) as u64]) % 3 == 0) {
-                    SiteMat::Moss
-                } else if dy < 12 {
-                    SiteMat::CryptStone
-                } else {
-                    SiteMat::SculptedStone
+        // Legend:
+        //   'S' = SculptedStone (lit/carved stone drapery & sculpted limbs)
+        //   'C' = CryptStone    (weathered masonry pedestal & darker stone body)
+        //   'D' = Slate         (deep carved creases, shadow folds, blade)
+        //   'O' = Obsidian      (pitch-black hollow face / cowl void)
+        //   'I' = Basalt        (wrought iron scythe, chains, sword hilt)
+        //   'M' = Moss          (creeping graveyard moss)
+        const WEEPING_SAINT: &[&str] = &[
+            "..........SS..........",
+            ".........SSSS.........",
+            "........SSDDSS........",
+            ".......SSOOOSSS.......",
+            "......SSOOOOOSSS......",
+            "......SDOOOOSSDS......",
+            ".....MSSOOOOSSSD......",
+            ".....SSDOOSSSDDD......",
+            "....SSSSSSSDSSDDD.....",
+            "....SSDDSSSSSSDDD.....",
+            "....SSDSSSSSSSDDD.....",
+            "...MSSDDSSSDSSDDDD....",
+            "...SSSDDSSSDSSDDDD....",
+            "...SSSDDSSSSSDDDDD....",
+            "...SSDDSSSSSSSDDDD....",
+            "...SSDDSSDDSSSDDDD....",
+            "....SDDSSDDSSDDDD.....",
+            "....SSDDSSSDSSDDD.....",
+            "....SSDDSSSDSSDDD.....",
+            "....SSDDSSSDSSDDD.....",
+            "....SSDDSSSDSSDDD.....",
+            "...SSSDDSSSDSSDDDD....",
+            "...SSSDDSSSDSSDDDD....",
+            "...SSDDDSSSDSSDDDD....",
+            "...SSDDDSSSDSSDDDD....",
+            "...SSDDSSSDSSSDDDD....",
+            "...SSDDSSSDSSSDDDD....",
+            "..MSSDDSSSDSSSDDDD....",
+            "..SSDDSSSDSSSDDDDD....",
+            "..SSDDSSSDSSSDDDDD....",
+            "..SSDDSSSDSSSDDDDD....",
+            "..SSDDSSSDSSSDDDDD....",
+            "..SSDDSSSDSSSDDDDD....",
+            ".MSSDDSSSDSSSDDDDDD...",
+            ".CSSSSSSSSSSSSSSSSD...",
+            ".MCCCCCCCCCCCCCCCCD...",
+            "CCCCCCCCCCCCCCCCCCCC..",
+            "CCCCCCCCCCCCCCCCCCCC..",
+            "CCCCCCCCCCCCCCCCCCCC..",
+            "MCCCCCCCCCCCCCCCCCCCM.",
+            "CCCCCCCCCCCCCCCCCCCCCC",
+            "CCCCCCCCCCCCCCCCCCCCCC",
+        ];
+
+        const HOODED_REAPER: &[&str] = &[
+            "..........S.......IIII",
+            ".........SS.....IIIII.",
+            "........SSS....IIIID..",
+            ".......SSSD...IIID....",
+            ".......SSSD..IID..I...",
+            "......SSSDD.IID...I...",
+            "......SSODDDID....I...",
+            ".....SSOOODD......I...",
+            ".....SOOOOD.......I...",
+            "....SSOOOODD......I...",
+            "....SSOOOODD......I...",
+            "....SSDOODDD......I...",
+            "...MSSDDDDDDD.....I...",
+            "...SSSDDDDDDDD....I...",
+            "..MSSSDSSSDDDDD...I...",
+            "..SSSSDDSSSDDDDD..I...",
+            "..SSSDDSSSSSDDDD..I...",
+            "..SSSDDSSSDSSDDDI.I...",
+            "...SSDDSSSDSSDDIIII...",
+            "...SSDDSSSDSSDDDD.I...",
+            "...SSDDSSSDSSDDDD.I...",
+            "...SSDDSSSDSSDDDD.I...",
+            "...SSDDSSSDSSDDDD.I...",
+            "...SSDDSSSDSSDDDD.I...",
+            "...SSDDSSSDSSDDDD.I...",
+            "...SSDDSSSDSSDDDD.I...",
+            "...SSDDSSSDSSDDDD.I...",
+            "..SSSDDSSSDSSDDDD.I...",
+            "..SSDDDSSSDSSDDDD.I...",
+            "..SSDDSSSDSSSDDDD.I...",
+            "..SSDDSSSDSSSDDDD.I...",
+            "..SSDDSSSDSSSDDDD.I...",
+            "..SSDDSSSDSSSDDDD.I...",
+            "..SSDDSSSDSSSDDDD.I...",
+            ".MSSDDSSSDSSSDDDDDIM..",
+            ".CSSSSSSSSSSSSSSSSDC..",
+            ".MCCCCCCCCCCCCCCCCDC..",
+            "CCCCCCCCCCCCCCCCCCCC..",
+            "CCCCCCCCCCCCCCCCCCCC..",
+            "MCCCCCCCCCCCCCCCCCCCM.",
+            "CCCCCCCCCCCCCCCCCCCCCC",
+            "CCCCCCCCCCCCCCCCCCCCCC",
+        ];
+
+        const WINGED_SENTINEL: &[&str] = &[
+            "..SS........................",
+            ".SSSS.......................",
+            ".SSSDSS.....................",
+            "SSSDDSSS....................",
+            "SSSDDDSSS...................",
+            "SSDDSSDDSS......SS..........",
+            ".SSDDSSDDSS....SSSS.........",
+            ".SSDDSSDDSSS..SSOOSS........",
+            "..SSDDSSDDSS.SSOOOSSD.......",
+            "..SSDDSSDDSS.SSOOSSDD.......",
+            "...SSDDSSDDSSSSSSSDDD.SS....",
+            "...SS.SDDSSDDSSSSDDDDSSSS...",
+            "....S..SDDSSDDSSSDDDDSSDD...",
+            ".......SSDDSSDDSSSDDDSSDD...",
+            "........SSDDSSSDSSDDDDDD....",
+            "........SSDDSSSDSSDDDDD.....",
+            ".........SDDSSSDSSDDDD......",
+            ".........SSDDSSIIISDDD......",
+            ".........SSDDIIIIIIIDD......",
+            ".........SSDDSSIIISDDD......",
+            ".........SSDDSSSDSSDDD......",
+            "........SSSDDSSSDSSDDD......",
+            "........SSDDSSSDDSSDDD......",
+            "........SSDDSSSDDSSDDD......",
+            "........SSDDSSSDDSSDDD......",
+            "........SSDDSSSDDSSDDD......",
+            ".......MSSDDSSSDDSSDDDD.....",
+            ".......SSDDSSSDDDSSDDDD.....",
+            ".......SSDDSSSDDDSSDDDD.....",
+            ".......SSDDSSSDDDSSDDDD.....",
+            ".......SSDDSSSDDDSSDDDD.....",
+            ".......SSDDSSSDDDSSDDDD.....",
+            "......MSSDDSSSDDDSSDDDDD....",
+            "......CSSSSSSSSSSSSSSSSD....",
+            "......MCCCCCCCCCCCCCCCCD....",
+            ".....CCCCCCCCCCCCCCCCCCCC...",
+            ".....CCCCCCCCCCCCCCCCCCCC...",
+            "....MCCCCCCCCCCCCCCCCCCCCM..",
+            "....CCCCCCCCCCCCCCCCCCCCCC..",
+            "....CCCCCCCCCCCCCCCCCCCCCC..",
+        ];
+
+        let art = match style % 3 {
+            0 => WEEPING_SAINT,
+            1 => HOODED_REAPER,
+            _ => WINGED_SENTINEL,
+        };
+        let flip = (seed & 1) == 1 && style % 3 == 2;
+        let rows = art.len() as i32;
+        let cols = art[0].len() as i32;
+        let ox = cx - cols;
+        for (ri, row) in art.iter().enumerate() {
+            let py_base = y_base + (rows - 1 - ri as i32) * 2;
+            for (ci, ch) in row.chars().enumerate() {
+                let mat = match ch {
+                    'S' => SiteMat::SculptedStone,
+                    'C' => SiteMat::CryptStone,
+                    'D' => SiteMat::Slate,
+                    'O' => SiteMat::Obsidian,
+                    'I' => SiteMat::Basalt,
+                    'M' => SiteMat::Moss,
+                    _ => continue,
                 };
-                self.set_bg(cx + dx, y_base + dy, mat);
-            }
-        }
-        let b = y_base + 16;
-        match style % 3 {
-            0 => {
-                // Weeping Veil (~84 tall above plinth): gaunt draped robed form,
-                // smoothly sloped hunched shoulders, raised veiled arms & bowed hooded head.
-                for dy in 0..84 {
-                    let t = dy as f32 / 84.0;
-                    let (lean, hw) = if t < 0.58 {
-                        ((t * 5.0) as i32, (13.0 - t * 4.5) as i32)
-                    } else if t < 0.78 {
-                        let st = (t - 0.58) / 0.20;
-                        let swell = (st * std::f32::consts::PI).sin();
-                        (3 + (st * 3.0) as i32, (8.5 + swell * 4.5) as i32)
-                    } else {
-                        let ht = (t - 0.78) / 0.22;
-                        (6 + (ht * 2.0) as i32, (7.5 * (1.0 - ht * ht).max(0.0).sqrt()).max(1.0) as i32)
-                    };
-                    for dx in -hw..=hw {
-                        let face_void = t > 0.77 && t < 0.91 && dx >= 1 && dx <= hw - 1;
-                        let moss_cap = t > 0.62 && t < 0.76 && dx < -hw + 2 && (hash(&[seed, 0x5B, (cx + dx) as u64, dy as u64]) % 3 == 0);
-                        let m = if face_void {
-                            SiteMat::Obsidian
-                        } else if moss_cap {
-                            SiteMat::Moss
+                let cidx = if flip { cols - 1 - ci as i32 } else { ci as i32 };
+                let px_base = ox + cidx * 2;
+                for dy in 0..2 {
+                    for dx in 0..2 {
+                        // Subtle organic weathering at mossy/stone edges
+                        if mat == SiteMat::Moss && ((px_base + dx + py_base + dy) & 3) == 0 {
+                            self.set_bg(px_base + dx, py_base + dy, SiteMat::SculptedStone);
                         } else {
-                            SiteMat::SculptedStone
-                        };
-                        self.set_bg(cx + dx + lean, b + dy, m);
-                    }
-                }
-            }
-            1 => {
-                // Faceless Hooded Watcher (~96 tall above plinth): tall draped mantle,
-                // pointed gothic hood with deep obsidian void + crooked wrought-iron staff.
-                for dy in 0..96 {
-                    let t = dy as f32 / 96.0;
-                    let hw = if t < 0.62 {
-                        (13.5 - t * 4.0) as i32
-                    } else if t < 0.76 {
-                        let st = (t - 0.62) / 0.14;
-                        (9.5 + (st * std::f32::consts::PI).sin() * 3.5) as i32
-                    } else {
-                        let ht = (t - 0.76) / 0.24;
-                        (8.5 * (1.0 - ht).powf(0.75)).max(1.0) as i32
-                    };
-                    for dx in -hw..=hw {
-                        let hood_void = t > 0.78 && t < 0.91 && dx.abs() <= 3;
-                        let moss_cap = t > 0.68 && t < 0.78 && dx < -hw + 2 && (hash(&[seed, 0x5C, (cx + dx) as u64, dy as u64]) % 3 == 0);
-                        let m = if hood_void {
-                            SiteMat::Obsidian
-                        } else if moss_cap {
-                            SiteMat::Moss
-                        } else {
-                            SiteMat::SculptedStone
-                        };
-                        self.set_bg(cx + dx, b + dy, m);
-                    }
-                }
-                let dir = if seed & 1 == 0 { 1 } else { -1 };
-                let sx = cx + dir * 15;
-                for dy in 0..94 {
-                    self.set_bg(sx, b + dy, SiteMat::Basalt);
-                    self.set_bg(sx + dir, b + dy, SiteMat::Slate);
-                }
-                for a in 0..10 {
-                    let ang = (a as f32 / 9.0) * std::f32::consts::PI;
-                    let kx = sx - dir * ((1.0 - ang.cos()) * 5.0) as i32;
-                    let ky = b + 94 + (ang.sin() * 7.0) as i32;
-                    self.set_bg(kx, ky, SiteMat::Basalt);
-                    self.set_bg(kx + dir, ky, SiteMat::Slate);
-                }
-            }
-            _ => {
-                // Broken Winged Angel / Gargoyle (~76 tall): draped mourning figure,
-                // smoothly tapered head, one tall sweeping jagged stone wing + broken stump.
-                let dir = if seed & 1 == 0 { 1 } else { -1 };
-                for dy in 0..74 {
-                    let t = dy as f32 / 74.0;
-                    let hw = if t < 0.56 {
-                        (13.0 - t * 4.0) as i32
-                    } else if t < 0.74 {
-                        let st = (t - 0.56) / 0.18;
-                        (8.5 + (st * std::f32::consts::PI).sin() * 3.0) as i32
-                    } else {
-                        let ht = (t - 0.74) / 0.26;
-                        (6.5 * (1.0 - ht * ht).max(0.0).sqrt()).max(1.0) as i32
-                    };
-                    for dx in -hw..=hw {
-                        let m = if t > 0.76 && t < 0.88 && dx == dir * 2 {
-                            SiteMat::Obsidian
-                        } else {
-                            SiteMat::SculptedStone
-                        };
-                        self.set_bg(cx + dx, b + dy, m);
-                    }
-                }
-                for step in 0..38 {
-                    let wx = cx + dir * (8 + step);
-                    let u = step as f32 / 38.0;
-                    let wy0 = b + 28 + (u * 18.0) as i32;
-                    let wy1 = b + 44 + (u * 38.0 - u * u * 22.0) as i32;
-                    for ly in wy0..=wy1.max(wy0) {
-                        let feather_gap = (step > 8) && (step % 5 == 0) && ly < wy0 + 7;
-                        if !feather_gap {
-                            let moss = ly == wy1 && (hash(&[seed, 0x5D, wx as u64]) % 4 == 0);
-                            self.set_bg(wx, ly, if moss { SiteMat::Moss } else { SiteMat::SculptedStone });
+                            self.set_bg(px_base + dx, py_base + dy, mat);
                         }
-                    }
-                }
-                for step in 0..11 {
-                    let wx = cx - dir * (8 + step);
-                    for ly in (b + 36)..(b + 48 - step / 2) {
-                        self.set_bg(wx, ly, SiteMat::SculptedStone);
                     }
                 }
             }
@@ -1642,29 +1687,31 @@ fn build_undertower(seed: u64, cx: i32, surface: &dyn Fn(i32) -> i32) -> Site {
 
 fn build_haunted_mansion(seed: u64, cx: i32, surface: &dyn Fn(i32) -> i32) -> Site {
     let w = 2560;
-    let h = 1280;
+    let h = 1536;
     let ground = surface(cx);
     // Align origin to exact 8-cell BLOCK grid so every `wooden_door` works with
     // `world.door_at` & `auto_doors` 100% reliably!
-    let y_g = 768; // 96 blocks underground for 4 weaving dungeon strata + 64 blocks above!
+    let y_g = 1024; // 128 blocks underground for 4 crypt strata + Deep Abandoned Mine + 64 blocks above!
     let x0 = ((cx - w / 2) / 8) * 8;
     let y0 = ((ground - y_g) / 8) * 8;
     let mut c = Canvas::new(x0, y0, w, h);
 
-    // Surface horizontal zones (all multiples of 8!):
-    //   Outer West Courtyard:              0 ..  544  (smooth approach, unnerving statues!)
-    //   West Gatehouse & Crooked Spire:  544 ..  720  (rises to y_g + 448!)
-    //   Long Dark Corridor + Bedchambers:720 .. 1104  (floor 1 dark hall + floor 2 bedrooms)
-    //   Grand Dark Foyer + Stairwell:   1104 .. 1344  (soaring entrance + grand stairs)
-    //   Colossal Banquet Hall + Library:1344 .. 1760  (416-wide hall + 2-story library above!)
-    //   Servants' Wing + Basement Stair:1760 .. 2016  (pantry + enclosed descent into labyrinth!)
-    //   Collapsed East Conservatory:    2016 .. 2256  (broken ribs open to sky, east exit)
+    // Surface horizontal zones — "Compression & Release" Spencer Mansion / Castlevania layout:
+    //   Outer West Courtyard:              0 ..  544  (gate arch, iron fence, dead trees, 3 pixel-art statues!)
+    //   West Gatehouse & Crooked Spire:  544 ..  696  (tight shadowed entry + soaring bell spire)
+    //   West Portrait Hall + Parlors:    696 .. 1080  (branching low hallways + partitioned dark rooms!)
+    //   RELEASE 1 — Grand Dark Foyer:   1080 .. 1296  (soaring double-height chandelier hall + sweeping stair)
+    //   Butler's Compression Passage:   1296 .. 1448  (tight dark link hallway + locked servant room above!)
+    //   RELEASE 2 — Grand Banquet Hall: 1448 .. 1784  (colossal fluted-column banquet hall + 2-story library!)
+    //   Servants' Wing + Cellar Stair:  1784 .. 2016  (tight pantry corridor + enclosed descent into labyrinth!)
+    //   RELEASE 3 — East Conservatory:  2016 .. 2256  (broken stained-glass ribs open to sky, east exit)
     //   East Ruined Terrace:            2256 .. 2560
-    let (sp0, sp1) = (544, 720);
-    let (co0, co1) = (720, 1104);
-    let (fo0, fo1) = (1104, 1344);
-    let (ba0, ba1) = (1344, 1760);
-    let (sv0, sv1) = (1760, 2016);
+    let (sp0, sp1) = (544, 696);
+    let (co0, co1) = (696, 1080);
+    let (fo0, fo1) = (1080, 1296);
+    let (bu0, bu1) = (1296, 1448);
+    let (ba0, ba1) = (1448, 1784);
+    let (sv0, sv1) = (1784, 2016);
     let (cn0, cn1) = (2016, 2256);
 
     // Solid foundation under the entire surface manor & courtyard + deep stone
@@ -1728,11 +1775,15 @@ fn build_haunted_mansion(seed: u64, cx: i32, surface: &dyn Fn(i32) -> i32) -> Si
     c.spawn(504, y_g, Spawn::Prop("candle")); // dim candle flickering by the Manor front door
 
     // Abandoned Courtyard Well (x: 280..312): vertical Elden Ring shortcut rising
-    // all the way up from Stratum 4's Deep Ossuary! Purely bg canopy & rim above
-    // ground so you walk effortlessly past it; break the cracked stone cap to drop in.
+    // all the way up from Stratum 4's Deep Ossuary!
     let well_cx = 296;
-    c.rect(well_cx - 24, 56, well_cx + 24, y_g, SiteMat::CryptStone, SiteMat::StoneWall);
-    c.stair_shaft_with_headroom(well_cx - 16, well_cx + 16, 64, y_g - 8, 0, SiteMat::StoneWall);
+    let s1_y = 856;
+    let s2_y = 656;
+    let s3_y = 456;
+    let s4_y = 256;
+    let s5_y = 48; // Stratum 5: THE DEEP ABANDONED MINE!
+    c.rect(well_cx - 24, s4_y, well_cx + 24, y_g, SiteMat::CryptStone, SiteMat::StoneWall);
+    c.stair_shaft_with_headroom(well_cx - 16, well_cx + 16, s4_y + 8, y_g - 8, 0, SiteMat::StoneWall);
     c.rect_fg(well_cx - 16, y_g - 8, well_cx + 16, y_g, SiteMat::CrackedStone);
     // Weathered CryptStone well rim + timber posts + peaked slate canopy over open sky.
     c.rect_bg(well_cx - 20, y_g, well_cx + 20, y_g + 12, SiteMat::CryptStone);
@@ -1747,16 +1798,13 @@ fn build_haunted_mansion(seed: u64, cx: i32, surface: &dyn Fn(i32) -> i32) -> Si
     }
 
     // =========================================================================
-    // SUBTERRANEAN LABYRINTH — 4 VAST WEAVING STRATA (y: 48 .. 768!)
-    //   Stratum 1 (Wine Cellars, Barracks, Alchemy):  y = 608 .. 760
-    //   Stratum 2 (Weaving Catacombs & Torture Maze): y = 424 .. 592
-    //   Stratum 3 (Flooded Cisterns & Drowned Hall):  y = 240 .. 408
-    //   Stratum 4 (Deep Ossuary & Dread Cathedral):   y =  48 .. 224
+    // SUBTERRANEAN LABYRINTH — 5 VAST WEAVING STRATA (y: 48 .. 1024!)
+    //   Stratum 1 (Wine Cellars, Barracks, Alchemy):    y = 856 .. 1016
+    //   Stratum 2 (2-Tier Branching Catacomb Maze):     y = 656 ..  840
+    //   Stratum 3 (Flooded Cisterns & Drowned Hall):    y = 456 ..  640
+    //   Stratum 4 (Deep Ossuary & Dread Cathedral):     y = 256 ..  440
+    //   Stratum 5 (DEEP ABANDONED MINE → Caverns!):     y =  48 ..  240
     // =========================================================================
-    let s1_y = 616;
-    let s2_y = 432;
-    let s3_y = 248;
-    let s4_y = 56;
 
     // --- STRATUM 1: WINE CELLARS, GUARD BARRACKS, PRISON CORRIDOR & ALCHEMY ---
     // 1A. West Prison Cell Wing (544..1040) — dark corridor + 3 barred/doored cells!
@@ -1815,21 +1863,31 @@ fn build_haunted_mansion(seed: u64, cx: i32, surface: &dyn Fn(i32) -> i32) -> Si
     c.spawn(2180, s1_y, Spawn::Creature("zombie_warlock"));
     c.spawn(2292, s1_y, Spawn::Chest);
 
-    // --- STRATUM 2: WEAVING CATACOMB MAZE & TORTURE OUBLIETTES (y = 432..592) ---
-    // Connected from Stratum 1 via TWO separate vertical stair-shafts (West & East)!
-    // 2A. West Catacomb Gallery (360..920)
-    c.vaulted_chamber(360, s2_y - 8, 928, s1_y - 16, 8, 16, SiteMat::CryptStone, SiteMat::StoneWall);
-    c.eerie_statue(460, s2_y, 0, seed ^ 0x21);
-    c.spawn(412, s2_y, Spawn::Chest);
+    // --- STRATUM 2: 2-TIER BRANCHING CATACOMB MAZE & TORTURE OUBLIETTES ---
+    // Lower tier (`s2_y = 656..740`) + Upper tier (`s2_hi = 744..840`) woven
+    // together with branching T-junction corridors, dead-end reliquaries & stairwells!
+    let s2_hi = s2_y + 88;
+    // 2A. West Catacomb Gallery + Upper Reliquary Alcove (360..928)
+    c.vaulted_chamber(360, s2_y - 8, 928, s2_hi - 4, 8, 12, SiteMat::CryptStone, SiteMat::StoneWall);
+    c.vaulted_chamber(360, s2_hi - 8, 928, s1_y - 16, 8, 12, SiteMat::CryptStone, SiteMat::StoneWall);
+    // Partition upper west catacomb into branching dead-end tomb + passage!
+    c.rect(584, s2_hi, 592, s1_y - 16, SiteMat::CryptStone, SiteMat::StoneWall);
+    c.wooden_door(584, s2_hi, SiteMat::StoneWall);
+    c.stair_shaft(632, 696, s2_hi, s1_y, SiteMat::StoneWall);
+    c.stair_shaft(768, 832, s2_y, s2_hi, SiteMat::StoneWall);
+    c.stair_shaft(416, 480, s2_y, s2_hi, SiteMat::StoneWall);
+    c.eerie_statue(512, s2_y, 0, seed ^ 0x21);
+    c.spawn(412, s2_hi, Spawn::Chest);
+    c.spawn(460, s2_hi, Spawn::Creature("skeleton_mage"));
     c.spawn(580, s2_y, Spawn::Creature("skeleton_mage"));
     c.spawn(740, s2_y, Spawn::Creature("armored_skeleton"));
     c.spawn(660, s2_y, Spawn::Station("crate"));
-    // Stair-shaft dropping from West Prison (Stratum 1) down into West Catacombs (Stratum 2)!
-    c.stair_shaft(632, 696, s2_y, s1_y, SiteMat::StoneWall);
 
-    // 2B. Central Torture Oubliette & Spike Pit (920..1464) — narrow bridge over spikes!
+    // 2B. Central Torture Oubliette & Spike Pit (920..1464) — grand vertical pit between maze wings!
     c.vaulted_chamber(920, s2_y - 8, 1464, s1_y - 16, 8, 22, SiteMat::CryptStone, SiteMat::StoneWall);
     c.wooden_door(920, s2_y, SiteMat::StoneWall);
+    c.wooden_door(920, s2_hi, SiteMat::StoneWall);
+    c.platform(928, 1020, s2_hi);
     for lx in 1040..1320 {
         if (lx % 6) < 4 {
             c.set_fg(lx, s2_y, SiteMat::Spikes);
@@ -1843,24 +1901,30 @@ fn build_haunted_mansion(seed: u64, cx: i32, surface: &dyn Fn(i32) -> i32) -> Si
     c.platform(1010, 1130, s2_y + 34);
     c.platform(1160, 1280, s2_y + 42);
     c.platform(1290, 1365, s2_y + 34);
+    c.platform(1360, 1456, s2_hi);
     c.spawn(1180, s2_y + 46, Spawn::Creature("chain_wraith"));
     c.spawn(1390, s2_y, Spawn::Creature("skeleton_archer"));
     c.spawn(976, s2_y + 26, Spawn::Station("banner_red"));
 
-    // 2C. East Winding Bone Halls & Reliquary (1456..2312) — 2 looping corridors!
-    c.vaulted_chamber(1456, s2_y - 8, 1920, s2_y + 84, 8, 12, SiteMat::CryptStone, SiteMat::StoneWall);
+    // 2C. East Winding Bone Maze & Branching Reliquary (1456..1920) — 2 looping corridors with doors!
+    c.vaulted_chamber(1456, s2_y - 8, 1920, s2_hi - 4, 8, 12, SiteMat::CryptStone, SiteMat::StoneWall);
     c.wooden_door(1456, s2_y, SiteMat::StoneWall);
-    // Upper crawl-corridor directly above 2C forming a real 2-tier weaving loop!
-    c.vaulted_chamber(1456, s2_y + 76, 1920, s1_y - 16, 8, 12, SiteMat::CryptStone, SiteMat::StoneWall);
-    c.stair_shaft(1520, 1584, s2_y, s2_y + 84, SiteMat::StoneWall);
-    c.stair_shaft(1824, 1888, s2_y, s2_y + 84, SiteMat::StoneWall);
-    c.spawn(1680, s2_y + 88, Spawn::Chest);
-    c.spawn(1730, s2_y + 88, Spawn::Creature("necromancer"));
+    c.vaulted_chamber(1456, s2_hi - 8, 1920, s1_y - 16, 8, 12, SiteMat::CryptStone, SiteMat::StoneWall);
+    c.wooden_door(1456, s2_hi, SiteMat::StoneWall);
+    // Mid-corridor partition creating a real branching room with dead-end treasure!
+    c.rect(1688, s2_y, 1696, s2_hi - 8, SiteMat::CryptStone, SiteMat::StoneWall);
+    c.wooden_door(1688, s2_y, SiteMat::StoneWall);
+    c.stair_shaft(1520, 1584, s2_y, s2_hi, SiteMat::StoneWall);
+    c.stair_shaft(1824, 1888, s2_y, s2_hi, SiteMat::StoneWall);
+    c.spawn(1680, s2_hi + 4, Spawn::Chest);
+    c.spawn(1730, s2_hi + 4, Spawn::Creature("necromancer"));
     c.spawn(1640, s2_y, Spawn::Creature("zombie_crimson"));
 
     // 2D. Far-East Crypt Vestibule (1912..2312) — connected from East Alchemy Wing above!
     c.vaulted_chamber(1912, s2_y - 8, 2312, s1_y - 16, 8, 18, SiteMat::CryptStone, SiteMat::StoneWall);
     c.wooden_door(1912, s2_y, SiteMat::StoneWall);
+    c.wooden_door(1912, s2_hi, SiteMat::StoneWall);
+    c.platform(1920, 2000, s2_hi);
     c.stair_shaft(2200, 2264, s2_y, s1_y, SiteMat::StoneWall);
     c.eerie_statue(2060, s2_y, 1, seed ^ 0x22);
     c.spawn(2000, s2_y, Spawn::Creature("armored_skeleton"));
@@ -1963,117 +2027,195 @@ fn build_haunted_mansion(seed: u64, cx: i32, surface: &dyn Fn(i32) -> i32) -> Si
     c.spawn(1932, s4_y, Spawn::Chest);
 
     // =========================================================================
-    // SURFACE MANOR — FLOOR 1 (y_g = 768 .. f2_y = 936)
-    //   Every outer & interior passage uses `wooden_door` so from outside the
-    //   entire interior stays pitch-black and menacing!
+    // STRATUM 5 — THE DEEP ABANDONED MINE UNDERNEATH THE CRYPT (y = 48 .. 232!)
+    //   Where the Manor's ancient lords dug too deep beneath the Dread Cathedral:
+    //   rough-hewn Stone/Basalt tunnels shored up with rotting Timber frames,
+    //   branching ore galleries, collapsed timber chutes, and a deep cavern breach!
     // =========================================================================
-    let f2_y = y_g + 168; // 936 (multiple of 8!)
-    let f3_y = f2_y + 120; // 1056 (multiple of 8!)
+    let m_hi = s5_y + 92; // Upper mine gallery tier (140)
+    // 5A. West Timber-Shored Ore Seam & Dead-End Rich Alcove (384..1000)
+    c.vaulted_chamber(384, s5_y - 8, 1000, m_hi - 4, 8, 16, SiteMat::Stone, SiteMat::Basalt);
+    c.vaulted_chamber(384, m_hi - 8, 824, s4_y - 16, 8, 14, SiteMat::Stone, SiteMat::Basalt);
+    // Breached shaft descending from Stratum 4 Deep Ossuary into the Deep Mine!
+    c.stair_shaft(520, 584, m_hi, s4_y, SiteMat::WoodWall);
+    c.stair_shaft(704, 768, s5_y, m_hi, SiteMat::WoodWall);
+    // Rotting timber support frames along the mine tunnels (bg posts + overhead beams).
+    for tx in (430..960).step_by(72) {
+        c.rect_bg(tx, s5_y, tx + 6, m_hi - 10, SiteMat::Timber);
+        c.rect_bg(tx - 6, m_hi - 16, tx + 44, m_hi - 10, SiteMat::Timber);
+    }
+    for tx in (430..780).step_by(76) {
+        c.rect_bg(tx, m_hi, tx + 6, s4_y - 24, SiteMat::Timber);
+        c.rect_bg(tx - 6, s4_y - 30, tx + 44, s4_y - 24, SiteMat::Timber);
+    }
+    c.cave_intrusion(seed ^ 0xD1, 460, m_hi - 10, 38, 16, SiteMat::Stone);
+    c.cave_intrusion(seed ^ 0xD2, 870, m_hi - 10, 42, 18, SiteMat::Basalt);
+    c.spawn(436, s5_y, Spawn::Chest);
+    c.spawn(456, s5_y, Spawn::Station("crate"));
+    c.spawn(480, s5_y, Spawn::Station("barrel"));
+    c.spawn(640, s5_y, Spawn::Creature("cave_spider"));
+    c.spawn(840, s5_y, Spawn::Creature("zombie_crimson"));
+    c.spawn(610, m_hi, Spawn::Creature("skeleton_mage"));
 
-    // 5A. West Gatehouse & Soaring Crooked Bell-Spire (544..720, rising to y = 1176!)
-    let spire_top = y_g + 408; // 1176
+    // 5B. Central Grand Collapsed Mine Haulage Hall (992..1688) — multi-level timber scaffold!
+    c.vaulted_chamber(992, s5_y - 8, 1696, s4_y - 16, 10, 26, SiteMat::Stone, SiteMat::Basalt);
+    c.wooden_door(992, s5_y, SiteMat::WoodWall);
+    for tx in (1060..1640).step_by(88) {
+        c.rect_bg(tx, s5_y, tx + 8, s4_y - 28, SiteMat::Timber);
+        c.rect_bg(tx - 10, s5_y + 64, tx + 64, s5_y + 70, SiteMat::Timber);
+        c.rect_bg(tx - 10, s5_y + 132, tx + 64, s5_y + 138, SiteMat::Timber);
+    }
+    c.platform(1040, 1260, s5_y + 66);
+    c.platform(1340, 1580, s5_y + 66);
+    c.platform(1160, 1460, s5_y + 124);
+    c.cave_intrusion(seed ^ 0xD3, 1240, s4_y - 24, 54, 22, SiteMat::Stone);
+    c.cave_intrusion(seed ^ 0xD4, 1510, s4_y - 20, 48, 20, SiteMat::Basalt);
+    c.spawn(1100, s5_y, Spawn::Station("barrel"));
+    c.spawn(1124, s5_y, Spawn::Station("crate"));
+    c.spawn(1300, s5_y + 128, Spawn::Chest);
+    c.spawn(1220, s5_y, Spawn::Creature("armored_skeleton"));
+    c.spawn(1420, s5_y + 70, Spawn::Creature("chain_wraith"));
+    c.spawn(1540, s5_y, Spawn::Creature("cave_spider"));
+    c.marker(1320, s5_y + 8, SiteMarkerKind::Lore("manor_deep_mine"));
+
+    // 5C. East Deep Shaft & Breached Cavern Drop (1688..2160) — links up to Cathedral & down to Caverns!
+    c.vaulted_chamber(1688, s5_y - 8, 2160, s4_y - 16, 10, 22, SiteMat::Stone, SiteMat::Basalt);
+    c.wooden_door(1688, s5_y, SiteMat::WoodWall);
+    // Second vertical mine shaft connecting East Cathedral / Aqueduct down into East Mine!
+    c.stair_shaft(1744, 1808, s5_y, s4_y, SiteMat::WoodWall);
+    for tx in (1840..2110).step_by(84) {
+        c.rect_bg(tx, s5_y, tx + 7, s4_y - 28, SiteMat::Timber);
+        c.rect_bg(tx - 8, s4_y - 34, tx + 52, s4_y - 28, SiteMat::Timber);
+    }
+    // Natural broken floor chute at bottom of the East Mine opening downward into the world's caverns!
+    c.rect(1984, 0, 2048, s5_y + 4, SiteMat::Air, SiteMat::Keep);
+    c.platform(1980, 2052, s5_y - 2);
+    c.spawn(1900, s5_y, Spawn::Creature("necromancer"));
+    c.spawn(2080, s5_y, Spawn::Chest);
+
+    // =========================================================================
+    // SURFACE MANOR — "COMPRESSION & RELEASE" ARCHITECTURE (y_g = 1024 .. 1536)
+    //   Claustrophobic dark portrait hallways & split stairwells connecting
+    //   dramatic grand setpiece halls (Foyer, Banquet, Two-Story Library, Conservatory)!
+    // =========================================================================
+    let f2_y = y_g + 168; // 1192 (multiple of 8!)
+    let f3_y = f2_y + 120; // 1312 (multiple of 8!)
+
+    // 5A. West Gatehouse & Soaring Crooked Bell-Spire (544..696, rising to y = 1432!)
+    let spire_top = y_g + 408;
     c.vaulted_chamber(sp0, y_g - 8, sp1, spire_top, 10, 20, SiteMat::CryptStone, SiteMat::StoneWall);
-    // Steep dark gothic slate roof atop the bell spire.
-    c.pitched_roof(sp0 - 2, sp1 + 2, spire_top - 6, 86, 5, SiteMat::Slate, SiteMat::StoneWall, SiteMat::Timber);
-    // GRAND FRONT DOOR: cleanly walkable straight from courtyard — ZERO blocking buttress!
-    c.wooden_door(sp0, y_g, SiteMat::StoneWall);
-    // Interior vertical bell-tower climb platforms (every 40 cells up to the belfry!).
+    c.pitched_roof(sp0 - 2, sp1 + 2, spire_top - 6, 84, 5, SiteMat::Slate, SiteMat::StoneWall, SiteMat::Timber);
+    c.wooden_door(sp0, y_g, SiteMat::Keep);
     for (i, ly) in (y_g + 40..spire_top - 40).step_by(40).enumerate() {
         if i % 2 == 0 {
-            c.platform(sp0 + 12, (sp0 + sp1) / 2 + 18, ly);
+            c.platform(sp0 + 12, (sp0 + sp1) / 2 + 16, ly);
         } else {
-            c.platform((sp0 + sp1) / 2 - 18, sp1 - 12, ly);
+            c.platform((sp0 + sp1) / 2 - 16, sp1 - 12, ly);
         }
     }
     c.lancet_window((sp0 + sp1) / 2, y_g + 120, 4, 42, SiteMat::CarvedStone, SiteMat::LeadedGlass);
     c.lancet_window((sp0 + sp1) / 2, y_g + 240, 5, 48, SiteMat::CarvedStone, SiteMat::LeadedGlass);
     c.lancet_window((sp0 + sp1) / 2, y_g + 332, 6, 44, SiteMat::CarvedStone, SiteMat::RoseGlass);
-    // Furnished entry vestibule: crimson banner, painting, lone candelabra!
-    c.spawn(sp0 + 48, y_g + 26, Spawn::Station("banner_red"));
-    c.spawn(sp0 + 96, y_g + 26, Spawn::Station("painting"));
-    c.spawn(sp0 + 132, y_g, Spawn::Station("candelabra"));
+    c.spawn(sp0 + 44, y_g + 26, Spawn::Station("banner_red"));
+    c.spawn(sp0 + 88, y_g + 26, Spawn::Station("painting"));
+    c.spawn(sp0 + 116, y_g, Spawn::Station("candelabra"));
     c.spawn((sp0 + sp1) / 2, y_g + 250, Spawn::Creature("chain_wraith"));
     c.spawn((sp0 + sp1) / 2, spire_top - 30, Spawn::Chest);
-    c.marker(sp0 + 80, y_g + 4, SiteMarkerKind::Lore("manor_vestibule"));
+    c.marker(sp0 + 72, y_g + 4, SiteMarkerKind::Lore("manor_vestibule"));
 
-    // 5B. Long Dark West Corridor (720..1104, low ceiling y_g..y_g+80) + Dark Storage Parlor above!
+    // 5B. COMPRESSION — Claustrophobic West Portrait Hallway (696..1080, low 76-tall!)
+    //     + Two partitioned dark parlors/studies directly overhead with branching stairwells!
     let corr_top = y_g + 80;
-    c.vaulted_chamber(co0 - 4, y_g - 8, co1 + 4, corr_top, 8, 12, SiteMat::CryptStone, SiteMat::WoodWall);
+    c.vaulted_chamber(co0 - 4, y_g - 8, co1 + 4, corr_top, 8, 10, SiteMat::CryptStone, SiteMat::WoodWall);
     c.wooden_door(co0, y_g, SiteMat::WoodWall);
-    // Furnished long dark hallway: paintings, wall shelves, banners, chairs!
-    c.spawn(788, y_g + 26, Spawn::Station("painting"));
-    c.spawn(868, y_g + 24, Spawn::Station("banner_red"));
-    c.spawn(956, y_g + 26, Spawn::Station("painting"));
-    c.spawn(1036, y_g + 28, Spawn::Station("wall_shelf"));
-    c.spawn(832, y_g, Spawn::Station("chair"));
-    c.spawn(996, y_g, Spawn::Station("table"));
-    c.spawn(912, y_g, Spawn::Creature("skeleton"));
-    c.spawn(1024, y_g, Spawn::Creature("rat_lithe"));
+    // Mid-hallway heavy interior door creating a tense 2-segment corridor!
+    c.rect(880, y_g, 888, corr_top - 4, SiteMat::CryptStone, SiteMat::WoodWall);
+    c.wooden_door(880, y_g, SiteMat::WoodWall);
+    c.spawn(756, y_g + 24, Spawn::Station("painting"));
+    c.spawn(824, y_g + 22, Spawn::Station("banner_red"));
+    c.spawn(948, y_g + 24, Spawn::Station("painting"));
+    c.spawn(1024, y_g + 26, Spawn::Station("wall_shelf"));
+    c.spawn(796, y_g, Spawn::Station("chair"));
+    c.spawn(988, y_g, Spawn::Station("table"));
+    c.spawn(924, y_g, Spawn::Creature("skeleton"));
+    c.spawn(1020, y_g, Spawn::Creature("rat_lithe"));
 
-    // Dark Parlor / Study Mezzanine directly above West Corridor (y_g+80..f2_y)
-    c.vaulted_chamber(co0 - 4, corr_top - 4, co1 + 4, f2_y, 8, 14, SiteMat::CryptStone, SiteMat::Plaster);
-    // Clean walkable platform hatch from Corridor up into the Parlor Mezzanine!
+    // Two Partitioned Dark Parlors directly above West Corridor (corr_top..f2_y)
+    c.vaulted_chamber(co0 - 4, corr_top - 4, co1 + 4, f2_y, 8, 12, SiteMat::CryptStone, SiteMat::Plaster);
+    c.rect(880, corr_top, 888, f2_y - 4, SiteMat::CryptStone, SiteMat::Plaster);
+    c.wooden_door(880, corr_top, SiteMat::Plaster);
     c.stair_shaft(984, 1048, y_g, corr_top + 4, SiteMat::WoodWall);
-    c.spawn(784, corr_top + 4, Spawn::Station("bookcase"));
-    c.spawn(836, corr_top + 4, Spawn::Station("table"));
-    c.spawn(874, corr_top + 4, Spawn::Station("chair"));
-    c.spawn(924, corr_top + 28, Spawn::Station("painting"));
-    c.spawn(756, corr_top + 4, Spawn::Chest);
-    c.spawn(890, corr_top + 4, Spawn::Creature("zombie"));
+    c.spawn(756, corr_top + 4, Spawn::Station("bookcase"));
+    c.spawn(808, corr_top + 4, Spawn::Station("table"));
+    c.spawn(844, corr_top + 4, Spawn::Station("chair"));
+    c.spawn(932, corr_top + 26, Spawn::Station("painting"));
+    c.spawn(732, corr_top + 4, Spawn::Chest);
+    c.spawn(920, corr_top + 4, Spawn::Creature("zombie"));
 
-    // 5C. Grand Dark Foyer (1104..1344, towering 168-tall hall + sweeping stairs to Floor 2!)
+    // 5C. RELEASE 1 — Grand Double-Height Dark Foyer (1080..1296, soaring 168-tall hall!)
     c.vaulted_chamber(fo0 - 4, y_g - 8, fo1 + 4, f2_y + 4, 8, 28, SiteMat::CryptStone, SiteMat::StoneWall);
     c.wooden_door(fo0, y_g, SiteMat::StoneWall);
     c.rose_window((fo0 + fo1) / 2, y_g + 114, 18, SiteMat::CarvedStone, SiteMat::LeadedGlass);
-    c.spawn(fo0 + 60, y_g + 28, Spawn::Station("banner_red"));
-    c.spawn(fo1 - 60, y_g + 28, Spawn::Station("banner_red"));
-    c.spawn((fo0 + fo1) / 2, f2_y - 31, Spawn::Station("chandelier")); // lone dramatic foyer chandelier!
-    // Wide walkable sweeping staircase climbing smoothly to Floor 2!
+    c.spawn(fo0 + 52, y_g + 28, Spawn::Station("banner_red"));
+    c.spawn(fo1 - 52, y_g + 28, Spawn::Station("banner_red"));
+    c.spawn((fo0 + fo1) / 2, f2_y - 31, Spawn::Station("chandelier"));
     for step in 0..4 {
-        let sx0 = fo0 + 28 + step * 36;
+        let sx0 = fo0 + 24 + step * 32;
         let sy = y_g + 38 + step * 36;
-        c.platform(sx0, (sx0 + 64).min(fo1 - 16), sy);
+        c.platform(sx0, (sx0 + 60).min(fo1 - 16), sy);
     }
-    c.platform(fo0 + 20, fo1 - 20, f2_y - 4);
-    c.spawn(fo0 + 96, y_g, Spawn::Creature("armored_skeleton"));
+    c.platform(fo0 + 18, fo1 - 18, f2_y - 4);
+    c.spawn(fo0 + 92, y_g, Spawn::Creature("armored_skeleton"));
 
-    // 5D. Colossal Abandoned Dining / Banquet Hall (1344..1760 — 416 × 168!)
-    c.vaulted_chamber(ba0 - 4, y_g - 8, ba1 + 4, f2_y + 4, 8, 32, SiteMat::CryptStone, SiteMat::Plaster);
+    // 5D. COMPRESSION — Butler's Dark Passage & Trophy Alcove (1296..1448, low 80-tall link!)
+    c.vaulted_chamber(bu0 - 4, y_g - 8, bu1 + 4, corr_top, 8, 10, SiteMat::CryptStone, SiteMat::WoodWall);
+    c.wooden_door(bu0, y_g, SiteMat::WoodWall);
+    c.spawn(bu0 + 56, y_g + 24, Spawn::Station("painting"));
+    c.spawn(bu0 + 96, y_g, Spawn::Station("barrel"));
+    c.spawn(bu0 + 118, y_g, Spawn::Station("crate"));
+    c.spawn(bu0 + 76, y_g, Spawn::Creature("skeleton"));
+    // Hidden mezzanine gallery above Butler's Passage connecting Foyer landing to Library!
+    c.vaulted_chamber(bu0 - 4, corr_top - 4, bu1 + 4, f2_y, 8, 12, SiteMat::CryptStone, SiteMat::StoneWall);
+    c.stair_shaft(bu0 + 48, bu0 + 104, y_g, corr_top + 4, SiteMat::WoodWall);
+    c.spawn(bu0 + 36, corr_top + 4, Spawn::Chest);
+    c.spawn(bu0 + 112, corr_top + 4, Spawn::Creature("zombie_crimson"));
+
+    // 5E. RELEASE 2 — Colossal Abandoned Dining / Banquet Hall (1448..1784 — 336 × 168!)
+    c.vaulted_chamber(ba0 - 4, y_g - 8, ba1 + 4, f2_y + 4, 8, 30, SiteMat::CryptStone, SiteMat::Plaster);
     c.wooden_door(ba0, y_g, SiteMat::Plaster);
-    for px in [1430, 1552, 1674] {
+    for px in [1518, 1616, 1714] {
         c.classical_column(px, y_g, 156, 6, None, true, seed ^ px as u64);
     }
-    c.lancet_window(1490, y_g + 38, 7, 74, SiteMat::CarvedStone, SiteMat::LeadedGlass);
-    c.lancet_window(1614, y_g + 38, 7, 74, SiteMat::CarvedStone, SiteMat::LeadedGlass);
-    // Long abandoned banquet tables, chairs, crimson banners, paintings, upper balconies!
-    for tx in [1428, 1504, 1580, 1656] {
+    c.lancet_window(1566, y_g + 38, 7, 74, SiteMat::CarvedStone, SiteMat::LeadedGlass);
+    c.lancet_window(1666, y_g + 38, 7, 74, SiteMat::CarvedStone, SiteMat::LeadedGlass);
+    for tx in [1508, 1582, 1656, 1720] {
         c.spawn(tx, y_g, Spawn::Station("table"));
     }
-    for cx_ch in [1402, 1474, 1550, 1626, 1692] {
+    for cx_ch in [1484, 1554, 1628, 1696] {
         c.spawn(cx_ch, y_g, Spawn::Station("chair"));
     }
-    c.spawn(1460, y_g + 30, Spawn::Station("painting"));
-    c.spawn(1640, y_g + 30, Spawn::Station("painting"));
-    c.spawn(1552, y_g + 26, Spawn::Station("banner_red"));
-    c.platform(ba0 + 32, ba0 + 150, y_g + 68);
-    c.platform(ba1 - 150, ba1 - 32, y_g + 68);
-    c.platform(1492, 1612, y_g + 112);
-    c.spawn(1450, y_g, Spawn::Creature("armored_skeleton"));
-    c.spawn(1620, y_g, Spawn::Creature("skeleton_archer"));
-    c.spawn(1552, y_g + 116, Spawn::Creature("chain_wraith"));
+    c.spawn(1544, y_g + 30, Spawn::Station("painting"));
+    c.spawn(1684, y_g + 30, Spawn::Station("painting"));
+    c.spawn(1616, y_g + 26, Spawn::Station("banner_red"));
+    c.platform(ba0 + 28, ba0 + 128, y_g + 68);
+    c.platform(ba1 - 128, ba1 - 28, y_g + 68);
+    c.platform(1560, 1672, y_g + 112);
+    c.spawn(1530, y_g, Spawn::Creature("armored_skeleton"));
+    c.spawn(1680, y_g, Spawn::Creature("skeleton_archer"));
+    c.spawn(1616, y_g + 116, Spawn::Creature("chain_wraith"));
 
-    // 5E. Servants' Pantry & ENCLOSED BASEMENT STAIRWELL (1760..2016)!
-    c.vaulted_chamber(sv0 - 4, y_g - 8, sv1 + 4, y_g + 112, 8, 14, SiteMat::CryptStone, SiteMat::WoodWall);
+    // 5F. COMPRESSION — Servants' Pantry & ENCLOSED BASEMENT STAIRWELL (1784..2016)!
+    c.vaulted_chamber(sv0 - 4, y_g - 8, sv1 + 4, y_g + 104, 8, 12, SiteMat::CryptStone, SiteMat::WoodWall);
     c.wooden_door(sv0, y_g, SiteMat::WoodWall);
-    c.spawn(1808, y_g, Spawn::Station("barrel"));
-    c.spawn(1830, y_g, Spawn::Station("crate"));
-    c.spawn(1854, y_g, Spawn::Station("table"));
-    c.spawn(1832, y_g + 30, Spawn::Station("wall_shelf"));
+    c.spawn(1824, y_g, Spawn::Station("barrel"));
+    c.spawn(1846, y_g, Spawn::Station("crate"));
+    c.spawn(1870, y_g, Spawn::Station("table"));
+    c.spawn(1848, y_g + 30, Spawn::Station("wall_shelf"));
     // WIDE, CLEAR, GUARANTEED-WALKABLE STAIR-SHAFT DESCENDING TO STRATUM 1 WINE CELLARS!
-    c.stair_shaft(1896, 1976, s1_y, y_g, SiteMat::StoneWall);
-    c.spawn(1870, y_g, Spawn::Creature("zombie"));
+    c.stair_shaft(1904, 1984, s1_y, y_g, SiteMat::StoneWall);
+    c.spawn(1884, y_g, Spawn::Creature("zombie"));
 
-    // 5F. Half-Collapsed East Conservatory / Garden Exit (2016..2256)
+    // 5G. RELEASE 3 — Half-Collapsed East Conservatory / Garden Exit (2016..2256)
     c.vaulted_chamber(cn0 - 4, y_g - 8, cn1, y_g + 144, 8, 28, SiteMat::CarvedStone, SiteMat::StoneWall);
     c.wooden_door(cn0, y_g, SiteMat::StoneWall);
     c.wooden_door(cn1 - 8, y_g, SiteMat::Keep);
@@ -2092,81 +2234,86 @@ fn build_haunted_mansion(seed: u64, cx: i32, surface: &dyn Fn(i32) -> i32) -> Si
     c.spawn(2110, y_g, Spawn::Creature("zombie_warlock"));
 
     // =========================================================================
-    // SURFACE MANOR — FLOOR 2: BEDCHAMBERS, TWO-STORY LIBRARY & ATTICS
+    // SURFACE MANOR — FLOOR 2: BRANCHING BEDCHAMBERS, TWO-STORY LIBRARY & ATTICS
     // =========================================================================
-    // 6A. Bedchamber Wing & Portrait Corridor (720..1344, f2_y..f3_y)
-    c.vaulted_chamber(co0 - 4, f2_y - 4, fo1 + 4, f3_y, 8, 16, SiteMat::CryptStone, SiteMat::Plaster);
-    // Connect Bell Spire ↔ Bedchamber Wing ↔ Grand Foyer staircase landing!
+    // 6A. Bedchamber Wing & Portrait Corridor (696..1448, f2_y..f3_y)
+    c.vaulted_chamber(co0 - 4, f2_y - 4, bu1 + 4, f3_y, 8, 16, SiteMat::CryptStone, SiteMat::Plaster);
     c.wooden_door(co0, f2_y, SiteMat::Plaster);
-    c.rect_fg(fo0 + 64, f2_y - 10, fo1 - 36, f2_y + 4, SiteMat::Air);
-    c.platform(fo0 + 60, fo1 - 32, f2_y - 4);
-    // Partition into 2 furnished dark guest bedchambers + portrait corridor via closed doors!
-    c.rect(888, f2_y, 896, f3_y - 8, SiteMat::CryptStone, SiteMat::Plaster);
-    c.rect(1056, f2_y, 1064, f3_y - 8, SiteMat::CryptStone, SiteMat::Plaster);
-    c.wooden_door(888, f2_y, SiteMat::Plaster);
-    c.wooden_door(1056, f2_y, SiteMat::Plaster);
-    // Bedroom 1 (728..888)
-    c.spawn(776, f2_y, Spawn::Station("bed"));
-    c.spawn(832, f2_y, Spawn::Station("table"));
-    c.spawn(858, f2_y, Spawn::Station("chair"));
-    c.spawn(804, f2_y + 28, Spawn::Station("painting"));
-    c.spawn(812, f2_y, Spawn::Creature("zombie_crimson"));
-    // Bedroom 2 (896..1056)
-    c.spawn(948, f2_y, Spawn::Station("bed"));
-    c.spawn(1004, f2_y, Spawn::Station("bookcase"));
-    c.spawn(964, f2_y + 28, Spawn::Station("painting"));
-    c.spawn(980, f2_y, Spawn::Chest);
-    // Portrait Landing (1064..1344)
-    c.spawn(1140, f2_y + 28, Spawn::Station("painting"));
-    c.spawn(1240, f2_y + 28, Spawn::Station("painting"));
-    c.spawn(1190, f2_y, Spawn::Creature("skeleton_mage"));
+    c.rect_fg(fo0 + 56, f2_y - 10, fo1 - 32, f2_y + 4, SiteMat::Air);
+    c.platform(fo0 + 52, fo1 - 28, f2_y - 4);
+    // Partition into 3 separate closed chambers + central portrait gallery hallway!
+    c.rect(864, f2_y, 872, f3_y - 8, SiteMat::CryptStone, SiteMat::Plaster);
+    c.rect(1032, f2_y, 1040, f3_y - 8, SiteMat::CryptStone, SiteMat::Plaster);
+    c.rect(1288, f2_y, 1296, f3_y - 8, SiteMat::CryptStone, SiteMat::Plaster);
+    c.wooden_door(864, f2_y, SiteMat::Plaster);
+    c.wooden_door(1032, f2_y, SiteMat::Plaster);
+    c.wooden_door(1288, f2_y, SiteMat::Plaster);
+    // Bedroom 1 (704..864)
+    c.spawn(752, f2_y, Spawn::Station("bed"));
+    c.spawn(808, f2_y, Spawn::Station("table"));
+    c.spawn(834, f2_y, Spawn::Station("chair"));
+    c.spawn(780, f2_y + 28, Spawn::Station("painting"));
+    c.spawn(790, f2_y, Spawn::Creature("zombie_crimson"));
+    // Bedroom 2 (872..1032)
+    c.spawn(924, f2_y, Spawn::Station("bed"));
+    c.spawn(980, f2_y, Spawn::Station("bookcase"));
+    c.spawn(940, f2_y + 28, Spawn::Station("painting"));
+    c.spawn(956, f2_y, Spawn::Chest);
+    // Portrait Landing (1040..1288)
+    c.spawn(1110, f2_y + 28, Spawn::Station("painting"));
+    c.spawn(1210, f2_y + 28, Spawn::Station("painting"));
+    c.spawn(1160, f2_y, Spawn::Creature("skeleton_mage"));
+    // East Gallery Vestibule (1296..1448) — tight darkened anteroom before the Library!
+    c.spawn(1348, f2_y + 26, Spawn::Station("banner_red"));
+    c.spawn(1396, f2_y + 28, Spawn::Station("painting"));
+    c.spawn(1372, f2_y, Spawn::Creature("armored_skeleton"));
 
-    // 6B. Two-Story Abandoned Library (1344..1760, f2_y..f2_y+152!)
+    // 6B. Two-Story Abandoned Library (1448..1784, f2_y..f2_y+152!)
     let lib_top = f2_y + 152;
     c.vaulted_chamber(ba0 - 4, f2_y - 4, ba1 + 4, lib_top, 8, 22, SiteMat::CryptStone, SiteMat::WoodWall);
     c.wooden_door(ba0, f2_y, SiteMat::WoodWall);
-    // Real `bookcase` stations on floor + background shelves + upper catwalk!
-    for bx in [1388, 1446, 1504, 1592, 1650, 1708] {
+    for bx in [1484, 1542, 1600, 1682, 1738] {
         c.spawn(bx, f2_y, Spawn::Station("bookcase"));
     }
-    for bx in [1396, 1476, 1556, 1636] {
+    for bx in [1496, 1576, 1656] {
         c.bg_bookshelf(bx, f2_y + 72, bx + 48, lib_top - 16);
     }
-    c.spawn(1548, f2_y, Spawn::Station("table"));
-    c.spawn(1524, f2_y, Spawn::Station("chair"));
+    c.spawn(1640, f2_y, Spawn::Station("table"));
+    c.spawn(1616, f2_y, Spawn::Station("chair"));
     c.platform(ba0 + 24, ba1 - 24, f2_y + 66);
-    c.spawn(1460, f2_y + 70, Spawn::Chest);
-    c.spawn(1560, f2_y, Spawn::Creature("necromancer"));
-    c.spawn(1640, f2_y + 70, Spawn::Creature("skeleton_mage"));
-    c.marker(1548, f2_y + 8, SiteMarkerKind::Lore("manor_library"));
+    c.spawn(1540, f2_y + 70, Spawn::Chest);
+    c.spawn(1632, f2_y, Spawn::Creature("necromancer"));
+    c.spawn(1700, f2_y + 70, Spawn::Creature("skeleton_mage"));
+    c.marker(1640, f2_y + 8, SiteMarkerKind::Lore("manor_library"));
 
     // Secret Study hidden behind `FalseAshlar` wall east of the Library!
-    c.vaulted_chamber(sv0 - 4, y_g + 108, sv1 + 4, f3_y, 8, 16, SiteMat::CryptStone, SiteMat::WoodWall);
+    c.vaulted_chamber(sv0 - 4, y_g + 100, sv1 + 4, f3_y, 8, 16, SiteMat::CryptStone, SiteMat::WoodWall);
     c.rect_fg(ba1 - 6, f2_y, ba1 + 8, f2_y + 56, SiteMat::FalseAshlar);
     c.lancet_window((sv0 + sv1) / 2, y_g + 142, 7, 56, SiteMat::CarvedStone, SiteMat::LeadedGlass);
-    c.spawn(sv0 + 52, y_g + 116, Spawn::Station("bookcase"));
-    c.spawn(sv0 + 96, y_g + 116, Spawn::Station("table"));
-    c.spawn(sv0 + 136, y_g + 116, Spawn::Chest);
-    c.spawn(sv0 + 172, y_g + 116, Spawn::Prop("candle"));
-    c.marker(sv0 + 96, y_g + 122, SiteMarkerKind::Lore("manor_secret_study"));
+    c.spawn(sv0 + 52, y_g + 108, Spawn::Station("bookcase"));
+    c.spawn(sv0 + 96, y_g + 108, Spawn::Station("table"));
+    c.spawn(sv0 + 136, y_g + 108, Spawn::Chest);
+    c.spawn(sv0 + 172, y_g + 108, Spawn::Prop("candle"));
+    c.marker(sv0 + 96, y_g + 114, SiteMarkerKind::Lore("manor_secret_study"));
 
-    // 6C. Steep Brooding Dark-Slate Gothic Roofs, Dusty Attics & Chimneys!
-    c.rect(796, f3_y - 8, 814, f3_y + 108, SiteMat::Brick, SiteMat::Brick);
-    c.rect(1660, lib_top - 8, 1678, lib_top + 118, SiteMat::Brick, SiteMat::Brick);
+    // 6C. Steep Brooding Dark-Slate Gothic Roofs, Roosting Bat Attics & Chimneys!
+    c.rect(780, f3_y - 8, 798, f3_y + 108, SiteMat::Brick, SiteMat::Brick);
+    c.rect(1690, lib_top - 8, 1708, lib_top + 118, SiteMat::Brick, SiteMat::Brick);
 
-    // West Bedchamber dark-slate pitched roof + bat-infested attic!
-    c.pitched_roof(co0 - 6, fo1 + 6, f3_y - 6, 102, 12, SiteMat::Slate, SiteMat::WoodWall, SiteMat::Timber);
-    for lx in (co0 + 40)..(fo1 - 40) {
-        let ceil = Canvas::roof_underside(co0 - 6, fo1 + 6, f3_y - 6, 102, 12, lx);
+    // West Bedchamber dark-slate pitched roof + bat-roosting attic swarm!
+    c.pitched_roof(co0 - 6, bu1 + 6, f3_y - 6, 102, 12, SiteMat::Slate, SiteMat::WoodWall, SiteMat::Timber);
+    for lx in (co0 + 40)..(bu1 - 40) {
+        let ceil = Canvas::roof_underside(co0 - 6, bu1 + 6, f3_y - 6, 102, 12, lx);
         for ly in f3_y..ceil {
             c.set(lx, ly, SiteMat::Air, SiteMat::WoodWall);
         }
     }
-    c.stair_shaft_with_headroom(1000, 1056, f2_y, f3_y, 26, SiteMat::WoodWall);
+    c.stair_shaft_with_headroom(1056, 1112, f2_y, f3_y, 26, SiteMat::WoodWall);
     c.spawn(920, f3_y, Spawn::Station("crate"));
     c.spawn(944, f3_y, Spawn::Station("barrel"));
-    c.spawn(1020, f3_y + 16, Spawn::Creature("vampire_bat"));
-    c.spawn(1080, f3_y + 16, Spawn::Creature("vampire_bat"));
+    for bx in [980, 1040, 1120, 1200] {
+        c.spawn(bx, f3_y + 38, Spawn::Creature("vampire_bat"));
+    }
     c.spawn(880, f3_y, Spawn::Chest);
 
     // Tall Library dark-slate pitched roof rising asymmetrically higher!
@@ -2177,10 +2324,12 @@ fn build_haunted_mansion(seed: u64, cx: i32, surface: &dyn Fn(i32) -> i32) -> Si
             c.set(lx, ly, SiteMat::Air, SiteMat::WoodWall);
         }
     }
-    c.stair_shaft_with_headroom(1512, 1568, f2_y + 66, lib_top, 26, SiteMat::WoodWall);
-    c.spawn(1460, lib_top, Spawn::Station("crate"));
-    c.spawn(1600, lib_top + 16, Spawn::Creature("vampire_bat"));
-    c.spawn(1636, lib_top, Spawn::Chest);
+    c.stair_shaft_with_headroom(1584, 1640, f2_y + 66, lib_top, 26, SiteMat::WoodWall);
+    c.spawn(1530, lib_top, Spawn::Station("crate"));
+    for bx in [1560, 1630, 1690] {
+        c.spawn(bx, lib_top + 38, Spawn::Creature("vampire_bat"));
+    }
+    c.spawn(1710, lib_top, Spawn::Chest);
 
     // Servants' wing dark-slate pitched roof.
     c.pitched_roof(sv0 - 4, sv1 + 6, f3_y - 6, 68, 10, SiteMat::Slate, SiteMat::WoodWall, SiteMat::Timber);
@@ -2790,7 +2939,7 @@ mod tests {
             (0..5).all(|dy| !blocking(bx, by + dy) && !blocking(bx + 1, by + dy))
         };
 
-        let start = (6usize, (768 / 8) as usize); // Outside west courtyard gate!
+        let start = (6usize, (1024 / 8) as usize); // Outside west courtyard gate!
         assert!(fits(start.0, start.1), "start spot outside courtyard gate must be clear");
         let mut seen = vec![false; bw * bh];
         let mut q = VecDeque::new();
@@ -2831,29 +2980,36 @@ mod tests {
         }
 
         let checkpoints = [
-            ("Gatehouse Vestibule", 620, 768),
-            ("West Dark Corridor", 860, 768),
-            ("Parlor Mezzanine", 840, 852),
-            ("Grand Dark Foyer", 1200, 768),
-            ("Banquet Hall", 1540, 768),
-            ("Servants' Pantry", 1840, 768),
-            ("East Conservatory", 2120, 768),
-            ("Floor 2 Bedchamber 1", 790, 936),
-            ("Floor 2 Bedchamber 2", 960, 936),
-            ("Floor 2 Library", 1540, 936),
-            ("Bell Spire Belfry", 620, 1112),
-            ("Stratum 1 Wine Cellar", 1820, 616),
-            ("Stratum 1 Guard Corridor", 1300, 616),
-            ("Stratum 1 Prison Cells", 640, 616),
-            ("Stratum 1 Alchemy Wing", 2140, 616),
-            ("Stratum 2 West Catacombs", 620, 432),
-            ("Stratum 2 East Bone Hall", 1680, 432),
-            ("Stratum 2 Far-East Crypt", 2060, 432),
-            ("Stratum 3 West Drowned Hall", 660, 248),
-            ("Stratum 3 Grand Flooded Cistern", 1240, 296),
-            ("Stratum 3 East Aqueduct", 1900, 248),
-            ("Stratum 4 Deep Ossuary", 640, 56),
-            ("Stratum 4 Great Dread Cathedral (Boss)", 1360, 72),
+            ("Gatehouse Vestibule", 620, 1024),
+            ("West Portrait Hallway", 800, 1024),
+            ("Parlor Mezzanine", 820, 1108),
+            ("Grand Dark Foyer", 1180, 1024),
+            ("Butler's Compression Passage", 1372, 1024),
+            ("Banquet Hall", 1600, 1024),
+            ("Servants' Pantry", 1850, 1024),
+            ("East Conservatory", 2120, 1024),
+            ("Floor 2 Bedchamber 1", 780, 1192),
+            ("Floor 2 Bedchamber 2", 950, 1192),
+            ("Floor 2 Gallery Vestibule", 1372, 1192),
+            ("Floor 2 Library", 1600, 1192),
+            ("Bell Spire Belfry", 620, 1368),
+            ("Stratum 1 Wine Cellar", 1820, 856),
+            ("Stratum 1 Guard Corridor", 1300, 856),
+            ("Stratum 1 Prison Cells", 640, 856),
+            ("Stratum 1 Alchemy Wing", 2140, 856),
+            ("Stratum 2 West Catacombs Lower", 620, 656),
+            ("Stratum 2 West Catacombs Upper Tomb", 460, 744),
+            ("Stratum 2 East Bone Maze Lower", 1620, 656),
+            ("Stratum 2 East Bone Maze Upper", 1680, 744),
+            ("Stratum 2 Far-East Crypt", 2060, 656),
+            ("Stratum 3 West Drowned Hall", 660, 456),
+            ("Stratum 3 Grand Flooded Cistern", 1240, 504),
+            ("Stratum 3 East Aqueduct", 1900, 456),
+            ("Stratum 4 Deep Ossuary", 640, 256),
+            ("Stratum 4 Great Dread Cathedral (Boss)", 1360, 272),
+            ("Stratum 5 Deep Mine West Ore Seam", 640, 48),
+            ("Stratum 5 Deep Mine Central Haulage", 1300, 48),
+            ("Stratum 5 Deep Mine East Cavern Breach", 1900, 48),
         ];
         for (name, lx, ly) in checkpoints {
             let (cx, cy) = ((lx / 8) as usize, (ly / 8) as usize);

@@ -208,12 +208,14 @@ struct Wave {
 }
 
 /// A wave lifts or sinks a surface at most this far (cells).
-const WAVE_MOST: u8 = 6;
+const WAVE_MOST: u8 = 5;
 /// How hard a column's pulled toward its neighbours (a wave runs at the
-/// root of this, cells a second), pulled level, and slowed.
-const WAVE_TENSION: f32 = 2200.0;
+/// root of this, cells a second), pulled level, slowed, and viscously
+/// smoothed against its neighbours so 1-pixel spikes never form.
+const WAVE_TENSION: f32 = 1550.0;
 const WAVE_LEVEL: f32 = 3.0;
-const WAVE_DAMP: f32 = 0.8;
+const WAVE_DAMP: f32 = 1.0;
+const WAVE_VISC: f32 = 2.5;
 /// A wave spreads to the next column while it's at least this high.
 const WAVE_SPREADS: f32 = 0.12;
 /// At most this many columns waving at once.
@@ -240,10 +242,12 @@ impl WaterWaves {
     }
 
     /// How far (cells) the surface at row `y` of column `x` is drawn
-    /// lifted (or sunk): its wave, and a chop in a wind.
+    /// lifted (or sunk): horizontally smoothed wave (eliminates 1-pixel
+    /// surface spikes!) plus a gentle chop in wind.
     fn lift(&self, x: i32, y: i32, sway: &Sway) -> i32 {
-        let chop = (sway.t * 1.7 + x as f32 * 0.21).sin() * (sway.t * 0.9 - x as f32 * 0.13).sin() * (0.2 + 0.6 * sway.wind.abs());
-        (self.disp(x, y) + chop).round() as i32
+        let smooth = 0.22 * self.disp(x - 1, y) + 0.56 * self.disp(x, y) + 0.22 * self.disp(x + 1, y);
+        let chop = (sway.t * 1.7 + x as f32 * 0.16).sin() * (sway.t * 0.9 - x as f32 * 0.11).sin() * (0.18 + 0.45 * sway.wind.abs());
+        (smooth + chop).round() as i32
     }
 
     /// Where the top of the liquid in column `x` is drawn this frame,
@@ -293,7 +297,7 @@ impl WaterWaves {
             let k = self.key(x, y).unwrap_or((x, y >> WAVE_BAND));
             let s = self.springs.entry(k).or_insert(Wave { disp: 0.0, vel: 0.0, row: y });
             s.row = y;
-            s.vel += (target - s.disp) * 1500.0 * close * dt;
+            s.vel += (target - s.disp) * 760.0 * close * dt;
         }
     }
 
@@ -316,25 +320,34 @@ impl WaterWaves {
     /// spreads to it), else as this one's own height (the pool's end: the
     /// wave comes back off it).
     fn relax(&mut self, dt: f32, surface: impl Fn(i32, i32) -> Option<i32>) {
+        // Clamp substep dt so frame hitches never excite Nyquist sawtooth spikes!
+        let dt = dt.min(1.0 / 60.0);
         let mut spread: Vec<(i32, i32)> = Vec::new();
         let old: Vec<((i32, i32), Wave)> = self.springs.iter().map(|(k, s)| (*k, *s)).collect();
         for (k, w) in old {
             let x = k.0;
             let side = |dx: i32, spread: &mut Vec<(i32, i32)>| match self.key(x + dx, w.row) {
-                Some(n) => self.springs[&n].disp,
+                Some(n) => {
+                    let nw = self.springs[&n];
+                    (nw.disp, nw.vel)
+                }
                 None => match surface(x + dx, w.row) {
                     Some(row) => {
                         if w.disp.abs() > WAVE_SPREADS {
                             spread.push((x + dx, row));
                         }
-                        0.0
+                        (0.0, 0.0)
                     }
-                    None => w.disp,
+                    None => (w.disp, w.vel),
                 },
             };
-            let (l, r) = (side(-1, &mut spread), side(1, &mut spread));
+            let ((l, lv), (r, rv)) = (side(-1, &mut spread), side(1, &mut spread));
             let s = self.springs.get_mut(&k).expect("just listed");
-            s.vel += (WAVE_TENSION * (l + r - 2.0 * w.disp) - WAVE_LEVEL * w.disp - WAVE_DAMP * s.vel) * dt;
+            let accel = WAVE_TENSION * (l + r - 2.0 * w.disp)
+                + WAVE_VISC * (lv + rv - 2.0 * w.vel)
+                - WAVE_LEVEL * w.disp
+                - WAVE_DAMP * s.vel;
+            s.vel = (s.vel + accel * dt).clamp(-Self::KICK_MOST, Self::KICK_MOST);
         }
         for s in self.springs.values_mut() {
             s.disp = (s.disp + s.vel * dt).clamp(-(WAVE_MOST as f32), WAVE_MOST as f32);

@@ -72,7 +72,7 @@ impl Wraith {
 
 impl Default for Wraith {
     fn default() -> Self {
-        Wraith { reach: 120.0, keep: 85.0, sweep: 40.0, rake: RAKE_HIT, cold: 0.6, cold_secs: 2.0, aura: 0.0, aura_tick: 0.0, doing: Doing::Drift, chains: Default::default(), whip_ready: 0.0, sweep_ready: 0.0, alpha: 0.0, deep: None }
+        Wraith { reach: 132.0, keep: 82.0, sweep: 44.0, rake: RAKE_HIT, cold: 0.78, cold_secs: 3.2, aura: 0.0, aura_tick: 0.0, doing: Doing::Drift, chains: Default::default(), whip_ready: 0.0, sweep_ready: 0.0, alpha: 0.0, deep: None }
     }
 }
 
@@ -121,22 +121,22 @@ const LINK: f32 = 3.0;
 const CHAIN_FALL: f32 = 260.0;
 /// Hunting what's this near (cells); drifting this fast (half that in
 /// rock), hovering this high over them.
-const AGGRO: f32 = 420.0;
-const DRIFT: f32 = 70.0;
+const AGGRO: f32 = 440.0;
+const DRIFT: f32 = 88.0;
 const HOVER: f32 = 20.0;
 /// The whip: spun this long (s), lashed out in this long; a hook drags in
 /// this fast, for at most this long; the rake; then it waits this long.
-const SPIN: f32 = 0.7;
-const LASH: f32 = 0.22;
-const PULL: (f32, f32) = (340.0, 0.9);
-const RAKE: f32 = 0.45;
-const WHIP_EVERY: f32 = 3.2;
+const SPIN: f32 = 0.48;
+const LASH: f32 = 0.19;
+const PULL: (f32, f32) = (380.0, 0.9);
+const RAKE: f32 = 0.38;
+const WHIP_EVERY: f32 = 2.0;
 /// The whirl: its tell, its sweep (turns, the chains' reach), then a wait.
-const WHIRL: f32 = 0.45;
-const SWEEP: (f32, f32, f32) = (0.9, 2.0, 40.0);
-const SWEEP_EVERY: f32 = 4.0;
+const WHIRL: f32 = 0.36;
+const SWEEP: (f32, f32, f32) = (0.85, 2.0, 44.0);
+const SWEEP_EVERY: f32 = 2.5;
 /// Its blows: the rake (frost), the sweep.
-const RAKE_HIT: f32 = 18.0;
+const RAKE_HIT: f32 = 28.0;
 /// Its cold (`aura`), every so often (s): the cells round it cooled this
 /// much (°C), what's near chilled this much, this long.
 const AURA_EVERY: f32 = 0.25;
@@ -171,7 +171,7 @@ static PALM: std::sync::LazyLock<crate::magic::runes::Emitter> = std::sync::Lazy
 });
 /// The clips it plays itself (a move's it leaves be).
 const OWN_CLIPS: [&str; 4] = ["raise", "lash", "claw", "whirl"];
-const SWEEP_HIT: f32 = 12.0;
+const SWEEP_HIT: f32 = 20.0;
 /// Fading at dawn this long (s); deeper than this (cells under the
 /// surface) it's in the deep dark and doesn't.
 const FADE: f32 = 2.0;
@@ -308,12 +308,19 @@ fn think(
             .map(|(o, ok, ..)| (o, ok.body.pos, ok.body.half))
             .filter(|(_, p, _)| p.distance(pos) < AGGRO)
             .min_by(|a, b| a.1.distance(pos).total_cmp(&b.1.distance(pos)));
-        // Its cold (a frost wraith's): the cells round it cooled (water
-        // freezes), what's near chilled, frost motes drifting off it.
+        // Its cold (a frost wraith's): irregular drifting frost tendrils instead
+        // of a hard geometric circle, chilling what comes near + drifting rime motes.
         w.aura_tick -= DT;
         if w.aura > 0.0 && w.aura_tick <= 0.0 && !in_rock {
             w.aura_tick = AURA_EVERY;
-            sim.queue(platypus_sim::WorldEdit::Heat { center: platypus_sim::CellPos::from_world(pos.x, pos.y), radius: w.aura as i32, amount: AURA_COLD });
+            let tick = (day.time * 1000.0) as u64;
+            for k_i in 0..3u64 {
+                let h1 = platypus_sim::rng::hash(&[e.to_bits(), tick, k_i, 0xF057]);
+                let ang = (h1 % 3600) as f32 * (std::f32::consts::TAU / 3600.0);
+                let dist = ((h1 >> 16) % 1000) as f32 / 1000.0 * (w.aura * 0.72);
+                let p = pos + Vec2::from_angle(ang) * dist;
+                sim.queue(platypus_sim::WorldEdit::Heat { center: platypus_sim::CellPos::from_world(p.x, p.y), radius: 9, amount: (AURA_COLD as f32 * 0.7) as i16 });
+            }
             let near: Vec<Entity> = bodies.iter().filter(|(o, ok, t, _, wraith)| *o != e && !wraith && t.is_some_and(|t| t.hunted()) && ok.body.pos.distance(pos) < w.aura).map(|(o, ..)| o).collect();
             for who in near {
                 if let Ok(h) = natures.get(who) {

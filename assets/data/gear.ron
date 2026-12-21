@@ -1685,6 +1685,9 @@
             about: "Spider silk: light, and very long."),
 
         // ---- trinkets ----
+        (id: "climbing_claws", name: "Climbing claws", color: (146, 152, 166),
+            gear: (slot: Trinket, wall_jump: true, stats: { FallResist: 10 }),
+            about: "Iron piton-claws strapped to your palms: slide slowly down sheer stone and kick off walls."),
         (id: "ring_of_vigour", name: "Ring of vigour", color: (220, 60, 60),
             gear: (slot: Trinket, stats: { Health: 20, StaminaRegen: 10 })),
         (id: "ember_amulet", name: "Ember amulet", color: (255, 130, 40),

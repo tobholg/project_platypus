@@ -1147,6 +1147,9 @@ impl World {
                 continue;
             }
             let mut c = mats.spawn(material, &mut rng);
+            if !back && mats.id("door") == Some(material) {
+                c.marks |= crate::cell::marks::PLAYER_BUILT;
+            }
             c.shade = mats.natural_shade(material, p.x, p.y, c.shade);
             if back { self.set_bg(p, c) } else { self.set(p, c) };
             report.placed += 1;
@@ -1242,6 +1245,14 @@ impl World {
         Some((blocks, closed))
     }
 
+    /// True if this door was placed by the player (monsters cannot push it open).
+    pub fn door_player_built(&self, cell: CellPos) -> bool {
+        let Some((blocks, _)) = self.door_at(cell) else { return false };
+        blocks.iter().any(|&b| {
+            block_cells(b).filter_map(|p| self.get(p)).any(|c| c.marks & crate::cell::marks::PLAYER_BUILT != 0)
+        })
+    }
+
     /// An open door's cell (`cx`, `cy` in its block, of its `top` or
     /// `bottom` block), as a colour of `door_open`'s (the door's own
     /// sixteen), or none (air): the door's edge at its hinge, lit, and its
@@ -1275,6 +1286,10 @@ impl World {
         let mats = self.materials.clone();
         let (Some(shut), Some(open)) = (mats.id("door"), mats.id("door_open")) else { return };
         let Some((blocks, closed)) = self.door_at(cell) else { return };
+        let player_built = blocks.iter().any(|&b| {
+            block_cells(b).filter_map(|p| self.get(p)).any(|c| c.marks & crate::cell::marks::PLAYER_BUILT != 0)
+        });
+        let pmark = if player_built { crate::cell::marks::PLAYER_BUILT } else { 0 };
         let mut rng = self.rng_for(0xD008, cell);
         let (lowest, highest) = (blocks[0].y, blocks[blocks.len() - 1].y);
         for &b in &blocks {
@@ -1284,10 +1299,16 @@ impl World {
                     if c.material == shut {
                         let (cx, cy) = (p.x.rem_euclid(BLOCK), p.y.rem_euclid(BLOCK));
                         let drawn = Self::door_ajar(cx, cy, b.y == highest, b.y == lowest);
-                        self.set(p, drawn.map_or(Cell::AIR, |i| Cell::new(open, i * 16 + 8)));
+                        let mut nc = drawn.map_or(Cell::AIR, |i| Cell::new(open, i * 16 + 8));
+                        if !nc.is_air() {
+                            nc.marks |= pmark;
+                        }
+                        self.set(p, nc);
                     }
                 } else if c.material == open || Self::room(&mats, c) {
-                    self.set(p, mats.spawn(shut, &mut rng));
+                    let mut nc = mats.spawn(shut, &mut rng);
+                    nc.marks |= pmark;
+                    self.set(p, nc);
                 }
             }
         }

@@ -77,6 +77,9 @@ pub struct Necro {
     charms: Vec<Links>,
     #[serde(skip)]
     palm: Vec2,
+    /// Tip of its skull-crook staff (source of puppet-master threads to raised zombies).
+    #[serde(skip)]
+    crook: Vec2,
     #[serde(skip)]
     clock: f32,
     #[serde(skip)]
@@ -308,6 +311,7 @@ fn think(
         let target = hunted.iter().filter(|(_, _, t)| t.hunted()).map(|(e, tk, _)| (e, tk.body.pos, tk.body.half, tk.loco.grounded())).filter(|(_, p, ..)| p.distance(pos) < AGGRO).min_by(|a, b| a.1.distance(pos).total_cmp(&b.1.distance(pos)));
         o.palm = frame_anchor(&anim, &k, "palm", "").unwrap_or(pos + Vec2::new(facing * 12.0, 8.0));
         let skull = frame_anchor(&anim, &k, "skull", "").unwrap_or(pos + Vec2::new(facing * 11.0, 26.0));
+        o.crook = skull;
         let palm = o.palm;
         // Its charms, swinging off its crook.
         for (i, l) in o.charms.iter_mut().enumerate() {
@@ -723,14 +727,69 @@ const SKULL_PX: [&str; 11] = [
 ];
 
 #[allow(clippy::too_many_arguments)]
-fn draw(mut commands: Commands, mut canvas: ResMut<NecroCanvas>, mut images: ResMut<Assets<Image>>, camera: Query<(&GlobalTransform, &ChunkLoader), With<MainCamera>>, q: Query<&Necro>, time: Res<Time>, mut sprites: CanvasSprites) {
+fn draw(
+    mut commands: Commands,
+    mut canvas: ResMut<NecroCanvas>,
+    mut images: ResMut<Assets<Image>>,
+    camera: Query<(&GlobalTransform, &ChunkLoader), With<MainCamera>>,
+    q: Query<(Entity, &Necro)>,
+    raised: Query<(&RaisedBy, &Kinematics), Without<crate::creatures::Dormant>>,
+    time: Res<Time>,
+    mut sprites: CanvasSprites,
+) {
     let Ok((cam, loader)) = camera.single() else { return };
-    let any = q.iter().any(|o| o.started);
+    let any = q.iter().any(|(_, o)| o.started);
     let Some(mut px) = canvas.0.frame(&mut commands, &mut images, &mut sprites, cam.translation().truncate(), loader.half_extent, any) else { return };
     let now = time.elapsed_secs();
     let glow = [150, 255, 165, 255];
     let dim = [70, 160, 90, 255];
-    for o in q.iter().filter(|o| o.started) {
+    let thread_hi = [165, 255, 185, 220];
+    let thread_mid = [92, 210, 138, 175];
+    let thread_lo = [54, 118, 96, 130];
+    for (ne, o) in q.iter().filter(|(_, o)| o.started) {
+        // Puppet-master soul-threads curving from the Necromancer's skull-crook
+        // straight into each raised zombie's crown so the player immediately
+        // sees which undead are bound to this Necromancer!
+        for (idx, (rb, zk)) in raised.iter().filter(|(r, _)| r.0 == ne).enumerate() {
+            let _ = rb;
+            let a = o.crook;
+            let b = zk.body.pos + Vec2::Y * (zk.body.half.y * 0.78);
+            let dist = a.distance(b);
+            if dist > 480.0 || dist < 4.0 {
+                continue;
+            }
+            let arch = (dist * 0.22).clamp(12.0, 56.0);
+            let sway = (now * 2.6 + idx as f32 * 1.9).sin() * 5.0;
+            let ctrl = (a + b) * 0.5 + Vec2::new(sway, arch);
+            let steps = (dist * 0.65).clamp(18.0, 140.0) as usize;
+            let pulse_f = (now * 0.85 + idx as f32 * 0.37).fract();
+            for s in 0..=steps {
+                let f = s as f32 / steps as f32;
+                let base = a.lerp(ctrl, f).lerp(ctrl.lerp(b, f), f);
+                let wave = ((f * 14.0 - now * 6.5 + idx as f32 * 2.1).sin()) * (1.8 * (f * std::f32::consts::PI).sin());
+                let p = (base + Vec2::Y * wave).floor().as_ivec2();
+                let near_pulse = (f - pulse_f).abs() < 0.07;
+                let col = if near_pulse {
+                    thread_hi
+                } else if s % 2 == 0 {
+                    thread_mid
+                } else {
+                    thread_lo
+                };
+                px.put(p.x, p.y, col);
+                if near_pulse {
+                    px.put(p.x, p.y + 1, thread_mid);
+                }
+            }
+            // Faint necromantic binding halo hovering over the puppet zombie's crown.
+            let crown = b.floor().as_ivec2();
+            for k in 0..8 {
+                let ang = k as f32 / 8.0 * std::f32::consts::TAU + now * 2.4;
+                let hx = crown.x + (ang.cos() * 4.5).round() as i32;
+                let hy = crown.y + 2 + (ang.sin() * 1.6).round() as i32;
+                px.put(hx, hy, if k % 2 == 0 { thread_hi } else { thread_lo });
+            }
+        }
         for l in &o.charms {
             draw_links(&mut px, l.points(), [214, 206, 178, 255], [120, 112, 96, 255]);
         }

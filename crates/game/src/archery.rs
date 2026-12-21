@@ -264,6 +264,10 @@ fn fly(
     mut arrows: Query<(Entity, &mut Arrow, &mut Transform)>,
     targets: Query<Target, With<Health>>,
     factions: Query<&crate::creatures::factions::Faction>,
+    mut guards: Query<(&mut crate::gear::shield::Guard, &mut Stamina, &crate::gear::Equipment)>,
+    items: Option<Res<Items>>,
+    mut sparks: ResMut<crate::vfx::Sparks>,
+    mut sounds: MessageWriter<crate::sound::PlaySound>,
     (mut murks, mut caves): (ResMut<crate::murk::Murks>, ResMut<crate::cave_murk::CaveMurks>),
 ) {
     let Some(def) = weapons.as_ref().and_then(|w| w.arrow_def().cloned()) else { return };
@@ -377,6 +381,49 @@ fn fly(
                     };
                 if !struck {
                     continue;
+                }
+                // Guarding or timed-parrying an incoming arrow from the front!
+                if let (Ok((mut g, mut st, eq)), Some(items)) = (guards.get_mut(te), items.as_deref())
+                    && g.raised
+                    && crate::gear::shield::active_def(items, eq, &g).is_some()
+                    && dir.x * tk.loco.facing < 0.25
+                {
+                    if g.parry > 0.0 {
+                        // PERFECT ARROW DEFLECT: send it right back at the shooter!
+                        g.parry = 0.0;
+                        g.riposte = crate::gear::shield::RIPOSTE_WINDOW;
+                        st.cur = (st.cur + 10.0).min(st.max);
+                        let nv = a.turn_back(te) * 1.35;
+                        a.vel = nv;
+                        a.damage *= 1.5;
+                        a.angle = nv.y.atan2(nv.x).to_degrees();
+                        pos += nv.normalize_or(Vec2::X) * 6.0;
+                        sounds.write(crate::sound::PlaySound::at("parry", tip).pitch(1.35));
+                        sparks.emit(&crate::magic::runes::Emitter {
+                            count: 14.0,
+                            life: (0.12, 0.28),
+                            colors: vec![(255, 245, 200), (255, 210, 120)],
+                            speed: 140.0,
+                            spread: 0.85,
+                            gravity: 160.0,
+                            drag: 1.5,
+                            size: 1.4,
+                            jitter: 0.0,
+                            glow: true,
+                        }, 16, tip, -dir, Vec2::ZERO);
+                        break 'flight;
+                    } else if let Some(sdef) = crate::gear::shield::active_def(items, eq, &g) {
+                        // Held guard blocks the arrow cleanly (stamina cost, deflects away).
+                        let (_, cost, broke) = crate::gear::shield::catch(sdef, st.cur, a.damage * 0.7);
+                        st.spend(cost);
+                        if broke {
+                            crate::gear::shield::break_guard(&mut g);
+                        }
+                        a.vel = Vec2::new(-dir.x * 55.0, 48.0);
+                        a.damage = 0.0;
+                        sounds.write(crate::sound::PlaySound::at("clang", tip).pitch(1.15));
+                        break 'flight;
+                    }
                 }
                 let push = (Vec2::new(dir.x, 0.0).normalize_or(Vec2::X) + Vec2::new(0.0, 0.3)).normalize() * a.knock;
                 hits.write(Hit { by: Some(a.shooter), target: te, damage: a.damage, harm: crate::creatures::Harm::Pierce, knock: push, stun: a.stun, at: tip, dir, weight: a.damage / 12.0, crit: a.crit });

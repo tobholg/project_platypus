@@ -23,7 +23,7 @@
 // 4.3, 2.5, 0.85 s. (canon42 made the body 29 tall; its `scale`, 1.2,
 // makes every length here 1.2 times as long, so these hold in its heights.)
 (
-    default: "Experimental",
+    default: "Middle",
     presets: [
         // What the player's file says: snappy, heavy, fast.
         (name: "Hollow Knight", pace: 1.0),

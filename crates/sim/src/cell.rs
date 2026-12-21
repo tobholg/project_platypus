@@ -31,6 +31,8 @@ pub mod marks {
     pub const KEPT: u8 = 1 << 0;
     /// Fell as rain: dries in view where it's hot (`World::sweep_specks`).
     pub const RAIN: u8 = 1 << 1;
+    /// Placed by the player (e.g., player-built doors stay locked against monsters).
+    pub const PLAYER_BUILT: u8 = 1 << 6;
     /// A tree's wood: which tree it is (1..=15, bits 2..=5; 0: not known).
     /// Trees standing next to each other differ, so where their limbs
     /// cross, one isn't held up by the other's roots (`World::loosen_pass`).

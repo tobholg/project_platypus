@@ -49,7 +49,7 @@
         // Dash held on past its end: a sprint, half again its run (stamina
         // drains while it lasts: combat.rs `SPRINT_DRAIN`).
         sprint: 1.5,
-        wall_jump: true,
+        wall_jump: false,
         wall_slide_speed: 90,
         wall_jump_push: 180,
         // Terraria steps up a whole tile unasked: a block and a cell here.

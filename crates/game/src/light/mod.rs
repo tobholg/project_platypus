@@ -837,7 +837,7 @@ fn compute_light(
     flashes: Res<Flashes>,
     zoom: Res<Zoom>,
     time: Res<Time>,
-    (cursor, off_light, fixed, mut glints, mut cones, gloom, mut lit, mut water_mask, haunts, switched, beams, free): (Res<CursorWorld>, Res<torch::OffLight>, Res<Time<Fixed>>, ResMut<Glints>, ResMut<Cones>, Res<Gloom>, ResMut<Lit>, ResMut<WaterMask>, Res<crate::creatures::haunt::Haunts>, Res<switch::Switch>, Query<(&GlobalTransform, &crate::hands::lights::BeamLight)>, Res<crate::camera::FreeCamera>),
+    (cursor, off_light, fixed, mut glints, mut cones, gloom, mut lit, mut water_mask, haunts, switched, beams, free, active_doors): (Res<CursorWorld>, Res<torch::OffLight>, Res<Time<Fixed>>, ResMut<Glints>, ResMut<Cones>, Res<Gloom>, ResMut<Lit>, ResMut<WaterMask>, Res<crate::creatures::haunt::Haunts>, Res<switch::Switch>, Query<(&GlobalTransform, &crate::hands::lights::BeamLight)>, Res<crate::camera::FreeCamera>, Option<Res<crate::hands::ActiveDoors>>),
     mut overlay: ResMut<Overlay>,
     mut pending: ResMut<Pending>,
     mut metrics: ResMut<LightMetrics>,
@@ -919,6 +919,27 @@ fn compute_light(
     };
     let t2 = Instant::now();
     g.fill_from(world, &flicker, &breath, &glimmer);
+    // Synchronize swinging door leaves with LOS opacity: as a door swings open,
+    // its light-blocking threshold smoothly opens from top-to-bottom / lowers opacity
+    // so room contents bloom into view alongside the wooden door leaf animation!
+    if let Some(active) = active_doors.as_deref() {
+        for d in &active.0 {
+            let open = d.openness();
+            // When less than ~45% open, keep the doorway shuttered against full LOS
+            // except a narrow growing crack; past 45%, full room light pours in smoothly!
+            let door_op = (1.0 - open * 0.80).clamp(0.20, 1.0);
+            let x0 = ((d.min.x as i32 - origin.x).div_euclid(t)).clamp(0, w as i32 - 1) as usize;
+            let x1 = ((d.max.x as i32 - origin.x).div_euclid(t)).clamp(0, w as i32 - 1) as usize;
+            let y0 = ((d.min.y as i32 - origin.y).div_euclid(t)).clamp(0, h as i32 - 1) as usize;
+            let y1 = ((d.max.y as i32 - origin.y).div_euclid(t)).clamp(0, h as i32 - 1) as usize;
+            for ty in y0..=y1 {
+                for tx in x0..=x1 {
+                    let i = ty * w + tx;
+                    g.opacity[i] = g.opacity[i].max(door_op);
+                }
+            }
+        }
+    }
     phase("main: fill", t2);
     let t3 = Instant::now();
 

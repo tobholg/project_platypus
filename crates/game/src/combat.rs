@@ -942,6 +942,8 @@ pub struct Swing {
     /// Its blade live this tick (a down-strike live over what it strikes:
     /// that can't hurt you by touch, `touch`).
     pub(crate) live: bool,
+    /// Earned from a timed deflect/parry: critical 1.75× counter-strike.
+    riposte: bool,
 }
 
 impl Swing {
@@ -1103,8 +1105,8 @@ fn hit_stop(real: Res<Time<Real>>, mut stop: ResMut<HitStop>, mut virt: ResMut<T
 
 // ---- systems ----
 
-type Fighter<'a> = (&'a Kinematics, &'a Wielding, Option<&'a mut Swing>, Option<&'a mut Combo>, Option<&'a mut Stamina>, Option<&'a crate::creatures::Controls>, Option<&'a DashWindow>, Option<&'a crate::gear::hook::Rope>);
-type Holder<'a> = (Entity, &'a Wielding, &'a Kinematics, Option<&'a HandPos>, Option<&'a Swing>, Option<&'a crate::archery::Nocked>, Option<&'a Aiming>, Option<&'a Children>);
+type Fighter<'a> = (&'a Kinematics, &'a Wielding, Option<&'a mut Swing>, Option<&'a mut Combo>, Option<&'a mut Stamina>, Option<&'a crate::creatures::Controls>, Option<&'a DashWindow>, Option<&'a crate::gear::hook::Rope>, Option<&'a mut crate::gear::shield::Guard>);
+type Holder<'a> = (Entity, &'a Wielding, &'a Kinematics, Option<&'a HandPos>, Option<&'a Swing>, Option<&'a crate::archery::Nocked>, Option<&'a Aiming>, Option<&'a Children>, Option<&'a crate::gear::shield::Guard>, Has<crate::creatures::player::LocalPlayer>);
 
 /// Swings begin (or queue the next) when asked for.
 fn start_swings(
@@ -1115,7 +1117,7 @@ fn start_swings(
 ) {
     let Some(weapons) = weapons else { return };
     for ask in asks.read() {
-        let Ok((k, wielding, swing, combo, stamina, controls, dash_window, rope)) = q.get_mut(ask.attacker) else { continue };
+        let Ok((k, wielding, swing, combo, stamina, controls, dash_window, rope, mut guard)) = q.get_mut(ask.attacker) else { continue };
         let Some(w) = wielding.0.as_deref().and_then(|id| weapons.index(id)) else { continue };
         // In the air, S held or aimed well below: a down-strike (never
         // hanging on a rope: no pogo off a grapple).
@@ -1148,6 +1150,14 @@ fn start_swings(
             }
             s.spend(mv.stamina);
         }
+        let riposte = guard.as_mut().is_some_and(|g| {
+            if g.riposte > 0.0 {
+                g.riposte = 0.0;
+                true
+            } else {
+                false
+            }
+        });
         commands.entity(ask.attacker).insert(Swing {
             weapon: w,
             mv: mv_i,
@@ -1174,6 +1184,7 @@ fn start_swings(
             dash,
             aloft: false,
             live: false,
+            riposte,
         });
     }
 }
@@ -1604,8 +1615,14 @@ fn swing(
                 let away = (tk.body.pos - k.body.pos).normalize_or(Vec2::X * facing);
                 let roll = (platypus_sim::rng::hash(&[sim.world.tick(), crate::creatures::stable(&ids, me), crate::creatures::stable(&ids, e)]) % 10_000) as f32 / 10_000.0;
                 // (The player's blade's own crit chance: an enemy's never crits.)
-                let keen = if team == Some(&Team::Player) { def.crit + mv.crit } else { 0.0 };
-                let (damage, knock, crit) = stats.strike(def.damage * mv.damage, def.knock * mv.knock, roll, keen);
+                let keen = if team == Some(&Team::Player) {
+                    if s.riposte { 100.0 } else { def.crit + mv.crit }
+                } else {
+                    0.0
+                };
+                let dmg_mult = if s.riposte { 1.75 } else { 1.0 };
+                let knock_mult = if s.riposte { 1.35 } else { 1.0 };
+                let (damage, knock, crit) = stats.strike(def.damage * mv.damage * dmg_mult, def.knock * mv.knock * knock_mult, roll, keen);
                 // (Thrown the way the blow went: aimed up, launched; aimed
                 // down, slammed down; level, back along the ground.)
                 let along = dir(s.aim);
@@ -1824,25 +1841,57 @@ fn apply_hits(
         };
         let mult = part.or_else(zone).unwrap_or(1.0);
         let mut damage = h.damage * mult;
-        // A shield raised against it, from the side it faces: caught (a
-        // little through, stamina paid), or the guard broken (through in
-        // proportion to what stamina couldn't pay).
+        // A shield or sword guard raised against it, from the side it faces:
+        // - Inside the fresh `parry` window: PERFECT DEFLECT! Zero damage, +12
+        //   stamina, earns a critical Riposte window, and staggers the attacker!
+        // - Held past the parry window: caught (a little chips through, stamina
+        //   paid), or guard broken if stamina runs dry.
         let mut guarded: Option<bool> = None;
+        let mut parried_by: Option<(Entity, Vec2)> = None;
         if let (Ok((mut g, mut st, eq)), Some(items)) = (guards.get_mut(h.target), items.as_deref())
             && g.raised
-            && let Some(shield) = crate::gear::shield::worn(items, eq)
-            && (h.at.x - k.body.pos.x) * k.loco.facing >= -1.0
+            && let Some(shield) = crate::gear::shield::active_def(items, eq, &g)
+            && (h.at.x - k.body.pos.x) * k.loco.facing >= -2.0
         {
-            let (through, cost, broke) = crate::gear::shield::catch(shield, st.cur, damage);
-            st.spend(cost);
-            damage = through;
-            if broke {
-                crate::gear::shield::break_guard(&mut g);
-            }
-            guarded = Some(broke);
             let at = k.body.pos + Vec2::new(k.loco.facing * k.body.half.x, 0.0);
-            sounds.write(crate::sound::PlaySound::at(if broke { "parry" } else { "clang" }, at));
-            sparks.emit(&weapons.file.hit, weapons.file.hit.count as usize, at, -h.dir, Vec2::ZERO);
+            if g.parry > 0.0 {
+                // PERFECT DEFLECT!
+                g.parry = 0.0;
+                g.riposte = crate::gear::shield::RIPOSTE_WINDOW;
+                st.cur = (st.cur + 12.0).min(st.max);
+                damage = 0.0;
+                guarded = Some(false);
+                sounds.write(crate::sound::PlaySound::at("parry", at).pitch(1.25));
+                sparks.emit(&weapons.file.clang, (weapons.file.clang.count as usize * 3).max(16), at, -h.dir, Vec2::ZERO);
+                stop.hit(STOP * 1.45);
+                trauma.0 = (trauma.0 + 0.18).min(1.0);
+                if let Some(attacker) = h.by
+                    && attacker != h.target
+                {
+                    parried_by = Some((attacker, -h.dir));
+                }
+            } else {
+                let (through, cost, broke) = crate::gear::shield::catch(shield, st.cur, damage);
+                st.spend(cost);
+                damage = through;
+                if broke {
+                    crate::gear::shield::break_guard(&mut g);
+                }
+                guarded = Some(broke);
+                sounds.write(crate::sound::PlaySound::at(if broke { "parry" } else { "clang" }, at));
+                sparks.emit(&weapons.file.hit, weapons.file.hit.count as usize, at, -h.dir, Vec2::ZERO);
+            }
+        }
+        if let Some((attacker, push_dir)) = parried_by {
+            commands.entity(attacker).remove::<Swing>();
+            if let Ok((mut ak, _, mut ast, _, _, _)) = q.get_mut(attacker) {
+                if let Some(ref mut s) = ast {
+                    s.left = s.poise;
+                }
+                let ak = &mut *ak;
+                ak.loco.knock(&mut ak.body, (push_dir.normalize_or(Vec2::X) + Vec2::new(0.0, 0.25)).normalize() * 145.0, 0.72);
+            }
+            continue;
         }
         let dealt = health.harm_by(damage, h.harm, || crate::death::blamed(&who, h.by, h.at, h.harm));
         // (Most of a blow stopped (bone, a shell, iron, a spirit): it
@@ -1957,6 +2006,7 @@ fn draw(
     mut commands: Commands,
     weapons: Option<Res<Weapons>>,
     lights: Res<crate::light::LightSettings>,
+    sim: Res<crate::world::SimWorld>,
     holders: Query<Holder>,
     mut sprites: Query<(&mut Sprite, &mut Transform, &mut Visibility, Option<&mut crate::light::torch::Flame>), With<WeaponSprite>>,
     items: Option<Res<crate::hands::items::Items>>,
@@ -1966,7 +2016,7 @@ fn draw(
     mut owed: Local<std::collections::HashMap<Entity, f32>>,
 ) {
     let Some(weapons) = weapons else { return };
-    for (e, wielding, k, hand, swing, nocked, aiming, children) in &holders {
+    for (e, wielding, k, hand, swing, nocked, aiming, children, guard, is_player) in &holders {
         // What it holds glows at its tip (an aura: a wand's), placed below.
         let glow = children.and_then(|c| c.iter().find(|c| glows.contains(*c)));
         let held = wielding.0.as_deref().and_then(|id| items.as_ref()?.id(id)).and_then(|i| Some(items.as_ref()?.def(i)));
@@ -2014,7 +2064,15 @@ fn draw(
         let mut burning = None;
         let (turned, facing, angle, thrust) = match w {
             Held::Blade(w) => {
-                let (angle, thrust) = swing.map_or((weapons.def(w).rest, 0.0), |s| (s.angle, s.thrust));
+                let (angle, thrust) = if let Some(s) = swing {
+                    (s.angle, s.thrust)
+                } else if guard.is_some_and(|g| g.raised && g.sword) {
+                    // Defensive blade guard pose (higher & forward; crisp parry angle).
+                    let parry_tuck = if guard.is_some_and(|g| g.parry > 0.0) { 4.5 } else { 2.5 };
+                    (64.0, parry_tuck)
+                } else {
+                    (weapons.def(w).rest, 0.0)
+                };
                 (&weapons.turned[w], swing.map_or(k.loco.facing, |s| s.facing), angle, thrust)
             }
             Held::Bow(b) => match nocked {
@@ -2044,8 +2102,31 @@ fn draw(
             atlas.index = Turned::index(angle);
         }
         sp.flip_x = facing < 0.0;
+        // Subtle bright glint during active timed parry or riposte-ready state.
+        if is_player && guard.is_some_and(|g| g.parry > 0.0) {
+            sp.color = Color::srgb(1.45, 1.35, 1.05);
+        } else if is_player && guard.is_some_and(|g| g.riposte > 0.0) {
+            sp.color = Color::srgb(1.3, 1.15, 0.85);
+        } else {
+            sp.color = Color::WHITE;
+        }
+        // Prevent enemy blades from poking visibly through closed wooden doors!
+        let mut hidden_by_door = false;
+        if !is_player {
+            let door_id = sim.world.materials().id("door");
+            if let Some(door_id) = door_id {
+                let origin = k.body.pos + local.truncate();
+                for step in [6.0f32, 12.0, 18.0] {
+                    let probe = origin + dir * (thrust + step);
+                    if sim.world.get(CellPos::from_world(probe.x, probe.y)).is_some_and(|c| c.material == door_id) {
+                        hidden_by_door = true;
+                        break;
+                    }
+                }
+            }
+        }
         tf.translation = local + (dir * thrust).extend(0.03);
-        *vis = Visibility::Inherited;
+        *vis = if hidden_by_door { Visibility::Hidden } else { Visibility::Inherited };
         if let Held::Pointer(i) = w
             && let Some(tip) = weapons.pointers[i].0.tip
         {
