@@ -819,11 +819,12 @@ impl WorldPlan {
                 pre.near_column(x, m)
                     || chasms.iter().any(|c| (x - c.x).abs() as f64 <= c.width + c.wander + m as f64 + 60.0)
                     || (scale.count >= 0.5 && mouths.iter().any(|&mx| (mx - x).abs() <= m + 24))
-                    || spires.iter().any(|s| (s.x as i32 - x).abs() <= m + 24)
             },
             near_sea: &near_sea,
         });
         let hero_sites = crate::sites::Sites::new(heroes.clone());
+        // Don't let tiny surface crystal spires poke through flagship sites' floors.
+        spires.retain(|s| !hero_sites.near_column(s.x as i32, 32));
         let mut list = crypts(seed, &surface, &water, &biomes, &chasms, &mouths, &hero_sites, (width, ocean_w, mid), scale, band_floors);
         list.extend(pre_structures);
         let structures = Structures::new(list);
@@ -1382,6 +1383,30 @@ fn crypts(seed: u64, surface: &[i32], water: &[i32], biomes: &[Biome], chasms: &
         let grid = if sh < 0.5 { (3 + (rng.next_u32() % 2) as i32, 3) } else { (4 + (rng.next_u32() % 3) as i32, 3 + (rng.next_u32() % 3) as i32) };
         let depth = ((30 + (rng.next_u32() % 40) as i32) as f64 * sh.max(0.4)) as i32;
         out.push(structures::crypt(structures::crypt_rooms(), &mut rng, (x, y), grid, depth));
+    }
+    // On compact worlds where hero mega-sites claim most of the lowlands, relax
+    // non-overlapping margins slightly so classic crypts still spawn cleanly.
+    if out.len() < wanted {
+        let half = structures::SLOT_W * structures::BLOCK / 2;
+        let min_gap = spacing.min(620);
+        for x in (ocean_w + 350..width - ocean_w - 350).step_by(32) {
+            if out.len() >= wanted {
+                break;
+            }
+            let y = at(x);
+            let flat = (x - half..=x + half).step_by(structures::BLOCK as usize).all(|cx| (at(cx) - y).abs() <= 3 * structures::BLOCK);
+            let dry = (x - 140..=x + 140).step_by(16).all(|cx| water[cx.clamp(0, width - 1) as usize] == 0);
+            let lowland = !matches!(biomes[x as usize], Biome::Ocean | Biome::Mountains) && (surface_lo..surface_hi).contains(&y);
+            let clear = (x - mid).abs() > 320
+                && !sites.surface_blocks(x, 330)
+                && chasms.iter().all(|c| (x - c.x).abs() as f64 > c.width + c.wander + 320.0)
+                && out.iter().all(|s| (s.site.0 - x).abs() > min_gap);
+            if flat && dry && lowland && clear {
+                let grid = if sh < 0.5 { (3, 3) } else { (4, 3) };
+                let depth = (35.0 * sh.max(0.4)) as i32;
+                out.push(structures::crypt(structures::crypt_rooms(), &mut rng, (x, y), grid, depth));
+            }
+        }
     }
     out.sort_by_key(|s| s.site.0);
     out

@@ -3004,6 +3004,24 @@ impl ChunkGenerator for TerrainGen {
 
     fn spawn_point(&self) -> CellPos {
         *self.spawn.get_or_init(|| {
+            // Optional PLATYPUS_SITE=<name> (e.g. `ruined_citadel`, `haunted_mansion`,
+            // `sanctuary`) spawns the player right outside the West approach of that
+            // landmark for fast inspection & playtesting.
+            if let Ok(wanted) = std::env::var("PLATYPUS_SITE") {
+                let wanted = wanted.trim().to_ascii_lowercase();
+                if let Some(site) = self.plan.sites.list.iter().find(|s| s.kind.name() == wanted) {
+                    let x = match site.kind {
+                        crate::sites::SiteKind::HauntedMansion | crate::sites::SiteKind::RuinedCitadel => site.x0 + 64,
+                        _ => site.anchor.0,
+                    };
+                    let y = match site.kind {
+                        crate::sites::SiteKind::SunkenColonnade => site.anchor.1 + 4,
+                        crate::sites::SiteKind::HauntedMansion | crate::sites::SiteKind::RuinedCitadel => site.anchor.1 + 4,
+                        _ => self.surface_at(x) + 2,
+                    };
+                    return CellPos::new(x, y);
+                }
+            }
             // The middle of the world (or PLATYPUS_SPAWN_X, to try a biome),
             // on the nearest dry ground.
             let var = |name: &str| std::env::var(name).ok().and_then(|v| v.parse::<i32>().ok());

@@ -126,6 +126,7 @@ pub enum SiteKind {
     Sanctuary,
     Undertower,
     HauntedMansion,
+    RuinedCitadel,
     AncientColonnade,
     FallenMonolith,
     Watchtower,
@@ -139,6 +140,7 @@ impl SiteKind {
             Self::Sanctuary => "sanctuary",
             Self::Undertower => "undertower",
             Self::HauntedMansion => "haunted_mansion",
+            Self::RuinedCitadel => "ruined_citadel",
             Self::AncientColonnade => "ancient_colonnade",
             Self::FallenMonolith => "fallen_monolith",
             Self::Watchtower => "watchtower",
@@ -148,7 +150,7 @@ impl SiteKind {
     }
 
     pub fn is_landmark(self) -> bool {
-        matches!(self, Self::Sanctuary | Self::Undertower | Self::HauntedMansion | Self::SunkenColonnade | Self::AncientColonnade | Self::Watchtower)
+        matches!(self, Self::Sanctuary | Self::Undertower | Self::HauntedMansion | Self::RuinedCitadel | Self::SunkenColonnade | Self::AncientColonnade | Self::Watchtower)
     }
 }
 
@@ -993,6 +995,120 @@ impl Canvas {
         for lx in bx..(bx + 8) {
             for ly in by..(by + 48) {
                 self.set_fg(lx, ly, SiteMat::Door);
+            }
+        }
+    }
+
+    /// Pale weathered stone doorway for the Ruined Citadel (`Ashlar` threshold
+    /// & sculpted lintel, exact 1×6 block `SiteMat::Door` leaf).
+    fn citadel_door(&mut self, lx_center: i32, y_floor: i32, bg_mat: SiteMat) {
+        let bx = (lx_center / 8) * 8;
+        let by = (y_floor / 8) * 8;
+        for lx in (bx - 12)..(bx + 20) {
+            for ly in by..(by + 56) {
+                self.set_fg(lx, ly, SiteMat::Air);
+                if bg_mat != SiteMat::Keep && lx >= bx && lx < bx + 8 && self.get_bg(lx, ly) == SiteMat::Keep {
+                    self.set_bg(lx, ly, bg_mat);
+                }
+            }
+        }
+        for lx in (bx - 12)..(bx + 20) {
+            for ly in (by - 8)..by {
+                self.set_fg(lx, ly, SiteMat::Ashlar);
+            }
+        }
+        for lx in bx..(bx + 8) {
+            for ly in (by + 48)..(by + 56) {
+                self.set_fg(lx, ly, SiteMat::SculptedStone);
+            }
+        }
+        for lx in bx..(bx + 8) {
+            for ly in by..(by + 48) {
+                self.set_fg(lx, ly, SiteMat::Door);
+            }
+        }
+    }
+
+    /// Stepped Gothic machicolated / corbeled battlement parapet (overhanging
+    /// sculpted stone corbels beneath weathered crenellations).
+    fn corbeled_battlement(&mut self, x0: i32, x1: i32, y: i32, merlon: i32, gap: i32, h: i32, mat: SiteMat, seed: u64) {
+        // Stepped stone corbel overhang under parapet walk.
+        self.rect(x0 - 2, y - 9, x1 + 2, y - 5, SiteMat::SculptedStone, SiteMat::SculptedStone);
+        self.rect(x0 - 4, y - 5, x1 + 4, y, mat, mat);
+        // Parapet merlons with subtle weathered variation (some chipped slightly shorter).
+        let step = (merlon + gap).max(2);
+        for lx in x0..x1 {
+            let slot = (lx - x0).div_euclid(step);
+            let off = (lx - x0).rem_euclid(step);
+            if off < merlon {
+                let chip = (hash(&[seed, 0xB477, slot as u64]) % 5) as i32;
+                let mh = (h - if chip == 0 { 4 } else { 0 }).max(4);
+                for dy in 0..mh {
+                    // Slight chamfered merlon cap so battlements don't look like raw LEGO teeth.
+                    if dy >= mh - 2 && (off == 0 || off == merlon - 1) {
+                        continue;
+                    }
+                    self.set(lx, y + dy, mat, mat);
+                }
+            }
+        }
+    }
+
+    /// Monumental pointed Gothic stone arcade pier & vaulted rib arch rendered
+    /// strictly in `bg` (used under open-air ramparts, in the soaring Great Hall
+    /// nave, and along the East Cloister so architecture towers behind combat
+    /// without blocking movement!).
+    fn citadel_arcade_arch(&mut self, cx: i32, y_base: i32, half_w: i32, spring_h: i32, apex_h: i32, pier_w: i32, top_y: i32, stone: SiteMat, trim: SiteMat) {
+        for side in [-1i32, 1] {
+            let px0 = cx + side * (half_w + pier_w / 2) - pier_w / 2;
+            let px1 = px0 + pier_w;
+            // Stepped plinth base + tall shaft in `bg`.
+            for ly in y_base..(y_base + 10) {
+                for lx in (px0 - 3)..(px1 + 3) {
+                    self.set_bg(lx, ly, trim);
+                }
+            }
+            for ly in (y_base + 10)..top_y {
+                for lx in px0..px1 {
+                    let edge = lx <= px0 + 1 || lx >= px1 - 2;
+                    self.set_bg(lx, ly, if edge { trim } else { stone });
+                }
+            }
+        }
+        // Pointed Gothic spandrel & moulded voussoir arch ring overhead in `bg`.
+        for dx in -(half_w + 2)..=(half_w + 2) {
+            if let Some(inner) = Self::arch_y(dx, half_w, spring_h, apex_h) {
+                for ly in (y_base + inner)..top_y {
+                    let ring = ly < y_base + inner + 5;
+                    self.set_bg(cx + dx, ly, if ring { trim } else { stone });
+                }
+            }
+        }
+    }
+
+    /// Tall weathered stone bell silhouette suspended in `bg` inside a Gothic belfry.
+    fn hanging_bell_bg(&mut self, cx: i32, y_top: i32) {
+        // Heavy timber headstock beam.
+        for lx in (cx - 18)..=(cx + 18) {
+            for ly in (y_top - 6)..y_top {
+                self.set_bg(lx, ly, SiteMat::Timber);
+            }
+        }
+        // Flared dark iron/bronze bell profile.
+        for dy in 0..30 {
+            let t = dy as f32 / 29.0;
+            let hw = (4.5 + t * t * 13.5).round() as i32;
+            for dx in -hw..=hw {
+                let rim = dy >= 26 || dx.abs() >= hw - 1;
+                self.set_bg(cx + dx, y_top - 6 - dy, if rim { SiteMat::SculptedStone } else { SiteMat::Basalt });
+            }
+        }
+        // Hanging iron clapper.
+        for dy in 0..7 {
+            for dx in -2..=2 {
+                if dx * dx + (dy - 4) * (dy - 4) <= 6 {
+                    self.set_bg(cx + dx, y_top - 36 - dy, SiteMat::Basalt);
+                }
             }
         }
     }
@@ -2348,6 +2464,647 @@ fn build_haunted_mansion(seed: u64, cx: i32, surface: &dyn Fn(i32) -> i32) -> Si
 }
 
 // ---------------------------------------------------------------------------
+// 3b. The Ruined Citadel (2,720×1,408 Stormveil-Style Gothic Hilltop Keep)
+//     Monumental open-air + vaulted Gothic fortress contrasting sharply with
+//     the dark wooden Haunted Manor:
+//     - Pale weathered Ashlar & SculptedStone with corbeled battlements &
+//       stepped flying buttresses
+//     - Two-tier Courtyard + Overhead Crenellated Curtain-Wall Rampart
+//     - Soaring 640×320 Vaulted Gothic Great Hall with giant Rose Window,
+//       lancet stained glass, and broken roof daylight shafts
+//     - East Keep Wing: Armory, Barracks, Grand Scriptorium & 512-cell-tall
+//       Broken Bell Spire overlooking the world
+//     - 3 Looping Subterranean Strata: Prison Oubliette → Grand Drowned
+//       Cistern → Lord Commander's Vaulted Tomb (Fallen Templar) & Reliquary!
+// ---------------------------------------------------------------------------
+
+fn build_ruined_citadel(seed: u64, cx: i32, surface: &dyn Fn(i32) -> i32) -> Site {
+    let w = 2720;
+    let h = 1456;
+    let ground = surface(cx);
+    let y_g = 768; // 96 blocks underground, 86 blocks (688 cells) towering into the sky!
+    let x0 = ((cx - w / 2) / 8) * 8;
+    let y0 = ((ground - y_g) / 8) * 8;
+    let mut c = Canvas::new(x0, y0, w, h);
+
+    // Block-aligned architectural floor heights (all multiples of 8!).
+    let y_ramp = 928; // Curtain-wall rampart, Great Hall Choir Galleries & Scriptorium
+    let y_barb_top = 1032; // Barbican high roof lookout
+    let y_f3 = 1080; // Bell Spire mid belfry guardroom
+    let y_f4 = 1216; // Bell Spire shattered crown lookout
+    // Asymmetric stepped subterranean strata!
+    let s1_w = 544; // Stratum 1 West Prison Cells (24 cells lower!)
+    let s1_y = 568; // Stratum 1 Central Dungeon Guardroom
+    let s1_e = 584; // Stratum 1 East Provision Cellar (16 cells higher!)
+    let s2_y = 336; // Stratum 2 West Sluice, Soaring Drowned Cistern & Lower Spider Aqueduct
+    let s2_hi = 432; // Stratum 2 East Upper Ossuary Catwalk
+    let s3_w = 96; // Stratum 3 West Ceremonial Ossuary (steps dramatically down to Tomb!)
+    let s3_y = 64; // Stratum 3 Grand Vaulted Tomb Arena (Fallen Templar) & Royal Reliquary
+
+    // Horizontal zones (all block-aligned).
+    let (ba0, ba1) = (368, 576); // West Barbican & Portcullis Gatehouse
+    let (cy0, cy1) = (576, 1040); // Outer Bailey Courtyard + Overhead Curtain-Wall Rampart
+    let (gh0, gh1) = (1040, 1680); // Soaring Vaulted Gothic Great Hall
+    let (ek0, ek1) = (1680, 2160); // East Keep Wing (Armory / Barracks / Scriptorium)
+    let (sp0, sp1) = (1920, 2152); // Slender High Bell Spire rising above East Keep
+    let (cl0, cl1) = (2160, 2520); // East Ruined Cloister
+
+    // Terrain-hugging fortress foundation plinth — NO giant artificial stone rectangle
+    // underground, so natural caves & ore veins hug organically against the dungeon shells!
+    c.foundation(40, 2560, y_g, SiteMat::Ashlar, surface);
+
+    // Clear open sky over the West Causeway, Barbican roof, Outer Bailey Courtyard,
+    // East Cloister, and East Exit so hillsides/tundra never poke into open battlements!
+    c.rect(0, y_g, ba0, h, SiteMat::Air, SiteMat::Air);
+    c.rect(ba0 - 24, y_barb_top, ba1 + 16, h, SiteMat::Air, SiteMat::Air);
+    c.rect(cy0, y_g, cy1, h, SiteMat::Air, SiteMat::Air);
+    c.rect(cl0, y_g, w, h, SiteMat::Air, SiteMat::Air);
+
+    // =========================================================================
+    // 1. WEST CAUSEWAY & RUINED SIEGE APPROACH (0..368)
+    // =========================================================================
+    c.rect(40, y_g - 8, ba0 + 8, y_g, SiteMat::Cobblestone, SiteMat::Ashlar);
+    for side in [-1i32, 1] {
+        let edge = if side < 0 { 40 } else { 2552 };
+        let g_here = (surface(x0 + edge) - y0).clamp(y_g - 112, y_g + 112);
+        if g_here < y_g - 4 {
+            let ramp_len = ((y_g - g_here) * 2).min(210);
+            for step in 0..ramp_len {
+                let lx = edge + side * step;
+                let ry = y_g - (step / 2);
+                for ly in (ry - 10).max(8)..ry {
+                    c.set_fg(lx, ly, SiteMat::Cobblestone);
+                }
+                for ly in ry..(ry + 160).min(h) {
+                    c.set(lx, ly, SiteMat::Air, SiteMat::Air);
+                }
+            }
+        } else if g_here > y_g + 4 {
+            let ramp_len = ((g_here - y_g) * 2).min(210);
+            for step in 0..ramp_len {
+                let lx = edge + side * step;
+                let ry = y_g + (step / 2);
+                for ly in ry..(ry + 160).min(h) {
+                    c.set(lx, ly, SiteMat::Air, SiteMat::Air);
+                }
+            }
+        }
+    }
+    c.citadel_arcade_arch(136, y_g, 42, 64, 92, 16, y_g + 114, SiteMat::Ashlar, SiteMat::SculptedStone);
+    c.classical_column(236, y_g, 92, 7, Some(54), true, seed ^ 0xA1);
+    c.eerie_statue(296, y_g, 2, seed ^ 0xA2);
+    c.gravestone(188, y_g, 22, -2);
+    c.gravestone(332, y_g, 24, 2);
+    c.spawn(176, y_g, Spawn::Station("barrel"));
+    c.spawn(198, y_g, Spawn::Station("crate"));
+    c.spawn(344, y_g, Spawn::Prop("candle"));
+    c.spawn(248, y_g, Spawn::Creature("skeleton"));
+
+    // =========================================================================
+    // 2. WEST BARBICAN & PORTCULLIS GATEHOUSE (368..576)
+    // =========================================================================
+    c.buttress(ba0 - 2, y_g, 200, -1, 18, SiteMat::Ashlar);
+    c.rect(ba0, y_g, ba1, y_ramp, SiteMat::Ashlar, SiteMat::StoneWall);
+    c.rect(ba0 + 16, y_g, ba1 - 8, y_ramp - 12, SiteMat::Air, SiteMat::StoneWall);
+    c.pointed_arch_cut(ba0 + 24, y_g, 24, 56, 78, SiteMat::StoneWall);
+    for dx in (-18..=18).step_by(6) {
+        for dy in 1..=14 {
+            c.set_bg(ba0 + 24 + dx, y_g + 76 - dy, SiteMat::Basalt);
+        }
+    }
+    c.citadel_door(416, y_g, SiteMat::StoneWall);
+    c.citadel_door(ba1 - 8, y_g, SiteMat::StoneWall);
+    c.bg_niche(516, y_g + 16, 14, 48, SiteMat::SculptedStone, SiteMat::CryptStone);
+    c.spawn(504, y_g, Spawn::Station("table"));
+    c.spawn(532, y_g, Spawn::Station("crate"));
+    c.spawn(552, y_g, Spawn::Station("barrel"));
+    c.spawn(516, y_g + 32, Spawn::Station("banner_red"));
+    c.spawn(496, y_g, Spawn::Creature("armored_skeleton"));
+
+    // Barbican Upper Watchroom (368..576, y_ramp..y_barb_top) & Open Roof Lookout (y_barb_top).
+    c.rect(ba0, y_ramp - 12, ba1, y_barb_top, SiteMat::Ashlar, SiteMat::StoneWall);
+    c.rect(ba0 + 12, y_ramp, ba1 - 8, y_barb_top - 10, SiteMat::Air, SiteMat::StoneWall);
+    c.lancet_window(ba0 + 52, y_ramp + 22, 6, 46, SiteMat::SculptedStone, SiteMat::LeadedGlass);
+    c.lancet_window(ba1 - 52, y_ramp + 22, 6, 46, SiteMat::SculptedStone, SiteMat::LeadedGlass);
+    c.citadel_door(ba1 - 8, y_ramp, SiteMat::StoneWall);
+    c.stair_shaft(436, 492, y_g, y_ramp, SiteMat::StoneWall);
+    // Keep bg clear (`SiteMat::Keep`) above the open Barbican roof hatch!
+    c.stair_shaft_with_headroom(436, 492, y_ramp, y_barb_top, 36, SiteMat::Keep);
+    c.spawn(524, y_ramp, Spawn::Station("crate"));
+    c.spawn(530, y_ramp, Spawn::Creature("skeleton_archer"));
+
+    // Barbican Crenellated Roof Lookout (y_barb_top = 1032) with clean open sky!
+    c.corbeled_battlement(ba0 - 2, ba0 + 44, y_barb_top, 10, 8, 16, SiteMat::Ashlar, seed ^ 0xB1);
+    c.corbeled_battlement(ba1 - 44, ba1 + 2, y_barb_top, 10, 8, 16, SiteMat::Ashlar, seed ^ 0xB2);
+    c.rect(ba0 + 40, y_barb_top - 10, ba1 - 40, y_barb_top, SiteMat::Ashlar, SiteMat::Ashlar);
+    // Open crenellated parapet silhouette in `bg` along the center of the lookout roof.
+    for lx in (ba0 + 44)..(ba1 - 44) {
+        let off = (lx - ba0).rem_euclid(18);
+        let bh = if off < 10 { 14 } else { 7 };
+        for dy in 0..bh {
+            c.set_bg(lx, y_barb_top + dy, SiteMat::Ashlar);
+        }
+    }
+    // Keep hatch passable after roof slab!
+    c.rect_fg(436, y_barb_top - 10, 492, y_barb_top + 40, SiteMat::Air);
+    c.platform(436, 492, y_barb_top - 4);
+    c.spawn(ba0 + 30, y_barb_top, Spawn::Station("banner_red"));
+    c.spawn(ba1 - 36, y_barb_top, Spawn::Chest);
+    c.spawn(ba0 + 108, y_barb_top, Spawn::Creature("skeleton_archer"));
+
+    // =========================================================================
+    // 3. OUTER BAILEY COURTYARD + OVERHEAD CURTAIN-WALL RAMPART (576..1040)
+    // =========================================================================
+    c.rect(cy0, y_g - 8, cy1 + 8, y_g, SiteMat::Cobblestone, SiteMat::Ashlar);
+    for ax in [636, 752, 868, 984] {
+        c.citadel_arcade_arch(ax, y_g, 48, 86, 128, 18, y_ramp - 12, SiteMat::Ashlar, SiteMat::SculptedStone);
+    }
+    c.corbeled_battlement(cy0, 776, y_ramp, 12, 8, 14, SiteMat::Ashlar, seed ^ 0xC1);
+    c.corbeled_battlement(816, cy1, y_ramp, 12, 8, 14, SiteMat::Ashlar, seed ^ 0xC2);
+    c.rect_fg(cy0, y_ramp, cy1, y_ramp + 64, SiteMat::Air);
+    for lx in cy0..cy1 {
+        if (776..816).contains(&lx) {
+            continue;
+        }
+        let off = (lx - cy0).rem_euclid(20);
+        let top_h = if off < 12 { 16 } else { 8 };
+        for dy in 0..top_h {
+            if dy >= top_h - 2 && (off == 0 || off == 11) {
+                continue;
+            }
+            c.set_bg(lx, y_ramp + dy, SiteMat::Ashlar);
+        }
+    }
+    c.platform(772, 820, y_ramp - 4);
+    c.spawn(680, y_ramp, Spawn::Creature("skeleton_archer"));
+    c.spawn(920, y_ramp, Spawn::Creature("skeleton_archer"));
+    c.spawn(648, y_ramp, Spawn::Station("crate"));
+    c.spawn(956, y_ramp, Spawn::Station("barrel"));
+
+    // Ground-level Bailey Courtyard (`y_g = 768`).
+    c.dead_tree(624, y_g, 114, 1, seed ^ 0xC3);
+    c.eerie_statue(676, y_g, 0, seed ^ 0xC4);
+    for lx in 724..856 {
+        let roof_y = y_g + 64 - ((lx - 724) / 10);
+        for dy in 0..5 {
+            c.set_bg(lx, roof_y + dy, SiteMat::Timber);
+        }
+    }
+    for px in [728, 848] {
+        for ly in y_g..(y_g + 62) {
+            c.set_bg(px, ly, SiteMat::Timber);
+            c.set_bg(px + 1, ly, SiteMat::Timber);
+        }
+    }
+    c.spawn(748, y_g, Spawn::Station("furnace"));
+    c.spawn(788, y_g, Spawn::Station("anvil"));
+    c.spawn(824, y_g, Spawn::Station("workbench"));
+    c.spawn(710, y_g, Spawn::Station("barrel"));
+    c.spawn(866, y_g, Spawn::Station("crate"));
+    c.spawn(760, y_g, Spawn::Creature("skeleton"));
+    c.spawn(990, y_g, Spawn::Creature("armored_skeleton"));
+
+    // Courtyard Well-Head framing Descent A into Stratum 1 Guardroom.
+    for ly in y_g..(y_g + 44) {
+        c.set_bg(900, ly, SiteMat::Timber);
+        c.set_bg(901, ly, SiteMat::Timber);
+        c.set_bg(962, ly, SiteMat::Timber);
+        c.set_bg(963, ly, SiteMat::Timber);
+    }
+    for lx in 896..=968 {
+        for dy in 0..6 {
+            c.set_bg(lx, y_g + 44 + dy, SiteMat::Slate);
+        }
+    }
+
+    // =========================================================================
+    // 4. THE GRAND KEEP — VAULTED GOTHIC GREAT HALL (1040..1680)
+    // =========================================================================
+    let gh_eave = 1120;
+    let gh_peak = 128;
+    c.rect(gh0, y_g, gh1, gh_eave, SiteMat::Ashlar, SiteMat::StoneWall);
+    c.rect(gh0 + 12, y_g, gh1 - 12, gh_eave - 8, SiteMat::Air, SiteMat::StoneWall);
+    c.buttress(gh0 - 2, y_ramp, 188, -1, 18, SiteMat::SculptedStone);
+    // Ornamental gothic stone pinnacles crowning the Great Hall shoulders!
+    for px in [gh0 + 6, gh1 - 6] {
+        for dy in 0..42 {
+            let hw = ((42 - dy) * 7 / 42).max(1);
+            for dx in -hw..=hw {
+                c.set(px + dx, gh_eave + dy, SiteMat::SculptedStone, SiteMat::SculptedStone);
+            }
+        }
+        for dy in 0..10 {
+            c.set_bg(px, gh_eave + 42 + dy, SiteMat::Basalt);
+        }
+    }
+    // Steep Gothic Dark-Slate Great Hall Roof.
+    c.pitched_roof(gh0 - 6, gh1 + 6, gh_eave, gh_peak, 14, SiteMat::Slate, SiteMat::StoneWall, SiteMat::Timber);
+    // Organic curved roof collapses (strictly carving jagged bowl-breaches through
+    // the roof pitch & gable — ZERO straight laser-cut vertical slots!) letting
+    // natural daylight/moonlight pour diagonally across the nave onto rubble cones!
+    for &(rcx, rad) in &[(1192i32, 34i32), (1528, 30)] {
+        for dx in -rad..=rad {
+            let lx = rcx + dx;
+            let roof_y = Canvas::roof_underside(gh0 - 6, gh1 + 6, gh_eave, gh_peak, 14, lx);
+            let t = dx.abs() as f32 / rad as f32;
+            let jag = ((hash(&[seed, 0x640, lx as u64]) % 9) as i32) - 4;
+            let drop = (((1.0 - t * t) * 28.0) as i32 + jag).max(2);
+            let bot = (roof_y - drop).max(gh_eave - 4);
+            for ly in bot..(gh_eave + gh_peak + 16) {
+                // Leave a few jagged broken timber rafters protruding across the gap!
+                let rafter = (lx - rcx).abs() > rad - 9 && ly < roof_y + 3 && (lx + ly) % 5 == 0;
+                if !rafter {
+                    c.set(lx, ly, SiteMat::Air, SiteMat::Air);
+                }
+            }
+        }
+        // Fallen mossy gravel & stone rubble mound beneath each roof collapse.
+        for dx in -24i32..=24 {
+            let mh = (11 - dx.abs() * 11 / 25).max(0);
+            for dy in 0..mh {
+                c.set_fg(rcx + dx, y_g + dy, if (dx + dy) & 3 == 0 { SiteMat::Stone } else { SiteMat::Gravel });
+            }
+        }
+    }
+
+    // Soaring Great Hall nave interior (`bg` fluted columns, pointed lancets & grand Rose Window).
+    for px in [1148, 1252, 1468, 1572] {
+        c.classical_column(px, y_g, gh_eave - y_g - 10, 9, None, true, seed ^ px as u64);
+    }
+    for (wx, glass) in [
+        (1100, SiteMat::LeadedGlass),
+        (1200, SiteMat::StainedGlass),
+        (1520, SiteMat::StainedGlass),
+        (1620, SiteMat::LeadedGlass),
+    ] {
+        c.lancet_window(wx, y_g + 44, 11, 88, SiteMat::SculptedStone, glass);
+    }
+    c.rose_window(1360, y_g + 264, 42, SiteMat::SculptedStone, SiteMat::RoseGlass);
+    c.bg_niche(1360, y_g + 12, 46, 132, SiteMat::SculptedStone, SiteMat::CryptStone);
+    c.eerie_statue(1360, y_g + 8, 1, seed ^ 0xD1);
+
+    // Raised Throne Dais (1308..1412, 8 cells high).
+    c.rect(1308, y_g, 1412, y_g + 8, SiteMat::CarvedStone, SiteMat::CarvedStone);
+    c.rect(1324, y_g + 8, 1396, y_g + 12, SiteMat::SculptedStone, SiteMat::SculptedStone);
+    c.spawn(1318, y_g + 8, Spawn::Station("candelabra"));
+    c.spawn(1402, y_g + 8, Spawn::Station("candelabra"));
+    c.spawn(1360, y_g + 12, Spawn::Chest);
+    c.spawn(1284, y_g + 34, Spawn::Station("banner_red"));
+    c.spawn(1436, y_g + 34, Spawn::Station("banner_red"));
+    c.spawn(1148, y_g + 36, Spawn::Station("banner_green"));
+    c.spawn(1572, y_g + 36, Spawn::Station("banner_green"));
+
+    for tx in [1168, 1236, 1484, 1552] {
+        c.spawn(tx, y_g, Spawn::Station("table"));
+    }
+    c.spawn(1144, y_g, Spawn::Station("chair"));
+    c.spawn(1580, y_g, Spawn::Station("chair"));
+    c.spawn(1112, y_g, Spawn::Station("barrel"));
+    c.spawn(1608, y_g, Spawn::Station("crate"));
+    c.spawn(1360, y_g + 296, Spawn::Station("chandelier"));
+
+    // Upper Choir Galleries (`y_ramp = 928`) + Timber Catwalk + West Stair.
+    c.rect(gh0 + 10, y_ramp - 8, 1224, y_ramp, SiteMat::Ashlar, SiteMat::Ashlar);
+    c.rect(1496, y_ramp - 8, gh1 - 10, y_ramp, SiteMat::Ashlar, SiteMat::Ashlar);
+    c.platform(1224, 1496, y_ramp - 4);
+    c.stair_shaft(1064, 1120, y_g, y_ramp, SiteMat::StoneWall);
+    c.spawn(1176, y_ramp, Spawn::Station("bookcase"));
+    c.spawn(1548, y_ramp, Spawn::Station("bookcase"));
+    c.spawn(1596, y_ramp, Spawn::Station("candelabra"));
+
+    c.citadel_door(gh0, y_g, SiteMat::StoneWall);
+    c.citadel_door(gh0, y_ramp, SiteMat::StoneWall);
+    c.citadel_door(gh1 - 8, y_g, SiteMat::StoneWall);
+    c.citadel_door(gh1 - 8, y_ramp, SiteMat::StoneWall);
+
+    c.spawn(1244, y_g, Spawn::Creature("armored_skeleton"));
+    c.spawn(1468, y_g, Spawn::Creature("skeleton_mage"));
+    c.spawn(1360, y_g + 124, Spawn::Creature("chain_wraith"));
+    c.spawn(1564, y_ramp, Spawn::Creature("skeleton_archer"));
+
+    // =========================================================================
+    // 5. EAST KEEP WING — ARMORY, BARRACKS, SCRIPTORIUM & TALL BELL SPIRE (1680..2160)
+    // =========================================================================
+    c.rect(ek0, y_g, ek1, y_f3, SiteMat::Ashlar, SiteMat::StoneWall);
+    c.rect(ek0 + 10, y_g, ek1 - 10, y_ramp - 10, SiteMat::Air, SiteMat::StoneWall);
+    c.rect(ek0 + 10, y_ramp, ek1 - 10, y_f3 - 10, SiteMat::Air, SiteMat::WoodWall);
+    // Pitched slate roof over the West Scriptorium wing (1680..1928) beside the slender Bell Spire!
+    c.pitched_roof(ek0 - 4, sp0 + 8, y_f3, 86, 8, SiteMat::Slate, SiteMat::StoneWall, SiteMat::Timber);
+
+    // Ground Floor partition: Armory (1688..1912) & Barracks (1920..2152).
+    c.rect(1912, y_g, 1922, y_ramp - 10, SiteMat::Ashlar, SiteMat::StoneWall);
+    c.citadel_door(1912, y_g, SiteMat::StoneWall);
+    c.citadel_door(ek1 - 8, y_g, SiteMat::StoneWall);
+
+    c.spawn(1724, y_g, Spawn::Station("anvil"));
+    c.spawn(1760, y_g, Spawn::Station("table"));
+    c.spawn(1760, y_g + 30, Spawn::Station("wall_shelf"));
+    c.spawn(1792, y_g, Spawn::Station("crate"));
+    c.spawn(1892, y_g, Spawn::Station("barrel"));
+    c.spawn(1708, y_g, Spawn::Chest);
+    c.spawn(1776, y_g, Spawn::Creature("armored_skeleton"));
+
+    c.spawn(1952, y_g, Spawn::Station("bed"));
+    c.spawn(1996, y_g, Spawn::Station("hearth"));
+    c.spawn(2032, y_g, Spawn::Station("table"));
+    c.spawn(2016, y_g, Spawn::Station("chair"));
+    c.spawn(2128, y_g, Spawn::Station("crate"));
+    c.spawn(2140, y_g, Spawn::Station("barrel"));
+    c.spawn(1980, y_g, Spawn::Creature("skeleton"));
+    c.spawn(2044, y_g, Spawn::Creature("zombie_crimson"));
+    c.stair_shaft(2056, 2112, y_g, y_ramp, SiteMat::StoneWall);
+
+    // Floor 2: Grand Scriptorium & War Council Chamber — framed with stone Gothic
+    // pilasters & 3 stained-glass lancets so it reads as a grand castle library!
+    for px in [1768, 1888, 2008] {
+        for ly in y_ramp..(y_f3 - 10) {
+            for dx in -4..=4 {
+                c.set_bg(px + dx, ly, if dx.abs() >= 3 { SiteMat::SculptedStone } else { SiteMat::Ashlar });
+            }
+        }
+    }
+    for bx in [1704, 1796, 1916, 2068] {
+        c.bg_bookshelf(bx, y_ramp + 2, bx + 42, y_ramp + 78);
+    }
+    for (wx, glass) in [
+        (1744, SiteMat::LeadedGlass),
+        (1864, SiteMat::StainedGlass),
+        (1960, SiteMat::StainedGlass),
+    ] {
+        c.lancet_window(wx, y_ramp + 28, 8, 68, SiteMat::SculptedStone, glass);
+    }
+    c.spawn(1724, y_ramp, Spawn::Station("bookcase"));
+    c.spawn(1820, y_ramp, Spawn::Station("table"));
+    c.spawn(1848, y_ramp, Spawn::Station("chair"));
+    c.spawn(1896, y_ramp, Spawn::Station("arcane_altar"));
+    c.spawn(1936, y_ramp, Spawn::Station("candelabra"));
+    c.spawn(1816, y_ramp + 36, Spawn::Station("painting"));
+    c.spawn(2084, y_ramp, Spawn::Chest);
+    c.marker(1896, y_ramp + 8, SiteMarkerKind::Lore("citadel_chronicle"));
+    c.spawn(1868, y_ramp, Spawn::Creature("necromancer"));
+    c.spawn(1764, y_ramp, Spawn::Creature("skeleton_mage"));
+
+    // SLENDER HIGH BELL SPIRE (1920..2152, rising steeply to 1432!).
+    c.rect(sp0, y_f3 - 10, sp1, y_f4 + 88, SiteMat::Ashlar, SiteMat::StoneWall);
+    c.rect(sp0 + 12, y_f3, sp1 - 12, y_f4 - 10, SiteMat::Air, SiteMat::StoneWall);
+    c.rect(sp0 + 12, y_f4, sp1 - 12, y_f4 + 82, SiteMat::Air, SiteMat::Air);
+    c.buttress(sp1, y_ramp, 240, 1, 16, SiteMat::SculptedStone);
+    // Open arched Belfry Crown + giant suspended iron bell in `bg`!
+    c.citadel_arcade_arch(sp0 + 62, y_f4, 22, 36, 54, 12, y_f4 + 82, SiteMat::Ashlar, SiteMat::SculptedStone);
+    c.citadel_arcade_arch(sp1 - 62, y_f4, 22, 36, 54, 12, y_f4 + 82, SiteMat::Ashlar, SiteMat::SculptedStone);
+    c.hanging_bell_bg((sp0 + sp1) / 2, y_f4 + 74);
+    // Tall dramatic Gothic Slate Spire peak (1300..1428, plus corner pinnacles!).
+    for px in [sp0 + 4, sp1 - 4] {
+        for dy in 0..32 {
+            let hw = ((32 - dy) * 5 / 32).max(1);
+            for dx in -hw..=hw {
+                c.set(px + dx, y_f4 + 82 + dy, SiteMat::SculptedStone, SiteMat::SculptedStone);
+            }
+        }
+    }
+    c.pitched_roof(sp0 - 4, sp1 + 4, y_f4 + 82, 128, 10, SiteMat::Slate, SiteMat::StoneWall, SiteMat::Timber);
+    c.lancet_window(sp0 + 58, y_f3 + 22, 7, 52, SiteMat::SculptedStone, SiteMat::LeadedGlass);
+    c.lancet_window(sp1 - 58, y_f3 + 22, 7, 52, SiteMat::SculptedStone, SiteMat::LeadedGlass);
+    // Match `WoodWall` inside Scriptorium shaft so no jarring gray stripe cuts the wood library!
+    c.stair_shaft(1992, 2048, y_ramp, y_f3, SiteMat::WoodWall);
+    c.stair_shaft_with_headroom(1936, 1992, y_f3, y_f4, 40, SiteMat::StoneWall);
+    c.spawn((sp0 + sp1) / 2, y_f4 - 22, Spawn::Station("hanging_lantern"));
+    c.spawn(sp1 - 44, y_f3, Spawn::Station("crate"));
+    c.spawn(sp1 - 74, y_f3, Spawn::Creature("skeleton_archer"));
+    c.spawn(sp0 + 84, y_f3 + 64, Spawn::Creature("vampire_bat"));
+    c.spawn(sp1 - 44, y_f4, Spawn::Chest);
+    c.spawn((sp0 + sp1) / 2, y_f4 + 42, Spawn::Creature("chain_wraith"));
+
+    // =========================================================================
+    // 6. EAST RUINED CLOISTER & EXIT BASTION (2160..2720)
+    // =========================================================================
+    c.rect(cl0, y_g - 8, 2560, y_g, SiteMat::Cobblestone, SiteMat::Ashlar);
+    for ax in [2224, 2324, 2424] {
+        c.citadel_arcade_arch(ax, y_g, 38, 60, 86, 14, y_g + 106, SiteMat::Ashlar, SiteMat::SculptedStone);
+    }
+    for lx in (cl0 + 8)..(cl1 - 48) {
+        let wave = (hash(&[seed, 0xC10, (lx / 10) as u64]) % 12) as i32;
+        if wave < 8 {
+            for ly in (y_g + 102)..(y_g + 112 - wave / 2) {
+                c.set_bg(lx, ly, SiteMat::Ashlar);
+            }
+        }
+    }
+    c.classical_column(2472, y_g, 84, 7, Some(48), true, seed ^ 0xE1);
+    c.eerie_statue(2376, y_g, 2, seed ^ 0xE2);
+    c.gravestone(2268, y_g, 20, 2);
+    c.spawn(2204, y_g, Spawn::Station("potted_plant"));
+    c.spawn(2320, y_g, Spawn::Station("potted_plant"));
+    c.spawn(2440, y_g, Spawn::Station("barrel"));
+    c.spawn(2462, y_g, Spawn::Station("crate"));
+    c.spawn(2292, y_g, Spawn::Creature("skeleton"));
+    c.spawn(2488, y_g, Spawn::Prop("candle"));
+
+    // =========================================================================
+    // 7. UNDER-CITADEL STRATUM 1 — ASYMMETRIC DUNGEONS & OUBLIETTE
+    //    (Stepped elevations + Warden's Mezzanine; surrounded by natural rock!)
+    // =========================================================================
+    // West Prison Cells (432..856, stepped 24 cells LOWER at `s1_w = 544`!).
+    c.vaulted_chamber(432, s1_w - 14, 856, s1_w + 136, 14, 22, SiteMat::CryptStone, SiteMat::StoneWall);
+    // Central Dungeon Guardroom (840..1384, floor `s1_y = 568`, tall vaulted ceiling 732!).
+    c.vaulted_chamber(840, s1_y - 14, 1384, s1_y + 164, 14, 28, SiteMat::CryptStone, SiteMat::StoneWall);
+    // East Provision Cellar & Vault (1368..2060, stepped 16 cells HIGHER at `s1_e = 584`!).
+    c.vaulted_chamber(1368, s1_e - 14, 2060, s1_e + 142, 14, 24, SiteMat::CryptStone, SiteMat::StoneWall);
+
+    // Individual West prison cells (`s1_w = 544`) + stepped stone stair climbing 24 cells up to Guardroom (`568`)!
+    for px in [584, 712] {
+        c.rect(px, s1_w, px + 10, s1_w + 122, SiteMat::CryptStone, SiteMat::StoneWall);
+        c.wooden_door(px, s1_w, SiteMat::StoneWall);
+    }
+    c.rect(812, s1_w, 844, s1_w + 8, SiteMat::CryptStone, SiteMat::CryptStone);
+    c.rect(820, s1_w + 8, 844, s1_w + 16, SiteMat::CryptStone, SiteMat::CryptStone);
+    c.rect(828, s1_w + 16, 856, s1_y, SiteMat::CryptStone, SiteMat::CryptStone);
+    c.wooden_door(848, s1_y, SiteMat::StoneWall);
+
+    // Stepped stone threshold climbing 16 cells from Guardroom (`568`) up to East Provision Cellar (`584`)!
+    c.rect(1344, s1_y, 1376, s1_y + 8, SiteMat::CryptStone, SiteMat::CryptStone);
+    c.rect(1356, s1_y + 8, 1384, s1_e, SiteMat::CryptStone, SiteMat::CryptStone);
+    c.wooden_door(1376, s1_e, SiteMat::StoneWall);
+
+    // Warden's Mezzanine Balcony inside the tall Guardroom (`1048..1280, y = 640`).
+    c.rect(1048, s1_y + 68, 1280, s1_y + 74, SiteMat::Planks, SiteMat::StoneWall);
+    c.platform(1008, 1048, s1_y + 36);
+    c.platform(1008, 1048, s1_y + 70);
+    c.spawn(1168, s1_y + 74, Spawn::Station("table"));
+    c.spawn(1204, s1_y + 74, Spawn::Station("chair"));
+    c.spawn(1244, s1_y + 74, Spawn::Chest);
+    c.spawn(1120, s1_y + 74, Spawn::Creature("skeleton_archer"));
+
+    // Two surface descents (with thick stone shaft sleeves so natural caves don't clip!).
+    c.rect(892, s1_y + 148, 972, y_g, SiteMat::CryptStone, SiteMat::StoneWall);
+    c.stair_shaft_with_headroom(904, 960, s1_y, y_g, 36, SiteMat::StoneWall);
+    c.rect(1804, s1_e + 128, 1884, y_g, SiteMat::CryptStone, SiteMat::StoneWall);
+    c.stair_shaft_with_headroom(1816, 1872, s1_e, y_g, 36, SiteMat::StoneWall);
+
+    // Stratum 1 props & encounters.
+    for nx in [496, 648, 768] {
+        c.bg_niche(nx, s1_w + 18, 14, 48, SiteMat::SculptedStone, SiteMat::Basalt);
+    }
+    c.spawn(472, s1_w, Spawn::Chest);
+    c.spawn(516, s1_w, Spawn::Station("bed"));
+    c.spawn(624, s1_w, Spawn::Station("crate"));
+    c.spawn(752, s1_w, Spawn::Station("bed"));
+    c.spawn(540, s1_w, Spawn::Creature("zombie"));
+    c.spawn(776, s1_w, Spawn::Creature("rat_lithe"));
+
+    c.spawn(1060, s1_y, Spawn::Station("candelabra"));
+    c.spawn(1200, s1_y + 28, Spawn::Station("banner_red"));
+    c.spawn(1288, s1_y, Spawn::Station("barrel"));
+    c.spawn(1312, s1_y, Spawn::Station("crate"));
+    c.spawn(1140, s1_y, Spawn::Creature("armored_skeleton"));
+
+    for bx in [1448, 1476, 1504, 1532] {
+        c.spawn(bx, s1_e, Spawn::Station("barrel"));
+    }
+    c.spawn(1596, s1_e, Spawn::Station("crate"));
+    c.spawn(1636, s1_e, Spawn::Prop("tnt_barrel"));
+    c.spawn(1936, s1_e, Spawn::Station("table"));
+    c.spawn(1980, s1_e, Spawn::Prop("candle"));
+    c.spawn(1564, s1_e, Spawn::Creature("zombie_warlock"));
+    c.spawn(1920, s1_e, Spawn::Creature("skeleton"));
+
+    // =========================================================================
+    // 8. UNDER-CITADEL STRATUM 2 — SOARING DROWNED CISTERN & SPLIT-LEVEL CATACOMB
+    // =========================================================================
+    // West Sluice Tunnel (448..776, floor `s2_y = 336`).
+    c.vaulted_chamber(448, s2_y - 14, 776, s2_y + 132, 14, 22, SiteMat::CryptStone, SiteMat::StoneWall);
+    // Grand Vaulted Drowned Cistern (764..1508, soaring 204-cell cathedral vault!).
+    c.vaulted_chamber(764, s2_y - 56, 1508, s2_y + 204, 14, 44, SiteMat::CryptStone, SiteMat::StoneWall);
+    // East Split-Level Catacomb: Lower Spider Aqueduct (`336..432`) + Upper Ossuary Catwalk (`432..536`)!
+    c.vaulted_chamber(1496, s2_y - 14, 2108, s2_hi + 108, 14, 26, SiteMat::CryptStone, SiteMat::StoneWall);
+    c.rect(1576, s2_hi - 8, 2064, s2_hi, SiteMat::CryptStone, SiteMat::CryptStone);
+
+    // Flood the Grand Cistern basin (778..1494, water 292..328 = 36 cells deep!).
+    c.rect(778, s2_y - 44, 1494, s2_y - 8, SiteMat::Water, SiteMat::StoneWall);
+    c.rect(778, s2_y - 44, 816, s2_y, SiteMat::CryptStone, SiteMat::CryptStone);
+    c.rect(1456, s2_y - 44, 1494, s2_y, SiteMat::CryptStone, SiteMat::CryptStone);
+    for px in [952, 1136, 1320] {
+        c.rect(px - 18, s2_y - 44, px + 18, s2_y, SiteMat::CryptStone, SiteMat::CryptStone);
+        c.classical_column(px, s2_y, 168, 9, None, true, seed ^ px as u64);
+    }
+    for ax in [864, 1044, 1228, 1408] {
+        c.citadel_arcade_arch(ax, s2_y, 68, 104, 154, 16, s2_y + 184, SiteMat::CryptStone, SiteMat::SculptedStone);
+    }
+    c.platform(816, 934, s2_y - 4);
+    c.platform(970, 1118, s2_y - 4);
+    c.platform(1154, 1302, s2_y - 4);
+    c.platform(1338, 1456, s2_y - 4);
+    c.rect(1024, s2_y - 44, 1064, s2_y - 36, SiteMat::CarvedStone, SiteMat::StoneWall);
+    c.spawn(1044, s2_y - 36, Spawn::Chest);
+
+    c.wooden_door(768, s2_y, SiteMat::StoneWall);
+    c.wooden_door(1496, s2_y, SiteMat::StoneWall);
+
+    // Descents from Stratum 1 to Stratum 2 (with stone shaft sleeves) + internal split-level shafts!
+    c.rect(540, s2_y + 116, 620, s1_w, SiteMat::CryptStone, SiteMat::StoneWall);
+    c.stair_shaft_with_headroom(552, 608, s2_y, s1_w, 36, SiteMat::StoneWall);
+    c.rect(1684, s2_hi + 92, 1764, s1_e, SiteMat::CryptStone, SiteMat::StoneWall);
+    c.stair_shaft_with_headroom(1696, 1752, s2_hi, s1_e, 36, SiteMat::StoneWall);
+    // Weaving split-level staircases linking East Upper Ossuary (`432`) ↔ Lower Spider Aqueduct (`336`)!
+    c.stair_shaft_with_headroom(1588, 1644, s2_y, s2_hi, 36, SiteMat::StoneWall);
+    c.stair_shaft_with_headroom(1920, 1976, s2_y, s2_hi, 36, SiteMat::StoneWall);
+
+    // Organic natural cavern breaches eating into the East Catacomb outer rock!
+    c.cave_intrusion(seed ^ 0xF1, 1844, s2_hi + 92, 36, 22, SiteMat::Stone);
+    c.cave_intrusion(seed ^ 0xF2, 2094, s2_y + 56, 24, 38, SiteMat::Stone);
+    c.spawn(508, s2_y, Spawn::Creature("drowned"));
+    c.spawn(668, s2_y, Spawn::Creature("slime"));
+    c.spawn(1044, s2_y + 6, Spawn::Creature("drowned"));
+    c.spawn(1228, s2_y - 24, Spawn::Creature("cave_eel"));
+    c.spawn(1364, s2_y + 6, Spawn::Creature("drowned"));
+    c.spawn(1760, s2_y, Spawn::Creature("spider"));
+    c.spawn(1844, s2_hi, Spawn::Creature("skeleton_mage"));
+    c.spawn(1800, s2_hi, Spawn::Station("crate"));
+    c.spawn(2020, s2_hi, Spawn::Chest);
+
+    // =========================================================================
+    // 9. UNDER-CITADEL STRATUM 3 — LORD COMMANDER'S CATHEDRAL TOMB & RELIQUARY
+    // =========================================================================
+    // West Ceremonial Ossuary (`576..1032`, elevated at `s3_w = 96`!).
+    c.vaulted_chamber(576, s3_w - 14, 1032, s3_w + 148, 14, 24, SiteMat::CryptStone, SiteMat::StoneWall);
+    // Grand Vaulted Tomb Arena (`1020..1816`, soaring 236-cell underground cathedral!).
+    c.vaulted_chamber(1020, s3_y - 16, 1816, s3_y + 236, 16, 54, SiteMat::CryptStone, SiteMat::StoneWall);
+    // East Royal Reliquary Vault (`1804..2144`, floor `s3_y = 64`).
+    c.vaulted_chamber(1804, s3_y - 14, 2144, s3_y + 156, 14, 26, SiteMat::CryptStone, SiteMat::StoneWall);
+
+    // Ceremonial stepped descent (`s3_w = 96` down to `s3_y = 64`) into the Boss Tomb!
+    c.rect(972, s3_y, 1024, s3_w, SiteMat::CryptStone, SiteMat::CryptStone);
+    c.rect_fg(984, s3_y + 24, 1032, s3_w + 64, SiteMat::Air);
+    c.rect_fg(996, s3_y + 16, 1032, s3_y + 24, SiteMat::Air);
+    c.rect_fg(1008, s3_y + 8, 1032, s3_y + 16, SiteMat::Air);
+    c.rect_fg(1016, s3_y, 1032, s3_y + 8, SiteMat::Air);
+    c.wooden_door(1024, s3_y, SiteMat::StoneWall);
+    c.wooden_door(1808, s3_y, SiteMat::StoneWall);
+
+    // Two DRY stone-sleeved shafts from Stratum 2 to Stratum 3!
+    c.rect(672, s3_w + 132, 752, s2_y, SiteMat::CryptStone, SiteMat::StoneWall);
+    c.stair_shaft_with_headroom(684, 740, s3_w, s2_y, 36, SiteMat::StoneWall);
+    c.rect(1988, s3_y + 140, 2068, s2_y, SiteMat::CryptStone, SiteMat::StoneWall);
+    c.stair_shaft_with_headroom(2000, 2056, s3_y, s2_y, 36, SiteMat::StoneWall);
+
+    // West Ceremonial Ossuary props & encounters.
+    for nx in [628, 792, 868] {
+        c.bg_niche(nx, s3_w + 18, 16, 56, SiteMat::SculptedStone, SiteMat::Obsidian);
+    }
+    c.spawn(616, s3_w, Spawn::Station("candelabra"));
+    c.spawn(832, s3_w, Spawn::Station("crate"));
+    c.spawn(856, s3_w, Spawn::Station("barrel"));
+    c.spawn(768, s3_w, Spawn::Creature("armored_skeleton"));
+    c.spawn(920, s3_w, Spawn::Creature("necromancer"));
+
+    // Grand Vaulted Tomb Arena (1036..1800 — Fallen Templar boss chamber!).
+    for px in [1144, 1264, 1572, 1692] {
+        c.classical_column(px, s3_y, 198, 10, None, true, seed ^ (px as u64 + 7));
+    }
+    // Flanking upper viewing balconies inside the Tomb Arena (great tactical grapple/pogo perches!).
+    c.rect(1036, s3_y + 92, 1172, s3_y + 98, SiteMat::Ashlar, SiteMat::Ashlar);
+    c.rect(1664, s3_y + 92, 1800, s3_y + 98, SiteMat::Ashlar, SiteMat::Ashlar);
+    c.platform(1172, 1212, s3_y + 46);
+    c.platform(1172, 1212, s3_y + 92);
+    c.platform(1624, 1664, s3_y + 46);
+    c.platform(1624, 1664, s3_y + 92);
+    // Raised central tomb dais (1356..1480).
+    c.rect(1356, s3_y, 1480, s3_y + 8, SiteMat::CarvedStone, SiteMat::CarvedStone);
+    c.bg_niche(1418, s3_y + 10, 52, 144, SiteMat::SculptedStone, SiteMat::Obsidian);
+    c.eerie_statue(1418, s3_y + 8, 2, seed ^ 0xF9);
+    // Glowing quartz crystal clusters poking through the deep stone corners.
+    for cx_c in [1072, 1764] {
+        for dy in 0..20 {
+            for dx in -(4 - dy / 5)..=(4 - dy / 5) {
+                c.set_bg(cx_c + dx, s3_y + dy, SiteMat::Crystal);
+            }
+        }
+    }
+    c.spawn(1204, s3_y + 36, Spawn::Station("banner_red"));
+    c.spawn(1632, s3_y + 36, Spawn::Station("banner_red"));
+    c.spawn(1332, s3_y, Spawn::Station("candelabra"));
+    c.spawn(1504, s3_y, Spawn::Station("candelabra"));
+    c.spawn(1418, s3_y + 12, Spawn::Creature("fallen_templar"));
+
+    // East Royal Reliquary Vault (1820..2130).
+    c.spawn(1864, s3_y, Spawn::Station("candelabra"));
+    c.spawn(1904, s3_y, Spawn::Chest);
+    c.spawn(1944, s3_y, Spawn::Station("arcane_altar"));
+    c.spawn(1980, s3_y, Spawn::Chest);
+    c.spawn(1924, s3_y + 34, Spawn::Station("banner_green"));
+    c.marker(1944, s3_y + 8, SiteMarkerKind::Lore("citadel_vault_edict"));
+    c.spawn(2072, s3_y, Spawn::Creature("armored_skeleton"));
+
+    // Organic weathering: mixed ancient rock patina, soft chiseled edges, creeping
+    // castle moss & hanging glow-vines, and vaulted corner cobwebs.
+    c.weather(
+        seed,
+        Weather { collapse: 0.14, collapse_y0: y_f4 + 60, wear: 0.48, erode: 0.28, moss: 0.36, vines: 0.06, glow_vines: true, webs: 0.24, charred: false },
+    );
+    c.finish(SiteKind::RuinedCitadel, (cx, ground), 0.14, 0.24)
+}
+
+// ---------------------------------------------------------------------------
 // 4. Ancient Númenórean / Classical Colonnade Ruin (Open Overworld — LOTR/Greek)
 //    100% open-air walkable landmark: low stepped stylobate terrace + 4–7 tall
 //    background fluted columns (half supporting a fractured background
@@ -2892,15 +3649,89 @@ pub fn plan_heroes(ctx: &PlanCtx<'_>) -> Vec<Site> {
         }
         if mansions == 0 {
             for x in (ctx.ocean_w + margin_m..ctx.width - ctx.ocean_w - margin_m).step_by(64) {
-                if (x - ctx.mid).abs() < 1500 {
+                if (x - ctx.mid).abs() < 1200 {
                     continue;
                 }
                 let b = ctx.biomes[x as usize];
                 if matches!(b, Biome::Ocean | Biome::Mountains) {
                     continue;
                 }
-                if dry(x - 1280, x + 1280) && flat_enough(x, 1200, 190) && clear(x, 1260, 40, &out) {
+                if dry(x - 900, x + 900) && flat_enough(x, 1100, 240) && clear(x, 1260, 40, &out) {
                     out.push(build_haunted_mansion(ctx.seed ^ 0x303, x, &at));
+                    mansions += 1;
+                    break;
+                }
+            }
+        }
+        if mansions == 0 {
+            for x in (ctx.ocean_w + margin_m..ctx.width - ctx.ocean_w - margin_m).step_by(64) {
+                if (x - ctx.mid).abs() < 1100 || ctx.biomes[x as usize] == Biome::Ocean {
+                    continue;
+                }
+                if clear(x, 1280, 40, &out) && flat_enough(x, 1000, 300) && ctx.water[x as usize] == 0 {
+                    out.push(build_haunted_mansion(ctx.seed ^ 0x303, x, &at));
+                    break;
+                }
+            }
+        }
+    }
+
+    // 2b. Sprawling Ruined Citadels (2,720×1,408 Stormveil-style Gothic hilltop
+    //     fortresses with two-tier battlements, vaulted Great Hall, towering Bell
+    //     Spire & 3 deep subterranean strata!). Placed preferentially on the opposite
+    //     side of spawn from the Haunted Manor so small/medium/large worlds ALL host both!
+    let citadel_target = (ctx.scale.count * 1.2).round().clamp(1.0, 2.0) as usize;
+    let mut citadels = 0;
+    let margin_c = 1400;
+    let manor_side = out.iter().find(|s| s.kind == SiteKind::HauntedMansion).map(|s| (s.anchor.0 - ctx.mid).signum());
+    if ctx.width - 2 * (ctx.ocean_w + margin_c) > 300 {
+        for pass in 0..2 {
+            for _ in 0..citadel_target * 260 {
+                if citadels >= citadel_target {
+                    break;
+                }
+                let x = pick_i32(&mut rng, ctx.ocean_w + margin_c, ctx.width - ctx.ocean_w - margin_c);
+                if (x - ctx.mid).abs() < 1900 {
+                    continue;
+                }
+                // On pass 0, prefer the opposite side of spawn from the Haunted Manor.
+                if pass == 0 && manor_side.is_some_and(|ms| ms != 0 && (x - ctx.mid).signum() == ms) {
+                    continue;
+                }
+                let b = ctx.biomes[x as usize];
+                if !matches!(b, Biome::Plains | Biome::Forest | Biome::DeepForest | Biome::Tundra | Biome::Mountains) {
+                    continue;
+                }
+                if dry(x - 1340, x + 1340) && flat_enough(x, 1280, 175) && clear(x, 1360, 160, &out) {
+                    out.push(build_ruined_citadel(ctx.seed ^ hash(&[0x317, citadels as u64]), x, &at));
+                    citadels += 1;
+                }
+            }
+        }
+        if citadels == 0 {
+            for x in (ctx.ocean_w + margin_c..ctx.width - ctx.ocean_w - margin_c).step_by(64) {
+                if (x - ctx.mid).abs() < 1200 {
+                    continue;
+                }
+                if ctx.biomes[x as usize] == Biome::Ocean {
+                    continue;
+                }
+                if dry(x - 900, x + 900) && flat_enough(x, 1100, 260) && clear(x, 1320, 40, &out) {
+                    out.push(build_ruined_citadel(ctx.seed ^ 0x317, x, &at));
+                    citadels += 1;
+                    break;
+                }
+            }
+        }
+        // Final guaranteed placement for small worlds where lakes break up long
+        // flat runs: always respects `clear` (never overlaps legacy castles/chasms!).
+        if citadels == 0 {
+            for x in (ctx.ocean_w + margin_c..ctx.width - ctx.ocean_w - margin_c).step_by(64) {
+                if (x - ctx.mid).abs() < 1100 || ctx.biomes[x as usize] == Biome::Ocean {
+                    continue;
+                }
+                if clear(x, 1360, 40, &out) && flat_enough(x, 1000, 320) && ctx.water[x as usize] == 0 {
+                    out.push(build_ruined_citadel(ctx.seed ^ 0x317, x, &at));
                     break;
                 }
             }
@@ -3149,6 +3980,143 @@ mod tests {
             let ok = (cx.saturating_sub(3)..=(cx + 3).min(bw - 1))
                 .any(|x| (cy.saturating_sub(2)..=(cy + 3).min(bh - 1)).any(|y| seen[y * bw + x]));
             assert!(ok, "Haunted Manor `{name}` at ({lx},{ly}) is NOT reachable without mining!");
+        }
+    }
+
+    /// Coarse 8×8-block player reachability BFS for the Ruined Citadel: verifies
+    /// that a 16×40 player starting outside the West Causeway can enter the
+    /// Citadel and reach EVERY wing, upper battlement, Great Hall gallery,
+    /// Bell Spire crown, AND all 3 subterranean strata down to the Fallen
+    /// Templar's Vaulted Tomb & Royal Reliquary WITHOUT mining!
+    #[test]
+    fn ruined_citadel_is_enterable_and_fully_reachable_without_mining() {
+        let flat = |_: i32| 4608;
+        let site = build_ruined_citadel(1, 4096, &flat);
+        let bw = (site.w / 8) as usize;
+        let bh = (site.h / 8) as usize;
+
+        let blocking = |bx: usize, by: usize| -> bool {
+            for dy in 0..8 {
+                for dx in 0..8 {
+                    let fg = site.fg[(by * 8 + dy) * site.w as usize + (bx * 8 + dx)];
+                    if fg.is_solid() && fg != SiteMat::Door {
+                        return true;
+                    }
+                }
+            }
+            false
+        };
+        let standable = |bx: usize, by: usize| -> bool {
+            if by == 0 {
+                return true;
+            }
+            for dy in 0..8 {
+                for dx in 0..8 {
+                    let fg = site.fg[((by - 1) * 8 + dy) * site.w as usize + (bx * 8 + dx)];
+                    if (fg.is_solid() && fg != SiteMat::Door) || fg == SiteMat::Platform {
+                        return true;
+                    }
+                }
+            }
+            false
+        };
+        let fits = |bx: usize, by: usize| -> bool {
+            if bx + 1 >= bw || by + 4 >= bh {
+                return false;
+            }
+            (0..5).all(|dy| !blocking(bx, by + dy) && !blocking(bx + 1, by + dy))
+        };
+
+        let start = (8usize, (768 / 8) as usize); // West Causeway approach
+        assert!(fits(start.0, start.1), "start spot outside citadel causeway must be clear");
+        let mut seen = vec![false; bw * bh];
+        let mut q = VecDeque::new();
+        seen[start.1 * bw + start.0] = true;
+        q.push_back(start);
+
+        while let Some((bx, by)) = q.pop_front() {
+            let mut try_push = |nx: usize, ny: usize| {
+                if nx < bw && ny < bh && !seen[ny * bw + nx] && fits(nx, ny) {
+                    seen[ny * bw + nx] = true;
+                    q.push_back((nx, ny));
+                }
+            };
+            for dx in [-1i32, 1] {
+                let nx = bx as i32 + dx;
+                if nx >= 0 && (nx as usize) < bw {
+                    try_push(nx as usize, by);
+                    if by + 1 < bh {
+                        try_push(nx as usize, by + 1);
+                    }
+                }
+            }
+            if by > 0 {
+                try_push(bx, by - 1);
+            }
+            if standable(bx, by) {
+                for jump in 1..=7 {
+                    if by + jump < bh && fits(bx, by + jump) {
+                        try_push(bx, by + jump);
+                    } else {
+                        break;
+                    }
+                }
+            }
+        }
+
+        let checkpoints = [
+            ("West Causeway", 200, 768),
+            ("Gatehouse Guardroom", 496, 768),
+            ("Barbican Upper Watchroom", 512, 928),
+            ("Barbican Roof Lookout", 512, 1032),
+            ("Outer Bailey Courtyard", 760, 768),
+            ("Curtain-Wall Rampart West", 680, 928),
+            ("Curtain-Wall Rampart East", 920, 928),
+            ("Great Hall West Nave", 1160, 768),
+            ("Great Hall Throne Dais", 1360, 780),
+            ("Great Hall East Nave", 1560, 768),
+            ("Great Hall West Choir Gallery", 1152, 928),
+            ("Great Hall East Choir Gallery", 1568, 928),
+            ("East Keep Armory", 1760, 768),
+            ("East Keep Barracks", 2000, 768),
+            ("Grand Scriptorium", 1880, 928),
+            ("High Bell Spire Floor 3", 2032, 1080),
+            ("High Bell Spire Crown", 2032, 1216),
+            ("East Ruined Cloister", 2320, 768),
+            ("Stratum 1 West Prison Cell", 512, 544),
+            ("Stratum 1 Dungeon Guardroom", 1100, 568),
+            ("Stratum 1 Warden Mezzanine", 1168, 642),
+            ("Stratum 1 Provision Cellar", 1600, 584),
+            ("Stratum 2 West Sluice Tunnel", 660, 336),
+            ("Stratum 2 Grand Cistern Catwalk", 1136, 336),
+            ("Stratum 2 East Lower Aqueduct", 1760, 336),
+            ("Stratum 2 East Upper Ossuary Catwalk", 1844, 432),
+            ("Stratum 3 West Ceremonial Ossuary", 768, 96),
+            ("Stratum 3 Vaulted Tomb Arena (Fallen Templar)", 1418, 72),
+            ("Stratum 3 Tomb West Balcony", 1100, 162),
+            ("Stratum 3 Tomb East Balcony", 1732, 162),
+            ("Stratum 3 East Royal Reliquary", 1944, 64),
+        ];
+        for (name, lx, ly) in checkpoints {
+            let (cx, cy) = ((lx / 8) as usize, (ly / 8) as usize);
+            let ok = (cx.saturating_sub(3)..=(cx + 3).min(bw - 1))
+                .any(|x| (cy.saturating_sub(2)..=(cy + 3).min(bh - 1)).any(|y| seen[y * bw + x]));
+            assert!(ok, "Ruined Citadel `{name}` at ({lx},{ly}) is NOT reachable without mining!");
+        }
+    }
+
+    #[test]
+    fn small_worlds_place_both_haunted_manor_and_ruined_citadel() {
+        for seed in 1..=3 {
+            let plan = crate::plan::WorldPlan::new(seed, crate::plan::Preset::Small);
+            let manor = plan.sites.list.iter().find(|s| s.kind == SiteKind::HauntedMansion);
+            let citadel = plan.sites.list.iter().find(|s| s.kind == SiteKind::RuinedCitadel);
+            assert!(manor.is_some(), "seed {seed} small world missing HauntedMansion");
+            assert!(citadel.is_some(), "seed {seed} small world missing RuinedCitadel");
+            let (m, c) = (manor.unwrap(), citadel.unwrap());
+            // Ensure no horizontal overlap between the two flagship mega-dungeons.
+            assert!(c.x0 >= m.x0 + m.w || m.x0 >= c.x0 + c.w, "seed {seed}: manor {:?} overlaps citadel {:?}", m.bbox(), c.bbox());
+            eprintln!("seed {seed}: manor={:?} citadel={:?}", m.bbox(), c.bbox());
         }
     }
 }
