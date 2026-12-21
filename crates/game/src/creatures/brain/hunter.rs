@@ -434,9 +434,9 @@ fn hunt(
             // instead of crowding onto the player), its weapon's combo when near.
             (Close::Walk { keep, jump_to_reach }, Some((t, _, th))) => {
                 let d = t - pos;
-                let min_stance = k.body.half.x + th.x + 8.5;
+                let min_stance = k.body.half.x + th.x + 15.0;
                 let ideal_keep = match h.attack {
-                    Attack::Swing { reach, .. } if reach > 0.0 => keep.max(reach * 0.84).min(reach - 2.0).max(min_stance),
+                    Attack::Swing { reach, .. } if reach > 0.0 => keep.max(reach * 0.88).min(reach - 1.5).max(min_stance),
                     _ => keep.max(min_stance),
                 };
                 // (Far across, or out of reach above or below, and not a
@@ -502,7 +502,7 @@ fn hunt(
                 }
                 let far = flanks.then_some(m.side);
                 let backed_to_wall = (d.x > 0.0 && contacts.wall_left) || (d.x < 0.0 && contacts.wall_right);
-                let crowd_dist = (ideal_keep - 3.5).max(min_stance - 1.0);
+                let crowd_dist = (ideal_keep - 3.0).max(min_stance);
                 match (steer, far, hold) {
                     // (Swinging, it comes on in to `ideal_keep`, then stands
                     // its ground so its blade/claws land at proper reach.)
@@ -530,7 +530,7 @@ fn hunt(
                     // proper fighting stance (unless backed against a wall).
                     (None, None, None) if !backed_to_wall && d.x.abs() < crowd_dist && d.y.abs() < *jump_to_reach => {
                         let away = if d.x.abs() > 0.25 { -d.x.signum() } else { -k.loco.facing };
-                        away * 0.65
+                        away * 0.78
                     }
                     (None, None, None) if d.x.abs() <= ideal_keep => 0.0,
                     (None, None, None) => d.x.signum(),
@@ -673,10 +673,10 @@ fn hunt(
                                 (Some((t, _, th)), _) => {
                                     // Aim to land cleanly in front of the player rather
                                     // than dead-center on top of their body.
-                                    let stand = k.body.half.x + th.x + 6.5;
+                                    let stand = k.body.half.x + th.x + 10.0;
                                     let dx = t.x - pos.x;
-                                    if dx.abs() < stand * 0.78 {
-                                        if dx.abs() > 0.25 { -dx.signum() * 0.55 } else { -k.loco.facing * 0.55 }
+                                    if dx.abs() < stand * 0.82 {
+                                        if dx.abs() > 0.25 { -dx.signum() * 0.65 } else { -k.loco.facing * 0.65 }
                                     } else {
                                         dx.signum()
                                     }
@@ -706,7 +706,7 @@ fn hunt(
                         match target {
                             _ if grounded => mx,
                             Some((t, _, th)) => {
-                                let stand = k.body.half.x + th.x + 6.0;
+                                let stand = k.body.half.x + th.x + 9.5;
                                 let side = if pos.x >= t.x { 1.0 } else { -1.0 };
                                 let gx = t.x + side * stand - pos.x;
                                 if gx.abs() > 3.5 { gx.signum() } else { 0.0 }
@@ -739,7 +739,7 @@ fn hunt(
                         move_y = s.move_y;
                     }
                 }
-                let ideal_keep = keep.max(k.body.half.x + th.x + 7.5);
+                let ideal_keep = keep.max(k.body.half.x + th.x + 10.5);
                 let clinging = k.loco.clinging();
                 // (On a ceiling, near enough across that it would go no
                 // nearer (its `keep`): it lets go, down at you.)

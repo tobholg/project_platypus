@@ -64,7 +64,7 @@
         // hold: nothing in it takes the keys from you.)
         (id: "zombie_lunge", every: 2.5, when: (range: (0, 40), footing: true), phases: [
             (name: "windup", secs: 0.25, clip: Some("tell"), acts: [Sound("snarl")]),
-            (name: "lunge", secs: 0.28, clip: Some("lunge"), acts: [Lunge(speed: 280, up: 35), Strike((at: 12, reach: 10, damage: 16, harm: pierce, knock: 200, up: 0.3, stun: 0.25, from: 0.4))]),
+            (name: "lunge", secs: 0.28, clip: Some("lunge"), acts: [Lunge(speed: 280, up: 35), Strike((at: 15, reach: 11, damage: 16, harm: pierce, knock: 200, up: 0.3, stun: 0.25, from: 0.4))]),
             (name: "recover", secs: 0.5, clip: Some("lunge")),
         ]),
         // A mimic's bite: it rattles a moment, springs, and snaps its lid
@@ -95,7 +95,7 @@
         // A crimson head's lunge: from further, and it bites harder.
         (id: "crimson_lunge", every: 3.0, when: (range: (0, 50), footing: true), phases: [
             (name: "windup", secs: 0.3, clip: Some("tell"), acts: [Sound("snarl")]),
-            (name: "lunge", secs: 0.28, clip: Some("lunge"), acts: [Lunge(speed: 260, up: 35), Strike((at: 12, reach: 10, damage: 22, harm: pierce, knock: 240, up: 0.3, stun: 0.25, from: 0.4))]),
+            (name: "lunge", secs: 0.28, clip: Some("lunge"), acts: [Lunge(speed: 260, up: 35), Strike((at: 15, reach: 11, damage: 22, harm: pierce, knock: 240, up: 0.3, stun: 0.25, from: 0.4))]),
             (name: "recover", secs: 0.6, clip: Some("lunge")),
         ]),
         // A frost wraith's breath: it lifts its arms, frost gathering in

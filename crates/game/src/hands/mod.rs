@@ -1304,10 +1304,11 @@ pub struct DoorVisual {
 #[derive(Component)]
 struct DoorEdgeVisual;
 
-/// Behind foreground solid walls (`0.0`), furniture (`5.9`), creatures (`10..11`),
-/// and light/LOS (`15.0`), but cleanly in front of background walls (`-1.0`).
-const Z_DOOR_FACE: f32 = -0.25;
-const Z_DOOR_EDGE: f32 = -0.24;
+/// In front of background walls (`-1.0`) and foreground platforms/world tiles
+/// (`0.0`) so wide-open door leaves never tuck behind wooden platforms, while
+/// staying cleanly behind furniture (`5.9`), creatures (`10..11`), and light (`15.0`).
+const Z_DOOR_FACE: f32 = 0.25;
+const Z_DOOR_EDGE: f32 = 0.26;
 
 impl DoorVisual {
     fn hinge_x(&self) -> f32 {

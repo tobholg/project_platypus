@@ -72,6 +72,6 @@
     pace: 0.15,
     brain: (
         kind: "hunter",
-        params: (aggro: 340, close: Walk(keep: 12.24, jump_to_reach: 22), attack: Swing(reach: 20.4, every: 0.9, combo: 2), wander: (speed: 0.25, every: 4.0), senses: (dark: 1.0, hearing: 1.4, smell: 160, memory: 10, behind: 0.6)),
+        params: (aggro: 340, close: Walk(keep: 25.5, jump_to_reach: 22), attack: Swing(reach: 29.0, every: 0.9, combo: 2), wander: (speed: 0.25, every: 4.0), senses: (dark: 1.0, hearing: 1.4, smell: 160, memory: 10, behind: 0.6)),
     ),
 )

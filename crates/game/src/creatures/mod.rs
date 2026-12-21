@@ -802,30 +802,39 @@ fn separate_creatures(
                 -1.0
             };
 
-            // Forward-lean-aware visual spacing: keeps enemies cleanly in front
-            // of the player's blade guard (~17.5–19.5 cells for humanoids, ~16
-            // cells for small critters) so sprites, weapons, and hunched heads
-            // never overlap onto the player's torso.
+            // True visual-width spacing: accounts for 44–60px wide humanoid sprites,
+            // outstretched zombie heads/claws, and raised sword guards so bodies
+            // fight at clean blade-clash distance (~26–28 cells for humanoids, ~21
+            // for small critters) instead of overlapping or leaning into each other.
             let visual_front = |e: &Entry, toward_other: f32| -> f32 {
                 if e.player {
-                    e.half.x + 3.0
+                    e.half.x + 6.0
                 } else {
                     let facing_other = e.facing * toward_other > 0.0;
-                    if facing_other {
-                        (e.half.x + 5.5).max(e.half.x * 1.55)
+                    let hunched = e.half.x <= 5.0 && e.half.y >= 8.0 && e.half.y <= 11.5;
+                    let small = e.half.x <= 4.0 && e.half.y <= 7.5;
+                    if small {
+                        e.half.x + 6.5
+                    } else if facing_other && hunched {
+                        // 60px-wide hunched zombies project their head & arms far forward.
+                        e.half.x + 11.5
+                    } else if facing_other {
+                        (e.half.x + 9.5).max(e.half.x * 2.1)
                     } else {
-                        e.half.x + 2.5
+                        e.half.x + 5.5
                     }
                 }
             };
             let spacing = if enemy_on_player_head {
-                a.half.x + b.half.x + 4.0
+                a.half.x + b.half.x + 7.0
             } else if player_vs_enemy {
                 visual_front(a, sign) + visual_front(b, -sign)
             } else if both_enemies {
-                (a.half.x + b.half.x) * 1.25 + 2.5
+                // Keep packs of enemies spaced out into a readable frontline
+                // (~28–32 cells for humanoids) instead of stacking into a blob!
+                (a.half.x + b.half.x) * 2.1 + 9.0
             } else {
-                (a.half.x + b.half.x) * 0.85
+                (a.half.x + b.half.x) * 0.9
             };
             if abs_dx >= spacing {
                 continue;
@@ -834,7 +843,7 @@ fn separate_creatures(
             let pen = spacing - abs_dx;
             let (wa, wb, stiffness, max_step) = if enemy_on_player_head {
                 // Slide enemy off the player's head without jerking the player.
-                if a.player { (0.0, 1.0, 0.75, 7.0) } else { (1.0, 0.0, 0.75, 7.0) }
+                if a.player { (0.0, 1.0, 0.78, 8.0) } else { (1.0, 0.0, 0.78, 8.0) }
             } else if player_vs_enemy {
                 // Motion-aware resistance: neither the player nor enemies can
                 // bulldoze each other across the room! Whoever is actively
@@ -856,14 +865,14 @@ fn separate_creatures(
                     (0.84, 0.16)
                 } else if e_pushing && !p_pushing {
                     // Enemy rushing into player: hold ground and stop/push enemy back.
-                    (0.10, 0.90)
+                    (0.08, 0.92)
                 } else {
                     // Mutual clash or idle overlap: balanced 50/50 stance separation.
                     (0.50, 0.50)
                 };
-                if a.player { (wp, we, 0.88, 10.0) } else { (we, wp, 0.88, 10.0) }
+                if a.player { (wp, we, 0.92, 11.0) } else { (we, wp, 0.92, 11.0) }
             } else if both_enemies {
-                (0.5, 0.5, 0.42, 3.0)
+                (0.5, 0.5, 0.82, 8.0)
             } else {
                 (0.5, 0.5, 0.15, 1.5)
             };
@@ -872,9 +881,10 @@ fn separate_creatures(
             dx_push[i] -= sign * step * wa;
             dx_push[j] += sign * step * wb;
 
-            // Clamp inward horizontal velocity on BOTH sides in player-vs-enemy
-            // contact so neither can walk-bulldoze or lunge-tunnel through!
-            if player_vs_enemy && !enemy_on_player_head {
+            // Clamp inward horizontal velocity on BOTH player-vs-enemy AND
+            // enemy-vs-enemy contact so packs queue cleanly instead of cramping
+            // into one overlapping stack or shoving the front enemy into you!
+            if (player_vs_enemy || both_enemies) && !enemy_on_player_head {
                 if sign > 0.0 {
                     block_right[i] = true;
                     block_left[j] = true;

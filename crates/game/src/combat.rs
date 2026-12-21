@@ -1475,19 +1475,22 @@ fn swing(
             // (Forward as much as it's aimed level; aimed up, a little lift.)
             let a = s.aim.to_radians();
             let swing_dir = dir(s.aim).x.signum();
-            // For enemy swings, taper forward weapon lunge to 0 when already at
-            // fighting clearance of a target so sword/claw combos never shove
-            // enemies onto the player's body!
+            // Taper forward weapon lunge to 0 for BOTH player and enemies when
+            // already at blade-clash clearance of a hostile target so combos
+            // never launch combatants onto each other's chests!
             let mut lunge_scale = 1.0f32;
-            if team == Some(&Team::Enemy) && mv.lunge > 0.0 {
+            if let Some(my_team) = team
+                && mv.lunge > 0.0
+                && !s.dash
+            {
                 for (te, tk, tteam, ..) in &targets {
-                    if te == me || tteam.is_some_and(|tt| Team::Enemy.allied(*tt)) {
+                    if te == me || tteam.is_some_and(|tt| my_team.allied(*tt)) {
                         continue;
                     }
                     let dx = (tk.body.pos.x - k.body.pos.x) * swing_dir;
                     let dy = (tk.body.pos.y - k.body.pos.y).abs();
                     if dx > -4.0 && dy < k.body.half.y + tk.body.half.y + 16.0 {
-                        let min_gap = k.body.half.x + tk.body.half.x + 10.5;
+                        let min_gap = k.body.half.x + tk.body.half.x + 16.0;
                         lunge_scale = lunge_scale.min(((dx - min_gap) / 14.0).clamp(0.0, 1.0));
                     }
                 }
@@ -1657,6 +1660,12 @@ fn swing(
                     s.rebound = REBOUND;
                     recoil.write(Recoil { who: me, add: Vec2::ZERO, pogo: Some(weapons.file.pogo), dive: None });
                     commands.entity(me).insert(PogoGrace(POGO_GRACE));
+                } else if !s.down && s.hit.len() == 1 {
+                    // Crisp Hollow-Knight-style counter-recoil on melee contact
+                    // so every landed sword blow creates clean kinetic separation!
+                    let kick_back = if team == Some(&Team::Player) { 78.0 } else { 52.0 };
+                    let back_dir = if away.x.abs() > 0.1 { -away.x.signum() } else { -facing };
+                    recoil.write(Recoil { who: me, add: Vec2::new(back_dir * kick_back, 0.0), pogo: None, dive: None });
                 }
             }
             // A down-strike cuts a hostile spell out of the air (a spit, a
@@ -1944,8 +1953,9 @@ fn apply_hits(
             // (Caught on a shield, only what got through.)
             s.left -= if guarded.is_some() { damage } else { h.damage * mult.max(1.0) };
             if s.left > 0.0 {
-                // Shrugged off.
-                knock *= 0.25;
+                // Shrugged off: still step back crisply on solid impact so
+                // fighting feels weighty and keeps clear blade separation.
+                knock *= 0.55;
                 stun = 0.0;
             } else {
                 s.left = s.poise;
@@ -1968,6 +1978,16 @@ fn apply_hits(
             }
             Some(true) => stun = stun.max(crate::gear::shield::BROKEN_STAGGER),
             None => {}
+        }
+        // Enforce a crisp minimum horizontal pushback on unblocked hits so
+        // slashing sturdy enemies (zombies, armored skeletons) always creates
+        // palpable fighting separation instead of zero-pixel statue hits!
+        if !player && !lethal && guarded.is_none() && h.knock.length_squared() > 1.0 {
+            let min_push = 96.0 / heft.sqrt().max(1.0);
+            if knock.x.abs() < min_push {
+                let dir_x = if h.knock.x.abs() > 0.1 { h.knock.x.signum() } else { h.dir.x.signum() };
+                knock.x = dir_x * min_push;
+            }
         }
         let k = &mut *k;
         if stun > 0.0 {

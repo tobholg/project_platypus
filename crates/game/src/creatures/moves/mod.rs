@@ -787,7 +787,7 @@ pub fn run(
                 Act::Grab(g) => Some(g.at + g.reach * 0.35),
                 _ => None,
             }).fold(0.0f32, f32::max);
-            let stop_dist = (pk.half.x + k.body.half.x + 8.5).max(strike_reach);
+            let stop_dist = (pk.half.x + k.body.half.x + 15.0).max(strike_reach);
             let toward_dx = (pk.pos.x - pos.x) * dir.x;
             if toward_dx > -4.0
                 && toward_dx < stop_dist
