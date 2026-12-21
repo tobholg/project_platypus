@@ -2061,7 +2061,7 @@ fn build_haunted_mansion(seed: u64, cx: i32, surface: &dyn Fn(i32) -> i32) -> Si
     c.spawn(436, s5_y, Spawn::Chest);
     c.spawn(456, s5_y, Spawn::Station("crate"));
     c.spawn(480, s5_y, Spawn::Station("barrel"));
-    c.spawn(640, s5_y, Spawn::Creature("cave_spider"));
+    c.spawn(640, s5_y, Spawn::Creature("spider"));
     c.spawn(840, s5_y, Spawn::Creature("zombie_crimson"));
     c.spawn(610, m_hi, Spawn::Creature("skeleton_mage"));
 
@@ -2083,7 +2083,7 @@ fn build_haunted_mansion(seed: u64, cx: i32, surface: &dyn Fn(i32) -> i32) -> Si
     c.spawn(1300, s5_y + 128, Spawn::Chest);
     c.spawn(1220, s5_y, Spawn::Creature("armored_skeleton"));
     c.spawn(1420, s5_y + 70, Spawn::Creature("chain_wraith"));
-    c.spawn(1540, s5_y, Spawn::Creature("cave_spider"));
+    c.spawn(1540, s5_y, Spawn::Creature("spider"));
     c.marker(1320, s5_y + 8, SiteMarkerKind::Lore("manor_deep_mine"));
 
     // 5C. East Deep Shaft & Breached Cavern Drop (1688..2160) — links up to Cathedral & down to Caverns!
