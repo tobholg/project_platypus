@@ -429,12 +429,19 @@ fn hunt(
             }
         };
         let mut move_x: f32 = match (&h.close, target) {
-            // On foot at it: up to `keep` off, its weapon's combo when near.
+            // On foot at it: up to `ideal_keep` off (scaled to actual weapon
+            // reach so swordsmen/clawers fight at proper striking distance
+            // instead of crowding onto the player), its weapon's combo when near.
             (Close::Walk { keep, jump_to_reach }, Some((t, _, th))) => {
                 let d = t - pos;
+                let min_stance = k.body.half.x + th.x + 8.5;
+                let ideal_keep = match h.attack {
+                    Attack::Swing { reach, .. } if reach > 0.0 => keep.max(reach * 0.84).min(reach - 2.0).max(min_stance),
+                    _ => keep.max(min_stance),
+                };
                 // (Far across, or out of reach above or below, and not a
                 // straight walk: the way there.)
-                if (d.x.abs() > *keep || d.y.abs() > *jump_to_reach) && (!walkable(t, th) || burrowing) {
+                if (d.x.abs() > ideal_keep || d.y.abs() > *jump_to_reach) && (!walkable(t, th) || burrowing) {
                     steer = route(&mut ways, &mut way, t - Vec2::Y * th.y);
                 }
                 // (Up at you when you're above and near; following a way,
@@ -494,18 +501,20 @@ fn hunt(
                     m.side = if pack.is_some_and(|p| p.rank % 2 == 1) { -came } else { came };
                 }
                 let far = flanks.then_some(m.side);
+                let backed_to_wall = (d.x > 0.0 && contacts.wall_left) || (d.x < 0.0 && contacts.wall_right);
+                let crowd_dist = (ideal_keep - 3.5).max(min_stance - 1.0);
                 match (steer, far, hold) {
-                    // (Swinging, it comes on in to where it keeps, then
-                    // stands its ground.)
-                    _ if swinging => if d.x.abs() > *keep && d.y.abs() < *jump_to_reach { d.x.signum() * SWING_CLOSING } else { 0.0 },
+                    // (Swinging, it comes on in to `ideal_keep`, then stands
+                    // its ground so its blade/claws land at proper reach.)
+                    _ if swinging => if d.x.abs() > ideal_keep && d.y.abs() < *jump_to_reach { d.x.signum() * SWING_CLOSING } else { 0.0 },
                     (Some(s), ..) => s.move_x,
                     (None, Some(f), _) => {
-                        let gx = t.x + f * hold.unwrap_or(keep + FLANK_PAST) - pos.x;
+                        let gx = t.x + f * hold.unwrap_or(ideal_keep + FLANK_PAST) - pos.x;
                         let wrong_side = (pos.x - t.x).signum() != f;
                         if wrong_side && d.x.abs() < VAULT && grounded {
                             jump = true;
                         }
-                        en_route = wrong_side || hold.is_some() || gx.abs() > keep * 0.5 + 4.0;
+                        en_route = wrong_side || hold.is_some() || gx.abs() > ideal_keep * 0.5 + 4.0;
                         if gx.abs() < 4.0 { 0.0 } else { gx.signum() }
                     }
                     (None, None, Some(back)) => {
@@ -517,9 +526,13 @@ fn hunt(
                     (None, None, None) if out.is_some() => out.unwrap_or(0.0),
                     // (Jumping at you: toward you, to come down where you are.)
                     (None, None, None) if reaching && !grounded => d.x.signum(),
-                    // Too crowded inside melee stance: ease back a half-step to keep blade/claw reach!
-                    (None, None, None) if d.x.abs() < (k.body.half.x + th.x + 5.0).min((*keep - 1.5).max(10.0)) && d.y.abs() < *jump_to_reach => -d.x.signum() * 0.55,
-                    (None, None, None) if d.x.abs() <= *keep => 0.0,
+                    // Too crowded inside weapon reach: smoothly backstep into
+                    // proper fighting stance (unless backed against a wall).
+                    (None, None, None) if !backed_to_wall && d.x.abs() < crowd_dist && d.y.abs() < *jump_to_reach => {
+                        let away = if d.x.abs() > 0.25 { -d.x.signum() } else { -k.loco.facing };
+                        away * 0.65
+                    }
+                    (None, None, None) if d.x.abs() <= ideal_keep => 0.0,
                     (None, None, None) => d.x.signum(),
                 }
             }
@@ -584,7 +597,7 @@ fn hunt(
             // jinking side to side; now and then a tell (it draws back and
             // up), then a dash along the line it had at the tell's end, on
             // past where it was, and back up round.
-            (Close::Swoop { hover, dive_time, dive_every }, Some((t, ..))) => {
+            (Close::Swoop { hover, dive_time, dive_every }, Some((t, _, th))) => {
                 // (Knocked out of a dive (a parry): the dive's over, the next
                 // a while off.)
                 if k.loco.state == platypus_physics::MoveState::Stunned && tick < m.dive_until {
@@ -599,7 +612,14 @@ fn hunt(
                         if m.aim == Vec2::ZERO {
                             m.aim = (t - pos).normalize_or(Vec2::NEG_Y);
                         }
-                        m.aim
+                        // Once a swoop closes right onto the quarry, peel smoothly
+                        // up and away instead of hovering stuck on top of the player!
+                        if pos.distance(t) < k.body.half.x + th.x + 7.5 {
+                            m.dive_until = tick;
+                            ((pos - t).normalize_or(Vec2::Y) + Vec2::Y * 0.9).normalize_or_zero()
+                        } else {
+                            m.aim
+                        }
                     }
                 } else if tick >= m.next {
                     m.windup_until = tick + ticks(SWOOP_TELL);
@@ -650,7 +670,17 @@ fn hunt(
                         let mut mx = 0.0;
                         if grounded && tick >= m.next {
                             let dir = match (target, steer) {
-                                (Some((t, ..)), _) => (t.x - pos.x).signum(),
+                                (Some((t, _, th)), _) => {
+                                    // Aim to land cleanly in front of the player rather
+                                    // than dead-center on top of their body.
+                                    let stand = k.body.half.x + th.x + 6.5;
+                                    let dx = t.x - pos.x;
+                                    if dx.abs() < stand * 0.78 {
+                                        if dx.abs() > 0.25 { -dx.signum() * 0.55 } else { -k.loco.facing * 0.55 }
+                                    } else {
+                                        dx.signum()
+                                    }
+                                }
                                 // (Idle: a hop now and then, either way.)
                                 (None, _) if unit(&sim, id, 4) < 0.3 => {
                                     if unit(&sim, id, 5) < 0.5 {
@@ -670,12 +700,17 @@ fn hunt(
                             let every = if target.is_some() { *every } else { every * 2.5 };
                             m.next = tick + ticks(every * (0.7 + 0.6 * unit(&sim, id, 6)));
                         }
-                        // (Airborne, it steers at what it's after, to come
-                        // down on it; else it keeps going the way it hopped.)
+                        // (Airborne, steer toward the front edge of the quarry so
+                        // slimes/mimics strike at body's edge instead of homing dead
+                        // onto the player's torso.)
                         match target {
                             _ if grounded => mx,
-                            Some((t, ..)) if (t.x - pos.x).abs() > 3.0 => (t.x - pos.x).signum(),
-                            Some(_) => 0.0,
+                            Some((t, _, th)) => {
+                                let stand = k.body.half.x + th.x + 6.0;
+                                let side = if pos.x >= t.x { 1.0 } else { -1.0 };
+                                let gx = t.x + side * stand - pos.x;
+                                if gx.abs() > 3.5 { gx.signum() } else { 0.0 }
+                            }
                             None => c.0.move_x,
                         }
                     }
@@ -704,15 +739,18 @@ fn hunt(
                         move_y = s.move_y;
                     }
                 }
+                let ideal_keep = keep.max(k.body.half.x + th.x + 7.5);
                 let clinging = k.loco.clinging();
                 // (On a ceiling, near enough across that it would go no
                 // nearer (its `keep`): it lets go, down at you.)
-                let over_you = clinging == Some(Vec2::Y) && d.y < 0.0 && d.x.abs() < keep.max(12.0) + 4.0;
-                let near = d.length() < *pounce_range;
+                let over_you = clinging == Some(Vec2::Y) && d.y < 0.0 && d.x.abs() < ideal_keep + 4.0;
+                // Only pounce when at true pounce range (not already crowded on top of the player).
+                let near = d.length() < *pounce_range && d.x.abs() >= ideal_keep * 0.85;
                 if tick >= m.next && (over_you || (near && (grounded || clinging.is_some()))) {
                     jump = true;
                     m.next = tick + ticks(pounce_every * (0.7 + 0.6 * unit(&sim, id, 1)));
                 }
+                let backed_to_wall = (d.x > 0.0 && contacts.wall_left) || (d.x < 0.0 && contacts.wall_right);
                 let mx = match (steer, hold) {
                     (Some(s), _) => s.move_x,
                     // (Skirmishing, not its turn: waiting `back` off on its
@@ -723,7 +761,11 @@ fn hunt(
                         let gx = t.x + side * back - pos.x;
                         if gx.abs() < 6.0 { 0.0 } else { gx.signum() }
                     }
-                    (None, _) if d.x.abs() > *keep => d.x.signum(),
+                    (None, _) if clinging.is_none() && !backed_to_wall && d.x.abs() < ideal_keep - 3.5 && d.y.abs() < 26.0 => {
+                        let away = if d.x.abs() > 0.25 { -d.x.signum() } else { -k.loco.facing };
+                        away * 0.55
+                    }
+                    (None, _) if d.x.abs() > ideal_keep => d.x.signum(),
                     (None, _) => 0.0,
                 };
                 // (Scurrying: a dart, a freeze, a dart. Not up close: there

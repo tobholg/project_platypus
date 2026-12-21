@@ -701,7 +701,15 @@ fn separate_creatures(
             Has<player::LocalPlayer>,
             Option<&crate::combat::Invulnerable>,
         ),
-        Without<Dormant>,
+        (
+            With<Creature>,
+            Without<Dormant>,
+            Without<Disguised>,
+            Without<crate::hands::corpses::Corpse>,
+            Without<body::rise::Pile>,
+            Without<body::rise::Assembling>,
+            Without<body::emerge::Emerging>,
+        ),
     >,
 ) {
     let grid = WorldGrid(&sim.world);
@@ -755,16 +763,27 @@ fn separate_creatures(
             if (a.player && b.team != Team::Enemy) || (b.player && a.team != Team::Enemy) {
                 continue;
             }
-            // Only separate when torsos overlap vertically (jumping over heads stays completely free!).
+            // Only separate horizontally when bodies overlap vertically, keeping
+            // player jumping cleanly over enemy heads 100% free! If a hostile
+            // enemy drops onto the player's shoulders/head, slide it cleanly off
+            // to the side so it never perches or falls dead-center onto you.
             let dy = (a.pos.y - b.pos.y).abs();
-            let max_y = (a.half.y + b.half.y) * 0.80;
-            if dy >= max_y {
-                continue;
-            }
+            let a_above_b = (a.pos.y - a.half.y) >= (b.pos.y + b.half.y - 3.5);
+            let b_above_a = (b.pos.y - b.half.y) >= (a.pos.y + a.half.y - 3.5);
             let player_vs_enemy = (a.player && b.team == Team::Enemy) || (b.player && a.team == Team::Enemy);
             let both_enemies = a.team == Team::Enemy && b.team == Team::Enemy;
             let both_friendly = !a.player && !b.player && a.team != Team::Enemy && b.team != Team::Enemy;
             if !player_vs_enemy && !both_enemies && !both_friendly {
+                continue;
+            }
+            let enemy_on_player_head = player_vs_enemy
+                && ((a.player && b_above_a) || (b.player && a_above_b))
+                && dy < (a.half.y + b.half.y + 3.0);
+            if (a_above_b || b_above_a) && !enemy_on_player_head {
+                continue;
+            }
+            let max_y = (a.half.y + b.half.y) * 0.92;
+            if dy >= max_y && !enemy_on_player_head {
                 continue;
             }
 
@@ -783,29 +802,28 @@ fn separate_creatures(
                 -1.0
             };
 
-            // Forward-lean-aware visual spacing: hunched/forward-leaning enemies
-            // (like zombies whose heads & shoulders project ~10px ahead of their
-            // narrow physics box) get extra front clearance so they clash right
-            // in front of the player's sword guard instead of leaning into them!
+            // Forward-lean-aware visual spacing: keeps enemies cleanly in front
+            // of the player's blade guard (~17.5–19.5 cells for humanoids, ~16
+            // cells for small critters) so sprites, weapons, and hunched heads
+            // never overlap onto the player's torso.
             let visual_front = |e: &Entry, toward_other: f32| -> f32 {
                 if e.player {
-                    e.half.x + 2.5
+                    e.half.x + 3.0
                 } else {
                     let facing_other = e.facing * toward_other > 0.0;
-                    let hunched = e.half.x <= 5.0 && e.half.y <= 11.0;
-                    if facing_other && hunched {
-                        e.half.x + 6.0
-                    } else if facing_other {
-                        (e.half.x * 1.55).max(8.5)
+                    if facing_other {
+                        (e.half.x + 5.5).max(e.half.x * 1.55)
                     } else {
-                        e.half.x + 2.0
+                        e.half.x + 2.5
                     }
                 }
             };
-            let spacing = if player_vs_enemy {
+            let spacing = if enemy_on_player_head {
+                a.half.x + b.half.x + 4.0
+            } else if player_vs_enemy {
                 visual_front(a, sign) + visual_front(b, -sign)
             } else if both_enemies {
-                (a.half.x + b.half.x) * 1.15 + 2.0
+                (a.half.x + b.half.x) * 1.25 + 2.5
             } else {
                 (a.half.x + b.half.x) * 0.85
             };
@@ -814,7 +832,10 @@ fn separate_creatures(
             }
 
             let pen = spacing - abs_dx;
-            let (wa, wb, stiffness, max_step) = if player_vs_enemy {
+            let (wa, wb, stiffness, max_step) = if enemy_on_player_head {
+                // Slide enemy off the player's head without jerking the player.
+                if a.player { (0.0, 1.0, 0.75, 7.0) } else { (1.0, 0.0, 0.75, 7.0) }
+            } else if player_vs_enemy {
                 // Motion-aware resistance: neither the player nor enemies can
                 // bulldoze each other across the room! Whoever is actively
                 // walking into the other takes the brunt of the stop, while
@@ -832,17 +853,17 @@ fn separate_creatures(
                     (0.0, 1.0)
                 } else if p_pushing && !e_pushing {
                     // Player walking into enemy: stop the player cleanly (no bulldozing!).
-                    (0.82, 0.18)
+                    (0.84, 0.16)
                 } else if e_pushing && !p_pushing {
-                    // Enemy rushing into player: hold ground and push enemy back.
-                    (0.14, 0.86)
+                    // Enemy rushing into player: hold ground and stop/push enemy back.
+                    (0.10, 0.90)
                 } else {
                     // Mutual clash or idle overlap: balanced 50/50 stance separation.
                     (0.50, 0.50)
                 };
-                if a.player { (wp, we, 0.72, 4.5) } else { (we, wp, 0.72, 4.5) }
+                if a.player { (wp, we, 0.88, 10.0) } else { (we, wp, 0.88, 10.0) }
             } else if both_enemies {
-                (0.5, 0.5, 0.35, 2.5)
+                (0.5, 0.5, 0.42, 3.0)
             } else {
                 (0.5, 0.5, 0.15, 1.5)
             };
@@ -852,8 +873,8 @@ fn separate_creatures(
             dx_push[j] += sign * step * wb;
 
             // Clamp inward horizontal velocity on BOTH sides in player-vs-enemy
-            // contact so neither can walk-bulldoze the other across the floor!
-            if player_vs_enemy {
+            // contact so neither can walk-bulldoze or lunge-tunnel through!
+            if player_vs_enemy && !enemy_on_player_head {
                 if sign > 0.0 {
                     block_right[i] = true;
                     block_left[j] = true;
@@ -864,24 +885,24 @@ fn separate_creatures(
             }
 
             let rel_v = (b.vel.x - a.vel.x) * sign;
-            let v_sep = (pen * 14.0 + (-rel_v).max(0.0) * 0.65).min(165.0);
+            let v_sep = (pen * 16.0 + (-rel_v).max(0.0) * 0.75).min(210.0);
             vx_push[i] -= sign * v_sep * wa;
             vx_push[j] += sign * v_sep * wb;
         }
     }
 
     for (idx, item) in list.iter().enumerate() {
-        let pdx = dx_push[idx].clamp(-4.8, 4.8);
-        let pvx = vx_push[idx].clamp(-170.0, 170.0);
+        let pdx = dx_push[idx].clamp(-10.5, 10.5);
+        let pvx = vx_push[idx].clamp(-210.0, 210.0);
         if pdx.abs() < 0.01 && pvx.abs() < 0.5 && !block_left[idx] && !block_right[idx] {
             continue;
         }
         let Ok((_, mut k, ..)) = q.get_mut(item.e) else { continue };
         if block_right[idx] && k.body.vel.x > 0.0 {
-            k.body.vel.x *= 0.12;
+            k.body.vel.x = 0.0;
         }
         if block_left[idx] && k.body.vel.x < 0.0 {
-            k.body.vel.x *= 0.12;
+            k.body.vel.x = 0.0;
         }
         if pdx.abs() >= 0.01 {
             let next_pos = Vec2::new(k.body.pos.x + pdx, k.body.pos.y);

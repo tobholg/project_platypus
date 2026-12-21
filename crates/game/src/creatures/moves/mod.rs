@@ -778,16 +778,25 @@ pub fn run(
             let target = rear.target;
             *rear = Pose { target, ..Pose::blend(&d.from, to, w, p.tremble, d.t) };
         }
-        // A strike, live (plus lunge stopping so lunging enemies clash cleanly
-        // in front of your guard instead of ghosting onto your torso!).
+        // A strike, live (plus reach-aware lunge stopping so lunging enemies
+        // clash cleanly at their strike reach instead of ghosting onto your torso!).
         let lunging = p.acts.iter().any(|a| matches!(a, Act::Lunge { .. }));
-        if lunging
-            && let Some(pk) = &target
-            && (pk.pos.x - pos.x).abs() < pk.half.x + k.body.half.x + 2.5
-            && (pk.pos.y - pos.y).abs() < pk.half.y + k.body.half.y
-            && k.body.vel.x * dir.x > 35.0
-        {
-            k.body.vel.x = dir.x * 24.0;
+        if lunging && let Some(pk) = &target {
+            let strike_reach = p.acts.iter().filter_map(|a| match a {
+                Act::Strike(s) => Some(s.at + s.reach * 0.45),
+                Act::Grab(g) => Some(g.at + g.reach * 0.35),
+                _ => None,
+            }).fold(0.0f32, f32::max);
+            let stop_dist = (pk.half.x + k.body.half.x + 8.5).max(strike_reach);
+            let toward_dx = (pk.pos.x - pos.x) * dir.x;
+            if toward_dx > -4.0
+                && toward_dx < stop_dist
+                && (pk.pos.y - pos.y).abs() < pk.half.y + k.body.half.y + 8.0
+                && k.body.vel.x * dir.x > 0.0
+            {
+                // Hard-stop lunge right at strike distance (gentle rebound if already inside).
+                k.body.vel.x = if toward_dx < stop_dist - 2.0 { -dir.x * 24.0 } else { 0.0 };
+            }
         }
         for act in &p.acts {
             match act {

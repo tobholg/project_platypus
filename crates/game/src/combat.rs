@@ -1474,8 +1474,28 @@ fn swing(
             let up = (mv.hop - k.body.vel.y).max(0.0) * (mv.hop > 0.0) as u8 as f32;
             // (Forward as much as it's aimed level; aimed up, a little lift.)
             let a = s.aim.to_radians();
-            let (forward, lift) = (mv.lunge * a.cos().max(0.3), mv.lunge * a.sin().max(0.0) * LUNGE_LIFT);
-            recoil.write(Recoil { who: me, add: Vec2::new(dir(s.aim).x.signum() * forward, up + lift), pogo: None, dive: None });
+            let swing_dir = dir(s.aim).x.signum();
+            // For enemy swings, taper forward weapon lunge to 0 when already at
+            // fighting clearance of a target so sword/claw combos never shove
+            // enemies onto the player's body!
+            let mut lunge_scale = 1.0f32;
+            if team == Some(&Team::Enemy) && mv.lunge > 0.0 {
+                for (te, tk, tteam, ..) in &targets {
+                    if te == me || tteam.is_some_and(|tt| Team::Enemy.allied(*tt)) {
+                        continue;
+                    }
+                    let dx = (tk.body.pos.x - k.body.pos.x) * swing_dir;
+                    let dy = (tk.body.pos.y - k.body.pos.y).abs();
+                    if dx > -4.0 && dy < k.body.half.y + tk.body.half.y + 16.0 {
+                        let min_gap = k.body.half.x + tk.body.half.x + 10.5;
+                        lunge_scale = lunge_scale.min(((dx - min_gap) / 14.0).clamp(0.0, 1.0));
+                    }
+                }
+            }
+            let (forward, lift) = (mv.lunge * lunge_scale * a.cos().max(0.3), mv.lunge * lunge_scale * a.sin().max(0.0) * LUNGE_LIFT);
+            if forward > 0.5 || up + lift > 0.5 {
+                recoil.write(Recoil { who: me, add: Vec2::new(swing_dir * forward, up + lift), pogo: None, dive: None });
+            }
         }
         // An up strike in the air lifts you a little: once till you land
         // (strike after strike would hold you up).

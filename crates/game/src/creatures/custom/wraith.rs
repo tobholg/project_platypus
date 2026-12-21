@@ -123,7 +123,7 @@ const CHAIN_FALL: f32 = 260.0;
 /// rock), hovering this high over them.
 const AGGRO: f32 = 440.0;
 const DRIFT: f32 = 88.0;
-const HOVER: f32 = 20.0;
+const HOVER: f32 = 12.0;
 /// The whip: spun this long (s), lashed out in this long; a hook drags in
 /// this fast, for at most this long; the rake; then it waits this long.
 const SPIN: f32 = 0.48;
@@ -133,7 +133,7 @@ const RAKE: f32 = 0.38;
 const WHIP_EVERY: f32 = 2.0;
 /// The whirl: its tell, its sweep (turns, the chains' reach), then a wait.
 const WHIRL: f32 = 0.36;
-const SWEEP: (f32, f32, f32) = (0.85, 2.0, 44.0);
+const SWEEP: (f32, f32, f32) = (0.85, 2.0, 48.0);
 const SWEEP_EVERY: f32 = 2.5;
 /// Its blows: the rake (frost), the sweep.
 const RAKE_HIT: f32 = 28.0;
@@ -232,9 +232,41 @@ fn watery(sim: &SimWorld, pos: Vec2, half: Vec2) -> bool {
     })
 }
 
-/// Which of `pts` is in the box round `pos` (a little more than `half`).
+/// Whether any link segment in `pts` intersects the box round `pos` (expanded
+/// slightly by 2 cells so fast-extending chains never skip over a target
+/// between discrete link samples).
 fn touches(pts: &[Vec2], pos: Vec2, half: Vec2) -> bool {
-    pts.iter().any(|p| ((*p - pos).abs() - half).max_element() <= 1.5)
+    let ext = half + Vec2::splat(2.0);
+    let in_box = |p: Vec2| ((p - pos).abs() - ext).max_element() <= 0.0;
+    if pts.iter().any(|&p| in_box(p)) {
+        return true;
+    }
+    pts.windows(2).any(|seg| {
+        let (a, b) = (seg[0], seg[1]);
+        // Slab intersection of segment a..b against AABB [pos - ext, pos + ext].
+        let d = b - a;
+        let (mut tmin, mut tmax) = (0.0f32, 1.0f32);
+        for axis in 0..2 {
+            let (orig, dir, lo, hi) = (a[axis], d[axis], pos[axis] - ext[axis], pos[axis] + ext[axis]);
+            if dir.abs() < 1e-6 {
+                if orig < lo || orig > hi {
+                    return false;
+                }
+            } else {
+                let mut t1 = (lo - orig) / dir;
+                let mut t2 = (hi - orig) / dir;
+                if t1 > t2 {
+                    std::mem::swap(&mut t1, &mut t2);
+                }
+                tmin = tmin.max(t1);
+                tmax = tmax.min(t2);
+                if tmin > tmax {
+                    return false;
+                }
+            }
+        }
+        true
+    })
 }
 
 /// A hanging chain swings: links fall and trail, held at the wrist.
@@ -398,16 +430,32 @@ fn think(
                     sounds.write(crate::sound::PlaySound::at("clank", pos).pitch(0.8 + t).volume(0.5));
                 }
                 next = if t + DT >= SPIN {
-                    let aim = target.map_or(Vec2::X * face, |(_, tp, _)| (tp - pos).normalize_or(Vec2::X * face));
+                    // Lock the target's exact position at the moment the tell ends
+                    // (aimed directly from the live lash wrist when extending, so
+                    // height differences & raised-arm offsets never shoot over
+                    // the player's head!).
+                    let goal = target.map_or(pos + Vec2::X * face * w.reach, |(_, tp, _)| tp);
                     sounds.write(crate::sound::PlaySound::at("swing_heavy", pos).pitch(0.7));
-                    Doing::Lash(0.0, aim)
+                    Doing::Lash(0.0, goal)
                 } else {
                     Doing::Spin(t + DT)
                 };
             }
-            Doing::Lash(t, aim) => {
+            Doing::Lash(t, goal) => {
                 anim.play("lash");
-                next = if t + DT >= LASH { Doing::Drift } else { Doing::Lash(t + DT, aim) };
+                let nt = t + DT;
+                // Lay out the chain from the live wrist straight through `goal`
+                // BEFORE testing contact so full-reach extension is always checked.
+                let [front, _] = hands_at(&anim, &me, Doing::Lash(nt, goal));
+                let aim = (goal - front).normalize_or(Vec2::X * face);
+                let f = (nt / LASH).min(1.0);
+                let reach = w.reach * (1.0 - (1.0 - f) * (1.0 - f));
+                let side = aim.perp();
+                lay(&mut w.chains[0], |i| {
+                    let u = i as f32 / (LINKS - 1) as f32;
+                    front + aim * reach * u + side * (u * 9.0 - nt * 40.0).sin() * 2.4 * (1.0 - f)
+                });
+                next = if nt >= LASH { Doing::Drift } else { Doing::Lash(nt, goal) };
                 // Hooked: whoever it reaches.
                 if let Some((who, tp, th)) = target
                     && touches(&w.chains[0].pts, tp, th)
@@ -416,7 +464,7 @@ fn think(
                     // past it.)
                     sounds.write(crate::sound::PlaySound::at("clank", tp).pitch(0.6).volume(1.0));
                     next = Doing::Pull(0.0, who);
-                } else if t + DT >= LASH {
+                } else if nt >= LASH {
                     w.whip_ready = WHIP_EVERY;
                 }
             }
@@ -545,13 +593,14 @@ fn think(
                 lay(&mut w.chains[0], |i| front + Vec2::from_angle(a - i as f32 * 0.05) * (i as f32 / (LINKS - 1) as f32) * 30.0);
                 swing(&mut w.chains[1], back);
             }
-            Doing::Lash(t, aim) => {
+            Doing::Lash(t, goal) => {
+                let aim = (goal - front).normalize_or(Vec2::X * face);
                 let f = (t / LASH).min(1.0);
                 let reach = w.reach * (1.0 - (1.0 - f) * (1.0 - f));
                 let side = aim.perp();
                 lay(&mut w.chains[0], |i| {
                     let u = i as f32 / (LINKS - 1) as f32;
-                    front + aim * reach * u + side * (u * 9.0 - t * 40.0).sin() * 3.0 * (1.0 - f)
+                    front + aim * reach * u + side * (u * 9.0 - t * 40.0).sin() * 2.4 * (1.0 - f)
                 });
                 swing(&mut w.chains[1], back);
             }
