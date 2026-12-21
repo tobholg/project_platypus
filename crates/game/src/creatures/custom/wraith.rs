@@ -661,7 +661,7 @@ fn draw(
     mut canvas: ResMut<ChainCanvas>,
     mut images: ResMut<Assets<Image>>,
     camera: Query<(&GlobalTransform, &ChunkLoader), With<MainCamera>>,
-    wraiths: Query<&Wraith, Without<crate::creatures::Shrouded>>,
+    wraiths: Query<&Wraith>,
     mut sprites: CanvasSprites,
 ) {
     let Ok((cam, loader)) = camera.single() else { return };

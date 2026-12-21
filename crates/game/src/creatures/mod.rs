@@ -67,7 +67,6 @@ impl Plugin for CreaturesPlugin {
             .add_systems(FixedUpdate, body::rise::seek.after(brain::BrainSet).before(move_creatures))
             .add_systems(FixedUpdate, (body::elements::struck, body::elements::zapped, blasted, pelted).after(TickSet::Cells))
             .add_systems(PostUpdate, interpolate.before(TransformSystems::Propagate))
-            .add_systems(PostUpdate, shroud_creatures.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
             .add_systems(Update, (body::rise::assemble, body::rise::tint_waking))
             .add_systems(PreUpdate, dormancy)
             .add_systems(Update, body::tumble::spin.before(body::animation::animate))
@@ -107,56 +106,6 @@ const DORMANT_FAR: f32 = 1_400.0;
 /// (`hunter`), no touch; its own code says when it's itself.
 #[derive(Component)]
 pub struct Disguised;
-
-/// Currently hidden behind the player's line-of-sight darkness shroud (e.g.,
-/// inside a sealed room behind a closed door or rock wall). Hiding the whole
-/// entity hierarchy prevents long swords, staves, limbs, alert marks, and
-/// procedural chains/halberds from poking visibly into lit hallways!
-#[derive(Component)]
-pub struct Shrouded {
-    hid_vis: bool,
-}
-
-#[allow(clippy::type_complexity)]
-fn shroud_creatures(
-    mut commands: Commands,
-    shroud: Res<crate::light::VisibilityShroud>,
-    mut q: Query<
-        (Entity, &Kinematics, &mut Visibility, Option<&Shrouded>),
-        (
-            With<Creature>,
-            Without<player::LocalPlayer>,
-            Without<body::rise::Assembling>,
-            Without<body::emerge::Emerging>,
-            Without<Disguised>,
-        ),
-    >,
-) {
-    for (e, k, mut vis, shrouded) in &mut q {
-        let p = k.body.pos;
-        let hy = k.body.half.y * 0.65;
-        let v = shroud
-            .at(p)
-            .max(shroud.at(Vec2::new(p.x, p.y + hy)))
-            .max(shroud.at(Vec2::new(p.x, p.y - hy)));
-        match shrouded {
-            None if v < 0.08 => {
-                let hid_vis = *vis != Visibility::Hidden;
-                if hid_vis {
-                    *vis = Visibility::Hidden;
-                }
-                commands.entity(e).insert(Shrouded { hid_vis });
-            }
-            Some(s) if v >= 0.10 => {
-                if s.hid_vis {
-                    *vis = Visibility::Inherited;
-                }
-                commands.entity(e).remove::<Shrouded>();
-            }
-            _ => {}
-        }
-    }
-}
 
 /// Goes through rock and everything (a wraith): it moves as its velocity
 /// says, no gravity, nothing in the way (its own code steers it).

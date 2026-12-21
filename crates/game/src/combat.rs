@@ -2057,6 +2057,8 @@ fn draw(
     mut commands: Commands,
     weapons: Option<Res<Weapons>>,
     lights: Res<crate::light::LightSettings>,
+    sim: Res<SimWorld>,
+    shroud: Res<crate::light::VisibilityShroud>,
     holders: Query<Holder>,
     mut sprites: Query<(&mut Sprite, &mut Transform, &mut Visibility, Option<&mut crate::light::torch::Flame>), With<WeaponSprite>>,
     items: Option<Res<crate::hands::items::Items>>,
@@ -2164,8 +2166,19 @@ fn draw(
         } else {
             sp.color = Color::WHITE;
         }
+        // If an enemy's body is completely unseen inside a shrouded room and its
+        // held weapon would physically pierce through a closed door or solid wall
+        // into the lit side, hide the weapon sprite so swords don't clip through
+        // closed doors. In open air (e.g. peeking around a cave corner), both the
+        // body and weapon stay visible and are shaded smoothly per-pixel by Z_LIGHT.
+        let weapon_pos = k.body.pos + local.truncate() + dir * thrust + guard_offset.truncate();
+        let weapon_tip = weapon_pos + dir * 36.0;
+        let hidden_weapon = !is_player
+            && shroud.at(k.body.pos) < 0.08
+            && shroud.at(k.body.pos + Vec2::Y * (k.body.half.y * 0.6)) < 0.08
+            && !crate::creatures::moves::unwalled(&sim, k.body.pos, weapon_tip);
         tf.translation = local + (dir * thrust).extend(0.03) + guard_offset;
-        *vis = Visibility::Inherited;
+        *vis = if hidden_weapon { Visibility::Hidden } else { Visibility::Inherited };
         if let Held::Pointer(i) = w
             && let Some(tip) = weapons.pointers[i].0.tip
         {

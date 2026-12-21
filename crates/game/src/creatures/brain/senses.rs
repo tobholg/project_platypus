@@ -249,6 +249,7 @@ pub fn perceive(
     mut blasts: MessageReader<crate::fx::Explosion>,
     mut landed: MessageReader<crate::creatures::Landed>,
     display: Res<crate::display::Display>,
+    shroud: Res<crate::light::VisibilityShroud>,
     mut exposure: ResMut<Exposure>,
     blind: Query<(), With<crate::creatures::body::wounds::Blind>>,
 ) {
@@ -449,9 +450,11 @@ pub fn perceive(
             info!("alert: {e:?} {was:?} → {:?} at {:?}", a.wary, a.last.round());
         }
         // Its mark: "?" suspicious or searching, "!" just begun hunting.
-        // (Only with the option on: `display.rs`.)
+        // (Only with the option on: `display.rs`, and never floating over an
+        // unseen shrouded room since `MARK_Z` draws above `Z_LIGHT`.)
+        let visible_mark = shroud.at(pos).max(shroud.at(pos + Vec2::Y * k.body.half.y)) >= 0.15;
         let text = match a.wary {
-            _ if !display.alert_marks => None,
+            _ if !display.alert_marks || !visible_mark => None,
             Wary::Suspicious | Wary::Searching => Some("?"),
             Wary::Hunting if a.shout > 0.0 => Some("!"),
             _ => None,
