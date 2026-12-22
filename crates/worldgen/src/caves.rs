@@ -369,6 +369,13 @@ pub struct Ground<'a> {
     pub seas: &'a [Sea],
 }
 
+/// Planned water chambers. Ordinary flooded tunnels have no basin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Basin {
+    Lake,
+    Sea,
+}
+
 /// An underground sea: a vast basin in the lower caverns, three quarters
 /// water (its stretch's table is its own), a ragged air gap under its
 /// roof. A flatter floor with ribs of rock rising off it, a domed roof,
@@ -1277,7 +1284,7 @@ impl Caves {
     pub fn at(&self, x: i32, y: i32) -> Option<Open> {
         // (A great hall's or a sea's open space, whatever else is planned
         // there.)
-        if self.lake_at(x as f32, y as f32) {
+        if self.basin_at(x as f32, y as f32).is_some() {
             return Some(Open::Air);
         }
         let (cx, cy) = (x.div_euclid(CHUNK), y.div_euclid(CHUNK));
@@ -1405,16 +1412,21 @@ impl Caves {
         None
     }
 
-    fn lake_at(&self, x: f32, y: f32) -> bool {
-        self.halls.iter().any(|h| h.holds(x, y, &self.rim))
-            || self.seas.iter().any(|s| (s.x - x).abs() < 1.6 * s.rx && s.holds(x, y, &self.rim))
+    pub(crate) fn basin_at(&self, x: f32, y: f32) -> Option<Basin> {
+        if self.halls.iter().any(|h| h.holds(x, y, &self.rim)) {
+            Some(Basin::Lake)
+        } else if self.seas.iter().any(|s| (s.x - x).abs() < 1.6 * s.rx && s.holds(x, y, &self.rim)) {
+            Some(Basin::Sea)
+        } else {
+            None
+        }
     }
 
     /// Share the outline with the playable room. The small overlap
     /// carries the cut through the irregular silhouette at tunnel mouths.
     pub(crate) fn rear_opening(&self, x: i32, y: i32, open_rooms: &[bool]) -> bool {
         let (u, v) = (x as f32, y as f32);
-        if self.lake_at(u, v) {
+        if self.basin_at(u, v).is_some() {
             return true;
         }
         self.chambers_in(x.div_euclid(CHUNK), y.div_euclid(CHUNK)).iter().any(|&i| {

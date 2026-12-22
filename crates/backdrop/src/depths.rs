@@ -2,7 +2,9 @@
 //! (rows down). The distance is opaque, the two nearer planes cut away.
 //! Glowing detail is composited into the scenery before the visibility pass.
 
+mod basins;
 mod caldera;
+mod karst;
 mod vault;
 
 use crate::{Rgb, Rock, bayer, fbm2, hash, mix, noise1, noise2, rgb, scale};
@@ -74,22 +76,24 @@ pub fn band_tile(band: &Band, k: usize, x0: i64, y0: i64, w: usize, h: usize, se
     // of cells. Change its stone formations as the camera enters a new
     // region, even when the world X hardly changes.
     let salt = match band.name {
-        "deep" => 0, "dirt" => 37, "stone" => 9, "ice" => 103,
+        "mine" | "deep" => 0, "lake" => 106, "sea" => 189, "dirt" => 37, "stone" => 9, "ice" => 103,
         "fungal" => 59, "crystal" => 11, "underworld" => 85, _ => 31,
     };
     let region = seed.wrapping_add(0xde9 + salt);
     let s = region.wrapping_add(k as u64 * 7919);
     let mut out = vec![0u8; w * h * 4];
     let mut lit = vec![0u8; w * h * 4];
-    if k < 2 || band.name == "underworld" {
+    if k < 2 || matches!(band.name, "underworld" | "deep" | "lake" | "sea") {
         for yi in 0..h {
             let y = y0 + yi as i64;
             for xi in 0..w {
                 let x = x0 + xi as i64;
-                let colour = if band.name == "underworld" {
-                    caldera::pixel(k, x, y, s).map(|c| (c, 1.0))
-                } else {
-                    vault::vault(band, x, y, region ^ 931, k == 0)
+                let colour = match band.name {
+                    "underworld" => caldera::pixel(k, x, y, s).map(|c| (c, 1.0)),
+                    "lake" | "sea" => basins::pixel(band.name == "sea", k, x, y, s),
+                    "deep" => karst::rift(k, x as f32, y as f32, s),
+                    "stone" | "dirt" => karst::limestone(band.name == "dirt", k, x as f32, y as f32, s),
+                    _ => vault::vault(band, x, y, region ^ 931, k == 0),
                 };
                 if let Some((c, alpha)) = colour {
                     write(&mut out, xi, yi, w, x, y, c, alpha);
@@ -327,8 +331,8 @@ pub fn bands() -> Vec<Band> {
         Band { name: "dirt", dark: rgb(62, 40, 28), light: rgb(150, 104, 66), rock: Rock::Strata, haze: rgb(40, 30, 26), open: 0.45, features: &[Feature::Roots], glow: rgb(0, 0, 0) },
         // Stone: grey-blue, stones, small spikes.
         Band { name: "stone", dark: rgb(52, 56, 66), light: rgb(140, 146, 158), rock: Rock::Cobble, haze: rgb(30, 34, 44), open: 0.48, features: &[Feature::Spikes], glow: rgb(0, 0, 0) },
-        // Deep: black basalt in columns; glowworms in the dark.
-        Band { name: "deep", dark: rgb(28, 30, 40), light: rgb(96, 100, 124), rock: Rock::Basalt, haze: rgb(18, 20, 30), open: 0.46, features: &[Feature::Glowworms], glow: rgb(90, 230, 220) },
+        // The Deep: tilted basalt plates and a nearly black abyss.
+        Band { name: "deep", dark: rgb(28, 30, 40), light: rgb(96, 100, 124), rock: Rock::Basalt, haze: rgb(18, 20, 30), open: 0.46, features: &[], glow: rgb(0, 0, 0) },
         // The underworld has its own skyline and molten shoreline.
         Band { name: "underworld", dark: rgb(46, 22, 20), light: rgb(140, 70, 50), rock: Rock::Cobble, haze: rgb(60, 20, 12), open: 0.5, features: &[], glow: rgb(255, 120, 40) },
         // Zones: fungal (teal, mushrooms), crystal (violet), toxic (moss-green), ice.
@@ -336,6 +340,10 @@ pub fn bands() -> Vec<Band> {
         Band { name: "crystal", dark: rgb(40, 34, 60), light: rgb(120, 106, 160), rock: Rock::Cobble, haze: rgb(26, 20, 44), open: 0.48, features: &[Feature::Crystals], glow: rgb(190, 120, 255) },
         Band { name: "toxic", dark: rgb(28, 44, 24), light: rgb(84, 124, 62), rock: Rock::Strata, haze: rgb(18, 32, 14), open: 0.48, features: &[Feature::Spikes, Feature::Roots], glow: rgb(120, 220, 70) },
         Band { name: "ice", dark: rgb(60, 84, 110), light: rgb(170, 206, 232), rock: Rock::Ice, haze: rgb(36, 52, 76), open: 0.48, features: &[Feature::Icicles], glow: rgb(160, 220, 255) },
+        Band { name: "lake", dark: rgb(22, 29, 34), light: rgb(86, 113, 121), rock: Rock::Cobble, haze: rgb(36, 49, 56), open: 0.64, features: &[], glow: rgb(0, 0, 0) },
+        Band { name: "sea", dark: rgb(9, 20, 24), light: rgb(55, 85, 88), rock: Rock::Basalt, haze: rgb(15, 31, 37), open: 0.88, features: &[], glow: rgb(0, 0, 0) },
+        // Reserved for a future mine site. No natural depth selects it.
+        Band { name: "mine", dark: rgb(28, 30, 40), light: rgb(96, 100, 124), rock: Rock::Basalt, haze: rgb(18, 20, 30), open: 0.46, features: &[Feature::Glowworms], glow: rgb(90, 230, 220) },
     ]
 }
 
@@ -445,6 +453,29 @@ pub fn still(band: &Band, x0: i64, y0: i64, w: usize, h: usize, torch: bool, see
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_lit_belfry_is_reserved_for_the_mine() {
+        // The old viaduct on seed 1, viewed from the ledge at (98270, 6232).
+        let bands = bands();
+        for name in ["mine", "stone", "dirt", "deep", "lake", "sea"] {
+            let band = bands.iter().find(|b| b.name == name).unwrap();
+            let (pixels, _) = band_tile(band, 1, 2444, -167, 352, 210, 1);
+            let lamps = pixels.chunks_exact(4).any(|p| p[0] > 150 && p[0] > p[2] && p[3] > 128);
+            assert_eq!(lamps, name == "mine", "{name}");
+        }
+    }
+
+    #[test]
+    fn the_water_darkens_below_the_surface_in_both_basins() {
+        for band in bands().iter().filter(|b| matches!(b.name, "lake" | "sea")) {
+            let energy = |y| {
+                let (tile, _) = band_tile(band, 0, -160, y, 320, 8, 1);
+                tile.chunks_exact(4).map(|p| p[1] as usize + p[2] as usize).sum::<usize>()
+            };
+            assert!(energy(8) > energy(80) && energy(80) > energy(170), "{}", band.name);
+        }
+    }
 
     #[test]
     fn band_tiles_join_on_both_axes_including_negative_coordinates() {

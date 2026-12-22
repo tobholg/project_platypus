@@ -136,8 +136,11 @@ checksums.
   The lighting pass reads adjacent rear cells for edge highlights, even
   across chunk boundaries. Three planes (`backdrop/src/depths.rs`) use
   absolute coordinates and confer no collision, support or light.
-  The horizon, landmarks and nearer rock scroll at 1.8, 4 and 12 %
-  horizontally and 0.7, 1.5 and 4.5 % vertically. The Underworld keeps
+  Distant, middle and near rock scroll at 1.8, 4 and 12 % horizontally
+  and 0.7, 1.5 and 4.5 % vertically on dry land. In ordinary caverns the
+  middle plane carries limestone arches. In the Deep, inclined plates
+  and occasional fossil impressions cut across the shafts. Only the
+  reserved `mine` band can draw trestles or viaducts. The Underworld keeps
   its lava falls and reflections together on the middle plane. Volcanic
   light is part of the scenery and obeys the same darkness mask.
   Below the surface transition, the light texture's alpha carries
@@ -153,6 +156,19 @@ checksums.
   To compare an untouched cave with a mined one, run
   `PLATYPUS_SCENARIO=voidlook` with and without `PLATYPUS_INTACT=1`
   at the same `PLATYPUS_SEED` and `PLATYPUS_DEPTH`.
+- `ChunkGenerator::basin_at` shares the lake hall and sea outlines with
+  terrain generation. The view includes the air over the basin. Ordinary
+  flooded tunnels keep the local geology. Horizontal parallax continues
+  across the water, but all planes share one vertical datum at the water
+  table. Three nearby columns track modest changes in the loaded water
+  level (96 cells down to 48 up). Waves move the actual crest separately.
+  Basin water fades to opaque over 280 cells of depth below the planned
+  surface. Interpolating coverage between shared chunk corners avoids
+  a visible square at a tunnel mouth. The occasional swimming silhouette
+  in a sea stays behind the lighting mask and the playable terrain.
+  For an intact scene use `PLATYPUS_SCENARIO=lakes` with
+  `PLATYPUS_LAKE_SEAS=1 PLATYPUS_LAKE_UP=28` or, for the nearest hall
+  on large seed 1, `PLATYPUS_LAKE_HALLS=1 PLATYPUS_LAKE_UP=-216`.
 - Presets (2026-09-29): `large` (196 608 × 49 152 cells, 3 072 × 768
   chunks: the game's default), `medium` (49 152 × 24 576: the reference
   world the plan's numbers are written for; the bench's;

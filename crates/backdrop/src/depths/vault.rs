@@ -14,17 +14,7 @@ pub(super) fn vault(b: &Band, x: i64, y: i64, s: u64, distant: bool) -> Option<(
     let shaft = noise1((u + v * 0.31) / 53.0, s ^ 376);
     let bloom = crate::smooth(((mist - 0.22) / 0.62).clamp(0.0, 1.0));
     let cold = match b.name {
-        "dirt" => mix(
-            rgb(34, 30, 29),
-            rgb(89, 106, 118),
-            shaft.powi(4) * (0.4 + 0.6 * bloom),
-        ),
-        "stone" => mix(
-            rgb(44, 54, 69),
-            rgb(101, 129, 147),
-            0.69 * bloom + 0.31 * shaft,
-        ),
-        "deep" => mix(
+        "mine" => mix(
             rgb(36, 35, 51),
             rgb(88, 91, 122),
             0.76 * bloom + 0.24 * shaft,
@@ -41,9 +31,7 @@ pub(super) fn vault(b: &Band, x: i64, y: i64, s: u64, distant: bool) -> Option<(
     // A succession of flooded horizons. Stagger the shelves, and lose
     // their bases and the roots of the hanging spires in horizontal fog.
     let tier = y + match b.name {
-        "deep" => 174,
-        "stone" => 119,
-        "dirt" => 98,
+        "mine" => 174,
         _ => 152,
     };
     let row = tier.div_euclid(181);
@@ -67,7 +55,7 @@ pub(super) fn vault(b: &Band, x: i64, y: i64, s: u64, distant: bool) -> Option<(
                 + lean * reach
                 + 2.6 * noise1(reach / 15.0, key ^ 47)
                 + (noise1(reach.floor() / 2.0, key) * 1.75).floor();
-            let (edge, facet) = if b.name == "deep" {
+            let (edge, facet) = if b.name == "mine" {
                 // Terraced basalt headlands behind the viaduct. Let the
                 // faces catch a little of the light coming up through fog.
                 let col = ((q + 7.0 * noise1(q / 18.0, key ^ 17)) / 11.0).floor();
@@ -102,8 +90,7 @@ pub(super) fn vault(b: &Band, x: i64, y: i64, s: u64, distant: bool) -> Option<(
     }
 
     let shift = match b.name {
-        "deep" => 150,
-        "stone" => 123,
+        "mine" => 150,
         _ => 91,
     };
     let across = x + shift + (hash(row, 2, s) * 334.0) as i64;
@@ -133,7 +120,6 @@ pub(super) fn vault(b: &Band, x: i64, y: i64, s: u64, distant: bool) -> Option<(
         alpha += (1.0 - alpha) * a;
     };
     let choice = roll(11);
-    // A thin waterfall drops from a broken ledge, vanishing into spray.
     if b.name == "crystal" {
         // A fan of translucent prisms rising out of a fault. Their
         // diamond tips and bevels catch the light on one side only.
@@ -160,7 +146,6 @@ pub(super) fn vault(b: &Band, x: i64, y: i64, s: u64, distant: bool) -> Option<(
             paint(stone, 1.0);
         }
     } else if b.name == "ice"
-        || (b.name == "stone" && choice < 0.31)
         || (0.34..0.61).contains(&choice) && b.name != "fungal"
     {
         let cut = dx + 14.0 + 0.5 * noise1(v / 9.0, s);
@@ -227,7 +212,7 @@ pub(super) fn vault(b: &Band, x: i64, y: i64, s: u64, distant: bool) -> Option<(
         } else if under >= 0.0 && (a - ((z - 12.0) * 0.06).sin() * 3.0).abs() < 2.1 + z * 0.028 {
             paint(stone, 1.0);
         }
-    } else if (choice < 0.34 || choice > 0.90) && !matches!(b.name, "dirt" | "toxic") {
+    } else if b.name == "mine" && (choice < 0.34 || choice > 0.90) {
         // The hollow causeway. The smaller upper arcade and cutwaters
         // share the same piers. Remove a whole bay in a ruined stretch.
         let a = (dx + 25.0).rem_euclid(50.0) - 25.0;
@@ -313,7 +298,7 @@ pub(super) fn vault(b: &Band, x: i64, y: i64, s: u64, distant: bool) -> Option<(
                 );
             }
         }
-    } else if choice < 0.85 {
+    } else if b.name == "mine" && choice < 0.85 {
         // The mine's old trestle. Splayed timbers, cross-bracing and a
         // slack rail rope. A cage hangs below the hoist.
         let a = (dx + 25.0).rem_euclid(50.0) - 25.0;

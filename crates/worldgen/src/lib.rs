@@ -28,6 +28,7 @@ use std::sync::{Arc, OnceLock};
 use flora::{Foliage, TreePart};
 pub use arena::ArenaGen;
 pub use biome::Biome;
+pub use caves::Basin;
 use islands::IslandCell;
 use structures::{Glyph, StructureKind};
 pub use plan::{Band, Preset, WorldPlan};
@@ -120,6 +121,12 @@ pub trait ChunkGenerator: Send + Sync {
     /// desert, tundra, jungle, swamp, mountains, ocean), if the world has
     /// biomes (the backdrops paint it).
     fn biome_hint(&self, _x: i32) -> Option<&'static str> {
+        None
+    }
+
+    /// Great hall or underground sea, including the air above the water.
+    /// The level is the first dry cell in the undisturbed basin.
+    fn basin_at(&self, _x: i32, _y: i32) -> Option<(Basin, i32)> {
         None
     }
 
@@ -3055,6 +3062,12 @@ impl ChunkGenerator for TerrainGen {
         Some(self.surface_at(x))
     }
 
+    fn basin_at(&self, x: i32, y: i32) -> Option<(Basin, i32)> {
+        let x = self.plan.wrap(x);
+        let basin = self.plan.caves.basin_at(x as f32, y as f32)?;
+        Some((basin, self.plan.water_table(x)))
+    }
+
     fn band_hint(&self, y: i32) -> Option<&'static str> {
         Some(self.plan.band_at(y).name())
     }
@@ -3471,6 +3484,23 @@ mod tests {
         }
         for sea in &g.plan.caves.seas {
             assert!(g.plan.caves.rear_opening(sea.x as i32, sea.y as i32, &g.open_rooms));
+        }
+    }
+
+    #[test]
+    fn basin_backdrop_spans_the_waterline_and_wraps_with_the_world() {
+        let g = TerrainGen::new(1, Preset::Large, &mats());
+        let caves = &g.plan.caves;
+        assert!(!caves.halls.is_empty() && !caves.seas.is_empty());
+        for (x, kind) in caves.halls.iter().map(|h| (h.x as i32, Basin::Lake))
+            .chain(caves.seas.iter().map(|s| (s.x as i32, Basin::Sea)))
+        {
+            let table = g.plan.water_table(x);
+            for offset in [-18, 0, 18] {
+                assert_eq!(g.basin_at(x, table + offset), Some((kind, table)));
+                assert_eq!(g.basin_at(x - g.plan.width, table + offset), Some((kind, table)));
+            }
+            assert_eq!(g.basin_at(x, g.surface_at(x)), None);
         }
     }
 

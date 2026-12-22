@@ -233,20 +233,25 @@ A material can have a `pattern`: a small tile of shade indices anchored to the w
   chunks. Slate splits into thin plates, basalt into columns and obsidian
   catches light in sharp flecks. The broken lip of a hole can catch a
   torch from the side.
-- **Through a breach.** Three planes move at different speeds. The
-  slowest carries ridges in mist, with stepped basalt in the Deep.
-  Viaducts, waterfalls, mine trestles, fossil ribs and fungal groves
-  cross the middle distance. Occasional broad buttresses with roots
-  and hanging growth frame the view. Real walls cover all three.
-  In the Underworld, look across a molten sea to old furnaces pouring
+- **Through a breach.** Keep ordinary caverns uninhabited. Eroded
+  limestone vaults open onto receding banks of rock, with an occasional
+  trickle of water. In the Deep, tilted slabs frame an almost black
+  drop. A few have the remains of immense ribs embedded in them.
+  Let some stretches go dark enough that the player needs the torch to
+  read the ground. A little light sinks into the rock underfoot.
+  Save trestles, hoists, causeways and belfries for dedicated mine areas.
+- **Underground water.** Great lake halls feel enclosed. The shore
+  disappears into low mist, with cold reflections below the islands
+  and glowworms high overhead. The underground sea has a much more
+  distant horizon, long stretches of open water and the occasional
+  shadow of something enormous passing below. The shadow is scenery.
+  Submerged shelves and shafts of light fall away into darkness.
+- **The Underworld.** Look across a molten sea to old furnaces pouring
   lava off the cliffs. Smoke hangs over the ridges behind them and
   slanting basalt plates break up the near shore.
-  In sight, silhouettes read against steel-blue haze, violet-grey depths,
-  pools of fungal light or ember light from below. The player can see
-  across the gap with the torch put away. Its light still matters for
-  the ground underfoot and the creatures on it. A little light sinks
-  into exposed rock, fading to black within a few cells. Zone looks (fungal,
-  toxic, crystal) take precedence over cold and depth.
+  Three planes move at different speeds behind the editable wall.
+  Great halls and seas select their own view. Elsewhere fungal, toxic
+  and crystal zones take precedence over cold and depth.
 
 ## 5. Items and inventory
 

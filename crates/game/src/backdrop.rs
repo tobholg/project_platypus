@@ -17,6 +17,8 @@
 //!   coordinates: they join up) and dropped when far. The sun, moon,
 //!   stars and twinkles are drawn over the lighting, where it's open.
 
+mod passage;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -29,6 +31,7 @@ use bevy::shader::ShaderRef;
 use bevy::sprite_render::{AlphaMode2d, Material2d, Material2dPlugin};
 use platypus_backdrop::peaks::{Look, Looks, albedo, cloud_data, cloud_sea_data, layer_data};
 use platypus_sim::{CellPos, Kind};
+use platypus_worldgen::Basin;
 
 use crate::camera::MainCamera;
 use crate::sound::synth::Rng;
@@ -1075,6 +1078,9 @@ struct UgTile {
 struct UndergroundBackdrop {
     bands: Arc<Vec<platypus_backdrop::depths::Band>>,
     weights: Vec<f32>,
+    // Retain each outgoing basin's datum during crossfades.
+    levels: Vec<Option<f32>>,
+    last_view: Option<Vec2>,
     tiles: HashMap<UgKey, UgTile>,
     making: HashMap<UgKey, Task<Vec<u8>>>,
 }
@@ -1082,30 +1088,65 @@ struct UndergroundBackdrop {
 impl UndergroundBackdrop {
     fn new() -> Self {
         let bands = Arc::new(platypus_backdrop::depths::bands());
-        let mut weights = vec![0.0; bands.len()];
-        if weights.len() > 1 {
-            weights[1] = 1.0; // stone default
-        } else if !weights.is_empty() {
-            weights[0] = 1.0;
+        Self {
+            levels: vec![None; bands.len()],
+            weights: vec![0.0; bands.len()],
+            last_view: None,
+            bands,
+            tiles: HashMap::new(),
+            making: HashMap::new(),
         }
-        Self { bands, weights, tiles: HashMap::new(), making: HashMap::new() }
     }
 
-    fn band_index(&self, sim: &SimWorld, x: i32, y: i32) -> usize {
-        let want = match sim.generator.zone_at(x, y) {
-            Some("fungal") => "fungal",
-            Some("crystal") => "crystal",
-            Some("toxic") => "toxic",
-            _ if sim.world.climate().ambient(x, y) <= -4 => "ice",
-            _ => match sim.generator.band_hint(y) {
-                Some("underground") | Some("surface") => "dirt",
-                Some("deep") => "deep",
-                Some("underworld") => "underworld",
-                _ => "stone",
+    fn shift(&self, camera: Vec2, band: usize, layer: usize) -> Vec2 {
+        // The distant shore and its reflection meet at the water surface
+        // for every camera height. Horizontal movement still has depth.
+        Vec2::new(camera.x * (1.0 - UG_PARALLAX_X[layer]),
+            self.levels[band].unwrap_or(camera.y * (1.0 - UG_PARALLAX_Y[layer])))
+    }
+
+    fn band_index(&mut self, sim: &SimWorld, x: i32, y: i32) -> usize {
+        let basin = sim.generator.basin_at(x, y);
+        let want = match basin {
+            Some((Basin::Lake, _)) => "lake",
+            Some((Basin::Sea, _)) => "sea",
+            None => match sim.generator.zone_at(x, y) {
+                Some("fungal") => "fungal",
+                Some("crystal") => "crystal",
+                Some("toxic") => "toxic",
+                _ if sim.world.climate().ambient(x, y) <= -4 => "ice",
+                _ => match sim.generator.band_hint(y) {
+                    Some("underground") | Some("surface") => "dirt",
+                    Some("deep") => "deep",
+                    Some("underworld") => "underworld",
+                    _ => "stone",
+                },
             },
         };
-        self.bands.iter().position(|b| b.name == want).unwrap_or(1.min(self.bands.len().saturating_sub(1)))
+        let index = self.bands.iter().position(|b| b.name == want).expect("known cave band");
+        self.levels[index] = basin.map(|(_, table)| basin_surface(sim, x, y, table) as f32);
+        index
     }
+}
+
+/// Follow a lowered or raised pool when the shoreline is loaded.
+/// Ignore splashes, single-column holes and the visual motion of waves.
+fn basin_surface(sim: &SimWorld, x: i32, y: i32, table: i32) -> i32 {
+    if (table - y).abs() > 450 { return table; }
+    let Some(water) = sim.materials().id("water") else { return table };
+    let wet = |x, y| sim.world.get(CellPos::new(x, y)).is_some_and(|cell| cell.material == water);
+    let mut samples = [-24, 0, 24].map(|dx| {
+        let x = x + dx;
+        if wet(x, table - 1) && !wet(x, table) { return table; }
+        for h in (table - 96..=table + 48).rev() {
+            if wet(x, h - 1) && wet(x, h - 2) && sim.world.get(CellPos::new(x, h)).is_some_and(|c| c.is_air()) {
+                return h;
+            }
+        }
+        table
+    });
+    samples.sort_unstable();
+    samples[1]
 }
 
 // Tiny silhouettes between the two rock layers. They cross a fixed
@@ -1180,13 +1221,21 @@ fn underground_backdrop(
     sim: Res<SimWorld>,
     mut ug: ResMut<UndergroundBackdrop>,
     mut flight: Local<DistantFlight>,
+    mut passage: Local<passage::Passage>,
     mut images: ResMut<Assets<Image>>,
     cam: Single<(&Transform, &ChunkLoader), With<MainCamera>>,
     mut sprites: Query<(&mut Transform, &mut Sprite, &mut Visibility), Without<MainCamera>>,
 ) {
     let deep = 1.0 - bd.shown;
-    flight.place(&mut commands, &mut images, &mut sprites, cam.0.translation.truncate(), deep, time.elapsed_secs());
+    let c = cam.0.translation.truncate();
+    let target_idx = if deep > 0.01 { ug.band_index(&sim, c.x as i32, c.y as i32) } else { 0 };
+    let level = ug.levels[target_idx];
+    let flight_alpha = if level.is_some() { 0.0 } else { deep };
+    let sea = level.filter(|_| ug.bands[target_idx].name == "sea");
+    passage.place(&mut commands, &mut images, &mut sprites, c, sea, time.elapsed_secs());
+    flight.place(&mut commands, &mut images, &mut sprites, c, flight_alpha, time.elapsed_secs());
     if deep <= 0.01 {
+        ug.last_view = None;
         for tile in ug.tiles.values() {
             if let Ok((_, _, mut vis)) = sprites.get_mut(tile.entity) {
                 vis.set_if_neq(Visibility::Hidden);
@@ -1195,13 +1244,11 @@ fn underground_backdrop(
         return;
     }
 
-    let (tf, loader) = *cam;
-    let c = tf.translation.truncate();
-    let half = loader.half_extent;
-
-    // Smoothly crossfade depth/biome bands over 1.8 seconds as you descend or enter a zone.
-    let target_idx = ug.band_index(&sim, c.x as i32, c.y as i32);
-    let ease = 1.0 - (-time.delta_secs() / 1.8).exp();
+    let half = cam.1.half_extent;
+    // Crossfade across a walked boundary. A teleport or a first visit
+    // has no shared scenery and must not leave a dry skyline under water.
+    let continuous = ug.last_view.replace(c).is_some_and(|last| (c - last).abs().cmplt(half * 2.0).all());
+    let ease = if continuous { 1.0 - (-time.delta_secs() / 0.65).exp() } else { 1.0 };
     for (i, w) in ug.weights.iter_mut().enumerate() {
         let t = if i == target_idx { 1.0 } else { 0.0 };
         *w += (t - *w) * ease;
@@ -1215,7 +1262,7 @@ fn underground_backdrop(
     let mut want: Vec<UgKey> = Vec::new();
     for b in (0..ug.bands.len()).filter(|&i| ug.weights[i] > 0.0) {
         for layer in 0..UG_Z.len() {
-            let shift = Vec2::new(c.x * (1.0 - UG_PARALLAX_X[layer]), c.y * (1.0 - UG_PARALLAX_Y[layer]));
+            let shift = ug.shift(c, b, layer);
             let lo = c - half - shift - Vec2::splat(64.0);
             let hi = c + half - shift + Vec2::splat(64.0);
             let tx0 = (lo.x / UG_TILE_WORLD).floor() as i64;
@@ -1230,6 +1277,9 @@ fn underground_backdrop(
         }
     }
 
+    if !continuous {
+        ug.making.retain(|key, _| want.contains(key));
+    }
     for &key in &want {
         if ug.tiles.contains_key(&key) || ug.making.contains_key(&key) {
             continue;
@@ -1296,7 +1346,7 @@ fn underground_backdrop(
     }
 
     for (&key, tile) in &ug.tiles {
-        let shift = Vec2::new(c.x * (1.0 - UG_PARALLAX_X[key.layer]), c.y * (1.0 - UG_PARALLAX_Y[key.layer]));
+        let shift = ug.shift(c, key.band, key.layer);
         let wx = (key.tx as f32 + 0.5) * UG_TILE_WORLD + shift.x;
         let wy = (key.ty as f32 + 0.5) * UG_TILE_WORLD + shift.y;
         let shade = UG_SHADE[key.layer];

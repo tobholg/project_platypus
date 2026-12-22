@@ -778,10 +778,38 @@ fn backdrop(x: i32, y: i32, depth: i32) -> [u8; 4] {
     wall
 }
 
+/// Adjacent chunks sample the same four lattice corners. Interpolate
+/// opacity through tunnel mouths instead of switching a whole chunk.
+#[derive(Clone, Copy)]
+struct BasinWater {
+    level: i32,
+    coverage: [f32; 4],
+}
+
+impl BasinWater {
+    fn at(generator: &dyn platypus_worldgen::ChunkGenerator, o: CellPos) -> Option<Self> {
+        let n = CHUNK as i32;
+        let levels = [(0, 0), (n, 0), (0, n), (n, n)].map(|(x, y)| generator.basin_at(o.x + x, o.y + y).map(|(_, level)| level));
+        let level = levels.into_iter().flatten().next()?;
+        Some(Self { level, coverage: levels.map(|v| if v.is_some() { 1.0 } else { 0.0 }) })
+    }
+
+    fn tint(self, rgba: &mut [u8; 4], x: usize, y: usize, wy: i32) {
+        let (u, v) = (x as f32 / N as f32, y as f32 / N as f32);
+        let [a, b, c, d] = self.coverage;
+        let amount = (a + (b - a) * u) * (1.0 - v) + (c + (d - c) * u) * v;
+        let depth = ((self.level - wy) as f32 / 280.0).clamp(0.0, 1.0);
+        rgba[3] = (255.0 - amount * 199.0 * (1.0 - depth * depth)) as u8;
+        for ch in &mut rgba[..3] {
+            *ch = (*ch as f32 * (1.0 - amount * (0.58 + 0.22 * depth))) as u8;
+        }
+    }
+}
+
 /// Rebuild a layer's base image and plant list from its cells. `ground`: the
 /// generated surface height of each column, for rock and enclosed pools.
 #[allow(clippy::too_many_arguments)]
-fn rebuild(layer: &mut Layer, seed: u64, cells: &[Cell], mats: &MaterialTable, origin: CellPos, climate: &Climate, back: bool, ground: Option<&[i32]>, front: Option<&[Cell]>, hidden: Option<&[u64; N]>) {
+fn rebuild(layer: &mut Layer, seed: u64, cells: &[Cell], mats: &MaterialTable, origin: CellPos, climate: &Climate, back: bool, ground: Option<&[i32]>, front: Option<&[Cell]>, hidden: Option<&[u64; N]>, basin: Option<BasinWater>) {
     layer.base.fill(0);
     // (A background, shaded by what's in front of it.)
     let shade = front.map(|f| occlusion(f, mats));
@@ -849,6 +877,9 @@ fn rebuild(layer: &mut Layer, seed: u64, cells: &[Cell], mats: &MaterialTable, o
                 // of the cold colour below the reflected torchlight.
                 rgba[1] = (rgba[1] as f32 * 0.83) as u8;
                 rgba[2] = (rgba[2] as f32 * 0.58) as u8;
+                if let Some(basin) = basin {
+                    basin.tint(&mut rgba, lx, ly, wy);
+                }
             }
             if back && let Some(depth) = ground.map(|g| g[lx] - wy)
                 && depth > 9
@@ -1156,14 +1187,15 @@ fn sync_chunks(
         };
         let mut reshade = false;
         if dirty {
-            rebuild(&mut g.front, sim.world.seed(), chunk.cells(), mats, o, &climate, false, ground.as_deref(), None, g.hidden.as_ref());
+            let basin = BasinWater::at(generator.as_ref(), o);
+            rebuild(&mut g.front, sim.world.seed(), chunk.cells(), mats, o, &climate, false, ground.as_deref(), None, g.hidden.as_ref(), basin);
             g.aero = aerolite_box(chunk.cells(), aerolite);
             let solid = solid_mask(chunk.cells(), mats);
             reshade = solid != g.solid;
             g.solid = solid;
         }
         if bg_dirty || reshade {
-            rebuild(&mut g.back, sim.world.seed(), chunk.background(), mats, o, &climate, true, ground.as_deref(), Some(chunk.cells()), None);
+            rebuild(&mut g.back, sim.world.seed(), chunk.background(), mats, o, &climate, true, ground.as_deref(), Some(chunk.cells()), None, None);
         }
         for (layer, dirty) in [(&mut g.front, dirty), (&mut g.back, bg_dirty || reshade)] {
             let animate = sway_now && visible && (!layer.plants.is_empty() || !layer.surface.is_empty() || !layer.gas.is_empty());
@@ -1179,7 +1211,10 @@ fn sync_chunks(
                         let crest = p.y as i32 + lift;
                         // A broken reflection follows the moving surface.
                         // The shimmer falls away rapidly below the crest.
-                        let incoming = light.value(x, y + 12).max(light.value(x, y + 34) * 0.85);
+                        // The pale line reflected from the far bank is
+                        // composited only over the actual moving crest.
+                        let bank = if p.rgba[3] < 255 { light.cave_rim(x, y) * 0.51 } else { 0.0 };
+                        let incoming = light.value(x, y + 12).max(light.value(x, y + 34) * 0.85).max(bank);
                         for k in 0..=(p.depth as i32 + lift).min(4) {
                             let i = px(p.x as usize, (crest - k) as usize);
                             let gleam = relief::ripple(x, k, sway.t, incoming);
@@ -1267,6 +1302,7 @@ fn cave_dust(
         let hi = (centre + loader.half_extent).as_ivec2();
         let t = time.elapsed_secs();
         let mut count = 0;
+        let water = sim.materials().id("water");
         const PITCH: i32 = 29;
         'columns: for u in lo.x.div_euclid(PITCH) - 1..=hi.x.div_euclid(PITCH) + 1 {
             let Some(ground) = sim.generator.surface_hint(u * PITCH) else { continue };
@@ -1278,11 +1314,16 @@ fn cave_dust(
                 let x = u * PITCH + ((h >> 12) % PITCH as u64) as i32 + (angle.sin() * 8.0) as i32;
                 let y = v * PITCH + ((h >> 20) % PITCH as u64) as i32 + ((angle * 1.3 + phase).cos() * 12.0) as i32;
                 let lit = light.value(x, y);
-                if lit < 0.20 || !sim.world.get(CellPos::new(x, y)).is_some_and(|c| c.is_air()) {
-                    continue;
-                }
+                if lit < 0.20 { continue; }
+                let Some(cell) = sim.world.get(CellPos::new(x, y)) else { continue };
+                let submerged = Some(cell.material) == water;
+                if !cell.is_air() && !submerged { continue; }
                 let alpha = (lit - 0.2).min(0.52) * (0.59 + 0.4 * (angle * 2.3).sin());
-                let color = Color::srgba(0.95, 0.90, 0.82, alpha);
+                let color = if submerged {
+                    Color::srgba(0.53, 0.77, 0.79, alpha * 0.56)
+                } else {
+                    Color::srgba(0.95, 0.90, 0.82, alpha)
+                };
                 let pos = Vec3::new(x as f32 + 0.5, y as f32 + 0.5, -0.04);
                 if let Some((mut sprite, mut tf, mut vis)) = pool.next() {
                     sprite.color = color;
@@ -1508,6 +1549,19 @@ mod tests {
     use platypus_physics::Body;
 
     const DT: f32 = 1.0 / 120.0;
+
+    #[test]
+    fn basin_water_loses_detail_with_depth_and_matches_at_chunk_edges() {
+        let tint = |coverage, x, depth| {
+            let mut c = [40, 85, 119, 255];
+            BasinWater { level: 300, coverage }.tint(&mut c, x, N / 2, 300 - depth);
+            c
+        };
+        assert_eq!(tint([0.0; 4], 0, 0), [40, 85, 119, 255]);
+        assert_eq!(tint([1.0, 0.0, 1.0, 1.0], N, 10), tint([0.0, 0.0, 1.0, 0.0], 0, 10));
+        assert!(tint([1.0; 4], 0, 0)[3] < tint([1.0; 4], 0, 170)[3]);
+        assert_eq!(tint([1.0; 4], 0, 280)[3], 255);
+    }
 
     /// A body dropped through a pool's surface pushes it down there; the
     /// wave runs out along the surface, comes back off the pool's ends
