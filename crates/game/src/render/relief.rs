@@ -9,6 +9,7 @@ enum Profile {
     Board,
     Timber,
     Rock { ore: bool },
+    Wall { lip: bool, gloss: u8 },
     Column,
     Glass,
     Moulding,
@@ -21,6 +22,10 @@ pub(super) struct Face {
 }
 
 impl Face {
+    pub fn wall(x: usize, y: usize, lip: bool, gloss: u8) -> Self {
+        Self { x: x as u8, y: y as u8, profile: Profile::Wall { lip, gloss } }
+    }
+
     pub fn new(x: usize, y: usize, back: bool, material: &str, exposed: impl Fn() -> bool) -> Option<Self> {
         let profile = match (back, material) {
             (false, "platform" | "planks") => Profile::Board,
@@ -79,6 +84,30 @@ impl Face {
                 }
                 let wear = grain(p.x, p.y) as f32 / 255.0;
                 (1.18, edge * (47.0 + 44.0 * wear))
+            }
+            Profile::Wall { lip, gloss } => {
+                let mut diffuse = 1.0;
+                let mut catch = 0.0_f32;
+                if lip {
+                    let mut bevel = false;
+                    for (dx, dy) in [(0, 1), (-1, 0), (1, 0), (0, -1)] {
+                        if back(dx, dy) == Some(platypus_sim::MaterialId::AIR) {
+                            diffuse = 0.55;
+                            catch = catch.max(sample(dx * 10, dy * 10) * if dy < 0 { 0.25 } else { 0.7 });
+                        } else if back(dx * 2, dy * 2) == Some(platypus_sim::MaterialId::AIR) {
+                            bevel = true;
+                        }
+                    }
+                    if bevel && diffuse == 1.0 {
+                        diffuse = 1.12;
+                        catch = sample(0, 6) * 0.40;
+                    }
+                }
+                let glint = if gloss == 0 { 0.0 } else {
+                    let side = if grain(p.x / 3, p.y / 9) < 130 { 1 } else { -1 };
+                    (sample(side * 12, 7) - 0.38 * sample(-side * 12, -7)).max(0.0) * gloss as f32
+                };
+                (diffuse, catch * (22.0 + grain(p.x, p.y) as f32 * 0.086) + glint)
             }
             Profile::Rock { ore } => {
                 let mut catch = 0.0_f32;

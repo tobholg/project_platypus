@@ -226,15 +226,19 @@ A material can have a `pattern`: a small tile of shade indices anchored to the w
   Sun, moon and stars are fixed to the view: too far off for the camera to
   move them. Nights are near black
   (`moonlight` 0.45, a darker sky).
-- **Underground:** behind the back walls, a dark void, tinted a little by
-  the band and zone the camera is in (earth, stone, the deep blue-black;
-  teal in fungal zones, violet in crystal, sickly green in toxic, red over
-  the underworld), eased as they change, under the lighting: only near a
-  light does the tint show. In its dark a few very faint twinkles, one
-  pixel each, very far off (2 % of the camera's motion), each swelling and fading on its own slow
-  beat, in the zone's colour, where the cave is open to the void. (Tried
-  and turned down: far rock layers by band, per-zone art, and
-  "underdarks": vast lit caverns with vistas.) Scenario `voidlook`.
+- **Underground.** Alternate stretches of close, torchlit stone with
+  glimpses of much larger spaces. The wall the player can mine stays
+  fixed to the cell grid. Clay, tilted beds, pale pockets of limestone,
+  broken granite, wet streaks and dark faults follow the formation across
+  chunks. Slate splits into thin plates, basalt into columns and obsidian
+  catches light in sharp flecks. The broken lip of a hole can catch a
+  torch from the side.
+- **Through a breach.** Two slower layers carry roots, rock buttresses
+  and distant shafts. Look for a broken viaduct in the mist, a waterfall,
+  a mine gantry with a hanging rope, fossil ribs or a distant flight of
+  bats. These are scenery behind the world. A real wall placed in front
+  covers them. Light and visibility still govern the view. Zone looks
+  (fungal, toxic, crystal) take precedence over cold and depth.
 
 ## 5. Items and inventory
 

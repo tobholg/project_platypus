@@ -23,6 +23,7 @@ use crate::camera::MainCamera;
 use crate::world::{ChunkLoader, SimWorld};
 use rayon::prelude::*;
 
+mod geology;
 mod relief;
 
 pub struct ChunkRenderPlugin;
@@ -780,7 +781,7 @@ fn backdrop(x: i32, y: i32, depth: i32) -> [u8; 4] {
 /// Rebuild a layer's base image and plant list from its cells. `ground`: the
 /// generated surface height of each column, for rock and enclosed pools.
 #[allow(clippy::too_many_arguments)]
-fn rebuild(layer: &mut Layer, cells: &[Cell], mats: &MaterialTable, origin: CellPos, climate: &Climate, back: bool, ground: Option<&[i32]>, front: Option<&[Cell]>, hidden: Option<&[u64; N]>) {
+fn rebuild(layer: &mut Layer, seed: u64, cells: &[Cell], mats: &MaterialTable, origin: CellPos, climate: &Climate, back: bool, ground: Option<&[i32]>, front: Option<&[Cell]>, hidden: Option<&[u64; N]>) {
     layer.base.fill(0);
     // (A background, shaded by what's in front of it.)
     let shade = front.map(|f| occlusion(f, mats));
@@ -849,10 +850,22 @@ fn rebuild(layer: &mut Layer, cells: &[Cell], mats: &MaterialTable, origin: Cell
                 rgba[1] = (rgba[1] as f32 * 0.83) as u8;
                 rgba[2] = (rgba[2] as f32 * 0.58) as u8;
             }
-            if back && matches!(def.name.as_str(), "stone" | "slate" | "basalt" | "sandstone")
-                && ground.is_some_and(|g| g[lx] - wy > BACKDROP_BELOW)
+            if back && let Some(depth) = ground.map(|g| g[lx] - wy)
+                && depth > 9
+                && let Some(gloss) = geology::wall(&mut rgba, &def.name, wx, wy, depth, seed)
             {
-                relief::rock_wall(&mut rgba, wx, wy);
+                // Keep the outer two rows eligible across chunk boundaries.
+                // A cut in the next chunk need not dirty this one.
+                let lip = lx < 2 || ly < 2 || lx + 2 >= N || ly + 2 >= N || {
+                    let i = ly * N + lx;
+                    [1, N, 2, N * 2].into_iter().any(|d| cells[i - d].is_air() || cells[i + d].is_air())
+                };
+                if (lip || gloss > 0) && front.is_none_or(|f| {
+                    let c = f[ly * N + lx];
+                    c.is_air() || !matches!(mats.phys(c.material).kind, Kind::Static | Kind::Powder)
+                }) {
+                    layer.faces.push(relief::Face::wall(lx, ly, lip, gloss));
+                }
             }
             // Only animate exposed rock. Keep seam candidates because a
             // neighbouring chunk can be mined without rebuilding this one.
@@ -1143,14 +1156,14 @@ fn sync_chunks(
         };
         let mut reshade = false;
         if dirty {
-            rebuild(&mut g.front, chunk.cells(), mats, o, &climate, false, ground.as_deref(), None, g.hidden.as_ref());
+            rebuild(&mut g.front, sim.world.seed(), chunk.cells(), mats, o, &climate, false, ground.as_deref(), None, g.hidden.as_ref());
             g.aero = aerolite_box(chunk.cells(), aerolite);
             let solid = solid_mask(chunk.cells(), mats);
             reshade = solid != g.solid;
             g.solid = solid;
         }
         if bg_dirty || reshade {
-            rebuild(&mut g.back, chunk.background(), mats, o, &climate, true, ground.as_deref(), Some(chunk.cells()), None);
+            rebuild(&mut g.back, sim.world.seed(), chunk.background(), mats, o, &climate, true, ground.as_deref(), Some(chunk.cells()), None);
         }
         for (layer, dirty) in [(&mut g.front, dirty), (&mut g.back, bg_dirty || reshade)] {
             let animate = sway_now && visible && (!layer.plants.is_empty() || !layer.surface.is_empty() || !layer.gas.is_empty());

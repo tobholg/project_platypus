@@ -7,7 +7,9 @@
 //! icicles, glowing cracks). Tiles from absolute coordinates, across and
 //! down (they join up).
 
-use crate::{Rgb, Rock, bayer, fbm2, hash, mix, noise1, rgb, rock_shade, scale};
+mod vault;
+
+use crate::{Rgb, Rock, bayer, fbm2, hash, mix, noise1, noise2, rgb, scale};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Feature {
@@ -45,7 +47,7 @@ pub struct Band {
 
 /// Tilted plates split by joints. Pixel coordinates run downwards. Only
 /// some joints open into cracks, so the surface reads as a mass of rock.
-/// Shared by the mineable wall and the more distant cavern silhouettes.
+/// Used on the mineable wall. Distant silhouettes have much larger planes.
 pub fn fracture(x: i32, y: i32, size: f32, seed: u64) -> f32 {
     let grit = hash(x as i64, y as i64, seed);
     let chip = hash((x >> 2) as i64, (y >> 2) as i64, seed ^ 13) - 0.5;
@@ -77,17 +79,28 @@ pub fn fracture(x: i32, y: i32, size: f32, seed: u64) -> f32 {
 pub fn band_tile(band: &Band, k: usize, x0: i64, y0: i64, w: usize, h: usize, seed: u64) -> (Vec<u8>, Vec<u8>) {
     let s = seed.wrapping_add(0xde9 + k as u64 * 7919);
     let far = k == 0;
-    // The far layer fills the gaps between nearer buttresses. Large
-    // vertical clefts, with short, broken shelves cut across their sides.
-    let (f, solid_share) = if far { (1.0 / 42.0, band.open + 0.13) } else { (1.0 / 67.0, band.open - 0.02) };
+    // Large vertical silhouettes leave room to see the crossing behind.
+    // Small shelves break the outlines, not the faces of the stone.
+    // Each buttress has a continuous spine. Grow ledges out from the
+    // spine rather than thresholding a 2D field into floating islands.
+    let span = if far { 135.0 } else { 209.0 };
     let rock = |x: f32, y: f32| {
-        let u = (x + y * 0.13) * f;
-        let v = y * f;
-        let cleft = fbm2(u, v * 0.53, 3, s);
-        let shelf = fbm2(u * 0.86, (v - u * 0.16) * 2.6, 3, s ^ 1);
-        let chips = fbm2(u * 6.0, v * 7.0, 2, s ^ 2);
-        let ridge = noise1(u * 4.0 + v * 0.18, s ^ 3);
-        0.53 * cleft + 0.23 * shelf + 0.09 * chips + 0.15 * ridge > 0.5 + (0.5 - solid_share) * 0.65
+        let lean = if far { 0.09 } else { -0.05 };
+        let u = (x + y * lean) / span;
+        let id = u.floor() as i64;
+        let seed = s ^ (id as u64).wrapping_mul(731_987);
+        if hash(id, 26, s) < 0.16 { return false; }
+        let heart = 0.29 + hash(id, 9, s) * 0.42;
+        let warp = (noise1(y / 117.0, seed) - 0.5) * 0.24;
+        let dx = (u - u.floor() - heart - warp) * span;
+        let side = if dx < 0.0 { seed ^ 417 } else { seed ^ 351 };
+        let mass = noise1(y / 90.0, side) * 0.72 + hash(id, 3, s) * 0.28;
+        let base = (mass - if far { 0.43 } else { 0.30 }).max(0.0) * span * 0.49;
+        let shelf = noise1((y + x * 0.055) / (35.0 + hash(id, 57, side) * 39.0), side ^ 28);
+        let apron = ((shelf - 0.62) * 5.0).clamp(0.0, 1.0);
+        let chips = noise1(y / 7.0, side ^ 38) * 5.0 + noise1(y / 2.0, side ^ 37) * 2.0;
+        let reach = (base + apron * span * 0.16 + chips) * (1.46 - band.open);
+        dx.abs() < reach.max(3.0)
     };
     // The solid grid, padded (features reach across tiles).
     let pad = 28i64;
@@ -110,21 +123,26 @@ pub fn band_tile(band: &Band, k: usize, x0: i64, y0: i64, w: usize, h: usize, se
             // (colour, glow)
             let mut px: Option<(Rgb, Option<(Rgb, f32)>)> = None;
             if wall {
-                // Stones or strata or columns, lit from above; a lighter lip
-                // where the cave opens above, darker where it opens below.
-                let size = if far { 5.0 } else { 8.0 };
-                let shade = match band.rock {
-                    Rock::Strata | Rock::Cobble => fracture(xa as i32, ya as i32, size * 2.6, s ^ 0x40c),
-                    _ => rock_shade(band.rock, xf, yf, size, s ^ 0x40c),
+                // Three broad planes per buttress, a broken lip on the
+                // shelves. Detailed cracks belong to the near, editable wall.
+                let u = xf + yf * 0.065;
+                let plane = match band.rock {
+                    Rock::Basalt => noise1(u / 14.0, s ^ 46),
+                    Rock::Strata => noise2(u / 34.0, (yf - xf * 0.13) / 14.0, s ^ 91),
+                    _ => {
+                        let split = (yf + xf * 0.36).div_euclid(34.0);
+                        let slip = 4.0 * noise1(split, s ^ 61);
+                        noise2((u + slip) / 18.0, yf / 93.0, s ^ 32)
+                    }
                 };
-                let mut c = mix(band.dark, band.light, ((shade - 0.6) * 1.4).clamp(0.0, 1.0));
+                let k = if plane < 0.38 { 0.06 } else if plane < 0.68 { 0.19 } else { 0.32 };
+                let mut c = mix(scale(band.dark, 0.53), band.light, k);
                 if !at(xa, ya - 1) || !at(xa, ya - 2) {
-                    c = mix(c, band.light, 0.45);
-                } else if !at(xa, ya + 1) || !at(xa, ya + 3) {
-                    c = scale(c, 0.63);
+                    c = mix(c, band.light, 0.32);
+                } else if !at(xa, ya + 2) {
+                    c = scale(c, 0.61);
                 } else if !at(xa - 2, ya - 4) {
-                    // A second, dimmer facet just behind a broken lip.
-                    c = mix(c, band.light, 0.23);
+                    c = mix(c, band.light, 0.13);
                 }
                 let mut g = None;
                 // Lava in the cracks: thin lines through the rock, glowing.
@@ -139,13 +157,17 @@ pub fn band_tile(band: &Band, k: usize, x0: i64, y0: i64, w: usize, h: usize, se
             } else if let Some(p) = feature(band, xa, ya, &at, s) {
                 px = Some(p);
             }
+            if far && px.is_none() {
+                write(&mut out, xi, yi, w, xa, ya, vault::vault(band, xa, ya, s ^ 931), 1.0);
+                continue;
+            }
             let Some((mut c, g)) = px else { continue };
             if far {
                 c = scale(mix(c, band.haze, 0.36), 0.90);
             }
-            write(&mut out, xi, yi, w, xa, c, 1.0);
+            write(&mut out, xi, yi, w, xa, ya, c, 1.0);
             if let Some((gc, a)) = g {
-                write(&mut lit, xi, yi, w, xa, gc, if far { a * 0.6 } else { a });
+                write(&mut lit, xi, yi, w, xa, ya, gc, if far { a * 0.6 } else { a });
             }
         }
     }
@@ -286,9 +308,9 @@ fn feature(band: &Band, x: i64, y: i64, at: &dyn Fn(i64, i64) -> bool, s: u64) -
     None
 }
 
-fn write(out: &mut [u8], x: usize, y: usize, w: usize, xa: i64, p: Rgb, a: f32) {
+fn write(out: &mut [u8], x: usize, y: usize, w: usize, xa: i64, ya: i64, p: Rgb, a: f32) {
     let levels = 48.0;
-    let d = (bayer(xa.rem_euclid(4) as usize, y) - 0.5) * 0.8;
+    let d = (bayer(xa.rem_euclid(4) as usize, ya.rem_euclid(4) as usize) - 0.5) * 0.8;
     let i = (y * w + x) * 4;
     for (c, v) in p.iter().enumerate() {
         out[i + c] = (((v.clamp(0.0, 1.0) * levels + d).round() / levels).clamp(0.0, 1.0) * 255.0) as u8;
@@ -422,6 +444,22 @@ pub fn still(band: &Band, x0: i64, y0: i64, w: usize, h: usize, torch: bool, see
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vault_joins_across_negative_and_odd_tile_origins() {
+        for band in bands() {
+            let (w, h) = (83, 97);
+            let (a, ga) = band_tile(&band, 0, -343, -271, w, h, 21);
+            let (b, gb) = band_tile(&band, 0, -332, -248, w, h, 21);
+            for y in 0..h - 23 {
+                let i = ((y + 23) * w + 11) * 4;
+                let j = y * w * 4;
+                let n = (w - 11) * 4;
+                assert_eq!(&a[i..i+n], &b[j..j+n], "{}", band.name);
+                assert_eq!(&ga[i..i+n], &gb[j..j+n], "{}", band.name);
+            }
+        }
+    }
 
     #[test]
     fn band_tiles_join_without_a_seam() {

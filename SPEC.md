@@ -120,6 +120,20 @@ is then a pure function of the plan and its position, never of another chunk;
 a test generates chunks in two orders on four threads and compares
 checksums.
 
+- Natural rear walls use the local rock and a seeded field of faults and
+  wider collapses (`TerrainGen::rear_fissure`). New openings start below
+  180 cells of cover and become more frequent with depth. The interiors
+  of large caverns retain their existing openings. Authored rear cells,
+  trees, cave crystals and mushrooms take priority. The generator still
+  rolls the original wall shade before cutting a breach to keep the rest
+  of the chunk's random sequence stable.
+- The wall surface is drawn at chunk rebuild time (`render/geology.rs`).
+  The lighting pass reads adjacent rear cells for edge highlights, even
+  across chunk boundaries. The two distant layers use world coordinates
+  (`backdrop/src/depths.rs`) and confer no collision, support or light.
+  To compare an untouched cave with a mined one, run
+  `PLATYPUS_SCENARIO=voidlook` with and without `PLATYPUS_INTACT=1`
+  at the same `PLATYPUS_SEED` and `PLATYPUS_DEPTH`.
 - Presets (2026-09-29): `large` (196 608 × 49 152 cells, 3 072 × 768
   chunks: the game's default), `medium` (49 152 × 24 576: the reference
   world the plan's numbers are written for; the bench's;

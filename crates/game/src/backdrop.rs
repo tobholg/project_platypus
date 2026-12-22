@@ -9,10 +9,9 @@
 //!   one fades into the next. They sit on the ground as generated and
 //!   fade out underground. Over them, the sun by day, the moon and stars
 //!   by night; behind, the sky darkening upward.
-//! - Underground: behind the back walls, a dark void, tinted a little by
-//!   the band and zone you're in (under the lighting: only near a light
-//!   does the tint show), and in its deep dark a few faint twinkles, far
-//!   off, drifting slowly (over the lighting, where it's open).
+//! - Underground: behind the editable walls, a pair of scrolling layers
+//!   of buttresses, hanging growth and distant shafts. The camera's band
+//!   and zone choose the palette. Both layers are under the light mask.
 //! - Tiles are made in the background as the camera goes (from absolute
 //!   coordinates: they join up) and dropped when far. The sun, moon,
 //!   stars and twinkles are drawn over the lighting, where it's open.
@@ -1050,7 +1049,7 @@ const UG_TILE_WORLD: f32 = 240.0; // 1.5x world cells per texel for monumental s
 const UG_PARALLAX_X: [f32; 2] = [0.04, 0.10];
 const UG_PARALLAX_Y: [f32; 2] = [0.015, 0.04];
 const UG_Z: [f32; 2] = [-2.86, -2.74];
-const UG_SHADE: [f32; 2] = [0.58, 0.78];
+const UG_SHADE: [f32; 2] = [0.93, 0.68];
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct UgKey {
@@ -1090,6 +1089,7 @@ impl UndergroundBackdrop {
             Some("fungal") => "fungal",
             Some("crystal") => "crystal",
             Some("toxic") => "toxic",
+            _ if sim.world.climate().ambient(x, y) <= -4 => "ice",
             _ => match sim.generator.band_hint(y) {
                 Some("underground") | Some("surface") => "dirt",
                 Some("deep") => "deep",
@@ -1098,6 +1098,69 @@ impl UndergroundBackdrop {
             },
         };
         self.bands.iter().position(|b| b.name == want).unwrap_or(1.min(self.bands.len().saturating_sub(1)))
+    }
+}
+
+// Tiny silhouettes between the two rock layers. They cross a fixed
+// stretch of the far world, so the camera cannot drag them along.
+// No lights, bodies or sounds. A crossing lasts seconds, with long gaps.
+#[derive(Default)]
+struct DistantFlight {
+    frames: Vec<Handle<Image>>,
+    flock: Vec<Entity>,
+}
+
+impl DistantFlight {
+    fn place(
+        &mut self, commands: &mut Commands, images: &mut Assets<Image>,
+        sprites: &mut Query<(&mut Transform, &mut Sprite, &mut Visibility), Without<MainCamera>>,
+        camera: Vec2, deep: f32, t: f32,
+    ) {
+        if deep > 0.01 && self.frames.is_empty() {
+            for rows in [
+                [0b1000001, 0b1100011, 0b0111110, 0b0001000],
+                [0b0000000, 0b0110110, 0b1111111, 0b0001000],
+                [0b0000000, 0b0011100, 0b0111110, 0b0100010],
+            ] {
+                let mut pixels = Vec::with_capacity(7 * 4 * 4);
+                for row in rows {
+                    for i in 0..7 {
+                        pixels.extend_from_slice(&[17, 18, 23, if row & (1 << i) == 0 { 0 } else { 255 }]);
+                    }
+                }
+                let mut image = Image::new(
+                    Extent3d { width: 7, height: 4, depth_or_array_layers: 1 },
+                    TextureDimension::D2, pixels, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::RENDER_WORLD,
+                );
+                image.sampler = bevy::image::ImageSampler::nearest();
+                self.frames.push(images.add(image));
+            }
+            for _ in 0..3 {
+                self.flock.push(commands.spawn((
+                    Name::new("Distant cave flight"), Sprite::from_image(self.frames[0].clone()), Visibility::Hidden,
+                )).id());
+            }
+        }
+        let drift = camera * Vec2::new(0.07, 0.026);
+        let phase = t * 46.0 - drift.x;
+        let traverse = (phase + 1200.0).div_euclid(2400.0);
+        for (i, e) in self.flock.iter().enumerate() {
+            let Ok((mut tf, mut sprite, mut vis)) = sprites.get_mut(*e) else { continue };
+            let x = phase - traverse * 2400.0 - i as f32 * 17.0;
+            let height = traverse * 137.0 - drift.y + [0.0, 11.0, -5.0][i];
+            let y = (height + 150.0).rem_euclid(300.0) - 150.0 + (x * 0.029).sin() * 8.0;
+            let alpha = 0.72 * deep * ((139.0 - y.abs()) / 30.0).clamp(0.0, 1.0)
+                * ((520.0 - x.abs()) / 100.0).clamp(0.0, 1.0);
+            if alpha <= 0.01 {
+                vis.set_if_neq(Visibility::Hidden);
+                continue;
+            }
+            vis.set_if_neq(Visibility::Inherited);
+            let frame = [0, 1, 2, 1][((t * (13.0 + i as f32)) as usize + i) % 4];
+            sprite.image = self.frames[frame].clone();
+            sprite.color = Color::WHITE.with_alpha(alpha);
+            tf.translation = (camera + Vec2::new(x, y).round()).extend(-2.80);
+        }
     }
 }
 
@@ -1111,11 +1174,13 @@ fn underground_backdrop(
     bd: Res<Backdrops>,
     sim: Res<SimWorld>,
     mut ug: ResMut<UndergroundBackdrop>,
+    mut flight: Local<DistantFlight>,
     mut images: ResMut<Assets<Image>>,
     cam: Single<(&Transform, &ChunkLoader), With<MainCamera>>,
     mut sprites: Query<(&mut Transform, &mut Sprite, &mut Visibility), Without<MainCamera>>,
 ) {
     let deep = 1.0 - bd.shown;
+    flight.place(&mut commands, &mut images, &mut sprites, cam.0.translation.truncate(), deep, time.elapsed_secs());
     if deep <= 0.01 {
         for tile in ug.tiles.values() {
             if let Ok((_, _, mut vis)) = sprites.get_mut(tile.entity) {

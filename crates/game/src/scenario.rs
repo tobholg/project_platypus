@@ -8291,7 +8291,8 @@ fn voidlook_script(
         }
         // Stood there; a patch of back wall beside it axed away, over a few
         // frames (each pass wears it down), as a player would.
-        2 if t > 2.2 => state.0 = 3,
+        // PLATYPUS_INTACT keeps the natural wall for comparisons.
+        2 if t > 2.2 => state.0 = if std::env::var_os("PLATYPUS_INTACT").is_some() { 7 } else { 3 },
         3..=6 if t > 2.2 + (state.0 - 3) as f32 * 0.1 => {
             let c = state.1 + Vec2::new(39.0, 21.0);
             for dy in (-24..=24).step_by(12) {

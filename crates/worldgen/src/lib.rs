@@ -610,6 +610,7 @@ pub struct TerrainGen {
     ids: Ids,
     pockets: Perlin,
     strata: Perlin,
+    fissures: Perlin,
     /// Starting heat per material id (lava is born hot).
     heat: Vec<i16>,
     /// Ragged edges of tree crowns; tall grass height.
@@ -792,6 +793,7 @@ impl TerrainGen {
             vault: Fbm::<Perlin>::new(s(17)).set_octaves(3).set_frequency(1.0 / 600.0),
             pockets: Perlin::new(s(5)),
             strata: Perlin::new(s(6)),
+            fissures: Perlin::new(s(0xF155)),
             heat: mats.iter().map(|(id, _)| mats.phys(id).heat).collect(),
             lairs: Vec::new(),
             lair_of: Vec::new(),
@@ -1506,6 +1508,14 @@ impl TerrainGen {
     /// and into `tag`, which tree's it is (`Tree::tag`; left alone if it's
     /// not a tree's wood or leaves).
     fn background_of(&self, x: i32, y: i32, trees: &[&flora::Tree], tag: &mut u8) -> (MaterialId, Option<u8>) {
+        let mut cut = false;
+        let base = self.wall_before_fissures(x, y, trees, tag, &mut cut);
+        if cut { (self.ids.air, None) } else { base }
+    }
+
+    // Keep the underlying material so chunk generation consumes the same
+    // shade rolls for the foreground on both sides of a new opening.
+    fn wall_before_fissures(&self, x: i32, y: i32, trees: &[&flora::Tree], tag: &mut u8, cut: &mut bool) -> (MaterialId, Option<u8>) {
         let i = &self.ids;
         // Dark-fantasy cell-accurate sites take priority over natural trees/back walls.
         if let Some((_, bg, _)) = self.plan.sites.cell_at(x, y)
@@ -1594,7 +1604,11 @@ impl TerrainGen {
                 return (i.air, None);
             }
         }
-        let wall = if depth > 24 { self.rock(x, y, self.plan.rock_band(x, y)) } else if depth > 9 { i.dirt } else { i.air };
+        let wall = if depth > 24 {
+            let band = self.plan.rock_band(x, y);
+            *cut = self.rear_fissure(x, y, depth, band);
+            self.rock(x, y, band)
+        } else if depth > 9 { i.dirt } else { i.air };
         (wall, None)
     }
 
@@ -2814,8 +2828,31 @@ impl TerrainGen {
             && self.cavern(x, y, depth, plan.rock_band(x, y)).is_none()
     }
 
-    /// The caverns' and the deep's huge chambers (noise), and what fills
-    /// them.
+    /// A second, independent system of vertical joints and broad collapses.
+    /// It runs behind intact foreground rock too, so a tunnel can intersect
+    /// a fault. The first few body lengths below ground always stay sealed.
+    fn rear_fissure(&self, x: i32, y: i32, depth: i32, band: Band) -> bool {
+        if depth <= 180 { return false; }
+        let (basin, crack) = match band {
+            Band::Caverns => (0.86, 0.91),
+            Band::Deep => (0.61, 0.72),
+            Band::Underworld => (0.40, 0.58),
+            _ => (0.65, 0.77),
+        };
+        let shallow = 0.38 * ((1040 - depth) as f64 / 860.0).clamp(0.0, 1.0);
+        let lip = 1.1 * ((242 - depth) as f64 / 62.0).clamp(0.0, 1.0);
+        let y = y as f64;
+        let field = |sx: f64, sy: f64, shear: f64, salt: f64| {
+            self.seam(x as f64, |x| self.fissures.get([(x + shear * y) / sx + salt, y / sy + salt * 0.5]))
+        };
+        let region = field(650.0, 530.0, 0.0, 5.5);
+        let hollow = field(224.0, 146.0, -0.14, 41.5) + 0.35 * region - basin;
+        let cleft = field(49.0, 212.0, 0.22, 87.5) + 0.45 * region - crack;
+        let edge = hollow.max(cleft) - shallow - lip;
+        if edge.abs() > 0.25 { return edge > 0.0; }
+        edge + 0.14 * field(32.0, 24.0, -0.2, 11.0) + 0.055 * field(7.0, 9.0, 0.0, 93.0) > 0.0
+    }
+
     /// Fast interior-contour check for huge deep caverns: true well inside a
     /// natural cavern chamber (`base > 0.33`, vs `0.22` for foreground rock),
     /// leaving an organic rocky wall rim around cavern edges while opening the
@@ -3200,8 +3237,12 @@ impl ChunkGenerator for TerrainGen {
                 }
                 cells.push(front);
                 let mut tag = 0;
-                let (b, shade) = self.background_of(x, y, &trees, &mut tag);
+                let mut cut = false;
+                let (b, shade) = self.wall_before_fissures(x, y, &trees, &mut tag, &mut cut);
                 let mut back = make(b, &mut rng, lx, ly);
+                if cut {
+                    back = Cell::AIR;
+                }
                 if let Some(shade) = shade {
                     back.shade = shade;
                 }
@@ -3337,6 +3378,33 @@ mod tests {
         let trunk = if t.species == flora::Species::Birch { "birch_wood" } else { "wood" };
         assert_eq!(root, m.expect_id(trunk));
         assert_ne!(g.material_at(t.x, t.base - 2), MaterialId::AIR, "the root is behind solid ground");
+    }
+
+    #[test]
+    fn rear_faults_cluster_and_keep_a_roof() {
+        let m = mats();
+        let g = TerrainGen::new(17, Preset::Small, &m);
+        for (band, low, high) in [
+            (Band::Underground, 0.07, 0.20),
+            (Band::Caverns, 0.005, 0.10),
+            (Band::Deep, 0.08, 0.24),
+            (Band::Underworld, 0.18, 0.42),
+        ] {
+            // These are the additional faults, before the existing cavern cuts.
+            let (mut open, mut neighbours) = (0, 0);
+            for i in 0..12000 {
+                let x = (i * 7919) % g.plan.width;
+                let y = (i * 617) % g.plan.height;
+                assert!(!g.rear_fissure(x, y, 180, band));
+                if g.rear_fissure(x, y, 1500, band) {
+                    open += 1;
+                    neighbours += g.rear_fissure(x, y + 1, 1500, band) as i32;
+                }
+            }
+            let fraction = open as f32 / 12000.0;
+            assert!((low..high).contains(&fraction), "{band:?} {fraction}");
+            assert!(neighbours * 100 > open * 90, "{band:?} scattered holes");
+        }
     }
 
     #[test]
