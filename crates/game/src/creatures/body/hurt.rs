@@ -433,26 +433,32 @@ impl Impacts<'_, '_> {
                 Harm::Frost => "frost_set",
                 _ => "wisp_fire",
             }
-        } else if metal || kind == Some("construct") {
-            self.sparks.emit(&DULL, count + 2, f.at, -dir, Vec2::Y * 25.0);
-            if resisted { "resist_tink" } else { "armor_clang" }
         } else {
-            match kind {
-                Some("undead") => {
-                    self.sparks.emit(&CHIPS, count, f.at, dir, Vec2::Y * 28.0);
-                    "bone_rattle"
+            if metal || kind == Some("construct") {
+                self.sparks.emit(&DULL, count + 2, f.at, -dir, Vec2::Y * 25.0);
+            } else if kind == Some("undead") {
+                self.sparks.emit(&CHIPS, count, f.at, dir, Vec2::Y * 28.0);
+            } else if kind == Some("spirit") {
+                self.sparks.emit(&DRANK, count, f.at, Vec2::Y, dir * 30.0);
+            }
+            if player {
+                match (metal, resisted) {
+                    (true, true) => "resist_tink",
+                    (true, false) => "armor_clang",
+                    _ => "hit",
                 }
-                Some("spirit") => {
-                    self.sparks.emit(&DRANK, count, f.at, Vec2::Y, dir * 30.0);
-                    "wisp_fire"
-                }
-                Some("ooze") => "splash",
-                Some("insect") => "snap",
-                _ => crate::sound::hooks::hit_name(),
+            } else {
+                let material = crate::sound::synth::Strike::for_body(anim.map(|a| a.def.as_ref()), metal);
+                crate::sound::hooks::hit_name(material)
             }
         };
-        let loud = (0.6 + f.weight * 0.3).min(1.3) * if resisted || continuous { 0.66 } else { 1.0 };
-        let pitch = (1.12 - f.share * 0.9).clamp(0.72, 1.12) * if f.crit { 0.9 } else { 1.0 };
+        let (loud, pitch) = if !player && f.dealt > 0.0 && physical(f.harm) {
+            strike_mix(f, resisted, continuous)
+        } else {
+            let loud = (0.6 + f.weight * 0.3).min(1.3) * if resisted || continuous { 0.66 } else { 1.0 };
+            let pitch = (1.12 - f.share * 0.9).clamp(0.72, 1.12) * if f.crit { 0.9 } else { 1.0 };
+            (loud, pitch)
+        };
         self.sounds.write(PlaySound::at(sound, f.at).volume(loud).pitch(pitch));
         if f.dealt <= 0.0 { return; }
         h.flash.strike(f.share, resisted, f.crit || weakness);
@@ -475,6 +481,20 @@ impl Impacts<'_, '_> {
             self.trauma.0 = (self.trauma.0 + 0.10).min(1.0);
         }
     }
+}
+
+/// Let the weapon set the weight. Basing pitch on the fraction of HP lost
+/// made a light tap on a bat sound heavier than cleaving a boss.
+fn strike_mix(f: &Felt, resisted: bool, continuous: bool) -> (f32, f32) {
+    let weight = f.weight.clamp(0.0, 2.5);
+    let loud = (0.78 + 0.18 * weight).min(1.12) * if continuous { 0.66 } else if resisted { 0.82 } else { 1.0 };
+    let attack = match f.harm {
+        Harm::Pierce => 1.10,
+        Harm::Blunt => 0.88,
+        _ => 1.0,
+    };
+    let pitch = attack * (1.08 - 0.08 * weight) * if f.crit { 0.93 } else { 1.0 };
+    (loud, pitch)
 }
 
 fn elemental(sparks: &mut Sparks, f: &Felt, dir: Vec2, n: usize) {
@@ -753,6 +773,24 @@ pub fn float(mut commands: Commands, time: Res<Time>, mut q: Query<(Entity, &mut
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn weapon_weight_and_attack_shape_the_impact_even_on_a_boss() {
+        let mut hit = Felt {
+            target: Entity::PLACEHOLDER, meant: 12.0, dealt: 9.0, share: 0.2,
+            harm: Harm::Slash, at: Vec2::ZERO, dir: Vec2::X, weight: 1.0, crit: false,
+        };
+        let (volume, pitch) = strike_mix(&hit, false, false);
+        hit.share = 0.005;
+        assert_eq!(strike_mix(&hit, false, false), (volume, pitch));
+        hit.harm = Harm::Pierce;
+        let (glance, point) = strike_mix(&hit, true, false);
+        assert!(glance > 0.0 && glance < volume && point > pitch);
+        hit.harm = Harm::Blunt;
+        hit.weight = 2.0;
+        let (heavy, hammer) = strike_mix(&hit, false, false);
+        assert!(heavy > volume && hammer < pitch);
+    }
 
     #[test]
     fn resisted_damage_still_flashes_with_a_short_warm_then_red_decay() {

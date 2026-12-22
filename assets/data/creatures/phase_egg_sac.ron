@@ -10,6 +10,7 @@
     // (It lies there: it doesn't hurt by touch.)
     touchless: true,
     // Its kind (kinds.ron): how it takes each kind of hurt.
+    strike: Ooze,
     kind: "insect",
     profile: {fire: 2.0},
     blood: "phase_ichor",

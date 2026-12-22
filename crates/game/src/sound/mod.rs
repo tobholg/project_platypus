@@ -392,9 +392,20 @@ fn render(mut bank: ResMut<SoundBank>, rate: Option<Res<SampleRate>>) {
     if !bank.stale || bank.task.is_some() {
         return;
     }
-    bank.stale = false;
+    // A fight can start before the long music and ambience loops finish.
+    // Publish one take of each contact and swing first. Once finish() has
+    // installed them, render the full bank as usual, including on reload.
+    let opening = bank.generation == 0;
+    bank.stale = opening;
     let sr = rate.get().get() as f32;
-    let defs: Vec<(String, SoundDef)> = bank.defs.iter().filter(|(_, d)| d.make.is_some()).map(|(n, d)| (n.clone(), d.clone())).collect();
+    let defs: Vec<(String, SoundDef)> = bank.defs.iter()
+        .filter(|(_, d)| d.make.is_some())
+        .filter(|(_, d)| !opening || matches!(d.make, Some(synth::Make::Strike { .. } | synth::Make::Swish { .. })))
+        .map(|(n, d)| {
+            let mut def = d.clone();
+            if opening { def.variants = 1; }
+            (n.clone(), def)
+        }).collect();
     bank.task = Some(AsyncComputeTaskPool::get().spawn(async move {
         let started = std::time::Instant::now();
         let takes: Takes = defs.par_iter().map(|(n, d)| (n.clone(), make(n, d, sr))).collect();
@@ -480,6 +491,33 @@ fn play(
 mod tests {
     use super::*;
 
+    #[test]
+    fn every_creature_has_an_immediate_repeatable_strike() {
+        use synth::{Make, Strike};
+        let file: SoundsFile = load_ron(&data_path("sounds.ron")).expect("sounds.ron");
+        let creatures = crate::creatures::def::Creatures::load_for_tests();
+        let material = |id, armored| Strike::for_body(Some(creatures.get(id).unwrap()), armored);
+        assert_eq!(material("skeleton", false), Strike::Bone);
+        assert_eq!(material("skeleton", true), Strike::ArmoredBone);
+        assert_eq!(material("armored_skeleton", false), Strike::ArmoredBone);
+        assert_eq!(material("spider", false), Strike::Shell);
+        assert_eq!(material("crab", false), Strike::Shell);
+        assert_eq!(material("slime", false), Strike::Ooze);
+        assert_eq!(material("strider", false), Strike::Steel);
+        assert_eq!(material("chain_wraith", false), Strike::Spirit);
+        assert_eq!(material("zombie", false), Strike::Flesh);
+        assert_eq!(material("mimic", false), Strike::Wood);
+        for (id, def) in creatures.all() {
+            for armored in [false, true] {
+                let strike = Strike::for_body(Some(def), armored);
+                let sound = &file.sounds[strike.cue()];
+                assert!(matches!(sound.make, Some(Make::Strike { material }) if material == strike), "{id}");
+                assert_eq!(sound.every, 0.0, "{id}: quick follow-up and multi-target hits must play");
+                assert!(sound.variants > 1 && sound.volume > 0.0 && sound.loops == 0.0, "{id}");
+            }
+        }
+    }
+
     /// Every sound in sounds.ron renders: finite, heard, loops their
     /// length. (`PLATYPUS_SOUND_DUMP=dir`: each first take written there as
     /// a WAV, to listen to or look at.)
@@ -495,6 +533,10 @@ mod tests {
             for b in &takes {
                 assert!(!b.is_empty() && b.l.iter().chain(&b.r).all(|x| x.is_finite()), "{name}: finite");
                 assert!(b.peak() > 0.05, "{name}: heard (peak {})", b.peak());
+                if matches!(def.make, Some(synth::Make::Strike { .. })) {
+                    let onset = b.l.iter().take((sr * 0.005) as usize).fold(0.0_f32, |p, x| p.max(x.abs()));
+                    assert!(onset > 0.25, "{name}: missing bite at contact ({onset})");
+                }
                 if def.loops > 0.0 {
                     assert_eq!(b.len(), (def.loops * sr) as usize, "{name}: a loop keeps its length");
                 }

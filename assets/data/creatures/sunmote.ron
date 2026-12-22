@@ -13,6 +13,7 @@
     heft: 0.3,
     team: Enemy,
     faction: "sunmotes",
+    strike: Shell,
     kind: "beast",
     profile: {fire: 0.0, radiant: 0.5, frost: 1.6, storm: 1.3},
     blood: "",

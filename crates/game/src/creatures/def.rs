@@ -103,6 +103,9 @@ pub struct CreatureDef {
     /// undead, spirit, ooze, construct, ...): how it takes each kind of hurt.
     #[serde(default)]
     pub kind: Option<String>,
+    /// Override the kind's impact material, e.g. a crab's shell or a mimic's lid.
+    #[serde(default)]
+    pub strike: Option<crate::sound::synth::Strike>,
     /// Its own changes to its kind's: kind of hurt → multiplier (1 as
     /// anyone, 0 none, below 0 it heals), and what it can't suffer.
     #[serde(default)]

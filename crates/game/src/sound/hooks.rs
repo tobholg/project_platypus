@@ -7,6 +7,7 @@ use bevy::prelude::*;
 use platypus_sim::{CellPos, Kind, World};
 
 use super::PlaySound;
+use super::synth::Strike;
 use crate::creatures::player::LocalPlayer;
 use crate::creatures::{Died, Health, Kinematics, Landed};
 
@@ -39,14 +40,43 @@ pub fn underfoot(world: &World, p: CellPos) -> Option<&'static str> {
     })
 }
 
-/// Which "hit" a blow plays: `PLATYPUS_HIT`=b, c, … for the other takes
-/// in sounds.ron (`hit_b`, …; to compare by ear), `old` for the first.
-pub(crate) fn hit_name() -> &'static str {
-    static NAME: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
-    NAME.get_or_init(|| match std::env::var("PLATYPUS_HIT") {
-        Ok(v) if !v.is_empty() => Box::leak(format!("hit_{v}").into_boxed_str()),
-        _ => "hit",
-    })
+impl Strike {
+    pub(crate) fn for_body(def: Option<&crate::creatures::def::CreatureDef>, armored: bool) -> Self {
+        if let Some(material) = def.and_then(|d| d.strike) {
+            return material;
+        }
+        match def.and_then(|d| d.kind.as_deref()) {
+            Some("undead") if armored => Self::ArmoredBone,
+            Some("undead") => Self::Bone,
+            Some("construct") => Self::Steel,
+            _ if armored => Self::Steel,
+            Some("insect") => Self::Shell,
+            Some("ooze") => Self::Ooze,
+            Some("spirit" | "starfire") => Self::Spirit,
+            Some("thing") => Self::Wood,
+            _ => Self::Flesh,
+        }
+    }
+
+    pub(crate) fn cue(self) -> &'static str {
+        match self {
+            Self::Bone => "strike_bone",
+            Self::ArmoredBone => "strike_armored_bone",
+            Self::Steel => "strike_steel",
+            Self::Shell => "strike_shell",
+            Self::Ooze => "strike_ooze",
+            Self::Spirit => "strike_spirit",
+            Self::Wood => "strike_wood",
+            Self::Flesh => "strike_flesh",
+        }
+    }
+}
+
+/// Keep the arena's PLATYPUS_HIT=b, i, old, ... comparison takes.
+pub(crate) fn hit_name(material: Strike) -> &'static str {
+    static NAME: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    NAME.get_or_init(|| std::env::var("PLATYPUS_HIT").ok().filter(|v| !v.is_empty()).map(|v| format!("hit_{v}")))
+        .as_deref().unwrap_or_else(|| material.cue())
 }
 
 /// The player hurt, whatever hurt them (a blow, fire, a fall).

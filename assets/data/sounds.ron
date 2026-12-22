@@ -55,6 +55,17 @@
     sounds: {
         // ---- combat ----
         // A blade landing (a heavy blow, a crit: the same, lower); you, hurt.
+        // Damage contacts have no shared cooldown. Idle voices, death
+        // sounds and the swing through air have separate timing.
+        "strike_bone": (make: Strike(material: Bone), variants: 8, pitch: 0.055, volume: 0.94),
+        "strike_armored_bone": (make: Strike(material: ArmoredBone), variants: 8, pitch: 0.055, volume: 0.92),
+        "strike_steel": (make: Strike(material: Steel), variants: 6, pitch: 0.05, volume: 0.87),
+        "strike_shell": (make: Strike(material: Shell), variants: 6, pitch: 0.06, volume: 0.85),
+        "strike_flesh": (make: Strike(material: Flesh), variants: 8, pitch: 0.06, volume: 0.90),
+        "strike_ooze": (make: Strike(material: Ooze), variants: 6, pitch: 0.07, volume: 0.86),
+        "strike_spirit": (make: Strike(material: Spirit), variants: 6, pitch: 0.06, volume: 0.82),
+        "strike_wood": (make: Strike(material: Wood), variants: 5, pitch: 0.06, volume: 0.85),
+
         // "hit" is n. (hit_b, hit_i .. hit_o: other takes to compare, heard
         // on every blow with PLATYPUS_HIT=l (b, i, j, k, m, old), or from
         // the arena's Sounds row; hit_old: the first one.)

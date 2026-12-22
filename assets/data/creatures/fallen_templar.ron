@@ -16,6 +16,7 @@
     poise: 150,
     team: Enemy,
     faction: "undead",
+    strike: ArmoredBone,
     kind: "undead",
     loot: "fallen_templar",
     // (Its armour: fire bites it far less, and it rarely catches.)

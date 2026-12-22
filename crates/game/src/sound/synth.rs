@@ -8,6 +8,20 @@ use fundsp::prelude32::{AudioUnit, bandpass, highpass, lowpass, reverb_stereo};
 use serde::Deserialize;
 use std::f32::consts::{PI, TAU};
 
+/// What gives way under a weapon. A single sample holds both the contact
+/// and the material response, so a cleave costs one voice per target.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+pub enum Strike {
+    Flesh,
+    Bone,
+    ArmoredBone,
+    Steel,
+    Shell,
+    Ooze,
+    Spirit,
+    Wood,
+}
+
 /// What a sound is made of (`make:` in sounds.ron).
 #[derive(Clone, Debug, Deserialize)]
 pub enum Make {
@@ -97,6 +111,7 @@ pub enum Make {
     /// Tactile archery foley (`stage`: "draw", "ready", "release", "arrow_wood",
     /// "arrow_dirt", "arrow_stone").
     Bow { stage: String, length: f32 },
+    Strike { material: Strike },
     /// Dry hollow bone clatter (`pieces`: 1..2 for rattle, 7..12 for collapse).
     Bones { pieces: u32, length: f32 },
     /// Distinct elemental spell cast ("fire", "frost", "void", "storm", "acid", "arcane").
@@ -350,6 +365,7 @@ pub fn render(make: &Make, sr: f32, seed: u64, loops: f32) -> Buf {
         Make::HeroHit { sub, crack, shatter, steel, length } => hero_hit(*sub, *crack, *shatter, *steel, *length, sr, rng),
         Make::Parry { pitch, length } => parry_clash(*pitch, *length, sr, rng),
         Make::Bow { stage, length } => bow_foley(stage, *length, sr, rng),
+        Make::Strike { material } => strike(*material, sr, rng),
         Make::Bones { pieces, length } => bones(*pieces, *length, sr, rng),
         Make::SpellCast { element, length } => spell_cast(element, *length, sr, rng),
         Make::Foley { kind, length } => foley(kind, *length, sr, rng),
@@ -2173,6 +2189,108 @@ fn bow_foley(stage: &str, length: f32, sr: f32, rng: &mut Rng) -> Buf {
                 b.add(i, (tink + scrape) * 0.85, rng.range(-0.2, 0.2));
             }
         }
+    }
+    b
+}
+
+/// The swing already played. Start with the bite immediately, with a short
+/// falling punch behind it that still carries on small speakers.
+fn strike(material: Strike, sr: f32, rng: &mut Rng) -> Buf {
+    use Strike::*;
+    // Resonance, weight, edge, wet flutter and density of the tear.
+    let (chop, weight, edge, wet, tear) = match material {
+        Bone | ArmoredBone => (570.0, 116.0, 0.61, 0.0, 0.0),
+        Steel => (410.0, 98.0, 0.48, 0.0, 0.0),
+        Shell => (1020.0, 134.0, 0.74, 0.26, 160.0),
+        Wood => (455.0, 118.0, 0.42, 0.0, 0.0),
+        Flesh => (660.0, 105.0, 0.54, 0.95, 350.0),
+        Ooze => (385.0, 96.0, 0.35, 1.42, 440.0),
+        Spirit => (830.0, 140.0, 0.40, 0.0, 0.0),
+    };
+    let parts = SlashParts {
+        chop, weight, edge, wet, tear, slice: 0.22, soft: 0.0014,
+        length: 0.18, muffle: 6900.0,
+    };
+    let mut b = Buf::mono(slash(&parts, sr, rng));
+
+    // Leave space for the hard surfaces to ring over the low punch.
+    b.scale(match material {
+        Flesh | Ooze => 0.88,
+        Spirit => 0.64,
+        Shell => 0.68,
+        _ => 0.56,
+    });
+    if material != Spirit {
+        for (i, v) in thud(weight, 0.56, 0.2, 0.115, 850.0, sr, rng).into_iter().enumerate() {
+            b.add(i, v * 0.50, 0.0);
+        }
+    }
+
+    // A hollow first knock and a few splinters catching up with it.
+    // Bones knock twice in the low mids before the loose joints chatter.
+    if matches!(material, Bone | ArmoredBone | Shell | Wood) {
+        let (root, count) = match material {
+            Shell => (1120.0, 7),
+            Wood => (340.0, 3),
+            _ => (510.0, 5),
+        };
+        let root = root * rng.range(0.90, 1.10);
+        let mut delay = rng.range(0.001, 0.003);
+        for k in 0..count {
+            let at = frames(delay, sr);
+            let hz = root * if k == 0 { 1.0 } else { rng.range(1.25, 2.35) };
+            let decay = if k == 0 { 0.064 } else { rng.range(0.019, 0.045) };
+            let amp = if k == 0 { 0.78 } else { 0.80 / (k as f32).sqrt() };
+            let pan = rng.range(-0.18, 0.18);
+            let mut grit = Filter::new(Pass::Band, 2.2, sr);
+            for i in 0..frames(decay, sr) {
+                let t = i as f32 / sr;
+                let phase = TAU * hz * t;
+                let knock = phase.sin() + 0.48 * (2.31 * phase).sin();
+                let split = grit.tick(rng.noise(), hz * 2.6) * env(t, 0.0002, 0.008);
+                b.add(at + i, amp * (knock * env(t, 0.0004, decay) + 2.8 * split), pan);
+            }
+            delay += if material == Shell { rng.range(0.003, 0.008) } else { rng.range(0.012, 0.026) };
+        }
+    }
+    if matches!(material, Bone | ArmoredBone) {
+        // Two loose joints answer the fracture. Use the same timbre as
+        // the idle rattle, baked into the hit independently of its cooldown.
+        let at = frames(rng.range(0.060, 0.085), sr);
+        let loose = bones(2, 0.14, sr, rng);
+        for (channel, joints) in [(&mut b.l, loose.l), (&mut b.r, loose.r)] {
+            for (v, clack) in channel[at..].iter_mut().zip(joints) {
+                *v += 0.88 * clack;
+            }
+        }
+    }
+    if matches!(material, Steel | ArmoredBone) {
+        // A short dent, leaving the long bright ring for parries and criticals.
+        let (hz, ring, gain) = if material == Steel { (770.0, 0.21, 1.0) } else { (1130.0, 0.17, 0.9) };
+        for (i, v) in clang(hz, ring, 0.24, 0.4, 7000.0, sr, rng).into_iter().enumerate() {
+            b.add(i, v * gain, 0.0);
+        }
+    }
+    if material == Ooze {
+        // Pockets popping at different depths as the weapon comes free.
+        for k in 0..6 {
+            let at = frames(0.012 + k as f32 * rng.range(0.013, 0.023), sr);
+            let hz = rng.range(230.0, 680.0);
+            let pan = rng.range(-0.35, 0.35);
+            for i in 0..frames(0.038, sr) {
+                let t = i as f32 / sr;
+                let pop = (TAU * hz * t * (1.0 + 18.0 * t)).sin() * env(t, 0.001, 0.038);
+                b.add(at + i, 0.38 * pop, pan);
+            }
+        }
+    } else if material == Spirit {
+        // Air rushing back into the cut.
+        for (i, v) in whoosh(2800.0, 360.0, 0.20, 5.0, sr, rng).into_iter().enumerate() {
+            b.add(i, 0.135 * v, 0.0);
+        }
+    }
+    for v in b.l.iter_mut().chain(&mut b.r) {
+        *v = (0.95 * *v).tanh();
     }
     b
 }

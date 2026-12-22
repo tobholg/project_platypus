@@ -454,6 +454,16 @@ pub struct MurkHit {
     pub shown: bool,
 }
 
+impl MurkHit {
+    /// Murks have no Health or Felt event. Voice only the first contact
+    /// of a sweep, even when the blade cuts several points along the mass.
+    pub(crate) fn strike(&self, heart: bool) -> crate::sound::PlaySound {
+        let loud = (0.78 + 0.015 * self.damage).clamp(0.78, 1.12);
+        crate::sound::PlaySound::at(crate::sound::synth::Strike::Ooze.cue(), self.at)
+            .volume(loud).pitch(if heart { 0.78 } else { 0.94 })
+    }
+}
+
 #[derive(Resource, Default)]
 pub struct Murks {
     list: Vec<Murk>,
@@ -1843,8 +1853,12 @@ fn take(m: &mut Murk, h: &MurkHit, sparks: &mut crate::vfx::Sparks, sounds: &mut
     if h.shown {
         let n = (8.0 + h.damage * 0.7).min(34.0) as usize;
         sparks.emit(if heart > 0.0 { &HEART_SPLASH } else { &SPLASH }, n, h.at, -h.dir, Vec2::ZERO);
-        let loud = (0.45 + h.damage / 40.0).min(1.0);
-        sounds.write(crate::sound::PlaySound::at("murk_hit", h.at).volume(loud).pitch(if heart > 0.0 { 0.7 } else { 1.0 }));
+        if h.blast <= 0.0 {
+            sounds.write(h.strike(heart > 0.0));
+        } else {
+            let loud = (0.45 + h.damage / 40.0).min(1.0);
+            sounds.write(crate::sound::PlaySound::at("murk_hit", h.at).volume(loud).pitch(if heart > 0.0 { 0.7 } else { 1.0 }));
+        }
     }
     if m.impacts.len() >= IMPACTS {
         m.impacts.remove(0);

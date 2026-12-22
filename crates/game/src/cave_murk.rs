@@ -1067,7 +1067,11 @@ fn take(m: &mut CaveMurk, h: &crate::murk::MurkHit, sparks: &mut crate::vfx::Spa
         }
     }
     sparks.emit(&SPLAT, (6 + tear).min(30), h.at, -h.dir, Vec2::ZERO);
-    sounds.write(crate::sound::PlaySound::at(if heart { "murk_death" } else { "murk_hit" }, h.at).volume(0.4).pitch(if heart { 0.9 } else { 0.7 }));
+    if h.blast > 0.0 {
+        sounds.write(crate::sound::PlaySound::at(if heart { "murk_death" } else { "murk_hit" }, h.at).volume(0.4).pitch(if heart { 0.9 } else { 0.7 }));
+    } else if h.shown {
+        sounds.write(h.strike(heart));
+    }
     h.shown.then_some((h.at, damage, heart))
 }
 

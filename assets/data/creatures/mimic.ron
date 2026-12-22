@@ -10,6 +10,7 @@
     health: 110,
     team: Enemy,
     // Wood, and what's in it.
+    strike: Wood,
     kind: "beast",
     profile: {fire: 1.5, pierce: 0.7},
     blood: "blood",

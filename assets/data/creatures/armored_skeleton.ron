@@ -11,6 +11,7 @@
     team: Enemy,
     faction: "undead",
     // Its kind (kinds.ron): how it takes each kind of hurt.
+    strike: ArmoredBone,
     kind: "undead",
     // (Bones don't burn; iron armour already cuts physical blows, so slash/pierce
     // resist stays moderate while blunt hits dramatically harder.)

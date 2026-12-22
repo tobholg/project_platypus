@@ -13,6 +13,7 @@
     health: 560,
     team: Enemy,
     faction: "undead",
+    strike: ArmoredBone,
     kind: "undead",
     loot: "dread_knight",
     // (Its armour and rags: fire bites it far less, and it rarely catches.)

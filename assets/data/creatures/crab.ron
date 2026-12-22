@@ -11,6 +11,7 @@
     // (Its shell turns arrows.)
     profile: {pierce: 0.5},
     team: Enemy,
+    strike: Shell,
     kind: "beast",
     blood: "ichor",
     art: "crab_body",
