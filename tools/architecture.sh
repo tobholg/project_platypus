@@ -23,13 +23,15 @@ while read -r name x y zoom hour seed; do
         esac
     fi
     echo "$name"
-    # In the second manor a skeleton can knock the player off centre.
+    # Capture combat rooms before knockback carries the camera away.
     duration=$PLATYPUS_SCENARIO_SECS
-    if [ "$name" = Supper-2 ]; then duration=1.75; fi
+    case "$name" in Manor|Manor-night|Supper-2|Throne|Apothecary) duration=1.75 ;; esac
     PLATYPUS_SCENARIO_SECS="$duration" PLATYPUS_SEED="$seed" PLATYPUS_HOUR="$hour" PLATYPUS_TP="$x,$y" PLATYPUS_ZOOM="$zoom" \
         PLATYPUS_SCREENSHOT="$out/$name.png" "$game" >"$out/$name.log" 2>&1
     test -s "$out/$name.png"
 done <<'ROOMS'
+Landing 169180 38346 2 22 1
+Apothecary 173464 38514 2 20 1
 Manor 169591 38184 4 16 1
 Gallery 172656 38514 3 16 1
 Library 169610 38346 3 16 1
