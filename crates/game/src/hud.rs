@@ -19,16 +19,18 @@ pub struct HudPlugin;
 const SLOTS: usize = 10;
 /// Status icon size, and a status's width with its label under it
 /// (pixels; even, so the icon sits on whole pixels).
-const ICON: u32 = 40;
-const SLOT_WIDTH: f32 = 84.0;
+const ICON: u32 = 38;
+const SLOT_WIDTH: f32 = 80.0;
 /// Life, mana or stamina an icon stands for.
 const PER: f32 = 20.0;
 /// Most icons of a kind shown (and hearts to a row).
 const MOST: usize = 20;
 const ROW: usize = 10;
-/// Steps an icon fills in, and the pixels a cell of its art is drawn.
+/// Steps an icon fills in, its crisp texel bake scale (`5` = exact 2× HiDPI
+/// pixels for `DISPLAY_SCALE = 2.5`), and logical display pixels per art cell.
 const LEVELS: usize = 8;
-const SCALE: u32 = 3;
+const TEX_SCALE: u32 = 5;
+const DISPLAY_SCALE: f32 = 2.5;
 
 /// The icons, as text art: a heart, a star, a bolt ('o' the outline, 'W' a
 /// highlight, anything else the fill).
@@ -126,11 +128,11 @@ impl Plugin for HudPlugin {
     }
 }
 
-/// A vital's icon filled `share` from the left (the rest spent), drawn
-/// `SCALE` pixels a cell.
+/// A vital's icon filled `share` from the left (the rest spent), baked at
+/// `TEX_SCALE` texels per art cell with nearest sampling.
 fn pip_image(v: &Vital, share: f32) -> Image {
     let (w, h) = (v.art[0].len() as u32, v.art.len() as u32);
-    let mut data = vec![0u8; (w * h * SCALE * SCALE * 4) as usize];
+    let mut data = vec![0u8; (w * h * TEX_SCALE * TEX_SCALE * 4) as usize];
     let lit = (share * w as f32).round() as u32;
     for (y, row) in v.art.iter().enumerate() {
         for (x, ch) in row.chars().enumerate() {
@@ -146,16 +148,18 @@ fn pip_image(v: &Vital, share: f32) -> Image {
                 }
                 _ => [v.spent[0], v.spent[1], v.spent[2], 230],
             };
-            for sy in 0..SCALE {
-                for sx in 0..SCALE {
-                    let (px, py) = (x as u32 * SCALE + sx, y as u32 * SCALE + sy);
-                    let i = ((py * w * SCALE + px) * 4) as usize;
+            for sy in 0..TEX_SCALE {
+                for sx in 0..TEX_SCALE {
+                    let (px, py) = (x as u32 * TEX_SCALE + sx, y as u32 * TEX_SCALE + sy);
+                    let i = ((py * w * TEX_SCALE + px) * 4) as usize;
                     data[i..i + 4].copy_from_slice(&rgba);
                 }
             }
         }
     }
-    Image::new(Extent3d { width: w * SCALE, height: h * SCALE, depth_or_array_layers: 1 }, TextureDimension::D2, data, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD)
+    let mut img = Image::new(Extent3d { width: w * TEX_SCALE, height: h * TEX_SCALE, depth_or_array_layers: 1 }, TextureDimension::D2, data, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD);
+    img.sampler = bevy::image::ImageSampler::nearest();
+    img
 }
 
 /// Renders a live Cracking Heart (either Red or Steel) filling from bottom to
@@ -163,7 +167,7 @@ fn pip_image(v: &Vital, share: f32) -> Image {
 fn cracking_heart_image(base: &Vital, crack: f32, kind: Option<crate::creatures::Harm>, pulse: f32) -> Image {
     use crate::creatures::Harm;
     let (w, h) = (HEART[0].len() as u32, HEART.len() as u32);
-    let mut data = vec![0u8; (w * h * SCALE * SCALE * 4) as usize];
+    let mut data = vec![0u8; (w * h * TEX_SCALE * TEX_SCALE * 4) as usize];
     let tint: [u8; 3] = match kind {
         Some(Harm::Fire) => [255, 146, 36],
         Some(Harm::Acid) => [124, 246, 72],
@@ -216,16 +220,18 @@ fn cracking_heart_image(base: &Vital, crack: f32, kind: Option<crate::creatures:
                     }
                 }
             };
-            for sy in 0..SCALE {
-                for sx in 0..SCALE {
-                    let (px, py) = (xu * SCALE + sx, yu * SCALE + sy);
-                    let i = ((py * w * SCALE + px) * 4) as usize;
+            for sy in 0..TEX_SCALE {
+                for sx in 0..TEX_SCALE {
+                    let (px, py) = (xu * TEX_SCALE + sx, yu * TEX_SCALE + sy);
+                    let i = ((py * w * TEX_SCALE + px) * 4) as usize;
                     data[i..i + 4].copy_from_slice(&rgba);
                 }
             }
         }
     }
-    Image::new(Extent3d { width: w * SCALE, height: h * SCALE, depth_or_array_layers: 1 }, TextureDimension::D2, data, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD)
+    let mut img = Image::new(Extent3d { width: w * TEX_SCALE, height: h * TEX_SCALE, depth_or_array_layers: 1 }, TextureDimension::D2, data, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD);
+    img.sampler = bevy::image::ImageSampler::nearest();
+    img
 }
 
 /// Bright white/crimson shatter-flash heart shown briefly on the exact HUD heart
@@ -259,19 +265,19 @@ fn spawn_hud(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
             root.spawn((
                 LifeText,
                 Text::new(""),
-                TextFont { font_size: FontSize::Px(16.0), ..default() },
+                TextFont { font_size: FontSize::Px(14.5), ..default() },
                 TextColor(Color::WHITE),
             ));
             for (k, v) in VITALS.iter().enumerate() {
-                let (w, h) = (v.art[0].len() as f32 * SCALE as f32, v.art.len() as f32 * SCALE as f32);
+                let (w, h) = (v.art[0].len() as f32 * DISPLAY_SCALE, v.art.len() as f32 * DISPLAY_SCALE);
                 // (Hearts wrap ten to a row; the others stay one row.)
                 let most = if k == 0 { MOST } else { ROW };
                 root.spawn(Node {
                     flex_wrap: FlexWrap::Wrap,
                     justify_content: JustifyContent::FlexEnd,
-                    max_width: Val::Px((w + 3.0) * ROW as f32),
-                    column_gap: Val::Px(3.0),
-                    row_gap: Val::Px(3.0),
+                    max_width: Val::Px((w + 2.5) * ROW as f32),
+                    column_gap: Val::Px(2.5),
+                    row_gap: Val::Px(2.5),
                     ..default()
                 })
                 .with_children(|row| {
@@ -281,19 +287,19 @@ fn spawn_hud(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
                 });
             }
             // Gold: a nugget and the count.
-            root.spawn(Node { column_gap: Val::Px(6.0), align_items: AlignItems::Center, margin: UiRect::top(Val::Px(3.0)), ..default() }).with_children(|row| {
-                let (w, h) = (crate::gold::ICON[0].len() as f32 * SCALE as f32, crate::gold::ICON.len() as f32 * SCALE as f32);
+            root.spawn(Node { column_gap: Val::Px(5.5), align_items: AlignItems::Center, margin: UiRect::top(Val::Px(2.5)), ..default() }).with_children(|row| {
+                let (w, h) = (crate::gold::ICON[0].len() as f32 * DISPLAY_SCALE, crate::gold::ICON.len() as f32 * DISPLAY_SCALE);
                 row.spawn((ImageNode::new(nugget.clone()), Node { width: Val::Px(w), height: Val::Px(h), ..default() }));
-                row.spawn((GoldText, Text::new("0"), TextFont { font_size: FontSize::Px(17.0), ..default() }, TextColor(Color::srgb_u8(255, 222, 120))));
+                row.spawn((GoldText, Text::new("0"), TextFont { font_size: FontSize::Px(15.5), ..default() }, TextColor(Color::srgb_u8(255, 222, 120))));
             });
             // Statuses: round timers with their name under them.
-            root.spawn(Node { column_gap: Val::Px(10.0), margin: UiRect::top(Val::Px(4.0)), ..default() }).with_children(|row| {
+            root.spawn(Node { column_gap: Val::Px(9.0), margin: UiRect::top(Val::Px(4.0)), ..default() }).with_children(|row| {
                 for (i, icon) in icons.iter().enumerate() {
                     // (A fixed width: a label changing never moves the row.)
                     row.spawn((StatusSlot(i), Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Center, width: Val::Px(SLOT_WIDTH), display: Display::None, ..default() }))
                         .with_children(|slot| {
                             slot.spawn((ImageNode::new(icon.clone()), Node { width: Val::Px(ICON as f32), height: Val::Px(ICON as f32), ..default() }));
-                            slot.spawn((StatusLabel(i), Text::new(""), TextFont { font_size: FontSize::Px(12.0), ..default() }, TextColor(Color::WHITE)));
+                            slot.spawn((StatusLabel(i), Text::new(""), TextFont { font_size: FontSize::Px(11.5), ..default() }, TextColor(Color::WHITE)));
                         });
                 }
             });
@@ -306,17 +312,19 @@ fn spawn_hud(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
 fn nugget_image() -> Image {
     let art = crate::gold::ICON;
     let (w, h) = (art[0].len() as u32, art.len() as u32);
-    let mut data = vec![0u8; (w * SCALE * h * SCALE * 4) as usize];
-    for y in 0..h * SCALE {
-        for x in 0..w * SCALE {
-            let c = art[(y / SCALE) as usize].as_bytes()[(x / SCALE) as usize] as char;
+    let mut data = vec![0u8; (w * TEX_SCALE * h * TEX_SCALE * 4) as usize];
+    for y in 0..h * TEX_SCALE {
+        for x in 0..w * TEX_SCALE {
+            let c = art[(y / TEX_SCALE) as usize].as_bytes()[(x / TEX_SCALE) as usize] as char;
             if let Some(rgba) = crate::gold::art_color(c) {
-                let i = ((y * w * SCALE + x) * 4) as usize;
+                let i = ((y * w * TEX_SCALE + x) * 4) as usize;
                 data[i..i + 4].copy_from_slice(&rgba);
             }
         }
     }
-    Image::new(Extent3d { width: w * SCALE, height: h * SCALE, depth_or_array_layers: 1 }, TextureDimension::D2, data, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD)
+    let mut img = Image::new(Extent3d { width: w * TEX_SCALE, height: h * TEX_SCALE, depth_or_array_layers: 1 }, TextureDimension::D2, data, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD);
+    img.sampler = bevy::image::ImageSampler::nearest();
+    img
 }
 
 fn update_gold(player: Query<&crate::gold::Gold, (With<LocalPlayer>, Changed<crate::gold::Gold>)>, mut text: Query<&mut Text, With<GoldText>>) {
