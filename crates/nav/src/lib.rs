@@ -27,7 +27,7 @@ pub mod world;
 
 pub use moves::{Kind, Move};
 pub use profile::{Digging, Jump, Profile};
-pub use search::{Field, Path, Search, field, find, find_until};
+pub use search::{Dear, Field, Path, Search, field, find, find_until};
 pub use tile::{NODE, Nav, NodePos, TILE, View, node_feet, node_of, tile_of};
 
 use platypus_physics::Grid;

@@ -1928,14 +1928,17 @@ DESIGN §13 item 6.
   (up what it steps), drop (no further than is safe), jump, climb (round a
   corner by its open side), fly, swim (everyone; non-swimmers slowly),
   dig. **Jumps are the real physics**, run once per profile in an empty
-  room: standing and at a run, the key held three ways (to its
-  `jump_hold`, half, a tap); each way's whole arc kept (`Arc`), and on it
+  room: standing and at a run, the key held several ways (to its
+  `jump_hold`, half, a tap; without one, up to all the way up: its full
+  height); each way's whole arc kept (`Arc`), and on it
   where it can come down (quickest and highest to each) and, for a
   climber, what it can catch hold of. From a node each arc is played over
   the cells once a way, a tick at a time: stopped across by a wall it goes
   on up; the first floor it comes down onto is where it lands (not onto
   an edge: the ground goes on a node past it); a climber catches what it
-  passes. A jump costs 0.2 s more than its time (0.5 at a run): walking
+  passes. A running jump needs ground behind it to run on (3 nodes); one
+  that holds walls only (a rat) can't climb out round what's over its
+  head. A jump costs 0.2 s more than its time (0.5 at a run): walking
   where it can. Each node's moves are worked out once and kept (by
   profile), forgotten with the tiles round them; moves a node rules out
   (no jumps from inside the ground or from the air) aren't tried.
@@ -1949,15 +1952,40 @@ DESIGN §13 item 6.
   jump's take-off (the node's middle; a standing jump stops first) jump,
   the key held as the arc was; climbers press into their wall, steer by
   the next few steps and go over a lip; flyers make for the nearest step.
+  Everything's aimed at the floor in a node, to the cell, not the node's
+  bottom (a climber stopped up to three cells short of a lip, for good).
+  A jump begun is seen through to its landing, whatever's straight ahead
+  by then; caught short of it, it plans again.
   Planned again when what it's after moves 3+ nodes, the way's off its
-  route, it's made no headway for 75 ticks (not while digging), or every
-  60 ticks if the way doesn't get there; a way that doesn't get there is
+  route, it's come no nearer its next step for 45 ticks (not while
+  digging, frozen or in a swing), or every 60 ticks if the way doesn't
+  get there. **A step that failed it costs more** the next time (1.5 s,
+  doubling to 24, for 15 s): it tries another way, not the same one for
+  ever. Out of `BUDGET`, the next search looks twice as far (up to 8
+  times). It digs only when burrowing, or when there's no way without; a way that doesn't get there is
   cut before a drop it couldn't come back up from. A tick spends no more
   than 2 ms planning (everyone's); a search cut short goes on next tick,
   the old way followed meanwhile. `PLATYPUS_NONAV=1`: no planning (as
   before, to compare); `PLATYPUS_WAYLOG=1`: each way and jump logged; the
   arena's overlays (Y) draw every way (walking white, jumps gold, drops
   blue, climbing green, flying and swimming cyan).
+- **Leaps**: a climber's jump flies past a cave's back wall, and takes hold
+  of it only when it steers up or down (`Locomotion::leaping`); it used to
+  take hold the tick after, so in a cave no spider's jump or pounce left
+  the ground by more than a few cells.
+- **Out of reach**: a walker that's jumped up at you twice from the same
+  place and got nowhere backs off about 48 cells, watching you, and tries
+  again in 3–5 s. The spacing kept between fighters never pushes one off
+  the edge it's on, or back down as it jumps up at you.
+- **Measured**: `cargo test --release -p platypus way_course -- --ignored
+  --nocapture` follows a few hundred routes through generated caves a
+  kind, in seconds (`way_bench.rs`; `WAY_KIND`, `WAY_SEED`,
+  `WAY_REGIONS`, `WAY_MAP=1`: the ground and the last ticks where each
+  one stuck). Of the routes the planner finds, followed to the end
+  (2026-12-22; before that day's fixes): spider 98 % (44), spiderling 99
+  (28), rat 77 (52), skeleton 97 (86), orc 99 (79), zombie 98 (81). A few
+  are run as a test. The `caverun` scenario does it with the whole
+  hunter, in the game.
 - **Digging** (a creature file's `dig`: `claws: (hardness, rate)`, `acid:
   (hardness, rate, every, material)`): `Digging::secs` is one cell's time
   (claws for what's no harder than they take, `hardness/20/rate` s; acid

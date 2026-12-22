@@ -36,6 +36,8 @@ pub struct Move {
 /// What a jump costs besides its time (s), and a running one more.
 const JUMP_EXTRA: f32 = 0.2;
 const RUN_UP_EXTRA: f32 = 0.3;
+/// And the ground behind it needs (nodes).
+const RUN_UP: i32 = 3;
 
 const AROUND: [IVec2; 8] = [IVec2::new(1, 0), IVec2::new(-1, 0), IVec2::new(0, 1), IVec2::new(0, -1), IVec2::new(1, 1), IVec2::new(-1, 1), IVec2::new(1, -1), IVec2::new(-1, -1)];
 
@@ -140,7 +142,10 @@ pub fn check<W: NavWorld>(v: &mut View<W>, p: &Profile, from: NodePos, m: &Move)
             let ok = |v: &mut View<W>, n: NodePos| v.holds(p, n) || v.stand(n).is_some();
             // (Round a corner it goes by the open side: one is enough.)
             let round = m.d.x == 0 || m.d.y == 0 || v.fits(from + IVec2::new(m.d.x, 0)) || v.fits(from + IVec2::new(0, m.d.y));
-            ok(v, from) && ok(v, to) && round
+            // (One that holds walls only can't go out round what's over its
+            // head: up a wall leaning out over it, or a nub on it.)
+            let out = p.walls && m.d.x != 0 && m.d.y > 0 && !v.fits(from + IVec2::new(0, m.d.y));
+            ok(v, from) && ok(v, to) && round && !out
         }
         Kind::Fly => v.fits(from) && v.fits(to) && corners(v, from, m.d),
         Kind::Swim => {
@@ -173,6 +178,9 @@ pub fn jumps<W: NavWorld>(v: &mut View<W>, p: &Profile, from: NodePos, out: &mut
             continue;
         }
         for (side, flip) in [(0, 1), (1, -1)] {
+            if a.run_up && !room_to_run(v, p, from, flip, floor) {
+                continue;
+            }
             let push = |out: &mut Vec<(u16, f32)>, k: Option<&[u16; 2]>| {
                 if let Some(&k) = k.map(|k| &k[side])
                     && k != u16::MAX
@@ -222,6 +230,20 @@ pub fn jumps<W: NavWorld>(v: &mut View<W>, p: &Profile, from: NodePos, out: &mut
             }
         }
     }
+}
+
+/// Whether there's ground behind it to get up to a run on, for a running
+/// jump (or it's holding on: a climber's at a run at once).
+fn room_to_run<W: NavWorld>(v: &mut View<W>, p: &Profile, from: NodePos, flip: i32, floor: Option<i32>) -> bool {
+    let Some(mut f) = floor else { return true };
+    (1..=RUN_UP).all(|k| {
+        let behind = from - IVec2::new(k * flip, 0);
+        let on = [behind, behind + IVec2::Y, behind - IVec2::Y].into_iter().find_map(|n| v.stand(n).filter(|g| (g - f).abs() <= p.step.max(NODE - 1)));
+        on.is_some_and(|g| {
+            f = g;
+            true
+        })
+    })
 }
 
 /// A diagonal doesn't cut a corner: both nodes beside it are open.

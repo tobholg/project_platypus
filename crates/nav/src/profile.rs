@@ -225,7 +225,16 @@ fn jumps(size: (u16, u16), stats: &MovementStats, drop: f32, catches: bool) -> (
         loco.after_move(c);
     }
     let start = Vec2::new(body.pos.x, body.pos.y - h / 2.0);
-    let holds: Vec<f32> = if stats.jump_hold > 0.0 { vec![0.0, stats.jump_hold * 0.5, stats.jump_hold] } else { vec![0.0, 0.08, 0.2] };
+    // (And held all the way up, its full height: let go sooner, a jump's cut
+    // short. Without it a ledge only its best jump reaches had no way up.)
+    let rise = stats.jump_speed() / stats.gravity.max(1.0);
+    let holds: Vec<f32> = if stats.jump_hold > 0.0 {
+        vec![0.0, stats.jump_hold * 0.5, stats.jump_hold]
+    } else if rise > 0.22 {
+        vec![0.0, 0.08, 0.2, rise]
+    } else {
+        vec![0.0, 0.08, 0.2]
+    };
     let mut best: Vec<Jump> = Vec::new();
     let mut arcs: Vec<Arc> = Vec::new();
     for run_up in [false, true] {
@@ -237,6 +246,7 @@ fn jumps(size: (u16, u16), stats: &MovementStats, drop: f32, catches: bool) -> (
             let mut arc: Vec<IVec2> = Vec::new();
             let mut t = 0.0;
             let mut rising = true;
+            let mut row = 0;
             while t < LONGEST {
                 // Pressed, held a while (a tap: one tick), forward all the way.
                 let intent = Intent { move_x: 1.0, jump: t < hold.max(DT * 0.5), ..default_intent() };
@@ -255,15 +265,23 @@ fn jumps(size: (u16, u16), stats: &MovementStats, drop: f32, catches: bool) -> (
                 // Coming down: it could land here. (A climber, anywhere on
                 // the way: it could catch hold here.)
                 let landing = !rising && b.vel.y <= 0.0;
+                // (Falling fast it's past a row of nodes in a tick: it could
+                // have landed there too.)
+                let fell = if landing { (n.y..row).rev().filter(|y| *y > n.y).collect() } else { Vec::new() };
+                row = n.y;
                 for catch in [false, true] {
                     if !(if catch { catches } else { landing }) || n.x < 1 || (n.x <= 1 && n.y == 0) || n == IVec2::ZERO {
                         continue;
                     }
-                    let to = n;
-                    match best.iter_mut().find(|j| j.to == to && j.hold == hold && j.run_up == run_up && j.catch == catch) {
-                        Some(j) if j.secs <= t => {}
-                        Some(j) => *j = Jump { to, arc: arc.clone(), secs: t, hold, run_up, catch },
-                        None => best.push(Jump { to, arc: arc.clone(), secs: t, hold, run_up, catch }),
+                    // (Coming down up on something, any nearer too: a wall
+                    // on the way holds it back till it's over the lip.)
+                    let rows = std::iter::once(n.y).chain(fell.iter().copied().filter(|_| !catch));
+                    for to in rows.flat_map(|y| (if catch || y < 1 { n.x } else { 1 }..=n.x).map(move |x| IVec2::new(x, y))) {
+                        match best.iter_mut().find(|j| j.to == to && j.hold == hold && j.run_up == run_up && j.catch == catch) {
+                            Some(j) if j.secs <= t => {}
+                            Some(j) => *j = Jump { to, arc: arc.clone(), secs: t, hold, run_up, catch },
+                            None => best.push(Jump { to, arc: arc.clone(), secs: t, hold, run_up, catch }),
+                        }
                     }
                 }
             }
@@ -278,7 +296,9 @@ fn jumps(size: (u16, u16), stats: &MovementStats, drop: f32, catches: bool) -> (
     for j in &best {
         let same: Vec<&Jump> = best.iter().filter(|k| k.to == j.to && k.catch == j.catch).collect();
         let quickest = same.iter().min_by(|a, b| a.secs.total_cmp(&b.secs)).copied();
-        let highest = same.iter().max_by_key(|k| apex(k)).copied();
+        // (The highest standing and the highest at a run: there isn't always
+        // room for one.)
+        let highest = same.iter().filter(|k| k.run_up == j.run_up).max_by_key(|k| apex(k)).copied();
         let keep = quickest.is_some_and(|q| std::ptr::eq(q, j)) || (!j.catch && highest.is_some_and(|h| std::ptr::eq(h, j)));
         if keep && !kept.iter().any(|k| k.to == j.to && k.catch == j.catch && k.arc == j.arc) {
             kept.push(j.clone());

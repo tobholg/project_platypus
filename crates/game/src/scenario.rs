@@ -25,6 +25,9 @@
 //!   launcher, three rockets fired high, the cursor put on it just after (4–6.5 s); then the
 //!   skyhook harpoon fired at it (7.5 s);
 //!   logs the ammo, the shots in the air, the dummy's health
+//! - `caverun`    hunters let loose in the generated caves, a route at a time to the player
+//!   (held still, healed): `PLATYPUS_KIND` (a spider), `PLATYPUS_RUN_FROM` (the first
+//!   route), `PLATYPUS_RUN_SECS` (15 each); logs each: there or not, how long, stuck at what
 //! - `burn`       sets the base of that tree alight at t = 2 s instead
 //! - `strike`     lightning onto that tree at t = 2 s instead
 //! - `acid`       pours acid into a glass basin beside the player, boils it at 2 s, lights the fumes at 3.6 s
@@ -298,6 +301,7 @@ use crate::tools::{Toolbelt, ToolsConfig};
 use crate::debug::FrameStats;
 use crate::world::{SimMetrics, SimWorld};
 
+mod caverun;
 mod ladder;
 
 pub struct ScenarioPlugin;
@@ -419,6 +423,7 @@ impl Plugin for ScenarioPlugin {
             .add_systems(PreUpdate, ropejump_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(PreUpdate, blade_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(Update, ridge_script)
+            .add_systems(Update, caverun::caverun_script)
             .add_systems(PreUpdate, goldsmash_script.after(InputSystems).before(crate::magic::well::twist_input).before(crate::camera::track_cursor))
             .add_systems(PreUpdate, devmenu_script.after(bevy::ui::UiSystems::Focus).before(crate::devmenu::clicks))
             .add_systems(PreUpdate, volume_script.after(bevy::ui::UiSystems::Focus).before(crate::pause::slide))

@@ -27,7 +27,28 @@ const REMAKE: u64 = 15;
 /// Ticks before a way that didn't reach is planned again; with no headway
 /// (the same node, on the ground) this long, it's planned again too.
 const REPLAN: u64 = 60;
-const STUCK: u64 = 75;
+const STUCK: u64 = 45;
+/// A step that failed (stuck on it, or thrown off it) costs this much more
+/// (s) when planning again, twice that the next time, and so on up to
+/// `FAILED_MOST`; forgotten after `FAILED_FOR` ticks.
+const FAILED: f32 = 1.5;
+const FAILED_MOST: f32 = 24.0;
+const FAILED_FOR: u64 = 900;
+/// Failed steps remembered, at most (the oldest go).
+const FAILED_KEPT: usize = 8;
+/// Out of `BUDGET` with no way found, twice as much the next time, up to
+/// this many times.
+const WIDEST: usize = 8;
+/// A running jump begun without the speed for it: back this far first
+/// (cells).
+const RUN_UP: f32 = 12.0;
+/// So near where it's to stop and jump from, it slows (cells).
+const BRAKE: f32 = 6.0;
+/// A leap up at a hold out of reach: the key held so long (ticks).
+const LEAP_HELD: u64 = 8;
+/// A digger with no way round digs its way for so long (ticks), then looks
+/// for one again.
+const SEALED_FOR: u64 = 900;
 /// Nodes a search may look at.
 const BUDGET: usize = 2500;
 /// What it's going for, moved this many nodes off the way's end: planned
@@ -56,8 +77,9 @@ impl Plugin for WayPlugin {
 pub struct Ways {
     off: bool,
     pub nav: Nav,
-    /// (By kind and gravity, in eighths: `zerog::eighths`.)
-    profiles: HashMap<String, HashMap<u8, Arc<Profile>>>,
+    /// (By kind, gravity in eighths (`zerog::eighths`), and whether it may
+    /// dig.)
+    profiles: HashMap<String, HashMap<(u8, bool), Arc<Profile>>>,
     /// The tempo they were made at (`tempo.rs`: creatures move at its pace;
     /// a jump's arc and hold with it).
     pace: f32,
@@ -107,12 +129,31 @@ pub struct Way {
     /// The gravity it was made for (in eighths: `zerog::eighths`; 0: none
     /// yet).
     eighths: u8,
+    /// Whether it was made for one that may dig.
+    digs: bool,
     /// The jump key held until (tick), and which way the jump goes.
     hold_until: u64,
     flight: f32,
-    /// The node it was last at, since when (headway).
+    /// The node it was last at; the nearest it's come to its next step
+    /// (cells), and since when it's come no nearer (headway: jittering
+    /// between two nodes isn't any).
     at: NodePos,
+    near: f32,
     since: u64,
+    /// Steps that failed it lately: each where from, where to, by what, how
+    /// often, and when last. They cost more when it plans again, so it
+    /// doesn't try the same thing for ever.
+    failed: Vec<(NodePos, NodePos, std::mem::Discriminant<Kind>, u32, u64)>,
+    /// When its last jump came down: the key's let go a moment before the
+    /// next (held on, that's no new press: it never left the ground).
+    landed: u64,
+    /// Going back for a run at a jump.
+    back_off: bool,
+    /// So many times `BUDGET` looked at next (0: once): it ran out short of
+    /// a way.
+    wide: usize,
+    /// There's no way without digging: it may dig till then.
+    sealed: u64,
     /// Where it's digging (a node: its body's room there), if it is;
     /// whether the way digs down there; and the feet its hole is dug round
     /// (along: the node's column at its own feet' height, so it tunnels on
@@ -125,6 +166,57 @@ pub struct Way {
     search: Option<Box<Search>>,
 }
 
+impl Way {
+    /// What it's at now, if it has a way.
+    pub fn step(&self) -> Option<Kind> {
+        self.path.get(self.i).map(|(_, m)| m.kind)
+    }
+
+    /// In the air on a jump of its way's: to be seen through to its landing
+    /// (steered as the arc was, whatever's straight ahead by now).
+    pub fn in_flight(&self) -> bool {
+        self.flight != 0.0
+    }
+
+    /// It isn't going on just now (frozen between darts, in a swing,
+    /// waiting its turn): not stuck.
+    pub fn pause(&mut self, tick: u64) {
+        self.since = tick;
+    }
+
+    /// It's gone off its way of its own will (a pounce): the way's done
+    /// with, and none of its steps failed it.
+    pub fn leave(&mut self) {
+        *self = Way { failed: std::mem::take(&mut self.failed), at: self.at, since: self.since, eighths: self.eighths, digs: self.digs, sealed: self.sealed, ..Way::default() };
+    }
+
+    /// The step it's on failed: dearer next time.
+    fn fail(&mut self, tick: u64) {
+        let Some(&(to, m)) = self.path.get(self.i) else { return };
+        let from = if self.i == 0 { self.start } else { self.path[self.i - 1].0 };
+        let by = std::mem::discriminant(&m.kind);
+        if let Some(f) = self.failed.iter_mut().find(|f| f.2 == by && close(f.0, from) && close(f.1, to)) {
+            f.3 += 1;
+            f.4 = tick;
+            return;
+        }
+        if self.failed.len() >= FAILED_KEPT {
+            self.failed.remove(0);
+        }
+        self.failed.push((from, to, by, 1, tick));
+    }
+
+    /// What's failed, as the search is told it.
+    fn dear(&self) -> Vec<platypus_nav::Dear> {
+        self.failed.iter().map(|&(from, to, by, times, _)| platypus_nav::Dear { from, to, by, secs: (FAILED * 2f32.powi(times as i32 - 1)).min(FAILED_MOST) }).collect()
+    }
+}
+
+/// The same place, near enough (a node either way).
+fn close(a: NodePos, b: NodePos) -> bool {
+    (a - b).abs().max_element() <= 1
+}
+
 /// What following the way asks of the body this tick.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Steer {
@@ -133,21 +225,24 @@ pub struct Steer {
     /// A new press of jump, or the key held (a jump's rise).
     pub jump: bool,
     pub hold: bool,
+    /// Down through the platform it stands on.
+    pub down: bool,
 }
 
 impl Ways {
     /// A kind's profile (made the first time it's asked for), as it moves
     /// at the game's tempo, under so many eighths of the ground's gravity
-    /// (high in the sky: it jumps higher and further).
-    pub fn profile(&mut self, kind: &str, def: &CreatureDef, tempo: &crate::tempo::Tempo, eighths: u8) -> Arc<Profile> {
+    /// (high in the sky: it jumps higher and further); digging, if it may.
+    pub fn profile(&mut self, kind: &str, def: &CreatureDef, tempo: &crate::tempo::Tempo, eighths: u8, digs: bool) -> Arc<Profile> {
+        let digs = digs && def.dig.is_some();
         // (Looked up by the name as it is: no String made each time.)
-        if let Some(p) = self.profiles.get(kind).and_then(|m| m.get(&eighths)) {
+        if let Some(p) = self.profiles.get(kind).and_then(|m| m.get(&(eighths, digs))) {
             return p.clone();
         }
         self.profiles
             .entry(kind.to_string())
             .or_default()
-            .entry(eighths)
+            .entry((eighths, digs))
             .or_insert_with(|| {
                 // (No fall damage: it'll drop a long way.)
                 let drop = def.fall_damage.map_or(150.0, |f| f.safe_height);
@@ -155,8 +250,8 @@ impl Ways {
                 let stats = if eighths < 8 { crate::zerog::lighter(&stats, eighths as f32 / 8.0) } else { stats };
                 let p = Profile::new(def.size, &stats, drop);
                 Arc::new(match &def.dig {
-                    Some(d) => p.digging(d.digging()),
-                    None => p,
+                    Some(d) if digs => p.digging(d.digging()),
+                    _ => p,
                 })
             })
             .clone()
@@ -168,9 +263,10 @@ impl Ways {
     }
 
     /// The way to `goal` (a point its feet should reach), followed a tick:
-    /// what to press. None: no way's known (go straight at it).
+    /// what to press. None: no way's known (go straight at it). `digs`: it
+    /// may dig where that's quicker (burrowing); else only round.
     #[allow(clippy::too_many_arguments)]
-    pub fn steer(&mut self, world: &platypus_sim::World, creatures: &Creatures, tempo: &crate::tempo::Tempo, c: &Creature, k: &Kinematics, way: &mut Way, goal: Vec2, tick: u64) -> Option<Steer> {
+    pub fn steer(&mut self, world: &platypus_sim::World, creatures: &Creatures, tempo: &crate::tempo::Tempo, c: &Creature, k: &Kinematics, way: &mut Way, goal: Vec2, digs: bool, tick: u64) -> Option<Steer> {
         if self.off {
             return None;
         }
@@ -182,19 +278,35 @@ impl Ways {
         // (High up gravity's less, and its jumps go higher: on its feet
         // somewhere lighter or heavier than its way was made for, it's
         // made again; in the air it follows the way it has.)
+        let digs = def.dig.is_some() && (digs || tick < way.sealed);
         let here = crate::zerog::eighths(world.gravity(feet.y));
-        if here != way.eighths && (grounded || way.eighths == 0) {
-            *way = Way { eighths: here, at: way.at, since: way.since, ..Way::default() };
+        if (here != way.eighths || digs != way.digs) && (grounded || way.eighths == 0) {
+            *way = Way { eighths: here, digs, at: way.at, since: way.since, sealed: way.sealed, ..Way::default() };
         }
-        let p = self.profile(&c.kind, def, tempo, way.eighths);
-        // Headway.
-        if at != way.at {
-            way.at = at;
-            way.since = tick;
+        let p = self.profile(&c.kind, def, tempo, way.eighths, way.digs);
+        let on_feet = k.loco.grounded();
+        // (Its feet at a floor, near enough: on a slope the planner has it
+        // up to a step higher than it stands.)
+        let rough = p.step.max(NODE - 1) as f32 + 0.5;
+        let grid = WorldGrid(world);
+        // (Its feet at a node: on the floor there, to the cell, not the
+        // node's bottom. A step climbed to that stopped up to three cells
+        // short of a ledge's top, for good.)
+        let mut feet_at = |n: NodePos| {
+            let floor = self.nav.view(&grid, p.size).stand(n);
+            Vec2::new(node_feet(n).x, floor.unwrap_or(n.y * NODE) as f32)
+        };
+        // Landed (or caught hold of something): that jump's over.
+        let landed = way.flight != 0.0 && grounded && tick > way.hold_until + 2;
+        if landed {
+            way.flight = 0.0;
+            way.hold_until = 0;
+            way.landed = tick;
         }
+        way.at = at;
+        way.failed.retain(|f| tick.saturating_sub(f.4) < FAILED_FOR);
         // (Digging, it stays a while where it is: that's headway too.)
         let digging = way.dig.is_some();
-        let stuck = grounded && !digging && tick.saturating_sub(way.since) > STUCK && tick.saturating_sub(way.hold_until) > STUCK;
         // Where on the way it is: the nearest step from here on, reached
         // (within a node: a flyer cuts across them).
         let near = way.path.iter().enumerate().skip(way.i).min_by_key(|(_, (n, _))| (*n - at).abs().max_element());
@@ -204,16 +316,55 @@ impl Ways {
         // (on its feet on a pile of its own crumbs, it can't get to the
         // node exactly; any other climber can, and skipping it a node off
         // had a centipede miss its way round an overhang).)
+        let was = way.i;
         if let Some((j, (n, m))) = near
             && ((*n - at).abs().max_element() <= 1 && (*n == at || !grounded || p.fly > 0.0 || p.climb && p.dig.is_some() && m.kind == Kind::Climb) || m.kind == Kind::Dig && n.x == at.x && (n.y - at.y).abs() <= ALONG_SLACK)
         {
             way.i = j + 1;
         }
-        let off = grounded && way.i > 0 && way.i <= way.path.len() && {
-            let prev = way.path[way.i - 1].0;
+        // (On its feet in a step's column, no more than a step over or
+        // under its floor: there. The ground under the one cell the
+        // planner stood it on may have it a little lower.)
+        // (Holding a wall, pressed up to it, it's up to a node off the
+        // middle of its step's, across.)
+        if way.i == was
+            && let Some(&(n, m)) = way.path.get(way.i)
+        {
+            let f = feet_at(n);
+            let walked = on_feet && matches!(m.kind, Kind::Walk | Kind::Drop | Kind::Climb) && n.x == at.x && (f.y - feet.y).abs() <= rough;
+            let held = k.loco.clinging().is_some_and(|c| c.x != 0.0) && m.kind == Kind::Climb && (f.x - feet.x).abs() <= NODE as f32 + 1.0 && (f.y - feet.y).abs() <= 1.5;
+            if walked || held {
+                way.i += 1;
+            }
+        }
+        if way.i != was {
+            way.near = f32::MAX;
+            way.back_off = false;
+        }
+        let left = way.path.get(way.i).map_or(0.0, |(n, _)| feet_at(*n).distance(feet));
+        if left < way.near - 1.0 || airborne(tick, way, grounded) || digging {
+            way.near = way.near.min(left);
+            way.since = tick;
+        }
+        let stuck = grounded && !digging && tick.saturating_sub(way.since) > STUCK;
+        let off = grounded && !way.path.is_empty() && way.i <= way.path.len() && {
+            // (Knocked down off where it set out from, too.)
+            let prev = if way.i == 0 { way.start } else { way.path[way.i - 1].0 };
             let next = way.path.get(way.i).map_or(prev, |s| s.0);
             (at - prev).abs().max_element() > 1 && (at - next).abs().max_element() > 1
         };
+        // (Down from a jump, and not where it was to come down: caught on
+        // something on the way.)
+        let off = off || landed && way.i == was && way.path.get(way.i).is_some_and(|(_, m)| matches!(m.kind, Kind::Jump(_)));
+        // (Or in the column it's to jump from, but not on that floor: an
+        // arc from anywhere else goes somewhere else.)
+        let off = off
+            || on_feet
+                && way.path.get(way.i).is_some_and(|(_, m)| matches!(m.kind, Kind::Jump(_)))
+                && {
+                    let from = if way.i == 0 { way.start } else { way.path[way.i - 1].0 };
+                    from.x == at.x && (feet_at(from).y - feet.y).abs() > rough
+                };
         // (Far off and under load, what it's going for may move further
         // before it plans again: a way a little stale out there doesn't
         // show.)
@@ -223,23 +374,28 @@ impl Ways {
         };
         let moved = way.goal.is_none_or(|g| (g - to).abs().max_element() > slack);
         let stale = !way.whole && tick.saturating_sub(way.made) > REPLAN;
-        let airborne = tick < way.hold_until || !grounded;
+        let airborne = airborne(tick, way, grounded);
         if self.spent.0 != tick {
             self.spent = (tick, 0);
         }
         let room = self.spent.1 < self.tick_budget;
         // (One under way that's after somewhere it no longer is: dropped.)
-        if way.search.as_ref().is_some_and(|s| (s.to - to).abs().max_element() > slack) {
+        if way.search.as_ref().is_some_and(|s| (s.asked - to).abs().max_element() > slack) {
             way.search = None;
         }
         let want = moved || stale || off || stuck;
         if !airborne && room && (way.search.is_some() || want) {
             let started = std::time::Instant::now();
-            let grid = WorldGrid(world);
+            // (What it was at when it stuck, or was thrown off its way:
+            // dearer this time.)
+            if (stuck || off) && way.search.is_none() {
+                way.fail(tick);
+            }
+            let dear = way.dear();
             let mut v = self.nav.view(&grid, p.size);
             // (No more than what's left of the tick's planning.)
             let deadline = started + std::time::Duration::from_micros(self.tick_budget.saturating_sub(self.spent.1).max(200));
-            let mut search = way.search.take().unwrap_or_else(|| Box::new(Search::new(&mut v, &p, at, to, 1, BUDGET)));
+            let mut search = way.search.take().unwrap_or_else(|| Box::new(Search::new(&mut v, &p, at, to, 1, BUDGET * way.wide.max(1)).avoiding(dear)));
             let before = search.looked();
             let done = search.run(&mut v, &p, Some(deadline));
             let took = started.elapsed().as_micros() as u64;
@@ -257,6 +413,14 @@ impl Ways {
                         let steps: Vec<String> = path.steps.iter().map(|(n, m)| format!("{:?}>{n}", m.kind)).collect();
                         info!("way: {} {} -> {to}: whole {}, looked {}, {}", c.kind, search.start, path.whole, path.looked, steps.join(" "));
                     }
+                    // (It looked at all it may and not all there is: further
+                    // next time. All there is, and no way: there's none.)
+                    let ran_out = !path.whole && path.looked >= BUDGET * way.wide.max(1);
+                    let wide = if ran_out { (way.wide.max(1) * 2).min(WIDEST) } else { 1 };
+                    // (A digger that can't get there on its feet: through.)
+                    let given_up = !path.whole && (!ran_out || way.wide.max(1) >= WIDEST);
+                    let sealed = if given_up && !way.digs && def.dig.is_some() { tick + SEALED_FOR } else { way.sealed };
+                    way.sealed = sealed;
                     // A way that doesn't get there goes no further than it
                     // could come back from: not down into a pit it can't
                     // jump out of (it waits at the edge, and looks again).
@@ -270,29 +434,39 @@ impl Ways {
                     if steps.is_empty() && !path.whole && way.path.len() > way.i {
                         way.made = tick;
                         way.goal = Some(to);
+                        way.wide = wide;
                     } else {
-                        *way = Way { goal: Some(to), start: search.start, whole: path.whole, path: steps, i: 0, made: tick, eighths: way.eighths, hold_until: 0, flight: 0.0, at, since: if stuck { tick } else { way.since }, dig: None, dig_down: false, dig_feet: Vec2::ZERO, search: None };
+*way = Way { goal: Some(to), start: search.start, whole: path.whole, wide, sealed, path: steps, made: tick, eighths: way.eighths, digs: way.digs, at, near: f32::MAX, since: tick, failed: std::mem::take(&mut way.failed), ..Way::default() };
                     }
                 }
             }
         }
         way.dig = None;
-        let (n, m) = *way.path.get(way.i)?;
-        let aim = node_feet(n);
-        let toward = |d: f32| if d.abs() < 1.0 { 0.0 } else { d.signum() };
         let mut s = Steer::default();
         // In a jump: keep going its way, the key held as long as the arc was.
         if tick < way.hold_until || (!grounded && way.flight != 0.0) {
             s.move_x = way.flight;
             s.hold = tick < way.hold_until;
-            if grounded && tick >= way.hold_until {
-                way.flight = 0.0;
+            // (A leap to a hold: there, it reaches for it.)
+            if let Some(&(n, m)) = way.path.get(way.i)
+                && let Kind::Jump(j) = m.kind
+                && p.jumps[j as usize].catch
+                && (n - at).abs().max_element() <= 1
+            {
+                s.move_y = if n.y < at.y { -1.0 } else { 1.0 };
             }
             return Some(s);
         }
-        // (A climber still on a wall, its next step a walk over the lip:
-        // climbed, up and over.)
-        let on_wall = p.climb && k.loco.clinging().is_some_and(|f| f.x != 0.0);
+        let (n, m) = *way.path.get(way.i)?;
+        let mut feet_at = |n: NodePos| {
+            let floor = self.nav.view(&grid, p.size).stand(n);
+            Vec2::new(node_feet(n).x, floor.unwrap_or(n.y * NODE) as f32)
+        };
+        let aim = feet_at(n);
+        let toward = |d: f32| if d.abs() < 1.0 { 0.0 } else { d.signum() };
+        // Holding on to something, off its feet (a wall, a ceiling, the wall
+        // behind): any step from there but a jump is climbed.
+        let held = k.loco.clinging().filter(|_| p.climb && !on_feet);
         // (Digging, it digs there (the dig system); a climber goes at it as
         // it climbs, the rest as they walk.)
         if m.kind == Kind::Dig {
@@ -301,7 +475,7 @@ impl Ways {
             way.dig_feet = if m.d.y == 0 && (n.y - at.y).abs() <= ALONG_SLACK { Vec2::new(node_feet(n).x, feet.y) } else { node_feet(n) };
         }
         let kind = match m.kind {
-            Kind::Walk if on_wall => Kind::Climb,
+            Kind::Walk | Kind::Drop if held.is_some() => Kind::Climb,
             // (A climber digging up, or holding on to something (a wall, a
             // ceiling), digs as it climbs; on its feet on the ground digging
             // along, it stands to the face.)
@@ -309,84 +483,181 @@ impl Ways {
             k => k,
         };
         match kind {
+            // (Coming to where it's to stop and jump from: no faster than it
+            // can stop, or it runs on off a narrow step.)
+            Kind::Walk | Kind::Drop
+                if on_feet
+                    && (aim.x - feet.x).abs() < BRAKE
+                    && k.body.vel.x * (aim.x - feet.x) > 0.0
+                    && k.body.vel.x.abs() > 0.4 * p.run
+                    && way.path.get(way.i + 1).is_some_and(|(_, m)| matches!(m.kind, Kind::Jump(j) if !p.jumps[j as usize].run_up)) => {}
+            // (Still on the lip it's to drop off: on over it.)
+            Kind::Drop if on_feet && feet.y > aim.y + rough && (aim.x - feet.x).abs() < NODE as f32 => s.move_x = m.d.x.signum() as f32,
             Kind::Walk | Kind::Drop => s.move_x = toward(aim.x - feet.x),
             Kind::Jump(j) => {
                 // At the take-off: jump, held as the recorded arc was.
-                let from = if way.i == 0 { way.start } else { way.path[way.i - 1].0 };
+                let from = feet_at(if way.i == 0 { way.start } else { way.path[way.i - 1].0 });
                 let jump = &p.jumps[j as usize];
                 // (From the middle of the take-off node, as its arc was
                 // recorded: not its near edge.)
                 let dir = m.d.x.signum() as f32;
-                let centred = (feet.x - node_feet(from).x) * dir >= -0.5;
+                let past = (feet.x - from.x) * dir;
+                let there = past.abs() <= NODE as f32 / 2.0 && (feet.y - from.y).abs() <= rough;
+                let centred = past >= -0.75;
                 // (And going its way, as it was: a standing jump not still
                 // moving the other way, a running one at a run.)
                 let going = k.body.vel.x * dir;
-                let ready = if jump.run_up { going > 0.5 * p.run } else { going > -8.0 };
-                if at == from && grounded && centred && !ready && !jump.run_up {
-                    // Stop first.
-                    return Some(Steer::default());
-                }
-                if at == from && grounded && centred {
+                // (On the wall behind it's at a run as soon as it steers;
+                // off a wall it's thrown at one.)
+                let ready = if jump.run_up && held.is_none_or(|h| h == Vec2::ZERO) { going > 0.8 * p.run } else { going > -8.0 };
+                let ready = ready && way.flight == 0.0 && tick > way.landed + 2;
+                if there && centred && ready && grounded {
                     if waylog() {
-                        info!("way: jump from {from} to {} (arc to {:?}, hold {:.2}, run-up {}), feet {:?} vel {:?}", n, jump.to, jump.hold, jump.run_up, feet.round(), k.body.vel.round());
+                        info!("way: jump from {from} to {n} (arc to {:?}, hold {:.2}, run-up {}), feet {:?} vel {:?}", jump.to, jump.hold, jump.run_up, feet.round(), k.body.vel.round());
                     }
                     s.jump = true;
                     s.hold = true;
-                    way.flight = m.d.x.signum() as f32;
+                    way.flight = dir;
+                    way.back_off = false;
                     way.hold_until = tick + (jump.hold * crate::world::TICK_HZ as f32).ceil() as u64 + 1;
                     s.move_x = way.flight;
+                } else if there && centred && !jump.run_up {
+                    // Stop first.
+                } else if there && centred && held == Some(Vec2::ZERO) {
+                    s.move_x = dir;
+                } else if let Some(h) = held {
+                    // (To where it leaps from, along what it holds.)
+                    let d = from - feet;
+                    s.move_x = if d.x.abs() < 0.75 { h.x } else { d.x.signum() };
+                    s.move_y = if d.y.abs() < 0.75 { 0.0 } else { d.y.signum() };
                 } else {
-                    s.move_x = toward(node_feet(from).x - feet.x);
+                    // Up to it; without the speed for a running one, back
+                    // for a run at it (as far as there's room).
+                    let walled = if dir > 0.0 { k.loco.contacts.wall_left } else { k.loco.contacts.wall_right };
+                    if jump.run_up && past > -1.0 && !ready {
+                        way.back_off = true;
+                    } else if past < -RUN_UP || walled {
+                        way.back_off = false;
+                    }
+                    s.move_x = if way.back_off { -dir } else if past < -0.75 { dir } else { -dir };
                 }
             }
             Kind::Climb => {
-                // (Toward the furthest of the next few climbing steps: one
-                // step's a node, too near to steer by.)
-                let ahead = way.path[way.i..].iter().take(4).take_while(|(_, m)| matches!(m.kind, Kind::Climb | Kind::Dig) || on_wall).last().map_or(aim, |(n, _)| node_feet(*n));
-                let d = ahead + Vec2::Y * k.body.half.y - k.body.pos;
-                s.move_x = toward(d.x);
-                s.move_y = toward(d.y);
-                // Going up or down a wall: pressed into it (a climber holds
-                // on to what it pushes against), the one it holds if it does.
-                if let Some(f) = k.loco.clinging()
-                    && f.x != 0.0
-                    && d.x.abs() < NODE as f32
-                {
-                    s.move_x = f.x;
-                }
-                // (At a lip, the way on over the top: up a little first.)
-                if on_wall && s.move_y == 0.0 && m.kind == Kind::Walk {
-                    s.move_y = 1.0;
-                } else if d.x.abs() < NODE as f32 && d.y.abs() >= 1.0 {
-                    let grid = WorldGrid(world);
-                    use platypus_physics::Grid;
-                    let side = |dir: f32| {
-                        let x = (k.body.pos.x + dir * (k.body.half.x + 1.5)) as i32;
-                        [k.body.pos.y - k.body.half.y + 1.0, k.body.pos.y, k.body.pos.y + k.body.half.y - 1.0].iter().any(|y| grid.solid(x, *y as i32))
-                    };
-                    if side(1.0) {
-                        s.move_x = 1.0;
-                    } else if side(-1.0) {
-                        s.move_x = -1.0;
-                    }
+                // (Toward the furthest of the next few steps the same way:
+                // one step's a node, too near to steer by. Not past a turn:
+                // that cut its corners.)
+                let ahead = way.path[way.i..].iter().take(4).take_while(|(_, o)| matches!(o.kind, Kind::Climb | Kind::Dig) && o.d == m.d).last().map_or(aim, |(n, _)| feet_at(*n));
+                s = climb(&grid, k, held, on_feet, p.walls, ahead - feet);
+                // (A leap of its own: a new press, and seen through.)
+                if s.jump && way.flight == 0.0 && tick > way.landed + 2 {
+                    way.flight = if s.move_x == 0.0 { f32::EPSILON } else { s.move_x };
+                    way.hold_until = tick + LEAP_HELD;
+                } else if s.jump {
+                    s.jump = false;
+                    s.hold = false;
                 }
             }
             // Digging: at it (the dig system scrapes and spits), pressing
             // into it.
             Kind::Dig => {
-                let d = aim + Vec2::Y * k.body.half.y - k.body.pos;
+                let d = node_feet(n) - feet;
                 s.move_x = toward(d.x);
                 // (Digging along: level, at its own height. Down: down to
                 // the hole. Up is a climber's (`Kind::Climb`).)
                 s.move_y = if m.d.y < 0 && d.y < -1.0 { -1.0 } else { 0.0 };
             }
             Kind::Fly | Kind::Swim => {
-                let d = (aim + Vec2::Y * k.body.half.y - k.body.pos).normalize_or_zero();
+                let d = (node_feet(n) + Vec2::Y * k.body.half.y - k.body.pos).normalize_or_zero();
                 s.move_x = d.x;
                 s.move_y = d.y;
             }
         }
         Some(s)
+    }
+}
+
+/// Off the ground, or a jump's key still held.
+fn airborne(tick: u64, way: &Way, grounded: bool) -> bool {
+    tick < way.hold_until || !grounded
+}
+
+/// A climber on its way `d` (cells, from its feet to where they go): what
+/// it presses, by what it holds (`held`: none on its feet) and what's by
+/// it to take hold of; `leaps`: it holds on to walls only.
+fn climb(grid: &WorldGrid, k: &Kinematics, held: Option<Vec2>, on_feet: bool, leaps: bool, d: Vec2) -> Steer {
+    use platypus_physics::Grid;
+    let node = NODE as f32;
+    let (x, y) = (if d.x.abs() < 0.75 { 0.0 } else { d.x.signum() }, if d.y.abs() < 0.75 { 0.0 } else { d.y.signum() });
+    // A wall beside it, within a node (as the planner has it held there).
+    let wall = |dir: f32| {
+        (1..=NODE + 1).any(|i| {
+            let x = (k.body.pos.x + dir * (k.body.half.x + i as f32 - 0.5)).floor() as i32;
+            let (lo, hi) = ((k.body.pos.y - k.body.half.y + 0.5).floor() as i32, (k.body.pos.y + k.body.half.y - 0.5).floor() as i32);
+            (lo..=hi).any(|y| grid.solid(x, y))
+        })
+    };
+    let side = || if wall(1.0) { 1.0 } else if wall(-1.0) { -1.0 } else { 0.0 };
+    let s = |move_x: f32, move_y: f32| Steer { move_x, move_y, ..Steer::default() };
+    // Up, its head against something its way goes clear past: pressed to
+    // the wall it's a cell or two off its line. Onto it, to the hair (one
+    // that can't hold a ceiling: out from the wall round it, a leap).
+    if held.is_some() && y > 0.0 && (leaps || d.x.abs() <= node + 1.0) && k.loco.contacts.ceiling {
+        return if leaps { Steer { jump: true, hold: true, ..s(d.x.signum(), 1.0) } } else { s((d.x / 2.0).clamp(-1.0, 1.0), 1.0) };
+    }
+    match held {
+        // On the wall behind: straight there, every way it likes.
+        Some(h) if h == Vec2::ZERO => {
+            let v = d.clamp_length_max(2.0) / 2.0;
+            s(v.x, v.y)
+        }
+        // Under a ceiling: along it; down off it by a wall, or the wall
+        // behind; with neither, it lets go.
+        Some(h) if h.y > 0.0 => {
+            if d.y > -node - 1.0 && x != 0.0 {
+                // (The way may have it a little under the ceiling: along
+                // all the same. Something hanging down in its way: down
+                // round it.)
+                let c = k.loco.contacts;
+                let nub = x > 0.0 && c.wall_right || x < 0.0 && c.wall_left;
+                s(x, if nub { -1.0 } else { y.max(0.0) })
+            } else if d.y >= -0.75 {
+                s(x, 1.0)
+            } else if k.loco.backed {
+                s(x, -1.0)
+            } else {
+                match side() {
+                    0.0 => Steer { jump: true, ..s(x, 0.0) },
+                    w => s(w, -1.0),
+                }
+            }
+        }
+        // On a wall: up and down it, pressed to it; over its lip, going
+        // into it; off it, where the wall behind will hold.
+        Some(h) => {
+            // (One that holds walls only lets go of it steering away: up a
+            // wall leaning out over it, pressed to it all the way.)
+            if x == h.x || x == 0.0 || leaps && y > 0.0 || d.x.abs() <= node && y != 0.0 && !k.loco.backed {
+                s(h.x, if y != 0.0 { y } else if x != 0.0 { 1.0 } else { 0.0 })
+            } else if k.loco.backed {
+                s(x, y)
+            } else {
+                // (Away from it with nothing behind: up into the corner of
+                // the ceiling it goes along.)
+                s(x, if y < 0.0 { -1.0 } else { 1.0 })
+            }
+        }
+        // On its feet, or in the air by it: up what's beside it (or
+        // behind); nothing to take hold of but a ceiling: a leap at it.
+        None if y > 0.0 => match side() {
+            0.0 if on_feet && !k.loco.backed => Steer { jump: true, hold: true, ..s(x, 1.0) },
+            0.0 => Steer { hold: !on_feet, ..s(x, 1.0) },
+            w => Steer { hold: !on_feet, ..s(if d.x.abs() > node { x } else { w }, 1.0) },
+        },
+        // (Over a lip and down the face under it: back in to it, or it falls
+        // past with nothing in its grip.)
+        None if !on_feet && !k.loco.backed && d.x.abs() <= node && side() != 0.0 => s(side(), y),
+        // (Down through a platform.)
+        None => Steer { down: on_feet && y < 0.0, ..s(x, y) },
     }
 }
 
@@ -735,3 +1006,7 @@ fn draw(view: Res<crate::arena::ArenaView>, mut gizmos: Gizmos, q: Query<&Way>) 
         }
     }
 }
+
+#[cfg(test)]
+#[path = "way_bench.rs"]
+mod bench;

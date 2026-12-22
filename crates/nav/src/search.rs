@@ -76,6 +76,45 @@ pub fn find_until<W: NavWorld>(v: &mut View<W>, p: &Profile, from: NodePos, to: 
     s.run(v, p, deadline).unwrap_or_else(|| s.so_far())
 }
 
+/// A move that costs more than its time: from about here to about there (a
+/// node either way), by this kind of move, so much more (s).
+#[derive(Clone, Copy, Debug)]
+pub struct Dear {
+    pub from: NodePos,
+    pub to: NodePos,
+    pub by: std::mem::Discriminant<Kind>,
+    pub secs: f32,
+}
+
+impl Dear {
+    fn of(&self, from: NodePos, to: NodePos, kind: &Kind) -> f32 {
+        let close = |a: NodePos, b: NodePos| (a - b).abs().max_element() <= 1;
+        if close(self.from, from) && close(self.to, to) && self.by == std::mem::discriminant(kind) { self.secs } else { 0.0 }
+    }
+}
+
+/// How far (nodes) from where it's asked to go a body may end up, that
+/// doesn't fit there: what it's after stands closer to a wall than the
+/// body can.
+const BESIDE: i32 = 5;
+/// What it's after in the air: the ground under it, no further down than
+/// this (nodes).
+const UNDER: i32 = 24;
+
+/// The node to go to for what's at `to`: there if a body can be there, the
+/// nearest it can be beside it, or the ground under it; else `to` itself.
+/// (Asked for somewhere it can't be, a search looked at all it could and
+/// went to whatever was nearest as the crow flies, through a wall or not.)
+pub fn settle_goal<W: NavWorld>(v: &mut View<W>, p: &Profile, to: NodePos) -> NodePos {
+    let mut ok = |n: NodePos| v.stand(n).is_some() || (p.fly > 0.0 && v.fits(n)) || v.holds(p, n) || v.wet(n);
+    if ok(to) {
+        return to;
+    }
+    let mut beside: Vec<IVec2> = (-BESIDE..=BESIDE).flat_map(|y| (-BESIDE..=BESIDE).map(move |x| IVec2::new(x, y))).collect();
+    beside.sort_by_key(|d| (d.length_squared(), d.y.abs()));
+    beside.into_iter().map(|d| to + d).find(|n| ok(*n)).or_else(|| (BESIDE..=UNDER).map(|k| to - IVec2::new(0, k)).find(|n| ok(*n))).unwrap_or(to)
+}
+
 /// An A* that can be put down and taken up again (a tick's time for
 /// planning spent, it goes on next tick): from `start` (where the body was,
 /// settled) to within `near` nodes of `to`, looking at no more than
@@ -84,6 +123,10 @@ pub fn find_until<W: NavWorld>(v: &mut View<W>, p: &Profile, from: NodePos, to: 
 pub struct Search {
     pub start: NodePos,
     pub to: NodePos,
+    /// Where it was asked to go (`to`: the nearest a body can be to it).
+    pub asked: NodePos,
+    /// Moves that cost more (they failed it lately).
+    dear: Vec<Dear>,
     near: i32,
     budget: usize,
     open: BinaryHeap<Open>,
@@ -104,7 +147,9 @@ impl std::fmt::Debug for Search {
 impl Search {
     pub fn new<W: NavWorld>(v: &mut View<W>, p: &Profile, from: NodePos, to: NodePos, near: i32, budget: usize) -> Search {
         let start = settle(v, p, from);
-        let mut s = Search { start: start.unwrap_or(from), to, near, budget, open: BinaryHeap::new(), came: HashMap::default(), best: from, best_h: f32::MAX, looked: 0, whole: false, over: start.is_none() };
+        let asked = to;
+        let to = settle_goal(v, p, to);
+        let mut s = Search { start: start.unwrap_or(from), to, asked, dear: Vec::new(), near, budget, open: BinaryHeap::new(), came: HashMap::default(), best: from, best_h: f32::MAX, looked: 0, whole: false, over: start.is_none() };
         if let Some(start) = start {
             let h = s.guess(p, start);
             s.came.insert(start, (0.0, None));
@@ -112,6 +157,12 @@ impl Search {
             (s.best, s.best_h) = (start, h);
         }
         s
+    }
+
+    /// The same, some moves dearer.
+    pub fn avoiding(mut self, dear: Vec<Dear>) -> Search {
+        self.dear = dear;
+        self
     }
 
     fn guess(&self, p: &Profile, n: NodePos) -> f32 {
@@ -148,7 +199,7 @@ impl Search {
             for &(mi, extra) in v.edges(p, n).iter() {
                 let m = &p.moves[mi as usize];
                 let next = n + m.d;
-                let ng = g + m.secs + extra;
+                let ng = g + m.secs + extra + self.dear.iter().map(|d| d.of(n, next, &m.kind)).sum::<f32>();
                 if self.came.get(&next).is_some_and(|c| c.0 <= ng) {
                     continue;
                 }

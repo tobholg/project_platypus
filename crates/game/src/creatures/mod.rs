@@ -1004,6 +1004,19 @@ fn combat_spacing(
     }
 }
 
+/// Whether a body has something to stand on with its middle at `x`: ground
+/// or a platform within `deep` cells under its feet.
+pub fn footing(world: &platypus_sim::World, body: &Body, x: f32, deep: i32) -> bool {
+    use platypus_physics::{Grid, Occupancy};
+    let grid = WorldGrid(world);
+    let feet = (body.pos.y - body.half.y + 0.5).floor() as i32;
+    let (lo, hi) = ((x - body.half.x + 0.5).floor() as i32, (x + body.half.x - 0.5).floor() as i32);
+    (lo..=hi).any(|x| (1..=deep).any(|d| matches!(grid.occupancy(x, feet - d), Occupancy::Solid | Occupancy::Platform)))
+}
+
+/// Pushed no further down than this (cells) off what it's on.
+const PUSHED_DOWN: i32 = 6;
+
 /// Hybrid Soft Separation + Dash-Through:
 /// - Keeps grounded hostile enemies cleanly face-to-face with the player at a
 ///   distance derived from how each enemy actually attacks (blade reach for
@@ -1012,6 +1025,9 @@ fn combat_spacing(
 /// - Never hard-pins or corner-traps: dashing (`is_dashing`), dodge i-frames,
 ///   jumping over heads, friendly NPCs, and flyers/phasing spirits pass freely,
 ///   and wall checks guarantee separation never shoves anyone into solid terrain.
+/// - Nor off a ledge: an enemy jumping up at the player from below, or on the
+///   lip of what the player stands on, isn't pushed back off it (a skeleton
+///   never got onto a ledge the player stood within its spacing of).
 #[allow(clippy::type_complexity)]
 fn separate_creatures(
     sim: Res<SimWorld>,
@@ -1052,6 +1068,10 @@ fn separate_creatures(
         player: bool,
         style: AttackStyle,
         ranged: bool,
+        /// In the air; and with nothing to stand on a little to its left,
+        /// to its right.
+        air: bool,
+        edge: [bool; 2],
     }
     let mut list: Vec<Entry> = Vec::new();
     for (e, k, team, stats, phasing, held, is_player, inv, (hunter, mv, has_touch)) in &q {
@@ -1087,6 +1107,8 @@ fn separate_creatures(
             player: is_player,
             style,
             ranged,
+            air: !k.loco.grounded(),
+            edge: [-4.0, 4.0].map(|d| !is_player && k.loco.grounded() && !footing(&sim.world, &k.body, k.body.pos.x + d, PUSHED_DOWN)),
         });
     }
     if list.len() < 2 {
@@ -1164,6 +1186,21 @@ fn separate_creatures(
             };
             if abs_dx >= spacing {
                 continue;
+            }
+            // (Jumping up at the player from below: over the lip first.)
+            // (And not off the lip it's on: `sign` is which way `b` goes.)
+            if player_vs_enemy && !enemy_on_player_head {
+                let (p, en, away) = if a.player { (a, b, sign) } else { (b, a, -sign) };
+                let (feet, floor) = (en.pos.y - en.half.y, p.pos.y - p.half.y);
+                let over_edge = if en.air {
+                    let body = Body::new(en.pos, en.half * 2.0);
+                    !footing(&sim.world, &body, en.pos.x + away * 4.0, (feet - floor).max(0.0) as i32 + PUSHED_DOWN)
+                } else {
+                    en.edge[(away > 0.0) as usize]
+                };
+                if en.air && feet < floor - 1.0 || over_edge {
+                    continue;
+                }
             }
             // Never separate two creatures across a solid wall or closed door!
             // (Prevents an invisible forcefield from blocking the player from
@@ -1249,6 +1286,11 @@ fn separate_creatures(
             continue;
         }
         let Ok((_, mut k, ..)) = q.get_mut(item.e) else { continue };
+        // (Nor off the edge of what it stands on.)
+        let way = if pdx.abs() >= 0.01 { pdx } else { pvx };
+        if !item.player && !item.air && !footing(&sim.world, &k.body, k.body.pos.x + pdx + way.signum() * 3.0, PUSHED_DOWN) {
+            continue;
+        }
         if block_right[idx] && k.body.vel.x > 0.0 {
             k.body.vel.x = 0.0;
         }
