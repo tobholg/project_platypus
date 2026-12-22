@@ -47,7 +47,8 @@ impl Plugin for HunterPlugin {
         app.register_brain::<Hunter>("hunter")
             .add_message::<super::senses::SoundAlert>()
             .init_resource::<super::senses::Exposure>()
-            .add_systems(FixedUpdate, (super::senses::perceive, crate::creatures::moves::start, hunt, crate::creatures::moves::run).chain().in_set(super::BrainSet));
+            .init_resource::<super::ahead::Threats>()
+            .add_systems(FixedUpdate, (super::senses::perceive, super::ahead::look_out, crate::creatures::moves::start, hunt, crate::creatures::moves::run).chain().in_set(super::BrainSet));
     }
 }
 
@@ -221,6 +222,18 @@ pub struct HunterMind {
     /// A crawler on the ground wanting up with nothing to climb: since
     /// when (a tick; 0: it isn't).
     up_since: u64,
+    /// Looked ahead (`ahead.rs`) and thought better of it: what it presses
+    /// instead, since when, till when.
+    instead: Option<(super::ahead::Press, u64, u64)>,
+    /// Which way it was going when it last looked.
+    looked: (f32, f32),
+}
+
+impl HunterMind {
+    /// In the air on a jump it made to get out of trouble (`ahead.rs`).
+    pub fn escaping(&self) -> bool {
+        self.instead.is_some_and(|(p, ..)| p.jump > 0)
+    }
 }
 
 /// What hunters go after (a villager hiding at home is let be).
@@ -271,6 +284,7 @@ fn hunt(
     ids: Query<&crate::creatures::Stable>,
     (mut ways, creatures, tempo, mut load): (ResMut<super::way::Ways>, Res<crate::creatures::def::Creatures>, Res<crate::tempo::Tempo>, ResMut<crate::load::Load>),
     packs: Query<(&super::tactics::Pack, &Kinematics)>,
+    (threats, teams): (Res<super::ahead::Threats>, Query<&Team>),
     mut sounds: MessageWriter<crate::sound::PlaySound>,
     // Skirmishers coming in, per pack (or per kind and quarry: `shared`):
     // last tick's count, this tick's.
@@ -395,7 +409,9 @@ fn hunt(
         // what to press, if a way's known.
         let feet = pos - Vec2::Y * k.body.half.y;
         let route = |ways: &mut super::way::Ways, way: &mut super::way::Way, goal: Vec2| ways.steer(&sim.world, &creatures, &tempo, kind, k, way, goal, burrowing, tick);
-        let walkable = |t: Vec2, th: Vec2| super::way::straight(&sim.world, feet, t - Vec2::Y * th.y, k.body.half, k.body.step_height as f32);
+        let def = creatures.get(&kind.kind);
+        let dread = def.map_or([0.0; 3], |d| d.dread());
+        let walkable = |t: Vec2, th: Vec2| super::way::straight(&sim.world, feet, t - Vec2::Y * th.y, k.body.half, k.body.step_height as f32, &dread);
         let mut steer: Option<super::way::Steer> = None;
         let contacts = k.loco.contacts;
         let grounded = k.loco.grounded();
@@ -1162,8 +1178,79 @@ fn hunt(
         // (A hopper holds its hop as long as it means to: its own height.)
         let reaching = if matches!(h.close, Close::Hop { .. }) { tick < m.hop_until } else { reaching };
         c.0.jump = if (hold || reaching) && c.0.jump { true } else { jump && !c.0.jump };
+        // Looking ahead (`ahead.rs`): what it's about to press played
+        // forward, and, if that ends in lava, or an arrow, something else.
+        // (On its way the planner's kept it out of what hurts: only what's
+        // flying at it. A jump of its way's is seen through.)
+        let Some(def) = def else { continue };
+        let flies = def.movement.fly_speed > 0.0;
+        if k.loco.state == platypus_physics::MoveState::Stunned || moves.is_some_and(|m| m.busy()) || way.in_flight() || flies {
+            m.instead = None;
+            continue;
+        }
+        if let Some((p, since, until)) = m.instead {
+            // (A jump's seen through to its landing.)
+            let flying = p.jump > 0 && !grounded && tick < since + super::ahead::LANDING as u64;
+            if tick < until || flying {
+                let i = p.intent((tick - since) as u32);
+                (c.0.move_x, c.0.move_y, c.0.down, c.0.jump) = (i.move_x, i.move_y, i.down, i.jump);
+                continue;
+            }
+            m.instead = None;
+            m.looked = (f32::NAN, 0.0);
+        }
+        let dodges = h.tactics.dodge > 0.0 && !threats.0.is_empty();
+        let coming: Vec<super::ahead::Flying> = if dodges {
+            let team = teams.get(e).ok().copied();
+            let by_chance = |f: &super::ahead::Flying| (platypus_sim::rng::hash(&[f.born(tick), f.by.to_bits(), id, 0xD0D6]) % 1000) as f32 / 1000.0 < h.tactics.dodge;
+            threats.0.iter().filter(|f| f.pos.distance(pos) < DODGE_FROM && f.seen(e, team, h.tactics.react) && by_chance(f)).copied().take(8).collect()
+        } else {
+            Vec::new()
+        };
+        let led = steer.is_some();
+        let idle = grounded && c.0.move_x == 0.0 && !c.0.jump;
+        if def.heedless || coming.is_empty() && (led || way.dig.is_some()) {
+            continue;
+        }
+        // (Its tick to look; or just off on a jump, or going another way
+        // than it looked.)
+        let leaping = c.0.jump && grounded;
+        let going = (c.0.move_x.signum() * (c.0.move_x != 0.0) as u8 as f32, c.0.move_y.signum() * (c.0.move_y != 0.0) as u8 as f32);
+        let turned = std::mem::replace(&mut m.looked, going) != going;
+        if coming.is_empty() && !leaping && !turned && !(tick.wrapping_add(id)).is_multiple_of(super::ahead::LOOKS as u64) {
+            continue;
+        }
+        let base = tempo.apply(&def.movement, false);
+        let g = sim.world.gravity(pos.y);
+        let stats = if g < 1.0 { crate::zerog::lighter(&base, g) } else { base };
+        let ahead = super::ahead::Ahead { world: &sim.world, k, stats: &stats, dread, safe: def.fall_damage.map(|f| f.safe_height) };
+        if coming.is_empty() && idle && !ahead.in_it() {
+            continue;
+        }
+        let held = match h.close {
+            Close::Hop { .. } => m.hop_until.saturating_sub(tick) as u32,
+            _ => 20,
+        };
+        let wish = super::ahead::Press { move_x: c.0.move_x, move_y: c.0.move_y, down: c.0.down, jump: if c.0.jump { held.max(1) } else { 0 } };
+        if coming.is_empty() && ahead.plain(&wish) && !ahead.in_it() {
+            continue;
+        }
+        if let Some(p) = ahead.instead(&wish, &coming) {
+            if led {
+                way.leave();
+            }
+            if std::env::var("PLATYPUS_AHEADLOG").is_ok() {
+                info!("ahead: {} at {:?} not {wish:?} but {p:?} ({} coming)", kind.kind, pos.round(), coming.len());
+            }
+            m.instead = Some((p, tick, tick + p.jump.max(super::ahead::INSTEAD) as u64));
+            let i = p.intent(0);
+            (c.0.move_x, c.0.move_y, c.0.down, c.0.jump) = (i.move_x, i.move_y, i.down, i.jump);
+        }
     }
 }
+
+/// It looks out for what's flying within this of it (cells).
+const DODGE_FROM: f32 = 400.0;
 
 /// So many jumps from the same place (cells across) that came to nothing,
 /// and it lets it be so long (s, ±30 %), standing off so far (cells).

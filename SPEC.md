@@ -1973,6 +1973,34 @@ DESIGN §13 item 6.
   of it only when it steers up or down (`Locomotion::leaping`); it used to
   take hold the tick after, so in a cave no spider's jump or pounce left
   the ground by more than a few cells.
+- **What hurts** (`Profile::dread`, `NavWorld::harm`; from the creature's
+  nature, `CreatureDef::dread`): a node where the body would touch lava or
+  molten metal it won't go into (in it already, out by the shortest way);
+  fire, rock hot enough to burn and acid cost it seconds a node, as much as
+  its kind minds them (acid nothing to a spider). A way that can't get
+  there ends short of it. What's `heedless` (zombies, rats, slimes) minds
+  none of it. Going straight at you (`way::straight`) is only for ground
+  it can walk: no lip higher than its step, no pit, nothing it minds.
+- **Looking ahead** (`brain/ahead.rs`): off its way (circling, backing
+  off, chasing you across open floor), a hunter plays what it's about to
+  press through its own physics over the cells as they are: may it press
+  this six ticks more and still stop safely; a jump, to its landing. If
+  not, it tries standing, then every other way it could go, and does the
+  best, nearest what it meant; a jump out of trouble is seen through. So it
+  stops at a brink instead of backing into lava or off a cliff. On open
+  ground a glance at the next 26 cells does (1.5 µs); a play's 40–70 µs,
+  trouble 0.1 ms; every 4th tick, and whenever it turns.
+- **Dodging** (`tactics`' `dodge`, a chance each shot; `react`, 0.18 s): an
+  arrow or a spell it's seen coming is played with the rest, and it gets
+  out of its way if it can. From close up nothing can. Skeletons 0.3, orcs
+  0.25 (arrows at a skeleton running in from 480 off: 84 of 84 hit before,
+  70 of 84 now); not the big spider (its legs are hit all the same).
+- No move of its own (a spit, a bite) starts in the middle of a jump it's
+  steering: it held still, and a spider fell in the lava it was over.
+- **Measured**: the `wits` scenario (strips of lava, acid and spikes, a
+  moat, an island, arrows, a runner). Hurt crossing a strip of lava 24
+  wide, before and after: spiderling 700, 0–3; spider 67, 0–1; orc 24–108,
+  0–3; skeleton 19–29, 0–4; as quick, or quicker.
 - **Out of reach**: a walker that's jumped up at you twice from the same
   place and got nowhere backs off about 48 cells, watching you, and tries
   again in 3–5 s. The spacing kept between fighters never pushes one off

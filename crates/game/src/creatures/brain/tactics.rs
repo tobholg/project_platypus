@@ -18,6 +18,9 @@
 //!   pack, only `together` at a time come in (`shared`: of all its kind
 //!   going for the same one, whatever pack they came in: rats, two at a
 //!   time, the rest circling).
+//! - `dodge`: the chance it dodges a shot (an arrow, a spell) it sees
+//!   coming, if there's a way to (`ahead.rs`); `react`: how long the shot's
+//!   in the air before it sees it (s).
 //!
 //! A pack (`Pack`): what spawned together as a group (`life.ron`'s
 //! `group`). With no one about, the rest follow the leader (its first);
@@ -27,7 +30,7 @@ use bevy::prelude::*;
 use serde::Deserialize;
 
 /// A hunter's tactics (its brain's `tactics`).
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(default)]
 pub struct TacticsDef {
     pub flee: f32,
@@ -36,6 +39,14 @@ pub struct TacticsDef {
     pub call: f32,
     pub flank: bool,
     pub skirmish: Option<SkirmishDef>,
+    pub dodge: f32,
+    pub react: f32,
+}
+
+impl Default for TacticsDef {
+    fn default() -> Self {
+        TacticsDef { flee: 0.0, ambush: false, shun_light: 0.0, call: 0.0, flank: false, skirmish: None, dodge: 0.0, react: 0.18 }
+    }
 }
 
 /// Coming in and out (`skirmish`): how far off it waits, how long between

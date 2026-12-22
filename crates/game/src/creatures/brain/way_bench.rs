@@ -292,3 +292,33 @@ fn a_walker_gets_onto_any_ledge_it_can_jump() {
     }
     assert!(failed.is_empty(), "never got onto ledges this high: {failed:?}");
 }
+
+/// Straight on is only straight where it can walk: over a slope, not up a
+/// lip higher than its step, nor over a pit, nor through lava.
+#[test]
+fn straight_on_is_no_lip_no_pit_and_no_lava() {
+    let m = mats();
+    let floor = |of: &dyn Fn(i32) -> (i32, &'static str)| {
+        let mut w = World::new(1, m.clone());
+        for cx in 0..4 {
+            w.insert_chunk(platypus_sim::Chunk::filled(ChunkPos::new(cx, 0), Cell::AIR));
+        }
+        for x in 0..4 * CHUNK {
+            let (top, what) = of(x);
+            for y in 0..top {
+                w.set(CellPos::new(x, y), Cell::new(m.expect_id(if y + 3 > top { what } else { "stone" }), 0));
+            }
+        }
+        w
+    };
+    let dread = [f32::INFINITY, 1.0, 1.0];
+    let to = |w: &World, rise: f32, dread| straight(w, Vec2::new(60.0, 20.0), Vec2::new(160.0, 20.0 + rise), Vec2::new(6.0, 12.5), 3.0, dread);
+    assert!(to(&floor(&|_| (20, "stone")), 0.0, &dread));
+    assert!(to(&floor(&|x| (20 + ((x - 60) / 16).clamp(0, 6), "stone")), 6.0, &dread), "up a slope");
+    assert!(to(&floor(&|x| (if x < 110 { 20 } else { 23 }, "stone")), 3.0, &dread), "up a step");
+    assert!(!to(&floor(&|x| (if x < 150 { 20 } else { 26 }, "stone")), 6.0, &dread), "not up a lip");
+    assert!(!to(&floor(&|x| (if (100..120).contains(&x) { 4 } else { 20 }, "stone")), 0.0, &dread), "not over a pit");
+    let lava = floor(&|x| (20, if (100..120).contains(&x) { "lava" } else { "stone" }));
+    assert!(!to(&lava, 0.0, &dread), "not through lava");
+    assert!(to(&lava, 0.0, &[0.0; 3]), "one that doesn't mind, through it");
+}

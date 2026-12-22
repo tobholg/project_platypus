@@ -165,6 +165,13 @@ pub struct Arrow {
     back: bool,
 }
 
+impl Arrow {
+    /// Who shot it, whose side, how long it's flown (s), while it can hurt.
+    pub fn coming(&self) -> Option<(Entity, Option<Team>, f32)> {
+        (self.stuck.is_none() && self.damage > 0.0).then_some((self.shooter, self.team, self.age))
+    }
+}
+
 type Bowman<'a> = (Entity, &'a Wielding, &'a Kinematics, Option<&'a HandPos>, Option<&'a Team>, Option<&'a mut Nocked>, Option<&'a mut Stamina>, (Option<&'a mut Inventory>, Option<&'a mut crate::gear::Equipment>), Option<&'a crate::gear::Stats>);
 
 /// Drawing while asked; loosing when not.

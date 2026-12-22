@@ -18,6 +18,7 @@
 //! ```
 //! and any creature file can then say `brain: (kind: "shepherd", params: (flock: 40))`.
 
+pub mod ahead;
 pub mod ai;
 pub mod critters;
 pub mod hunter;

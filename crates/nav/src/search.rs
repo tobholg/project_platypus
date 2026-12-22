@@ -185,7 +185,8 @@ impl Search {
             self.looked += 1;
             here += 1;
             let h = self.guess(p, n);
-            if h < self.best_h {
+            // (As near as it'll stand: not in what hurts it.)
+            if h < self.best_h && (p.dread == [0.0; 3] || v.dread(p, n) == 0.0) {
                 (self.best, self.best_h) = (n, h);
             }
             if (n - self.to).as_vec2().length() <= self.near as f32 {
@@ -324,7 +325,7 @@ mod tests {
     use platypus_physics::{Grid, MovementStats, Occupancy};
 
     /// A world drawn as text: `#` solid, `~` water, `-` a platform, `|` a
-    /// wall behind; the bottom row is y 0. Outside: solid.
+    /// wall behind, `L` lava, `f` fire; the bottom row is y 0. Outside: solid.
     struct Ascii(Vec<Vec<u8>>);
 
     impl Ascii {
@@ -343,7 +344,7 @@ mod tests {
         fn occupancy(&self, x: i32, y: i32) -> Occupancy {
             match self.cell(x, y) {
                 b'#' | b'd' | b's' | b'o' | b'g' => Occupancy::Solid,
-                b'~' => Occupancy::Liquid,
+                b'~' | b'L' => Occupancy::Liquid,
                 b'-' => Occupancy::Platform,
                 _ => Occupancy::Empty,
             }
@@ -353,6 +354,14 @@ mod tests {
     impl NavWorld for Ascii {
         fn backed(&self, x: i32, y: i32) -> bool {
             self.cell(x, y) == b'|'
+        }
+
+        fn harm(&self, x: i32, y: i32) -> u8 {
+            match self.cell(x, y) {
+                b'L' => crate::harm::MOLTEN,
+                b'f' => crate::harm::FIRE,
+                _ => 0,
+            }
         }
 
         /// `d` dirt (20), `s` stone (60), `o` obsidian (120), `g` glass
@@ -475,6 +484,32 @@ mod tests {
         assert!(find(&mut nav.view(&hung, spider.size), &spider, feet(30, 4), feet(180, 80), 0, 80000).whole, "the spider onto the slab by the ceiling");
         let mut nav = Nav::default();
         assert!(!find(&mut nav.view(&hung, rat.size), &rat, feet(30, 4), feet(180, 80), 0, 80000).whole, "the rat can't get onto it");
+    }
+
+    #[test]
+    fn it_goes_round_or_over_what_burns_it_and_never_through_lava() {
+        let bold = walker();
+        let wary = walker().dreading([f32::INFINITY, 1.0, 1.0]);
+        let through = |p: &Profile, w: &Ascii| {
+            let mut nav = Nav::default();
+            let mut v = nav.view(w, p.size);
+            let path = find(&mut v, p, feet(30, 12), feet(270, 12), 0, 40_000);
+            (path.whole, path.steps.iter().fold(0, |a, (n, _)| a | v.harm(*n)), kinds(&path), path.steps.last().map(|s| s.0.x * NODE))
+        };
+        // A pool it can jump: over it.
+        let pool = |x0: usize, x1: usize, c: u8| room(300, 120, move |x, y| if (x0..x1).contains(&x) && (4..12).contains(&y) { Some(c) } else { (y < 12).then_some(b'#') });
+        let (whole, harm, by, _) = through(&wary, &pool(140, 160, b'L'));
+        assert!(whole && harm == 0 && by.iter().any(|k| matches!(k, Kind::Jump(_))), "over the pool: {whole} {harm} {by:?}");
+        // One it can't: up to its edge, no further. (One that doesn't mind
+        // wades in.)
+        let wide = pool(110, 220, b'L');
+        let (whole, harm, _, last) = through(&wary, &wide);
+        assert!(!whole && harm == 0 && last.is_some_and(|x| (80..110).contains(&x)), "at the lava's edge: {whole} {harm} {last:?}");
+        assert!(through(&bold, &wide).0);
+        // A fire with no way round it: through, all the same.
+        let fire = room(300, 60, |x, y| if y < 12 { Some(b'#') } else { ((120..190).contains(&x) && y < 18).then_some(b'f') });
+        let (whole, harm, ..) = through(&wary, &fire);
+        assert!(whole && harm == crate::harm::FIRE, "through the fire: {whole} {harm}");
     }
 
     #[test]

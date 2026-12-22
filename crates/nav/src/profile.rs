@@ -99,6 +99,8 @@ pub struct Profile {
     pub swim: f32,
     /// Digs (`digging`).
     pub dig: Option<Digging>,
+    /// How it minds lava, fire and acid (`dreading`).
+    pub dread: crate::Dread,
     pub jumps: Vec<Jump>,
     /// Its ways of jumping, each with the jumps along it.
     pub arcs: Vec<Arc>,
@@ -140,6 +142,7 @@ impl Profile {
             moves: Vec::new(),
             key: 0,
             dig: None,
+            dread: [0.0; 3],
         };
         if walks && stats.jump_height > 0.0 {
             (p.jumps, p.arcs) = jumps(size, stats, drop, climbs);
@@ -175,6 +178,13 @@ impl Profile {
         self
     }
 
+    /// The same body, minding what hurts it.
+    pub fn dreading(mut self, dread: crate::Dread) -> Profile {
+        self.dread = dread;
+        self.key = self.make_key();
+        self
+    }
+
     fn make_key(&self) -> u64 {
         let p = self;
         {
@@ -184,6 +194,7 @@ impl Profile {
             for j in &p.jumps {
                 (j.to, &j.arc).hash(&mut h);
             }
+            p.dread.map(f32::to_bits).hash(&mut h);
             if let Some(d) = p.dig {
                 (d.claws, d.acid, d.claw_rate.to_bits(), d.acid_rate.to_bits()).hash(&mut h);
             }

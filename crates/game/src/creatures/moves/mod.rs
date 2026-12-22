@@ -505,8 +505,9 @@ struct Quarry {
 }
 
 /// What may start a move: it, its moves, its body, whether it's mid-swing,
-/// its legs (a turret venting holds back what fires from it).
-type Starter<'a> = (Entity, &'a mut Moves, &'a Kinematics, Has<crate::combat::Swing>, Option<&'a crate::creatures::body::legs::Legs>, Option<&'a crate::creatures::brain::senses::Alert>);
+/// its legs (a turret venting holds back what fires from it), what it
+/// senses, and whether it's on a jump it must see through.
+type Starter<'a> = (Entity, &'a mut Moves, &'a Kinematics, Has<crate::combat::Swing>, Option<&'a crate::creatures::body::legs::Legs>, Option<&'a crate::creatures::brain::senses::Alert>, Option<&'a crate::creatures::brain::way::Way>, Option<&'a crate::creatures::brain::hunter::HunterMind>);
 
 /// Start a move when one's in reach and ready (before the brain, so it
 /// knows: its weapon waits, `Moves::busy`); not mid-swing of what it
@@ -521,7 +522,12 @@ pub fn start(
     summoned: Query<&Summoned>,
 ) {
     let now = time.elapsed_secs();
-    for (e, mut moves, k, swinging, legs, alert) in &mut movers {
+    for (e, mut moves, k, swinging, legs, alert, way, mind) in &mut movers {
+        // (Not in the middle of a jump it's steering: a move holds it still,
+        // and a spider that spat halfway over a lava pool fell in it.)
+        if way.is_some_and(|w| w.in_flight()) || mind.is_some_and(|m| m.escaping()) {
+            continue;
+        }
         // (Not at what it doesn't sense: no bite through rock.)
         if moves.doing.is_some() || swinging || alert.is_some_and(|a| !a.engaged() || a.flanking) {
             continue;

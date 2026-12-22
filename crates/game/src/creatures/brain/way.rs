@@ -248,7 +248,7 @@ impl Ways {
                 let drop = def.fall_damage.map_or(150.0, |f| f.safe_height);
                 let stats = tempo.apply(&def.movement, false);
                 let stats = if eighths < 8 { crate::zerog::lighter(&stats, eighths as f32 / 8.0) } else { stats };
-                let p = Profile::new(def.size, &stats, drop);
+                let p = Profile::new(def.size, &stats, drop).dreading(def.dread());
                 Arc::new(match &def.dig {
                     Some(d) if digs => p.digging(d.digging()),
                     _ => p,
@@ -664,21 +664,29 @@ fn climb(grid: &WorldGrid, k: &Kinematics, held: Option<Vec2>, on_feet: bool, le
 /// Whether a body could walk straight there: no more than a step up or
 /// down over the whole way, nothing in the way at its middle, ground under
 /// it all along (no gap wider than a node).
-pub fn straight(world: &platypus_sim::World, from: Vec2, to: Vec2, half: Vec2, step: f32) -> bool {
+pub fn straight(world: &platypus_sim::World, from: Vec2, to: Vec2, half: Vec2, step: f32, dread: &platypus_nav::Dread) -> bool {
     if (to.y - from.y).abs() > step * 2.0 + 2.0 {
         return false;
     }
     let grid = WorldGrid(world);
     use platypus_physics::Grid;
     let n = ((to.x - from.x).abs() / 2.0).ceil() as i32;
-    let mut gap = 0;
+    let (mut gap, mut last) = (0, None);
+    let minds = *dread != [0.0; 3];
     (0..=n).all(|i| {
         let x = from.x + (to.x - from.x) * i as f32 / n.max(1) as f32;
         let y = from.y + (to.y - from.y) * i as f32 / n.max(1) as f32;
         let clear = !grid.solid(x as i32, (y + half.y) as i32);
-        let ground = (1..=(step as i32 + 3)).any(|d| grid.occupancy(x as i32, y as i32 - d) != platypus_physics::Occupancy::Empty);
-        gap = if ground { 0 } else { gap + 2 };
-        clear && gap <= platypus_nav::NODE
+        // (The floor there: no lip on the way higher than its step. The
+        // whole way's rise says nothing of one: an orc pressed for good
+        // against the last stair of a tower, six cells up.)
+        let up = step as i32 + 2;
+        let floor = (-(step as i32 + 3)..=up).rev().find(|d| grid.occupancy(x as i32, y as i32 + d) != platypus_physics::Occupancy::Empty).map(|d| y as i32 + d + 1);
+        let lip = floor.zip(last).is_some_and(|(f, l)| (f - l) as f32 > step);
+        last = floor.or(last);
+        gap = if floor.is_some() { 0 } else { gap + 2 };
+        // (Nor through what it minds: a pool, a fire, a bed of spikes.)
+        clear && !lip && gap <= platypus_nav::NODE && !(minds && (-(step as i32 + 3)..=half.y as i32).any(|d| super::ahead::minded(world, dread, x as i32, y as i32 + d)))
     })
 }
 

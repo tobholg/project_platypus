@@ -128,7 +128,56 @@ impl WorldGrid<'_> {
     }
 }
 
+/// What a cell does to a body touching it (`crate::harm`).
+#[inline]
+pub fn harm_of(world: &World, x: i32, y: i32, c: platypus_sim::Cell) -> u8 {
+    use crate::harm::{ACID, FIRE, MOLTEN};
+    if c.is_air() {
+        return 0;
+    }
+    let p = world.materials().phys(c.material);
+    // (A flash of gas alight's gone before it could be minded.)
+    let hot = if p.kind == Kind::Liquid && p.hot {
+        MOLTEN
+    } else if (p.kind == Kind::Fire && !p.ignites_gas) || c.flags & platypus_sim::cell::flags::BURNING != 0 {
+        FIRE
+    } else if c.heat > 60 && world.climate().ambient(x, y) + c.heat as i32 > platypus_sim::hazard::HARMFUL_CONTACT {
+        // (Rock hot enough to burn: a crust on lava, what a fire's left.)
+        FIRE
+    } else {
+        0
+    };
+    hot | if p.corrosive > 0 { ACID } else { 0 }
+}
+
 impl NavWorld for WorldGrid<'_> {
+    #[inline]
+    fn harm(&self, x: i32, y: i32) -> u8 {
+        self.0.get(CellPos::new(x, y)).map_or(0, |c| harm_of(self.0, x, y, c))
+    }
+
+    fn harms(&self, x: i32, y0: i32, out: &mut [u8]) -> bool {
+        let chunk = platypus_sim::CHUNK;
+        let (mut i, mut any) = (0, 0);
+        while i < out.len() {
+            let y = y0 + i as i32;
+            let p = CellPos::new(x, y);
+            let run = ((chunk - y.rem_euclid(chunk)) as usize).min(out.len() - i);
+            match self.0.chunk(p.chunk()) {
+                None => out[i..i + run].fill(0),
+                Some(c) => {
+                    let (lx, ly) = p.local();
+                    for k in 0..run {
+                        out[i + k] = harm_of(self.0, x, y + k as i32, c.get(lx, ly + k));
+                        any |= out[i + k];
+                    }
+                }
+            }
+            i += run;
+        }
+        any != 0
+    }
+
     fn solid_column(&self, x: i32, y0: i32, out: &mut [Option<(u8, bool)>]) {
         let chunk = platypus_sim::CHUNK;
         let mut i = 0;

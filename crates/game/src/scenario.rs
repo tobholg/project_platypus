@@ -28,6 +28,10 @@
 //! - `caverun`    hunters let loose in the generated caves, a route at a time to the player
 //!   (held still, healed): `PLATYPUS_KIND` (a spider), `PLATYPUS_RUN_FROM` (the first
 //!   route), `PLATYPUS_RUN_SECS` (15 each); logs each: there or not, how long, stuck at what
+//! - `wits`       (`PLATYPUS_WORLD=arena PLATYPUS_ARENA=flat`) does a hunter look where it's
+//!   going: `PLATYPUS_KIND` (a skeleton) after the player over lava, acid, spikes, a moat, on
+//!   an island, shot at (`PLATYPUS_SHOT` cells/s), at a runner (`PLATYPUS_WITS`: only these);
+//!   logs each: there or not, what it was hurt and dealt
 //! - `burn`       sets the base of that tree alight at t = 2 s instead
 //! - `strike`     lightning onto that tree at t = 2 s instead
 //! - `acid`       pours acid into a glass basin beside the player, boils it at 2 s, lights the fumes at 3.6 s
@@ -303,6 +307,7 @@ use crate::world::{SimMetrics, SimWorld};
 
 mod caverun;
 mod ladder;
+mod wits;
 
 pub struct ScenarioPlugin;
 
@@ -424,6 +429,7 @@ impl Plugin for ScenarioPlugin {
             .add_systems(PreUpdate, blade_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(Update, ridge_script)
             .add_systems(Update, caverun::caverun_script)
+            .add_systems(Update, wits::wits_script)
             .add_systems(PreUpdate, goldsmash_script.after(InputSystems).before(crate::magic::well::twist_input).before(crate::camera::track_cursor))
             .add_systems(PreUpdate, devmenu_script.after(bevy::ui::UiSystems::Focus).before(crate::devmenu::clicks))
             .add_systems(PreUpdate, volume_script.after(bevy::ui::UiSystems::Focus).before(crate::pause::slide))
@@ -6181,7 +6187,8 @@ fn course_script(
     }
     if *step == 1 && t >= *next {
         *next += 1.0;
-        info!("course: t {:.0}: the {kind} at {:?}, {:.0} from the player", t, fk.body.pos.round(), d);
+        let c = fk.loco.contacts;
+        info!("course: t {:.0}: the {kind} at {:?}, {:.0} from the player, going {:?} ({}, wall {} {})", t, fk.body.pos.round(), d, fk.body.vel.round(), if fk.loco.grounded() { "on its feet" } else { "off them" }, c.wall_left, c.wall_right);
     }
     if *step == 1 && t > s.duration - 1.2 {
         info!("course: the {kind} didn't get there; {:.0} away at the end", d);

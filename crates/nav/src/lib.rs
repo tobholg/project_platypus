@@ -32,6 +32,31 @@ pub use tile::{NODE, Nav, NodePos, TILE, View, node_feet, node_of, tile_of};
 
 use platypus_physics::Grid;
 
+/// What hurts a body that touches it, and how much each kind of body minds
+/// (`Dread`).
+pub mod harm {
+    /// Lava, molten metal.
+    pub const MOLTEN: u8 = 1;
+    /// Flames, what's burning.
+    pub const FIRE: u8 = 2;
+    /// Acid, spikes, foul air.
+    pub const ACID: u8 = 4;
+}
+
+/// How a body minds each (`harm`, in its bits' order): seconds a node in
+/// it is worth going round (0: it doesn't care; infinite: it won't go in,
+/// and once in, wants out).
+pub type Dread = [f32; 3];
+
+/// What a dread makes of what's touched.
+#[inline]
+pub fn dreaded(dread: &Dread, harm: u8) -> f32 {
+    if harm == 0 {
+        return 0.0;
+    }
+    (0..3).filter(|b| harm & (1 << b) != 0).map(|b| dread[b]).sum()
+}
+
 /// The world as the planner sees it: the cells' occupancy as bodies see it
 /// (`Grid`), and what climbers and diggers need besides.
 pub trait NavWorld: Grid {
@@ -44,6 +69,22 @@ pub trait NavWorld: Grid {
     /// digger; None: open (air, liquid, a plant: nothing to dig).
     fn solid_cell(&self, x: i32, y: i32) -> Option<(u8, bool)> {
         (self.occupancy(x, y) == platypus_physics::Occupancy::Solid).then_some((255, true))
+    }
+
+    /// What a cell does to a body touching it (`harm::MOLTEN`, `FIRE`,
+    /// `ACID`, together).
+    fn harm(&self, _x: i32, _y: i32) -> u8 {
+        0
+    }
+
+    /// A column's `harm`s from `y0` up, into `out`; whether there are any.
+    fn harms(&self, x: i32, y0: i32, out: &mut [u8]) -> bool {
+        let mut any = 0;
+        for (i, o) in out.iter_mut().enumerate() {
+            *o = self.harm(x, y0 + i as i32);
+            any |= *o;
+        }
+        any != 0
     }
 
     /// A column's solid cells from `y0` up (`solid_cell` each), into

@@ -105,7 +105,7 @@ pub(super) fn caverun_script(
             if !there && t < r.since + 5.0 {
                 return;
             }
-            let p = Profile::new(def.size, &tempo.apply(&def.movement, false), def.fall_damage.map_or(150.0, |f| f.safe_height));
+            let p = Profile::new(def.size, &tempo.apply(&def.movement, false), def.fall_damage.map_or(150.0, |f| f.safe_height)).dreading(def.dread());
             let grid = WorldGrid(&sim.world);
             let mut v = ways.nav.view(&grid, p.size);
             let spots: Vec<_> = (0..4000)

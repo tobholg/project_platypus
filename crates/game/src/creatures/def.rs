@@ -196,7 +196,9 @@ pub struct CreatureDef {
     #[serde(default = "one_f")]
     pub catches: f32,
     /// Mindless: it walks into a painted wall of fire (`brush::wary`) where
-    /// others stop at its edge (a zombie, a rat, a slime).
+    /// others stop at its edge (a zombie, a rat, a slime); and into lava,
+    /// flames and acid, and off a cliff, where others look where they're
+    /// going (`dread`, `brain/ahead.rs`).
     #[serde(default)]
     pub heedless: bool,
     /// Each one its own pace: its run speed this much (a share) faster or
@@ -309,6 +311,21 @@ pub struct CreatureDef {
 }
 
 impl CreatureDef {
+    /// How it minds lava, fire and acid, as its nature takes them (seconds
+    /// a node of each is worth going round; lava it won't go into at all).
+    pub fn dread(&self) -> platypus_nav::Dread {
+        use crate::creatures::nature::Harm;
+        if self.heedless {
+            return [0.0; 3];
+        }
+        let minds = |kind| match self.nature.of(kind) {
+            m if m < 0.15 => 0.0,
+            m => m,
+        };
+        let (fire, acid) = (minds(Harm::Fire), minds(Harm::Acid));
+        [if fire > 0.0 { f32::INFINITY } else { 0.0 }, fire, acid * 1.5]
+    }
+
     /// How it hurts by touch: its file's, or (a foe) by its build.
     pub fn touch_now(&self) -> Option<crate::combat::Touch> {
         self.touch.or_else(|| (self.team == Team::Enemy && !self.touchless).then(|| crate::combat::Touch::of(self.health, self.heft)))
