@@ -316,6 +316,10 @@ impl HeartPool {
         self.rubble_quiet = 0.0;
         self.muffle = 0.0;
         self.muffle_peak = 0.0;
+        self.pending_red_hit = 0;
+        self.pending_steel_hit = 0;
+        self.pending_shatter = None;
+        self.pending_clang = false;
     }
 
     /// Quantizes a normalized direct hit (Wayfarer = 1.0× base weapon/spell power)
@@ -1265,7 +1269,7 @@ type Movers<'a> = (Entity, &'a mut Kinematics, &'a MoveStats, &'a Controls, (Opt
 
 pub(crate) fn move_creatures(
     sim: Res<SimWorld>,
-    mut q: Query<Movers>,
+    mut q: Query<Movers, Without<crate::death::SleepingHealth>>,
     mut landed: MessageWriter<Landed>,
     mut air: MessageWriter<AirJumped>,
     mut rockets: MessageWriter<Rocketed>,
@@ -1708,7 +1712,7 @@ type Mortal<'a> = (
 pub(crate) fn deaths(
     mut commands: Commands,
     mut sim: ResMut<SimWorld>,
-    (mut deaths, dying, mut player_died, mut cuts): (ResMut<PlayerDeaths>, Res<crate::death::Dying>, MessageWriter<crate::death::PlayerDied>, MessageWriter<body::wounds::Cut>),
+    (mut deaths, mut player_died, mut cuts): (ResMut<PlayerDeaths>, MessageWriter<crate::death::PlayerDied>, MessageWriter<body::wounds::Cut>),
     mut died: MessageWriter<Died>,
     sprites: Query<(&Sprite, &Transform, Has<body::legs::LegBody>), Or<(With<body::animation::CreatureSprite>, With<body::legs::LegBody>)>>,
     mut q: Query<Mortal>,
@@ -1720,13 +1724,8 @@ pub(crate) fn deaths(
     gibbed: Query<&Gibbed>,
     gases: Query<&body::hurt::DeathGas>,
 ) {
-    for (entity, mut h, k, is_player, bleeds, anim, creature, eq, children) in &mut q {
+    for (entity, mut h, mut k, is_player, bleeds, anim, creature, eq, children) in &mut q {
         if h.hp > 0.0 {
-            continue;
-        }
-        // (Dead already, on the death screen: out of it till it wakes.)
-        if is_player && dying.0.is_some() {
-            h.hp = h.max;
             continue;
         }
         if let (Some(anim), true) = (anim, creature.is_some() || is_player) {
@@ -1793,6 +1792,10 @@ pub(crate) fn deaths(
             // scenario or a replay, where it stands, so the run goes on as
             // written.)
             if !crate::respawn::heals_in_place() {
+                // The separate corpse already has the velocity of the blow.
+                k.body.vel = Vec2::ZERO;
+                k.prev_pos = k.body.pos;
+                crate::death::retire(&mut commands, entity, &h);
                 player_died.write(crate::death::PlayerDied { at: k.body.pos, over });
             }
         } else {

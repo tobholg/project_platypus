@@ -370,7 +370,7 @@ fn keys(keys: Res<ButtonInput<KeyCode>>, mut now: MessageWriter<SaveNow>) {
     }
 }
 
-type SavedPlayer<'a> = (&'a Kinematics, &'a Health, Option<&'a Mana>, Option<&'a Inventory>, &'a Equipment, Option<&'a crate::progress::Progress>, Option<&'a crate::gold::Gold>, Option<&'a crate::hands::filter::PickupFilter>);
+type SavedPlayer<'a> = (&'a Kinematics, crate::death::PlayerHealth<'a>, Option<&'a Mana>, Option<&'a Inventory>, &'a Equipment, Option<&'a crate::progress::Progress>, Option<&'a crate::gold::Gold>, Option<&'a crate::hands::filter::PickupFilter>);
 /// (More for `save`, past Bevy's count of parameters.)
 type SavedAlso<'w, 's> = (Res<'w, crate::craft::Crafting>, Query<'w, 's, (&'static crate::craft::Station, &'static Kinematics)>, Res<'w, crate::light::Daylight>, Res<'w, crate::clock::WorldClock>, Res<'w, crate::respawn::Checkpoint>, Res<'w, crate::difficulty::Difficulty>);
 type SavedCreatures<'a> = (&'a Creature, &'a Kinematics, &'a Health, Option<&'a crate::clock::Keeps>);
@@ -408,6 +408,7 @@ fn save(
     let Some(items) = items else { return };
     // (Nothing to save until there's a player, loaded or new.)
     let Ok((k, health, mana, pack, eq, progress, gold, pickup)) = player.single() else { return };
+    let Some(health) = crate::death::vitals(health) else { return };
     let started = std::time::Instant::now();
     let dir = slot.dir.clone();
     if let Err(e) = std::fs::create_dir_all(&dir) {

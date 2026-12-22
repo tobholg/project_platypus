@@ -12994,13 +12994,17 @@ fn firedamp_script(
 /// countdown, where the player is; `PLATYPUS_SPACE` (s after dying, 2):
 /// Space pressed, to wake at once; `PLATYPUS_AGAIN=1`: then a second death;
 /// `PLATYPUS_HOOK=1`: hooked into the floor as it dies.
+/// `PLATYPUS_DEATH_FIRE=1` keeps a fire under the player instead of spawning a foe.
 fn death_script(
     s: Res<Scenario>,
+    mut sim: ResMut<SimWorld>,
     mut commands: Commands,
     mut menu: ResMut<crate::devmenu::DevMenu>,
     dying: Res<crate::death::Dying>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
-    mut player: Query<(Entity, &Kinematics, &mut crate::creatures::Health, Option<&mut crate::gold::Gold>, Option<&crate::gear::hook::Rope>), With<LocalPlayer>>,
+    mut hits: MessageReader<crate::combat::Felt>,
+    mut sounds: MessageReader<crate::sound::PlaySound>,
+    mut player: Query<(Entity, &Kinematics, Option<&mut crate::creatures::Health>, Option<&mut crate::gold::Gold>, Option<&crate::gear::hook::Rope>), With<LocalPlayer>>,
     mut cursor: ResMut<CursorOverride>,
     (vis, bodies, pieces): (Query<&Visibility>, Query<&crate::hands::corpses::Corpse>, Query<&crate::creatures::body::wounds::CutPiece>),
     mut st: Local<(u8, f32, Option<f32>)>,
@@ -13012,6 +13016,16 @@ fn death_script(
     let t = s.elapsed;
     let Ok((me, pk, mut hp, gold, rope)) = player.single_mut() else { return };
     let (step, next, died) = &mut *st;
+    assert_eq!(hp.is_none(), dying.0.is_some(), "only a live player can take damage");
+    // Allow the killing blow itself, then check every frame including
+    // the slow-motion beat and the wait at the death screen.
+    if died.is_some() && dying.0.is_some() {
+        assert!(!hits.read().any(|hit| hit.target == me), "hit the dead player");
+        assert!(!sounds.read().any(|s| matches!(s.name.as_ref(), "player_heart_hit" | "player_steel_hit" | "heart_shatter" | "hurt")), "player hurt sound after death");
+    } else {
+        hits.clear();
+        sounds.clear();
+    }
     keys.release(KeyCode::Space);
     // (`PLATYPUS_HOOK=1`: the hook thrown into the floor off to the right at
     // 1.2 s, held as it dies.)
@@ -13019,18 +13033,29 @@ fn death_script(
         cursor.0 = Some(pk.body.pos + Vec2::new(70.0, -14.0));
         if (1.2..1.3).contains(&t) { keys.press(KeyCode::KeyE) } else { keys.release(KeyCode::KeyE) }
     }
-    if *step == 0 && t > 1.0 {
+    if *step == 0 && t > 1.0 && let Some(hp) = hp.as_deref_mut() {
         *step = 1;
         if let Some(mut g) = gold {
             g.0 = 40;
         }
         hp.harm_by(8.0, crate::creatures::Harm::Fire, || crate::death::Cause::new("Flames", "burned alive"));
     }
-    if *step == 1 && t > 1.5 {
+    if *step == 1 && t > 1.5 && let Some(hp) = hp.as_deref_mut() {
         *step = 2;
         hp.hp = 6.0;
-        let foe = std::env::var("PLATYPUS_FOE").unwrap_or_else(|_| "rat".into());
-        crate::creatures::def::spawn_creature(&mut commands, &foe, Vec2::new(pk.body.pos.x + 20.0, platypus_worldgen::arena::FLOOR as f32), |_| {});
+        if std::env::var_os("PLATYPUS_DEATH_FIRE").is_none() {
+            let foe = std::env::var("PLATYPUS_FOE").unwrap_or_else(|_| "rat".into());
+            crate::creatures::def::spawn_creature(&mut commands, &foe, Vec2::new(pk.body.pos.x + 20.0, platypus_worldgen::arena::FLOOR as f32), |_| {});
+        }
+    }
+    // Keep the fire burning under the death screen, then let it die out
+    // before the checkpoint is used again.
+    if *step == 2 && std::env::var_os("PLATYPUS_DEATH_FIRE").is_some()
+        && (died.is_none() || dying.0.as_ref().is_some_and(|d| d.since < 2.0))
+    {
+        let center = CellPos::from_world(pk.body.pos.x, pk.body.pos.y);
+        let fire = sim.materials().fire();
+        sim.queue(WorldEdit::Paint { center, radius: 17, material: fire, overwrite: false });
     }
     if died.is_none() && dying.0.is_some() {
         *died = Some(t);
@@ -13042,6 +13067,7 @@ fn death_script(
         && let Some(at) = *died
         && dying.0.is_none()
         && t > at + 3.0
+        && let Some(hp) = hp.as_deref_mut()
     {
         *step = 3;
         *died = None;
@@ -13063,7 +13089,7 @@ fn death_script(
         match dying.0.as_ref() {
             Some(_) if std::env::var("PLATYPUS_DEATHDBG").is_ok() => info!("death: dbg t {t:.1} player visibility {:?}; bodies {}; pieces cut off {}", vis.get(me).ok(), bodies.iter().count(), pieces.iter().count()),
             Some(d) => info!("death: t {t:.1} the screen's up: {} ({}) for {:.0}, {:.0} too many; grudge {}; moments {:?}; life {:.1} s, kills {}, gold left {}; \"{}\"; {:.1} s in", d.cause.title, d.cause.how, d.blow, d.over, d.grudge, d.moments, d.life, d.kills, d.gold, d.epitaph, d.since),
-            None => info!("death: t {t:.1} alive, health {:.0} at {:.0}; the rope {:?}", hp.hp, pk.body.pos, rope.and_then(|r| r.tether()).map(|(p, l)| (p.round(), l.round()))),
+            None => info!("death: t {t:.1} alive, health {:.0} at {:.0}; the rope {:?}", hp.as_ref().unwrap().hp, pk.body.pos, rope.and_then(|r| r.tether()).map(|(p, l)| (p.round(), l.round()))),
         }
     }
 }

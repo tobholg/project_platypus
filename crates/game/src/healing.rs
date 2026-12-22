@@ -1,6 +1,6 @@
 //! Healing, shown: whatever puts health back on the player (a potion
 //! mending, a heart taken, a regen draught, rest) sends green plusses
-//! rising out of it, one for every six points, five at most for one heal:
+//! rising out of it, one per heart, at most two visible at once:
 //! each pops in (a little past full, settling), drifts up swaying, slows,
 //! twinkles and fades, some of them lighting what's round them; soft green
 //! motes rise with them. A heart (a lot at once) bursts a ring of green
@@ -24,9 +24,9 @@ impl Plugin for HealingPlugin {
 
 /// Points of health a plus; at most this many owed (a big heal's plusses
 /// come over a moment, not all at once); seconds between two.
-const PER_PLUS: f32 = 6.0;
-const OWED_MOST: f32 = 30.0;
-const GAP: f32 = 0.12;
+const PER_PLUS: f32 = crate::creatures::HEART_HP;
+const OWED_MOST: f32 = 2.0 * PER_PLUS;
+const GAP: f32 = 0.52;
 /// Seconds after the player turns up before its health rising is healing.
 const SETTLE: f32 = 1.0;
 /// A number says at least this much (points), gathered over gaps of at most
@@ -34,10 +34,10 @@ const SETTLE: f32 = 1.0;
 const TRICKLE: (f32, f32) = (3.0, 1.5);
 /// A plus: seconds it lasts, how fast it rises (cells/s), how far it
 /// sways (cells), its size (× its picture), the share of them lit.
-const LIFE: (f32, f32) = (0.9, 1.35);
+const LIFE: (f32, f32) = (0.78, 1.0);
 const RISE: (f32, f32) = (24.0, 44.0);
 const SWAY: f32 = 2.2;
-const SIZE: (f32, f32) = (0.9, 1.5);
+const SIZE: (f32, f32) = (0.85, 1.15);
 const LIT_EVERY: u32 = 2;
 /// This much at once (points) and it bursts a ring.
 const BURST: f32 = 8.0;
@@ -114,7 +114,7 @@ static MOTES: std::sync::LazyLock<Emitter> = std::sync::LazyLock::new(|| Emitter
 
 /// A lot healed at once: a ring of green light bursting out round it.
 static RING: std::sync::LazyLock<Emitter> = std::sync::LazyLock::new(|| Emitter {
-    count: 28.0,
+    count: 16.0,
     life: (0.3, 0.55),
     colors: vec![(220, 255, 220), (120, 245, 140)],
     speed: 95.0,
@@ -157,13 +157,19 @@ fn watch(
     mut sparks: ResMut<crate::vfx::Sparks>,
     player: Query<(&Kinematics, &Health), With<LocalPlayer>>,
     mut numbers: Query<(&mut HealNumber, &mut Text2d)>,
+    pluses: Query<Entity, With<Plus>>,
     mut w: Local<Watch>,
     cheats: Res<crate::devmenu::Cheats>,
 ) {
     let Some(art) = art else { return };
-    let Ok((k, h)) = player.single() else {
-        w.last = None;
-        w.seen = 0.0;
+    let Some((k, h)) = player.single().ok().filter(|(_, h)| h.hp > 0.0) else {
+        for e in &pluses {
+            commands.entity(e).despawn();
+        }
+        if let Some(e) = w.number {
+            commands.entity(e).try_despawn();
+        }
+        *w = Watch::default();
         return;
     };
     let dt = time.delta_secs();
@@ -184,7 +190,6 @@ fn watch(
         w.owed = (w.owed + gained).min(OWED_MOST);
         if gained >= BURST {
             sparks.emit(&RING, RING.count as usize, k.body.pos, Vec2::Y, Vec2::ZERO);
-            w.next = 0.0;
         }
         if display.damage_numbers {
             w.pend += gained;
@@ -215,10 +220,11 @@ fn watch(
             }
         }
     }
-    w.next -= dt;
-    while w.owed >= PER_PLUS && w.next <= 0.0 {
+    // Never catch up a slow frame by spawning a stack of crosses.
+    w.next = (w.next - dt).max(0.0);
+    if w.owed >= PER_PLUS && w.next <= 0.0 {
         w.owed -= PER_PLUS;
-        w.next += GAP;
+        w.next = GAP;
         w.made = w.made.wrapping_add(1);
         let n = w.made as u64;
         let u = |s: u64| unit(&[n, s, 0x9E]);
@@ -236,9 +242,6 @@ fn watch(
             e.insert(crate::light::LightSource { color: crate::light::rgb((90, 255, 120), 0.05), flicker: 0.0 });
         }
         sparks.emit(&MOTES, MOTES.count as usize, k.body.pos + off, Vec2::Y, Vec2::ZERO);
-    }
-    if w.owed < PER_PLUS {
-        w.next = w.next.max(0.0);
     }
 }
 
@@ -287,5 +290,48 @@ fn count(mut commands: Commands, time: Res<Time>, mut q: Query<(Entity, &mut Hea
         tf.translation.y += NUMBER_RISE * dt * (1.0 - n.age / NUMBER_LIFE);
         let f = n.age / NUMBER_LIFE;
         color.0 = Color::srgba(0.45, 1.0, 0.55, if f > 0.6 { 1.0 - (f - 0.6) / 0.4 } else { 1.0 });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn healing_is_spaced_and_a_new_life_never_inherits_crosses() {
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .init_resource::<crate::display::Display>()
+            .init_resource::<crate::devmenu::Cheats>()
+            .init_resource::<crate::vfx::Sparks>()
+            .insert_resource(PlusArt(default()))
+            .add_systems(Update, (watch, rise, count).chain());
+        let body = platypus_physics::Body::new(Vec2::ZERO, Vec2::splat(10.0));
+        let e = app.world_mut().spawn((
+            LocalPlayer { standing_half: 5.0 },
+            Kinematics { body, loco: default(), prev_pos: Vec2::ZERO },
+            Health { hp: 10.0, ..Health::new(100.0) },
+        )).id();
+        let mut crosses = app.world_mut().query::<&Plus>();
+        let step = |app: &mut App, secs: f32| {
+            app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f32(secs));
+            app.update();
+        };
+        step(&mut app, 1.1);
+        app.world_mut().get_mut::<Health>(e).unwrap().hp += 60.0;
+        step(&mut app, 0.01);
+        assert_eq!(crosses.iter(app.world()).count(), 1);
+        for _ in 0..6 {
+            step(&mut app, 0.1);
+        }
+        assert_eq!(crosses.iter(app.world()).count(), 2);
+        app.world_mut().get_mut::<Health>(e).unwrap().hp = 100.0;
+        step(&mut app, 0.01);
+        app.world_mut().entity_mut(e).remove::<Health>();
+        step(&mut app, 0.01);
+        assert_eq!(crosses.iter(app.world()).count(), 0);
+        app.world_mut().entity_mut(e).insert(Health::new(100.0));
+        step(&mut app, 0.6);
+        assert_eq!(crosses.iter(app.world()).count(), 0);
     }
 }

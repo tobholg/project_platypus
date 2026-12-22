@@ -210,13 +210,14 @@ fn drop(
     art: Option<Res<HeartArt>>,
     sim: Res<SimWorld>,
     mut died: MessageReader<Died>,
-    player: Query<(&Kinematics, &Health), With<LocalPlayer>>,
+    player: Query<(&Kinematics, crate::death::PlayerHealth), With<LocalPlayer>>,
     mut sparks: ResMut<crate::vfx::Sparks>,
     mut sounds: MessageWriter<crate::sound::PlaySound>,
     mut asked: ResMut<DropHeart>,
 ) {
     let Some(art) = art else { return };
     let Ok((pk, h)) = player.single() else { return };
+    let Some(h) = crate::death::vitals(h) else { return };
     let health = (h.hp / h.max.max(1.0)).clamp(0.0, 1.0);
     let asked: Vec<(Vec2, bool)> = std::mem::take(&mut asked.0);
     let dying = died.read().enumerate().filter_map(|(n, d)| {
@@ -265,15 +266,15 @@ fn fly(
     dying: Res<crate::death::Dying>,
     mut sparks: ResMut<crate::vfx::Sparks>,
     mut sounds: MessageWriter<crate::sound::PlaySound>,
-    mut player: Query<(&Kinematics, &mut Health), With<LocalPlayer>>,
+    mut player: Query<(&Kinematics, Option<&mut Health>), With<LocalPlayer>>,
     mut hearts: Query<Lying>,
     mut halos: Query<Glowing, (With<Halo>, Without<Heart>)>,
 ) {
     let dt = time.delta_secs().min(0.05);
     let Ok((pk, mut h)) = player.single_mut() else { return };
-    let low = rules.low((h.hp / h.max.max(1.0)).clamp(0.0, 1.0));
+    let low = h.as_ref().map_or(0.0, |h| rules.low((h.hp / h.max.max(1.0)).clamp(0.0, 1.0)));
     let (reach, speed) = (rules.reach.0 + (rules.reach.1 - rules.reach.0) * low, rules.speed.0 + (rules.speed.1 - rules.speed.0) * low);
-    let alive = dying.0.is_none();
+    let alive = h.is_some() && dying.0.is_none();
     let solid = |p: Vec2| sim.world.is_solid(platypus_sim::CellPos::from_world(p.x, p.y));
     for (e, mut heart, mut tf, mut vis, mut light) in &mut hearts {
         heart.age += dt;
@@ -300,7 +301,7 @@ fn fly(
             }
         }
         // Taken.
-        if alive && pk.body.pos.distance(heart.at) < 9.0 {
+        if alive && pk.body.pos.distance(heart.at) < 9.0 && let Some(h) = h.as_deref_mut() {
             h.hp = (h.hp + heart.heal).min(h.max);
             sparks.emit(&glint(heart.gold), 10, heart.at, Vec2::Y, Vec2::ZERO);
             sounds.write(crate::sound::PlaySound::at(if heart.gold { "heart_gold" } else { "heart" }, heart.at));

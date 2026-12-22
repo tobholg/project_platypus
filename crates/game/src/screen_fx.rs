@@ -280,7 +280,14 @@ fn ease(cur: &mut f32, want: f32, dt: f32, rise: f32, fall: f32) {
 
 fn show(time: Res<Time<Real>>, mut glows: ResMut<Glows>, player: Query<You, With<LocalPlayer>>, mut edges: Query<(&Edge, &mut ImageNode)>) {
     let dt = time.delta_secs().min(0.1);
-    let Ok((h, mending, signs, held, burning, chilled, coated)) = player.single() else { return };
+    let Ok((h, mending, signs, held, burning, chilled, coated)) = player.single() else {
+        // No live body. Clear the last hit and elemental overlays.
+        *glows = Glows::default();
+        for (_, mut img) in &mut edges {
+            img.color = Color::NONE;
+        }
+        return;
+    };
     let alive = h.hp > 0.0;
     let t = time.elapsed_secs();
 

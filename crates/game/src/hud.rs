@@ -12,7 +12,7 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
 use crate::creatures::body::elements::{Burning, CHILL_SECS, Chilled, Coated, Coatings};
 use crate::creatures::player::LocalPlayer;
-use crate::creatures::{Health, PlayerDeaths};
+use crate::creatures::PlayerDeaths;
 
 pub struct HudPlugin;
 
@@ -346,8 +346,8 @@ fn blank() -> Image {
 
 /// (Dead, till it wakes: none. Its health is kept full meanwhile, out of
 /// the way of what still hits it: `creatures::die`.)
-fn update_life(deaths: Res<PlayerDeaths>, dying: Res<crate::death::Dying>, player: Query<&Health, With<LocalPlayer>>, mut text: Query<&mut Text, With<LifeText>>) {
-    let Ok(h) = player.single() else { return };
+fn update_life(deaths: Res<PlayerDeaths>, dying: Res<crate::death::Dying>, player: Query<crate::death::PlayerHealth, With<LocalPlayer>>, mut text: Query<&mut Text, With<LifeText>>) {
+    let Some(h) = player.single().ok().and_then(crate::death::vitals) else { return };
     let died = if deaths.0 > 0 { format!("    died {}x", deaths.0) } else { String::new() };
     let hp = if dying.0.is_some() { 0.0 } else { h.hp.max(0.0) };
     let want = if let Some(pool) = &h.hearts {
@@ -369,7 +369,7 @@ fn update_life(deaths: Res<PlayerDeaths>, dying: Res<crate::death::Dying>, playe
     }
 }
 
-type Vitals<'a> = (&'a Health, Option<&'a crate::magic::Mana>, Option<&'a crate::combat::Stamina>);
+type Vitals<'a> = (crate::death::PlayerHealth<'a>, Option<&'a crate::magic::Mana>, Option<&'a crate::combat::Stamina>);
 
 /// Tracks the exact HUD heart slots that just broke so they flash white for
 /// `0.26 s` (giving crisp Hollow Knight peripheral feedback with zero `-20` text).
@@ -399,7 +399,8 @@ fn update_pips(
     }
     flash.slots.retain(|&(_, t)| t > 0.0);
 
-    let Ok((h, mana, stamina)) = player.single() else { return };
+    let Ok((health, mana, stamina)) = player.single() else { return };
+    let Some(h) = crate::death::vitals(health) else { return };
     let hp = if dying.0.is_some() { 0.0 } else { h.hp.max(0.0) };
     let red_count = (h.max / PER).ceil() as usize;
     let (steel_max, steel_cur, crack, crack_kind, crack_steel) = match &h.hearts {

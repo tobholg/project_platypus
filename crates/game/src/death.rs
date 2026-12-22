@@ -183,6 +183,26 @@ pub struct PlayerDied {
 #[derive(Resource, Default)]
 pub struct Dying(pub Option<Death>);
 
+/// Damage, collision targets and exposure all require Health. Keep the
+/// next life's hearts on the same entity, available to the HUD and saves
+/// but out of those queries until the player is back at the checkpoint.
+#[derive(Component)]
+pub(crate) struct SleepingHealth(crate::creatures::Health);
+
+pub(crate) type PlayerHealth<'a> = (Option<&'a crate::creatures::Health>, Option<&'a SleepingHealth>);
+
+pub(crate) fn vitals((live, asleep): PlayerHealth<'_>) -> Option<&crate::creatures::Health> {
+    live.or_else(|| asleep.map(|h| &h.0))
+}
+
+pub(crate) fn retire(commands: &mut Commands, player: Entity, health: &crate::creatures::Health) {
+    use crate::creatures::{Health, body};
+    commands.entity(player)
+        .remove::<(Health, body::hurt::Hurt, body::hurt::Faltering, body::wounds::Bleeding)>()
+        .remove::<(crate::combat::Graced, crate::combat::Invulnerable, crate::creatures::moves::Held, crate::potion::Mending, crate::breath::Breath)>()
+        .insert(SleepingHealth(health.clone()));
+}
+
 /// How long till you wake (s); how long after dying a Space press counts
 /// (so mashing jump as you die doesn't skip it).
 pub const COUNTDOWN: f32 = 10.0;
@@ -262,10 +282,11 @@ fn died(
     creatures: Res<crate::creatures::def::Creatures>,
     mut picked: MessageWriter<crate::pickups::PickedUp>,
     mut queue: ResMut<crate::gold::GoldQueue>,
-    mut player: Query<(Entity, &mut crate::progress::Progress, &mut crate::creatures::Health, Option<&mut crate::gold::Gold>), With<crate::creatures::player::LocalPlayer>>,
+    mut player: Query<(Entity, &mut crate::progress::Progress, &mut SleepingHealth, Option<&mut crate::gold::Gold>), With<crate::creatures::player::LocalPlayer>>,
 ) {
     let Some(ev) = events.read().last().copied() else { return };
     let Ok((e, mut p, mut h, gold)) = player.single_mut() else { return };
+    let h = &mut h.0;
     let last = h.recent.iter().rev().find(|r| r.dealt > 0.0).cloned();
     let (cause, blow) = last.map_or((Cause::new("Something", "killed"), 0.0), |r| (r.cause, r.dealt));
     let moments = last_moments(&h.recent);
@@ -346,7 +367,7 @@ fn wake(
     checkpoint: Res<crate::respawn::Checkpoint>,
     mut dying: ResMut<Dying>,
     (mut respawned, mut flares): (MessageWriter<crate::respawn::Respawned>, MessageWriter<crate::fx::Flare>),
-    mut player: Query<(Entity, &mut crate::creatures::Kinematics, &mut crate::creatures::Health, &mut crate::progress::Progress), With<crate::creatures::player::LocalPlayer>>,
+    mut player: Query<(Entity, &mut crate::creatures::Kinematics, &SleepingHealth, &mut crate::progress::Progress), With<crate::creatures::player::LocalPlayer>>,
 ) {
     let Some(d) = dying.0.as_mut() else { return };
     d.since += time.delta_secs();
@@ -367,14 +388,12 @@ fn wake(
         virt.set_relative_speed(1.0);
     }
     let died_at = d.at;
+    let Ok((e, mut k, h, mut p)) = player.single_mut() else { return };
     dying.0 = None;
-    let Ok((e, mut k, mut h, mut p)) = player.single_mut() else { return };
     let half = k.body.half;
     k.body.pos = crate::respawn::respawn_at(&sim, &checkpoint, half);
     k.body.vel = Vec2::ZERO;
     k.prev_pos = k.body.pos;
-    h.hp = h.max;
-    h.recent.clear();
     // (A new life: its clock, its depth, its tallies from here.)
     p.life = 0.0;
     p.life_deepest = i32::MIN;
@@ -385,7 +404,8 @@ fn wake(
         .entity(e)
         .remove::<(crate::creatures::brain::villager::Hiding, crate::creatures::body::elements::Burning, crate::creatures::body::elements::Coated, crate::creatures::body::elements::Chilled)>()
         .remove::<(crate::creatures::body::parts::Severed, crate::creatures::body::wounds::Bleeding, crate::creatures::Gibbed)>()
-        .insert(Visibility::Inherited);
+        .remove::<SleepingHealth>()
+        .insert((h.0.clone(), Visibility::Inherited));
     respawned.write(crate::respawn::Respawned { died_at });
     // Back: a soft flash where it wakes.
     flares.write(crate::fx::Flare { at: k.body.pos, color: [1.1, 1.3, 1.6], life: 0.6 });

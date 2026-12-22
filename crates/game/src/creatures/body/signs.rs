@@ -102,6 +102,14 @@ pub fn show(
         took.clear();
         return;
     };
+    if !health.contains(me) {
+        took.clear();
+        if let Some(light) = signs.light.take() {
+            commands.entity(light).try_despawn();
+        }
+        *signs = Signs::default();
+        return;
+    }
     let dt = time.delta_secs().min(0.05);
     for f in &mut signs.felt {
         *f = (*f - dt / FELT_FOR).max(0.0);

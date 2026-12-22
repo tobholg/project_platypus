@@ -858,6 +858,32 @@ mod tests {
     const OUT: Vec2 = Vec2::new(40.0, 15.0);
 
     #[test]
+    fn dead_player_in_fire_stays_out_of_exposure_while_other_bodies_burn() {
+        let mut app = app_with("fire");
+        let player = creature(&mut app, IN, Nature::default());
+        let enemy = creature(&mut app, IN, Nature::default());
+        let mut h = Health::new(100.0);
+        let mut pool = crate::creatures::HeartPool::default();
+        pool.pending_shatter = Some(Harm::Fire);
+        pool.pending_red_hit = 1;
+        pool.restore_all();
+        h.hearts = Some(pool);
+        crate::death::retire(&mut app.world_mut().commands(), player, &h);
+        app.world_mut().flush();
+        tick(&mut app, 60);
+        assert!(app.world().get::<Burning>(enemy).is_some());
+        assert!(app.world().get::<Burning>(player).is_none());
+        let mut query = app.world_mut().query::<crate::death::PlayerHealth>();
+        let pair = query.get(app.world(), player).unwrap();
+        assert!(pair.0.is_none());
+        let saved = crate::death::vitals(pair).unwrap();
+        let hearts = saved.hearts.as_ref().unwrap();
+        assert_eq!(saved.hp, saved.max);
+        assert_eq!(hearts.pending_red_hit, 0);
+        assert!(hearts.pending_shatter.is_none());
+    }
+
+    #[test]
     fn blue_flash_needs_body_contact_and_can_only_start_a_partial_burn() {
         for (width, catches) in [(1, false), (5, true)] {
             let mut app = app_region("wisp_fire", 9..9 + width, 7..23);
