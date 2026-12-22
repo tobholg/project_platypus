@@ -467,10 +467,16 @@ impl LightGrid {
         }
         // Two soft fans of dust-lit air below each pane. Carry just one
         // scanline per direction. Interpolation spreads the rays as they
-        // descend, and foreground solids stop them. They contribute to the
-        // visibility-masked overlay only, never to the next lighting solve.
-        let scatter = light.map(|v| 0.55 + v * 0.45);
-        let decay = 0.982_f32.powi(self.texel);
+        // descend. The diffuse component reaches the surfaces, while the
+        // streaks in the air only enter the visibility-masked overlay.
+        let scatter = light.map(|v| 1.0 - 0.65 * v.min(1.0));
+        let decay = 0.990_f32.powi(self.texel);
+        // Dust picks out narrow bands parallel to the shafts. Project to
+        // a world-space intercept so they stand still when the view pans.
+        let bands: [f32; 88] = std::array::from_fn(|i| {
+            let wave = (i as f32 * std::f32::consts::TAU / 88.0).cos();
+            0.20 + 2.8 * (0.5 + 0.5 * wave).powi(6)
+        });
         let mut row = vec![[0.0f32; 3]; self.w];
         for left in [true, false] {
             row.fill([0.0; 3]);
@@ -480,12 +486,23 @@ impl LightGrid {
                     let x = if left { self.w - 1 - k } else { k };
                     let i = y * self.w + x;
                     let above = row[x];
-                    let pass = if self.opacity[i] >= 0.9 { 0.0 } else { (1.0 - self.opacity[i]) * decay };
+                    if above == [0.0; 3] && adjacent == [0.0; 3] && self.window[i] == [0.0; 3] {
+                        continue;
+                    }
+                    let wx = self.origin.x + x as i32 * self.texel;
+                    let wy = self.origin.y + y as i32 * self.texel;
+                    let intercept = 4 * wx + if left { -wy * 3 / 2 } else { wy * 3 / 2 };
+                    let band = bands[intercept.rem_euclid(88) as usize];
+                    let pass = if self.opacity[i] >= 0.9 { 0.0 } else { (1.0 - self.opacity[i]).powi(self.texel) * decay };
                     for ch in 0..3 {
-                        let incoming = (above[ch] * 0.62 + adjacent[ch] * 0.38) * pass;
+                        let incoming = (above[ch] * 0.625 + adjacent[ch] * 0.375) * pass;
                         let pane = self.window[i][ch] * light[ch];
                         row[x][ch] = incoming.max(pane);
-                        self.caustic[i][ch] += (incoming * 0.012 + pane * 0.018) * scatter[ch];
+                        // The light on the surface is diffuse. In the air only
+                        // show the shaft outside the glass, leaving the lead dark.
+                        let shaft = (incoming - pane).max(0.0);
+                        self.caustic[i][ch] += (shaft * 0.080 * band + pane * 0.014) * scatter[ch];
+                        self.seed[i][ch] = self.seed[i][ch].max(incoming * (1.25 + 0.48 * band));
                     }
                     adjacent = above;
                 }

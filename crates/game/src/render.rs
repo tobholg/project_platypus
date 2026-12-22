@@ -23,6 +23,8 @@ use crate::camera::MainCamera;
 use crate::world::{ChunkLoader, SimWorld};
 use rayon::prelude::*;
 
+mod relief;
+
 pub struct ChunkRenderPlugin;
 
 pub const SKY_COLOR: Color = Color::srgb(0.42, 0.66, 0.92);
@@ -85,6 +87,7 @@ struct Layer {
     gas: Vec<GasPx>,
     /// Cells that shed motes (`MaterialDef::motes`).
     glints: Vec<Glint>,
+    faces: Vec<relief::Face>,
     /// This frame's picture, composed off the main thread, then copied
     /// into the image (`sync_chunks`).
     out: Vec<u8>,
@@ -739,6 +742,7 @@ fn rebuild(layer: &mut Layer, cells: &[Cell], mats: &MaterialTable, origin: Cell
     layer.surface.clear();
     layer.gas.clear();
     layer.glints.clear();
+    layer.faces.clear();
     let is_open_at = |x: isize, y: isize| -> bool {
         if x < 0 || y < 0 || x >= N as isize || y >= N as isize {
             return false;
@@ -792,6 +796,9 @@ fn rebuild(layer: &mut Layer, cells: &[Cell], mats: &MaterialTable, origin: Cell
             let dim = if back { bg_dim(mats, c) * shade.as_ref().map_or(1.0, |s| s[ly * N + lx]) } else { 1.0 };
             let rgba = cell_rgba_rime(mats, c, ambient, dim, lx, ly, rime_exposure, wx, wy);
             let def = mats.def(c.material);
+            if let Some(face) = relief::Face::new(lx, ly, back, &def.name) {
+                layer.faces.push(face);
+            }
             if def.motes {
                 let c = mats.color(c);
                 layer.glints.push(Glint { x: lx as u8, y: ly as u8, rgb: [c[0], c[1], c[2]] });
@@ -977,7 +984,7 @@ fn new_layer(commands: &mut Commands, images: &mut Assets<Image>, pos: ChunkPos,
     let entity = commands
         .spawn((Sprite { image: image.clone(), custom_size: Some(Vec2::splat(CHUNK as f32)), ..default() }, layer_transform(pos, z), ChunkSprite))
         .id();
-    Layer { entity, image, base: vec![0; N * N * 4], plants: Vec::new(), surface: Vec::new(), gas: Vec::new(), glints: Vec::new(), out: Vec::new(), composed: false }
+    Layer { entity, image, base: vec![0; N * N * 4], plants: Vec::new(), surface: Vec::new(), gas: Vec::new(), glints: Vec::new(), faces: Vec::new(), out: Vec::new(), composed: false }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -993,6 +1000,7 @@ fn sync_chunks(
     camera: Query<(&GlobalTransform, &ChunkLoader), With<MainCamera>>,
     mut glow: ResMut<Aerolite>,
     drifting: Res<crate::drift::Drifting>,
+    shroud: Res<crate::light::VisibilityShroud>,
 ) {
     gfx.0.retain(|pos, g| {
         let keep = sim.world.is_loaded(*pos);
@@ -1036,6 +1044,7 @@ fn sync_chunks(
     }
     // Then drawn, in parallel: each chunk its own layers.
     let generator = &sim.generator;
+    let lighting = shroud.surface_light(&images);
     let mut jobs: Vec<(&platypus_sim::Chunk, &mut ChunkGfx)> = gfx.0.iter_mut().filter_map(|(pos, g)| sim.world.chunk(*pos).map(|c| (c, g))).collect();
     jobs.par_iter_mut().for_each(|(chunk, g)| {
         let seen = g.at.origin();
@@ -1070,13 +1079,18 @@ fn sync_chunks(
             let ground: Option<Vec<i32>> = (0..N as i32).map(|lx| generator.surface_hint(o.x + lx)).collect();
             rebuild(&mut g.back, chunk.background(), mats, o, &climate, true, ground.as_deref(), Some(chunk.cells()), None);
         }
-        for (layer, dirty) in [(&mut g.front, dirty), (&mut g.back, bg_dirty)] {
+        for (layer, dirty) in [(&mut g.front, dirty), (&mut g.back, bg_dirty || reshade)] {
             let animate = sway_now && visible && (!layer.plants.is_empty() || !layer.surface.is_empty() || !layer.gas.is_empty());
-            layer.composed = dirty || animate;
+            layer.composed = dirty || animate || (sway_now && visible && !layer.faces.is_empty());
             if layer.composed {
                 let mut out = std::mem::take(&mut layer.out);
                 out.resize(N * N * 4, 0);
                 compose(layer, &mut out, (seen.x, seen.y), &sway, &springs, &waves);
+                if let Some(light) = &lighting {
+                    for face in &layer.faces {
+                        face.shade(&mut out, seen, light, &sim.world, chunk);
+                    }
+                }
                 layer.out = out;
             }
         }

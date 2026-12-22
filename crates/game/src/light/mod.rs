@@ -364,10 +364,42 @@ pub struct VisibilityShroud {
     w: usize,
     h: usize,
     vis: Vec<f32>,
+    reflected: Option<Handle<Image>>,
     enabled: bool,
 }
 
+/// Borrow the actual light upload for surface shading. This includes
+/// flashlights, sky, visibility and local lights, with no second solve.
+pub(crate) struct SurfaceLight<'a> {
+    grid: &'a VisibilityShroud,
+    pixels: &'a [u8],
+}
+
+impl SurfaceLight<'_> {
+    /// Peak channel in sqrt space (approximately perceptual brightness).
+    /// Colour comes from the normal lighting pass over the finished scene.
+    pub fn value(&self, x: i32, y: i32) -> f32 {
+        let g = self.grid;
+        let x = (x - g.origin.x).div_euclid(g.texel);
+        let y = (y - g.origin.y).div_euclid(g.texel);
+        if x < 0 || y < 0 || x as usize >= g.w || y as usize >= g.h {
+            return 0.0;
+        }
+        let i = 4 * ((g.h - 1 - y as usize) * g.w + x as usize);
+        let p = &self.pixels[i..i + 3];
+        p[0].max(p[1]).max(p[2]) as f32 / 255.0
+    }
+}
+
 impl VisibilityShroud {
+    pub(crate) fn surface_light<'a>(&'a self, images: &'a Assets<Image>) -> Option<SurfaceLight<'a>> {
+        if !self.enabled || self.texel == 0 {
+            return None;
+        }
+        let pixels = images.get(self.reflected.as_ref()?)?.data.as_deref()?;
+        (pixels.len() == self.w * self.h * 4).then_some(SurfaceLight { grid: self, pixels })
+    }
+
     pub fn at(&self, pos: Vec2) -> f32 {
         if !self.enabled || self.texel <= 0 || self.w == 0 || self.h == 0 {
             return 1.0;
@@ -920,6 +952,7 @@ fn compute_light(
         glints.0.append(&mut done.glints);
         let vis_mask = std::mem::take(&mut done.vis_mask);
         pending.1 = Some(show(done, &mut overlay, &mut metrics, &mut assets, &mut sprites, &mut water_mask));
+        shroud.reflected = assets.light_mats.get(&overlay.light_material).map(|m| m.texture.clone());
         phase("main: show", t1);
         if let Some(p) = &pending.1 {
             shroud.origin = p.origin;
