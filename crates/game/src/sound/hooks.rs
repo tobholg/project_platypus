@@ -196,7 +196,9 @@ fn world_sounds(
 }
 
 /// A spell cast (a creature's spit too), using element-specific cast foley.
-fn casts(mut casts: MessageReader<crate::magic::CastRequest>, book: Res<crate::magic::Spellbook>, mut out: MessageWriter<PlaySound>) {
+/// Listens to `SpellCastFired` so cast audio plays once per real cast (never
+/// spamming while holding LMB on cooldown or out of mana).
+fn casts(mut casts: MessageReader<crate::magic::SpellCastFired>, book: Res<crate::magic::Spellbook>, mut out: MessageWriter<PlaySound>) {
     use crate::magic::spells::Element;
     for c in casts.read() {
         let sfx = match book.spells.get(c.spell) {
@@ -207,7 +209,8 @@ fn casts(mut casts: MessageReader<crate::magic::CastRequest>, book: Res<crate::m
                 Some(Element::Void | Element::Gravity) => "cast_void",
                 Some(Element::Storm) => "cast_storm",
                 Some(Element::Acid) => "cast_acid",
-                Some(Element::Force | Element::Radiant) | None => "cast",
+                Some(Element::Radiant) => "cast_radiant",
+                Some(Element::Force) | None => "cast",
             },
             None => "cast",
         };

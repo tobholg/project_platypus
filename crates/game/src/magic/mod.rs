@@ -118,6 +118,15 @@ pub struct CastRequest {
     pub alt: bool,
 }
 
+/// Emitted only when a spell actually fires (after cooldown and mana checks),
+/// so cast audio stays crisp and never spams while holding LMB on cooldown or
+/// out of mana.
+#[derive(Message, Clone, Copy, Debug)]
+pub struct SpellCastFired {
+    pub spell: usize,
+    pub from: Vec2,
+}
+
 /// A spell came down (each tick, for a beam): on what body (if it struck
 /// one, or one drank it), its kind of hurt. (What drinks magic, drinks it: a
 /// glutton.)
@@ -313,6 +322,7 @@ impl Plugin for MagicPlugin {
             .init_resource::<well::WheelTaken>()
             .add_systems(PreUpdate, well::twist_input.after(bevy::input::InputSystems))
             .add_message::<CastRequest>()
+            .add_message::<SpellCastFired>()
             .add_message::<Landed>()
             .init_resource::<Drinkers>()
             .init_resource::<brush::Strokes>()
@@ -396,6 +406,7 @@ fn request(
     mut commands: Commands,
     mut wells: Query<&mut Well>,
     mut requests: MessageReader<CastRequest>,
+    mut cast_fired: MessageWriter<SpellCastFired>,
     mut book: ResMut<Spellbook>,
     mut wands: ResMut<Wands>,
     mut firing: ResMut<Firing>,
@@ -453,7 +464,16 @@ fn request(
             w.well = well::spawn_field(&mut commands, cast.clone(), r.caster, r.from, r.toward, r.alt);
             w.wait = *recharge;
             w.of = w.wait;
+            cast_fired.write(SpellCastFired { spell: r.spell, from: r.from });
             continue;
+        }
+        let silent_continuous = matches!(cast.carrier, Carrier::Brush { .. } | Carrier::Beam { .. });
+        let stream_tick = matches!(cast.carrier, Carrier::Stream { .. });
+        if !silent_continuous && (!stream_tick || (*sprays).is_multiple_of(8)) {
+            cast_fired.write(SpellCastFired { spell: r.spell, from: r.from });
+        }
+        if stream_tick {
+            *sprays = sprays.wrapping_add(1);
         }
         w.next = (w.next + 1) % casts.len();
         w.wait = if w.next == 0 { *recharge } else { *delay };

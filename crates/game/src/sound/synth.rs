@@ -2311,16 +2311,56 @@ fn spell_cast(element: &str, length: f32, sr: f32, rng: &mut Rng) -> Buf {
                 }
             }
         }
-        _ => {
-            // "arcane" / radiant: dark-fantasy harmonic chime-whisper + airy sweep.
-            let mut f_air = Filter::new(Pass::Band, 2.8, sr);
-            let base = rng.range(520.0, 620.0);
+        "radiant" => {
+            // Crisp crystalline light-lance release: tight incandescent air-snap
+            // + fast-decaying glass-prism shimmer + soft breathy solar tail
+            // (zero flat organ chord!).
+            let mut f_snap = Filter::new(Pass::Band, 1.4, sr);
+            let mut f_tail = Filter::new(Pass::Band, 1.1, sr);
+            let f1 = rng.range(1950.0, 2350.0);
+            let f2 = f1 * 2.02;
+            let f3 = f1 * 2.76;
+            let mut ph1 = 0.0f32;
+            let mut ph2 = 0.0f32;
+            let mut ph3 = 0.0f32;
             for i in 0..n {
                 let t = i as f32 / sr;
                 let u = (t / length).clamp(0.0, 1.0);
-                let air = f_air.tick(rng.noise(), 950.0 + 2100.0 * (PI * u).sin()) * env(t, 0.008, length * 0.75) * 0.9;
-                let chime = ((TAU * base * t).sin() * 0.5 + (TAU * (base * 1.5) * t).sin() * 0.35 + (TAU * (base * 2.0) * t).sin() * 0.2) * env(t, 0.004, length * 0.65);
-                b.add(i, (air * 0.55 + chime * 0.65) * 0.82, 0.0);
+                let x = rng.noise();
+                // Quick bright air-crack release (4200 -> 1250 Hz).
+                let snap_hz = 4200.0 * (1250.0f32 / 4200.0).powf((t / 0.055).min(1.0));
+                let snap = f_snap.tick(x, snap_hz) * env(t, 0.001, 0.048) * 1.15;
+                // Delicate downward-gliding prism glint (fast decay, high and airy).
+                let glide = 1.0 - 0.18 * (1.0 - (-t / 0.035).exp());
+                ph1 += TAU * f1 * glide / sr;
+                ph2 += TAU * f2 * glide / sr;
+                ph3 += TAU * f3 * glide / sr;
+                let prism = (ph1.sin() * 0.45 * env(t, 0.001, 0.075)
+                    + ph2.sin() * 0.30 * env(t, 0.0006, 0.052)
+                    + ph3.sin() * 0.18 * env(t, 0.0005, 0.036)) * 0.62;
+                // Gentle breathy solar air-slip tail.
+                let tail_hz = 2600.0 * (950.0f32 / 2600.0).powf(u);
+                let tail = f_tail.tick(x, tail_hz) * env(t, 0.006, length * 0.72) * 0.52;
+                b.add(i, (snap + prism + tail) * 0.85, (u - 0.5) * 0.18);
+            }
+        }
+        _ => {
+            // "arcane" / force: snappy breathy release + quick downward arcane pluck.
+            let mut f_air = Filter::new(Pass::Band, 1.2, sr);
+            let f0 = rng.range(1280.0, 1520.0);
+            let mut ph1 = 0.0f32;
+            let mut ph2 = 0.0f32;
+            for i in 0..n {
+                let t = i as f32 / sr;
+                let u = (t / length).clamp(0.0, 1.0);
+                let x = rng.noise();
+                let air_hz = 2400.0 * (780.0f32 / 2400.0).powf(u.powf(0.8));
+                let air = f_air.tick(x, air_hz) * env(t, 0.002, length * 0.68) * 1.05;
+                let glide = 0.62 + 0.38 * (-t / 0.038).exp();
+                ph1 += TAU * f0 * glide / sr;
+                ph2 += TAU * (f0 * 1.502) * glide / sr;
+                let pluck = (ph1.sin() * 0.55 + ph2.sin() * 0.25) * env(t, 0.001, 0.068) * 0.5;
+                b.add(i, (air + pluck) * 0.82, 0.0);
             }
         }
     }
@@ -2333,23 +2373,19 @@ fn foley(kind: &str, length: f32, sr: f32, rng: &mut Rng) -> Buf {
     let mut b = Buf::zeros(n);
     match kind {
         "dash" => {
-            // Airy, breezy dash rush (close to the original rising wind-whoosh
-            // with a subtle silky cloak edge, no heavy thump).
-            let mut f_air = Filter::new(Pass::Band, 0.92, sr);
-            let mut f_silk = Filter::new(Pass::Band, 1.8, sr);
-            let mut f_low = Filter::new(Pass::Low, 0.8, sr);
+            // Same clean, smooth downward wide-band air-whoosh family as
+            // `air_jump` (`Whoosh(1600 -> 400, q: 0.8)`), just slightly brisker
+            // and fuller (2000 -> 420 Hz) with a whisper of low air cushion.
+            let mut f_whoosh = Filter::new(Pass::Band, 0.85, sr);
+            let mut f_cushion = Filter::new(Pass::Low, 0.75, sr);
             for i in 0..n {
                 let t = i as f32 / sr;
                 let u = (t / length).clamp(0.0, 1.0);
                 let x = rng.noise();
-                // Main bright rising rush of air (540 -> 3100 Hz).
-                let hz = 540.0 * (3100.0f32 / 540.0).powf(u.powf(0.85));
-                let rush = f_air.tick(x, hz) * env(t, 0.008, length * 0.78) * 1.15;
-                // Delicate breathy cloak flutter riding on top.
-                let silk = f_silk.tick(x, 1950.0 + 1600.0 * u) * env(t, 0.003, length * 0.42) * 0.36;
-                // Whisper-soft low air pressure (no sine punch).
-                let breath = f_low.tick(x, 260.0) * env(t, 0.004, 0.055) * 0.32;
-                b.add(i, (rush + silk + breath) * 0.82, (u - 0.5) * 0.22);
+                let hz = 2000.0 * (420.0f32 / 2000.0).powf(u);
+                let whoosh = f_whoosh.tick(x, hz) * (PI * u).sin().powf(1.35) * 2.25;
+                let cushion = f_cushion.tick(x, 340.0) * (PI * u).sin().powf(1.5) * 0.28;
+                b.add(i, (whoosh + cushion) * 0.78, (u - 0.5) * 0.16);
             }
         }
         "jump" => {
