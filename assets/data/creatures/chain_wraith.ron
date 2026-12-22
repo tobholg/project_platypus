@@ -16,6 +16,7 @@
     kind: "spirit",
     profile: {slash: 0.5, pierce: 0.5, blunt: 0.5, frost: 0.0},
     blood: "",
+    voice: Some(("wraith_wail", (9.0, 21.0))),
     corpse: false,
     // (The gaunt design; the round one, kept: "chain_wraith".)
     art: "chain_wraith_gaunt",

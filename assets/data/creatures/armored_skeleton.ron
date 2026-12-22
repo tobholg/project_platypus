@@ -19,6 +19,7 @@
     // (Its head off, it fights on blind: it hears.)
     headless: Blind,
     blood: "ash",
+    voice: Some(("bone_rattle", (9.5, 22.0))),
     fall_damage: (safe_height: 180, per_cell: 0.3),
     movement: (
         // (Its body grown 1.2 times, canon42: these are as they were, in

@@ -88,9 +88,22 @@ fn hurts(player: Query<(&Health, &Kinematics), With<LocalPlayer>>, mut last: Loc
 
 fn deaths(mut died: MessageReader<Died>, mut out: MessageWriter<PlaySound>) {
     for d in died.read() {
-        // (Bigger, lower.)
+        // Species/material-aware death foley (skeleton bone collapse, slime splat,
+        // wraith dissipation, heavy armored tumble, or organic thud).
         let size = (d.body.half.y / 12.0).clamp(0.5, 2.5);
-        out.write(PlaySound::at("death", d.body.pos).pitch(1.0 / size.sqrt()).volume(0.7 + 0.2 * size));
+        let k = d.kind.as_str();
+        if k.contains("skeleton") {
+            out.write(PlaySound::at("bone_collapse", d.body.pos).pitch(1.0 / size.sqrt()).volume(0.85));
+            if k.contains("armored") || !d.worn.is_empty() {
+                out.write(PlaySound::at("armor_clang", d.body.pos).pitch(0.92).volume(0.55));
+            }
+        } else if k.contains("slime") {
+            out.write(PlaySound::at("slime_die", d.body.pos).pitch(1.0 / size.sqrt()).volume(0.8));
+        } else if k.contains("wraith") || d.def.kind.as_deref() == Some("spirit") {
+            out.write(PlaySound::at("wraith_wail", d.body.pos).pitch(0.86).volume(0.82));
+        } else {
+            out.write(PlaySound::at("death", d.body.pos).pitch(1.0 / size.sqrt()).volume(0.7 + 0.2 * size));
+        }
     }
 }
 
@@ -182,11 +195,23 @@ fn world_sounds(
     }
 }
 
-/// A spell cast (a creature's spit too), from where it leaves.
+/// A spell cast (a creature's spit too), using element-specific cast foley.
 fn casts(mut casts: MessageReader<crate::magic::CastRequest>, book: Res<crate::magic::Spellbook>, mut out: MessageWriter<PlaySound>) {
+    use crate::magic::spells::Element;
     for c in casts.read() {
-        let beast = book.spells.get(c.spell).is_some_and(|s| s.beast);
-        out.write(PlaySound::at(if beast { "spit" } else { "cast" }, c.from).volume(0.7));
+        let sfx = match book.spells.get(c.spell) {
+            Some(s) if s.beast => "spit",
+            Some(s) => match s.element {
+                Some(Element::Fire) => "cast_fire",
+                Some(Element::Frost) => "cast_frost",
+                Some(Element::Void | Element::Gravity) => "cast_void",
+                Some(Element::Storm) => "cast_storm",
+                Some(Element::Acid) => "cast_acid",
+                Some(Element::Force | Element::Radiant) | None => "cast",
+            },
+            None => "cast",
+        };
+        out.write(PlaySound::at(sfx, c.from).volume(0.75));
     }
 }
 

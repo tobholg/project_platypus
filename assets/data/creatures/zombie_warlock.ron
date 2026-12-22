@@ -30,8 +30,8 @@
     // (A green glow about it in the dark, off its eyes and its craft: it
     // reads at night.)
     light: (color: (120, 255, 100), strength: 0.5),
-    // A low groan now and then.
-    voice: Some(("groan", (4.0, 11.0))),
+    // A ragged low groan now and then.
+    voice: Some(("groan", (8.0, 18.0))),
     fall_damage: (safe_height: 120, per_cell: 0.5),
     movement: (
         // (Its body grown 1.2 times, canon42: these are as they were, in

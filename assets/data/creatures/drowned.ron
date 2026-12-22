@@ -29,8 +29,8 @@
     spurt: Some((speed: 2.0, secs: 1.4, every: (0.6, 1.4), range: (12.0, 120.0))),
     blood: "rot",
     eyes: (170, 240, 230),
-    // A low groan now and then.
-    voice: Some(("groan", (3.0, 9.0))),
+    // A ragged low groan now and then.
+    voice: Some(("groan", (7.5, 18.0))),
     fall_damage: (safe_height: 120, per_cell: 0.5),
     movement: (
         // (Its body grown 1.2 times, canon42: these are as they were, in

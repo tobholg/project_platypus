@@ -347,15 +347,15 @@ fn think(
                             o.ready[RAISE_I] = 2.0;
                         } else {
                             o.raising = spots;
-                            sounds.write(crate::sound::PlaySound::at("groan", pos).pitch(0.45).volume(1.0));
+                            sounds.write(crate::sound::PlaySound::at("necro_chant", pos).pitch(0.85).volume(0.95));
                             next = Doing::Raise(0.0);
                         }
                     } else if o.ready[DRAIN_I] <= 0.0 && (DRAIN_RANGE.0..DRAIN_RANGE.1).contains(&dist) && clear(&sim, palm, tp) {
-                        sounds.write(crate::sound::PlaySound::at("groan", palm).pitch(0.6).volume(0.8));
+                        sounds.write(crate::sound::PlaySound::at("necro_chant", palm).pitch(1.05).volume(0.85));
                         o.focus = (0.0, health.hp);
                         next = Doing::Drain(0.0, who);
                     } else if o.ready[HANDS_I] <= 0.0 && o.hands.is_none() && grounded && dist < HANDS_RANGE {
-                        sounds.write(crate::sound::PlaySound::at("groan", pos).pitch(0.7).volume(0.8));
+                        sounds.write(crate::sound::PlaySound::at("necro_chant", pos).pitch(0.92).volume(0.85));
                         next = Doing::Beckon(0.0);
                     } else if o.ready[WAIL_I] <= 0.0 && dist < WAIL_RANGE {
                         sounds.write(crate::sound::PlaySound::at("pour", palm).pitch(0.4).volume(0.8));
@@ -378,7 +378,7 @@ fn think(
                     let up = Vec2::from_angle(50f32.to_radians() + spread);
                     let side = target.map_or(facing.signum(), |(_, tp, ..)| if tp.x < pos.x { -1.0 } else { 1.0 });
                     o.skulls.push(Skull { pos: palm, vel: Vec2::new(up.x * side, up.y) * SKULL_SPEED.0, age: 0.0, seeking: true });
-                    sounds.write(crate::sound::PlaySound::at("groan", palm).pitch(2.2 - n as f32 * 0.15).volume(0.6));
+                    sounds.write(crate::sound::PlaySound::at("necro_chant", palm).pitch(1.35 - n as f32 * 0.08).volume(0.6));
                     next = if n + 1 >= SKULLS.0 {
                         o.ready[WAIL_I] = WAIL_EVERY;
                         Doing::Float

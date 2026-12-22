@@ -91,6 +91,23 @@ pub enum Make {
     /// sub-bass drop (`sub`), optional hammered-steel armor dent (`steel`),
     /// and a dark vacuum breath tail that melts into the muffled world.
     HeroHit { #[serde(default = "one")] sub: f32, #[serde(default = "one")] crack: f32, #[serde(default = "one")] shatter: f32, #[serde(default)] steel: f32, length: f32 },
+    /// Sekiro / Hollow Knight ringing steel parry clash: sharp blade-edge bite,
+    /// shimmering twin metallic overtones, and hot spark sizzle.
+    Parry { #[serde(default = "parry_pitch")] pitch: f32, length: f32 },
+    /// Tactile archery foley (`stage`: "draw", "ready", "release", "arrow_wood",
+    /// "arrow_dirt", "arrow_stone").
+    Bow { stage: String, length: f32 },
+    /// Dry hollow bone clatter (`pieces`: 1..2 for rattle, 7..12 for collapse).
+    Bones { pieces: u32, length: f32 },
+    /// Distinct elemental spell cast ("fire", "frost", "void", "storm", "acid", "arcane").
+    SpellCast { element: String, length: f32 },
+    /// Dark-fantasy combat, creature & UI foley ("dash", "jump", "pickup",
+    /// "potion_no", "coins", "discovery", "slime_die", "wraith_wail", "necro_chant").
+    Foley { kind: String, length: f32 },
+    /// Spatialized overworld, underground & structure immersion sounds
+    /// ("bird", "crow", "owl", "stone_shift", "wood_creak", "hall_draft") and
+    /// seamless looping beds ("crickets_bed", "gas_hiss_bed", "crystal_hum_bed").
+    Nature { kind: String, #[serde(default = "one")] length: f32 },
     /// Loops (`length` s): a fire's roar, hiss and crackles (per second).
     Fire { crackle: f32, roar: f32, #[serde(default = "tenth")] hiss: f32 },
     /// A cave: a low rumble, air moving through it, a faint low hum.
@@ -135,6 +152,9 @@ fn muffle_step() -> f32 {
 }
 fn open() -> f32 {
     18_000.0
+}
+fn parry_pitch() -> f32 {
+    1650.0
 }
 
 /// A stereo buffer.
@@ -328,6 +348,18 @@ pub fn render(make: &Make, sr: f32, seed: u64, loops: f32) -> Buf {
         Make::Door { open, length, creak, latch } => door(*open, *length, *creak, *latch, sr, rng),
         Make::Smash { wood, hollow, clay, metal, length } => smash(*wood, *hollow, *clay, *metal, *length, sr, rng),
         Make::HeroHit { sub, crack, shatter, steel, length } => hero_hit(*sub, *crack, *shatter, *steel, *length, sr, rng),
+        Make::Parry { pitch, length } => parry_clash(*pitch, *length, sr, rng),
+        Make::Bow { stage, length } => bow_foley(stage, *length, sr, rng),
+        Make::Bones { pieces, length } => bones(*pieces, *length, sr, rng),
+        Make::SpellCast { element, length } => spell_cast(element, *length, sr, rng),
+        Make::Foley { kind, length } => foley(kind, *length, sr, rng),
+        Make::Nature { kind, length } => {
+            if loops > 0.0 {
+                looped(nature_bed(kind, total, sr, rng), loops, sr)
+            } else {
+                nature_shot(kind, *length, sr, rng)
+            }
+        }
         Make::Cut { low, high, length, tail, tear, snap, meat, crunch, knock } => Buf::mono(cut(&CutParts { low: *low, high: *high, length: *length, tail: *tail, tear: *tear, snap: *snap, meat: *meat, crunch: *crunch, knock: *knock }, sr, rng)),
         Make::Fire { crackle, roar, hiss } => looped(fire(*crackle, *roar, *hiss, total, sr, rng), loops, sr),
         Make::Cave { rumble, wind, hum } => looped(cave(*rumble, *wind, *hum, total, sr, rng), loops, sr),
@@ -568,24 +600,79 @@ fn zap(pitch: f32, length: f32, sr: f32, rng: &mut Rng) -> Vec<f32> {
         .collect()
 }
 
+/// Biological undead throat groan / snarl: hoarse, breathy low-passed glottal
+/// folds that intermittently crack into hollow lung-air wheeze, shaped by
+/// high-Q articulating vocal-tract formants (F1/F2/F3) across 4 distinct
+/// human-hollow vocal contours so zombie packs sound eerie and never buzzy.
 fn groan(pitch: f32, length: f32, sag: f32, rasp: f32, sr: f32, rng: &mut Rng) -> Vec<f32> {
-    let n = frames(length, sr);
-    let (mut a, mut b) = (Filter::new(Pass::Band, 2.5, sr), Filter::new(Pass::Band, 3.0, sr));
-    let mut ph = 0.0f32;
-    let wobble = rng.range(4.0, 7.0);
-    let vowel = rng.range(0.85, 1.15);
+    let style = (rng.next() % 4) as u8;
+    let dur = length * rng.range(0.74, 1.24);
+    let n = frames(dur, sr);
+    let (mut f1, mut f2, mut f3) = (
+        Filter::new(Pass::Band, 5.2, sr),
+        Filter::new(Pass::Band, 6.2, sr),
+        Filter::new(Pass::Band, 7.0, sr),
+    );
+    let mut f_glot = Filter::new(Pass::Low, 0.7, sr);
+    let mut f_chest = Filter::new(Pass::Low, 0.9, sr);
+    let mut f_air = Filter::new(Pass::Band, 1.4, sr);
+    let mut ph = rng.unit();
+    let break_spd = rng.range(5.5, 11.0);
+    let mut break_w = Wander::new(rng, break_spd);
+    let jit_spd = rng.range(12.0, 24.0);
+    let mut jitter = Wander::new(rng, jit_spd);
+    let base_pitch = pitch * rng.range(0.84, 1.20);
+    let dt = 1.0 / sr;
+
+    // 4 distinct hollow-throat vowel arcs:
+    // 0: deep exhaling "hhhuuu-aaahh", 1: guttural choked "hrrr-uuugh",
+    // 2: weary falling sigh "aaahh-oooh", 3: breathless double gasp "uh-hhhaaah".
+    let (v1_a, v1_b, v2_a, v2_b, f3_hz) = match style {
+        0 => (320.0, 580.0, 760.0, 1120.0, 2250.0),
+        1 => (440.0, 310.0, 1060.0, 720.0, 2380.0),
+        2 => (610.0, 370.0, 1180.0, 810.0, 2200.0),
+        _ => (380.0, 540.0, 880.0, 1140.0, 2100.0),
+    };
+    let v_scale = rng.range(0.90, 1.12);
+    let peak_u = rng.range(0.22, 0.38);
+
     (0..n)
         .map(|i| {
             let t = i as f32 / sr;
-            let u = t / length.max(1e-3);
-            let hz = pitch * (1.0 - sag * u) * (1.0 + 0.03 * (t * wobble * std::f32::consts::TAU).sin());
-            ph = (ph + hz / sr).fract();
-            // (A buzz, and the throat's rattle: the voice catching.)
-            let buzz = ph * 2.0 - 1.0;
-            let catch = 1.0 - rasp * 0.8 * (0.5 + 0.5 * (t * 34.0 * std::f32::consts::TAU).sin()).powi(3);
-            let src = buzz * catch + rng.noise() * rasp * 0.35;
-            let swell = (u * 4.0).min(1.0) * (1.0 - u).max(0.0).sqrt();
-            (a.tick(src, 520.0 * vowel) + 0.6 * b.tick(src, 980.0 * vowel)) * swell * 2.2
+            let u = (t / dur.max(1e-3)).clamp(0.0, 1.0);
+            let contour = match style {
+                3 => 1.0 + 0.13 * (PI * (u * 1.9).min(1.0)).sin() - sag * 0.85 * u * u,
+                _ => 1.0 + 0.09 * (PI * (u * 2.1).min(1.0)).sin() - sag * u.powf(1.15),
+            };
+            let jit = 1.0 + (jitter.tick(rng, dt) - 0.5) * (0.08 + 0.07 * rasp);
+            let hz = (base_pitch * contour * jit).max(32.0);
+            ph = (ph + hz * dt).fract();
+
+            // Soft, hoarse vocal-fold pulse (heavily rolled-off above ~480 Hz so it
+            // never sounds like a buzzy sawtooth/chainsaw!).
+            let pulse = if ph < 0.55 {
+                (PI * ph / 0.55).sin().powf(1.4)
+            } else {
+                -((PI * (ph - 0.55) / 0.45).sin()) * 0.28
+            };
+            let soft_voice = f_glot.tick(pulse, 360.0 + 340.0 * (1.0 - u) + 260.0 * rasp);
+
+            // Organic voice-cracking: vocal folds catch & drop briefly into pure hoarse air.
+            let catch = (break_w.tick(rng, dt) * 1.4 - 0.25).clamp(0.18, 1.0);
+            let breath_air = f_air.tick(rng.noise(), (950.0 + 1150.0 * (1.0 - u)) * v_scale) * (0.58 + 0.45 * rasp);
+            let src = soft_voice * catch * 1.45 + breath_air * (1.15 - 0.35 * catch);
+
+            // Articulating vocal tract formants (F1/F2/F3) + soft chest warmth.
+            let morph = (u * 1.2).clamp(0.0, 1.0);
+            let hz1 = (v1_a + (v1_b - v1_a) * morph) * v_scale;
+            let hz2 = (v2_a + (v2_b - v2_a) * morph) * v_scale;
+            let tract = f1.tick(src, hz1) * 1.25 + f2.tick(src, hz2) * 0.68 + f3.tick(src, f3_hz * v_scale) * 0.22;
+            let chest = f_chest.tick(soft_voice * catch, base_pitch * 2.0) * 0.42;
+
+            let atk = (u / peak_u).min(1.0).powf(0.9);
+            let dec = ((1.0 - u) / (1.0 - peak_u).max(0.1)).clamp(0.0, 1.0).powf(1.45);
+            let dip = if style == 3 { 0.62 + 0.38 * (TAU * u * 1.35).cos() } else { 1.0 };
+            ((tract + chest) * atk * dec * dip * 1.35).tanh() * 0.85
         })
         .collect()
 }
@@ -1942,6 +2029,686 @@ fn score(mood: &str, brightness: f32, loops: f32, sr: f32, rng: &mut Rng) -> Buf
     looped(b, secs, sr)
 }
 
+// ---- combat, archery, creature, UI & environmental immersion synths ----
+
+/// Sekiro / Hollow Knight ringing steel parry clash: sharp blade-edge bite,
+/// shimmering twin steel harmonics, hot spark sizzle, and crisp hilt thump.
+fn parry_clash(pitch: f32, length: f32, sr: f32, rng: &mut Rng) -> Buf {
+    let n = frames(length.max(0.24), sr);
+    let mut b = Buf::zeros(n);
+    let base = pitch * rng.range(0.94, 1.07);
+    let partials = [
+        (1.0f32, 0.55f32, 0.30f32, -0.25f32),
+        (1.007, 0.42, 0.28, 0.25),
+        (1.58, 0.36, 0.22, -0.18),
+        (2.39, 0.28, 0.16, 0.30),
+        (3.17, 0.20, 0.11, -0.35),
+        (4.42, 0.14, 0.06, 0.15),
+    ];
+    let mut f_bite = Filter::new(Pass::Band, 2.2, sr);
+    let mut f_spark = Filter::new(Pass::High, 0.8, sr);
+    let mut thump_ph = 0.0f32;
+    for i in 0..n {
+        let t = i as f32 / sr;
+        // Frame-0 blade impact bite + hilt punch.
+        let bite = f_bite.tick(rng.noise(), 3400.0 * (-t / 0.015).exp() + 1400.0) * env(t, 0.0002, 0.018) * 1.4;
+        thump_ph += TAU * (110.0 + 180.0 * (-t / 0.008).exp()) / sr;
+        let hilt = thump_ph.sin() * env(t, 0.0005, 0.032) * 0.42;
+        b.add(i, ((bite + hilt) * 1.2).tanh() * 0.65, 0.0);
+
+        // Shimmering twin-blade metallic ring.
+        for &(r, amp, dec, pan) in &partials {
+            let hz = base * r * (1.0 + 0.03 * (-t / 0.007).exp());
+            let s = (TAU * hz * t).sin() * env(t, 0.0004, (dec * length / 0.36).max(0.03)) * amp;
+            b.add(i, s * 0.42, pan);
+        }
+
+        // Brief hot spark sizzle right after impact (3..55 ms).
+        if t < 0.08 && rng.unit() < 0.08 {
+            let sp = f_spark.tick(rng.noise(), 5200.0) * env(t, 0.001, 0.045) * 0.65;
+            b.add(i, sp, rng.range(-0.65, 0.65));
+        }
+    }
+    b
+}
+
+/// Tactile wooden bow & arrow foley: draw tension creak, subtle leather/nock
+/// ready tick, snappy bowstring twang + arrow zip, and surface-specific arrow hits.
+fn bow_foley(stage: &str, length: f32, sr: f32, rng: &mut Rng) -> Buf {
+    let n = frames(length.max(0.06), sr);
+    let mut b = Buf::zeros(n);
+    match stage {
+        "draw" => {
+            // Strained yew-wood limb creak + taut bowstring fiber stretch.
+            let mut f_wood = Filter::new(Pass::Band, 5.0, sr);
+            let mut f_fiber = Filter::new(Pass::Band, 3.2, sr);
+            let mut slip_ph = rng.unit();
+            let mut slip = 0.0f32;
+            let w_hz = rng.range(380.0, 520.0);
+            for i in 0..n {
+                let t = i as f32 / sr;
+                let u = (t / length.max(0.05)).clamp(0.0, 1.0);
+                let rate = 34.0 + 28.0 * u;
+                slip_ph += rate / sr;
+                if slip_ph >= 1.0 {
+                    slip_ph -= 1.0;
+                    slip = rng.range(0.55, 1.0);
+                }
+                slip *= (-1.0 / (0.0032 * sr)).exp();
+                let e = (u * 3.5).min(1.0) * ((1.0 - u) * 2.5).min(1.0);
+                let wood = f_wood.tick(slip * (0.7 + 0.3 * rng.noise()), w_hz * (1.0 + 0.18 * u)) * 0.65;
+                let hemp = f_fiber.tick(rng.noise(), 1450.0 + 950.0 * u) * 0.28;
+                b.add(i, (wood + hemp) * e * 0.72, rng.noise() * 0.08);
+            }
+        }
+        "ready" => {
+            // Tactile leather-nock settle click + faint wooden tension glint (no arcade beep).
+            let mut f_click = Filter::new(Pass::Band, 4.5, sr);
+            let mut f_wood = Filter::new(Pass::Band, 6.0, sr);
+            let hz = rng.range(1150.0, 1450.0);
+            for i in 0..n {
+                let t = i as f32 / sr;
+                let click = f_click.tick(rng.noise(), 2400.0) * env(t, 0.0003, 0.011) * 0.85;
+                let wood = (TAU * hz * t).sin() * env(t, 0.0005, 0.024) * 0.35
+                    + f_wood.tick(rng.noise(), 620.0) * env(t, 0.001, 0.022) * 0.45;
+                b.add(i, (click + wood) * 0.82, 0.0);
+            }
+        }
+        "release" => {
+            // Snappy bowstring twang + wood limb kick + feathered arrow air zip.
+            let mut ph = 0.0f32;
+            let mut f_zip = Filter::new(Pass::Band, 2.2, sr);
+            let mut f_slap = Filter::new(Pass::Band, 1.8, sr);
+            let twang0 = rng.range(165.0, 205.0);
+            let twang1 = rng.range(92.0, 114.0);
+            for i in 0..n {
+                let t = i as f32 / sr;
+                let f = twang1 + (twang0 - twang1) * (-t / 0.018).exp();
+                ph += TAU * f / sr;
+                // Plucked string twang (rich damped harmonics).
+                let twang = (ph.sin() + 0.55 * (2.0 * ph).sin() + 0.28 * (3.0 * ph).sin() * (-t / 0.03).exp()) * env(t, 0.0004, 0.072) * 0.62;
+                let slap = f_slap.tick(rng.noise(), 1350.0) * env(t, 0.0002, 0.010) * 0.95;
+                // Fast feathered zip sweeping down through the air.
+                let zip_hz = 4600.0 * (-t / 0.045).exp() + 950.0;
+                let zip = f_zip.tick(rng.noise(), zip_hz) * env(t, 0.003, 0.068) * 0.85;
+                b.add(i, ((twang + slap + zip) * 1.15).tanh() * 0.85, 0.0);
+            }
+        }
+        "arrow_wood" => {
+            // Solid resonant *thunk!* + brief vibrating arrow shaft hum.
+            let mut ph = 0.0f32;
+            let mut f_knock = Filter::new(Pass::Band, 3.0, sr);
+            let wood_hz = rng.range(195.0, 260.0);
+            let shaft_hz = rng.range(98.0, 128.0);
+            for i in 0..n {
+                let t = i as f32 / sr;
+                ph += TAU * (wood_hz * (1.0 + 0.45 * (-t / 0.008).exp())) / sr;
+                let thunk = ph.sin() * env(t, 0.0005, 0.036) * 0.72;
+                let bite = f_knock.tick(rng.noise(), 1150.0) * env(t, 0.0003, 0.014) * 0.85;
+                let shaft = (TAU * shaft_hz * t).sin() * env(t, 0.004, 0.095) * 0.28;
+                b.add(i, (thunk + bite + shaft) * 0.88, 0.0);
+            }
+        }
+        "arrow_dirt" => {
+            // Dull earthy thud + brief grit scatter.
+            let mut f_thud = Filter::new(Pass::Low, 0.9, sr);
+            let mut f_grit = Filter::new(Pass::Band, 1.5, sr);
+            for i in 0..n {
+                let t = i as f32 / sr;
+                let thud = f_thud.tick(rng.noise(), 420.0 * (-t / 0.025).exp() + 110.0) * env(t, 0.0008, 0.042) * 1.1;
+                let sub = (TAU * 95.0 * t).sin() * env(t, 0.001, 0.028) * 0.42;
+                let grit = f_grit.tick(rng.noise(), 1600.0) * env(t, 0.002, 0.05) * 0.25;
+                b.add(i, (thud + sub + grit) * 0.82, 0.0);
+            }
+        }
+        _ => {
+            // "arrow_stone": crisp spark ricochet *tink-zip!*
+            let p0 = rng.range(2600.0, 3800.0);
+            let p1 = p0 * rng.range(1.38, 1.62);
+            let mut f_spark = Filter::new(Pass::Band, 3.2, sr);
+            for i in 0..n {
+                let t = i as f32 / sr;
+                let tink = ((TAU * p0 * t).sin() * 0.55 + (TAU * p1 * t).sin() * 0.35) * env(t, 0.0002, 0.038);
+                let scrape = f_spark.tick(rng.noise(), 4200.0 * (-t / 0.02).exp() + 1400.0) * env(t, 0.0003, 0.028) * 0.75;
+                b.add(i, (tink + scrape) * 0.85, rng.range(-0.2, 0.2));
+            }
+        }
+    }
+    b
+}
+
+/// Dry hollow clattering skeleton bones (ambient rattle or full collapse tumble).
+fn bones(pieces: u32, length: f32, sr: f32, rng: &mut Rng) -> Buf {
+    let n = frames(length.max(0.10), sr);
+    let mut b = Buf::zeros(n);
+    let count = pieces.clamp(1, 14) as usize;
+    for k in 0..count {
+        let delay = if count <= 2 {
+            k as f32 * rng.range(0.022, 0.048)
+        } else if k < 3 {
+            rng.range(0.0, 0.035)
+        } else {
+            rng.range(0.028, (length * 0.72).max(0.08))
+        };
+        let at = frames(delay, sr);
+        let decay = rng.range(0.007, 0.019);
+        let dur = frames(decay * 4.0, sr);
+        let pan = if count <= 2 { rng.range(-0.22, 0.22) } else { rng.range(-0.72, 0.72) };
+        // Hollow dry bone woody-ivory resonance: two tight mid-high formants.
+        let f1 = rng.range(780.0, 1480.0);
+        let f2 = f1 * rng.range(1.62, 2.25);
+        let amp = rng.range(0.45, 0.95) * (1.0 - delay / (length * 1.15).max(0.1)).clamp(0.32, 1.0);
+        let mut bp = Filter::new(Pass::Band, 5.2, sr);
+        for i in 0..dur {
+            let t = i as f32 / sr;
+            let e = env(t, 0.0003, decay);
+            let knock = (TAU * f1 * t).sin() * 0.52 + (TAU * f2 * t).sin() * 0.34;
+            let clack = bp.tick(rng.noise(), f1 * 1.3) * env(t, 0.0002, decay * 0.7) * 1.15;
+            b.add(at + i, (knock + clack) * e * amp * 0.75, pan);
+        }
+    }
+    b
+}
+
+/// Distinct elemental spell casts so Fire, Frost, Void, Storm, Acid, and Arcane
+/// each sound immediately identifiable.
+fn spell_cast(element: &str, length: f32, sr: f32, rng: &mut Rng) -> Buf {
+    let n = frames(length.max(0.18), sr);
+    let mut b = Buf::zeros(n);
+    match element {
+        "fire" => {
+            // Sudden ember ignition *whoomph* + crackling flame sparks.
+            let mut f_woosh = Filter::new(Pass::Band, 1.0, sr);
+            let mut f_crackle = Filter::new(Pass::Band, 3.0, sr);
+            let mut ph = 0.0f32;
+            for i in 0..n {
+                let t = i as f32 / sr;
+                let u = (t / length).clamp(0.0, 1.0);
+                let hz = 220.0 + 950.0 * (PI * u.powf(0.65)).sin();
+                let flame = f_woosh.tick(rng.noise(), hz) * env(t, 0.012, length * 0.72) * 1.35;
+                ph += TAU * (105.0 * (-t / 0.045).exp() + 48.0) / sr;
+                let pop = ph.sin() * env(t, 0.002, 0.055) * 0.52;
+                let sp = if rng.unit() < 0.025 { f_crackle.tick(rng.noise(), rng.range(2400.0, 5600.0)) * 1.4 } else { 0.0 };
+                b.add(i, ((flame + pop + sp) * 1.1).tanh() * 0.8, rng.noise() * 0.15);
+            }
+        }
+        "frost" => {
+            // Crisp crystalline ice crack + cold shimmering rush.
+            let mut f_wind = Filter::new(Pass::Band, 2.2, sr);
+            let f1 = rng.range(2600.0, 3400.0);
+            let f2 = f1 * 1.498;
+            let f3 = f1 * 2.12;
+            for i in 0..n {
+                let t = i as f32 / sr;
+                let wind = f_wind.tick(rng.noise(), 4400.0 * (-t / 0.08).exp() + 1200.0) * env(t, 0.005, length * 0.75) * 0.95;
+                let crystal = ((TAU * f1 * t).sin() * 0.45 + (TAU * f2 * t).sin() * 0.35 + (TAU * f3 * t).sin() * 0.22) * env(t, 0.001, 0.11);
+                b.add(i, (wind + crystal * 0.65) * 0.8, 0.0);
+            }
+            // Tiny stereo ice-shard crackles.
+            for k in 0..4 {
+                let at = frames(rng.range(0.005, length * 0.45), sr);
+                let hz = rng.range(3600.0, 6200.0);
+                let pan = if k % 2 == 0 { -0.55 } else { 0.55 };
+                for i in 0..frames(0.032, sr) {
+                    let t = i as f32 / sr;
+                    b.add(at + i, (TAU * hz * t).sin() * env(t, 0.0003, 0.015) * 0.32, pan);
+                }
+            }
+        }
+        "void" => {
+            // Dark reverse-swell gravity warp + unsettling sub-pitch bend.
+            let mut ph1 = 0.0f32;
+            let mut ph2 = 0.0f32;
+            let mut f_air = Filter::new(Pass::Band, 3.8, sr);
+            for i in 0..n {
+                let t = i as f32 / sr;
+                let u = (t / length).clamp(0.0, 1.0);
+                // Swells inward then snaps down into deep void!
+                let f = if u < 0.38 { 95.0 + 185.0 * (u / 0.38).powi(2) } else { 280.0 * (-(u - 0.38) * 3.8).exp() + 44.0 };
+                ph1 += TAU * f / sr;
+                ph2 += TAU * (f * 1.498) / sr;
+                let e = (u / 0.32).min(1.0) * (1.0 - u).max(0.0).powf(0.8);
+                let tone = (ph1.sin() * 0.7 + ph2.sin() * 0.3) * e;
+                let swirl = f_air.tick(rng.noise(), 420.0 + 1400.0 * (1.0 - u)) * e * 0.75;
+                b.add(i, (tone + swirl * 0.45) * 0.85, (TAU * u * 1.5).sin() * 0.35);
+            }
+        }
+        "storm" => {
+            // Snappy electric arc crack + ozone fizz.
+            let mut f_arc = Filter::new(Pass::Band, 1.6, sr);
+            let mut ph = 0.0f32;
+            let mut hz = 320.0f32;
+            let mut hold = 0usize;
+            for i in 0..n {
+                let t = i as f32 / sr;
+                if hold == 0 {
+                    hz = rng.range(180.0, 920.0);
+                    hold = frames(rng.range(0.004, 0.011), sr);
+                }
+                hold -= 1;
+                ph = (ph + hz / sr).fract();
+                let z = (ph * 2.0 - 1.0) * 0.55 + rng.noise() * 0.65;
+                let snap = f_arc.tick(z, 3200.0 * (-t / 0.04).exp() + 900.0) * env(t, 0.0003, length * 0.65) * 1.3;
+                b.add(i, snap.tanh() * 0.82, rng.range(-0.3, 0.3));
+            }
+        }
+        "acid" => {
+            // Wet bubbling chemical hiss-spit.
+            let mut f_hiss = Filter::new(Pass::Band, 2.0, sr);
+            for i in 0..n {
+                let t = i as f32 / sr;
+                let h = f_hiss.tick(rng.noise(), 2400.0 * (-t / 0.06).exp() + 900.0) * env(t, 0.002, length * 0.7) * 1.1;
+                b.add(i, h * 0.75, 0.0);
+            }
+            for _ in 0..5 {
+                let at = frames(rng.range(0.01, length * 0.6), sr);
+                let f0 = rng.range(480.0, 1100.0);
+                let mut ph = 0.0f32;
+                for i in 0..frames(0.025, sr) {
+                    let t = i as f32 / sr;
+                    ph += TAU * f0 * (1.0 + 0.9 * (t / 0.02)) / sr;
+                    b.add(at + i, ph.sin() * env(t, 0.001, 0.016) * 0.35, rng.range(-0.4, 0.4));
+                }
+            }
+        }
+        _ => {
+            // "arcane" / radiant: dark-fantasy harmonic chime-whisper + airy sweep.
+            let mut f_air = Filter::new(Pass::Band, 2.8, sr);
+            let base = rng.range(520.0, 620.0);
+            for i in 0..n {
+                let t = i as f32 / sr;
+                let u = (t / length).clamp(0.0, 1.0);
+                let air = f_air.tick(rng.noise(), 950.0 + 2100.0 * (PI * u).sin()) * env(t, 0.008, length * 0.75) * 0.9;
+                let chime = ((TAU * base * t).sin() * 0.5 + (TAU * (base * 1.5) * t).sin() * 0.35 + (TAU * (base * 2.0) * t).sin() * 0.2) * env(t, 0.004, length * 0.65);
+                b.add(i, (air * 0.55 + chime * 0.65) * 0.82, 0.0);
+            }
+        }
+    }
+    b
+}
+
+/// Tactile movement, creature, and dark-fantasy UI foley.
+fn foley(kind: &str, length: f32, sr: f32, rng: &mut Rng) -> Buf {
+    let n = frames(length.max(0.08), sr);
+    let mut b = Buf::zeros(n);
+    match kind {
+        "dash" => {
+            // Hollow Knight Mothwing-Cloak style: snappy cloth-whip + hollow air burst!
+            let mut f_cloth = Filter::new(Pass::Band, 1.5, sr);
+            let mut f_whoosh = Filter::new(Pass::Band, 1.1, sr);
+            let mut ph = 0.0f32;
+            for i in 0..n {
+                let t = i as f32 / sr;
+                let u = (t / length).clamp(0.0, 1.0);
+                // Crisp initial cloak snap (0..22 ms).
+                let snap = f_cloth.tick(rng.noise(), 2400.0 - 1100.0 * (t / 0.025).min(1.0)) * env(t, 0.0006, 0.022) * 1.25;
+                // Hollow low-mid air push.
+                ph += TAU * (145.0 * (-t / 0.028).exp() + 58.0) / sr;
+                let push = ph.sin() * env(t, 0.001, 0.048) * 0.45;
+                // Airy trailing sweep.
+                let air = f_whoosh.tick(rng.noise(), 420.0 + 1750.0 * (PI * u.powf(0.7)).sin()) * env(t, 0.004, length * 0.72) * 0.95;
+                b.add(i, ((snap + push + air) * 1.1).tanh() * 0.82, 0.0);
+            }
+        }
+        "jump" => {
+            // Subtle boot push-off + light cloak rustle (organic, non-beepy).
+            let mut f_rustle = Filter::new(Pass::Band, 1.3, sr);
+            let mut ph = 0.0f32;
+            for i in 0..n {
+                let t = i as f32 / sr;
+                ph += TAU * (115.0 + 55.0 * (t / length).min(1.0)) / sr;
+                let boot = ph.sin() * env(t, 0.001, 0.032) * 0.36;
+                let cloth = f_rustle.tick(rng.noise(), 850.0 + 950.0 * (t / length).min(1.0)) * env(t, 0.003, length * 0.75) * 0.9;
+                b.add(i, (boot + cloth) * 0.72, 0.0);
+            }
+        }
+        "pickup" => {
+            // Tactile leather satchel / cloth pouch tuck (no retro arcade sine blip!).
+            let mut f_cloth = Filter::new(Pass::Band, 1.8, sr);
+            let mut f_settle = Filter::new(Pass::Band, 3.5, sr);
+            let wood_hz = rng.range(420.0, 560.0);
+            for i in 0..n {
+                let t = i as f32 / sr;
+                let rustle = f_cloth.tick(rng.noise(), 1350.0 + 700.0 * (t / length).min(1.0)) * env(t, 0.003, 0.038) * 0.95;
+                let dt2 = (t - 0.018).max(0.0);
+                let settle = if t >= 0.018 {
+                    (f_settle.tick(rng.noise(), 850.0) * 0.5 + (TAU * wood_hz * dt2).sin() * 0.42) * env(dt2, 0.001, 0.026)
+                } else {
+                    0.0
+                };
+                b.add(i, (rustle + settle) * 0.78, 0.0);
+            }
+        }
+        "potion_no" => {
+            // Dull muffled hollow glass stop (replaces harsh error beep).
+            let mut f_dull = Filter::new(Pass::Band, 3.0, sr);
+            for i in 0..n {
+                let t = i as f32 / sr;
+                let knock = (TAU * 230.0 * t).sin() * env(t, 0.001, 0.028) * 0.55;
+                let clink = f_dull.tick(rng.noise(), 720.0) * env(t, 0.001, 0.022) * 0.65;
+                b.add(i, (knock + clink) * 0.72, 0.0);
+            }
+        }
+        "coins" => {
+            // Crisp tumbling metal coins in stereo.
+            let clinks = 2 + (rng.next() % 2) as usize;
+            for k in 0..clinks {
+                let at = frames(k as f32 * rng.range(0.022, 0.044), sr);
+                let f1 = rng.range(3400.0, 4600.0);
+                let f2 = f1 * rng.range(1.42, 1.56);
+                let pan = rng.range(-0.35, 0.35);
+                for i in 0..frames(0.09, sr) {
+                    let t = i as f32 / sr;
+                    let e = env(t, 0.0003, 0.038);
+                    let ring = (TAU * f1 * t).sin() * 0.5 + (TAU * f2 * t).sin() * 0.38 + (TAU * f1 * 2.12 * t).sin() * 0.16;
+                    b.add(at + i, ring * e * 0.55, pan);
+                }
+            }
+        }
+        "discovery" => {
+            // Sombre dark-fantasy milestone discovery: resonant low bronze bell + warm D-minor fifth chord!
+            let notes = [293.66f32, 440.0, 587.33, 659.25]; // D4, A4, D5, E5 (open Dadd9!)
+            for (k, &hz) in notes.iter().enumerate() {
+                let at = frames(k as f32 * 0.085, sr);
+                let dur = (length - k as f32 * 0.085).max(0.45);
+                let pan = (k as f32 - 1.5) * 0.22;
+                for i in 0..frames(dur, sr) {
+                    let t = i as f32 / sr;
+                    let tone = (TAU * hz * t).sin() * 0.65
+                        + (TAU * (hz * 2.0) * t).sin() * 0.24 * (-t * 2.2).exp()
+                        + (TAU * (hz * 3.005) * t).sin() * 0.10 * (-t * 4.0).exp();
+                    b.add(at + i, tone * env(t, 0.006, dur * 0.85) * 0.36, pan);
+                }
+            }
+            // Subtle deep bronze bell fundamental under it (D3 = 146.83 Hz).
+            for i in 0..n {
+                let t = i as f32 / sr;
+                let bell = ((TAU * 146.83 * t).sin() + 0.3 * (TAU * 293.66 * t).sin() * (-t * 1.8).exp()) * env(t, 0.01, length * 0.9);
+                b.add(i, bell * 0.30, 0.0);
+            }
+        }
+        "slime_die" => {
+            // Wet squelchy burst + fizzy rapid evaporate hiss.
+            let mut f_wet = Filter::new(Pass::Band, 2.2, sr);
+            let mut f_fizz = Filter::new(Pass::High, 0.9, sr);
+            let mut ph = 0.0f32;
+            for i in 0..n {
+                let t = i as f32 / sr;
+                ph += TAU * (210.0 * (-t / 0.04).exp() + 65.0) / sr;
+                let splat = ph.sin() * env(t, 0.002, 0.065) * 0.55;
+                let squelch = f_wet.tick(rng.noise(), 950.0 * (-t / 0.08).exp() + 320.0) * env(t, 0.003, 0.14) * 1.1;
+                let fizz = f_fizz.tick(rng.noise(), 2800.0) * env(t, 0.015, length * 0.72) * 0.38;
+                b.add(i, (splat + squelch + fizz) * 0.78, rng.noise() * 0.18);
+            }
+        }
+        "wraith_wail" => {
+            // Chilling breathy phantom sigh + icy crystalline shiver.
+            let mut f_wind = Filter::new(Pass::Band, 4.5, sr);
+            let mut f_ice = Filter::new(Pass::Band, 8.0, sr);
+            let mut ph = 0.0f32;
+            let f0 = rng.range(540.0, 740.0);
+            let vib = rng.range(5.2, 7.4);
+            for i in 0..n {
+                let t = i as f32 / sr;
+                let u = (t / length).clamp(0.0, 1.0);
+                let hz = f0 * (1.0 - 0.34 * u.powf(1.3)) * (1.0 + 0.025 * (TAU * vib * t).sin());
+                ph += TAU * hz / sr;
+                let e = (u * 3.8).min(1.0) * (1.0 - u).max(0.0).powf(1.2);
+                let sigh = (ph.sin() * 0.45 + (ph * 2.01).sin() * 0.15) * e;
+                let breath = f_wind.tick(rng.noise(), hz * 1.8) * e * 0.85;
+                let frost = f_ice.tick(rng.noise(), 3800.0 - 1200.0 * u) * e * 0.38;
+                b.add(i, (sigh + breath + frost) * 0.68, (TAU * u).sin() * 0.42);
+            }
+        }
+        _ => {
+            // "necro_chant": hollow dark spectral summoning pulse / bone-tether hum.
+            let mut f_ch = Filter::new(Pass::Band, 4.2, sr);
+            let base = rng.range(82.0, 108.0);
+            for i in 0..n {
+                let t = i as f32 / sr;
+                let u = (t / length).clamp(0.0, 1.0);
+                let e = (u * 3.2).min(1.0) * (1.0 - u).max(0.0).powf(1.1);
+                let drone = (TAU * base * t).sin() * 0.55
+                    + (TAU * (base * 1.498) * t).sin() * 0.35
+                    + (TAU * (base * 2.01) * t).sin() * 0.25;
+                let whisper = f_ch.tick(rng.noise(), 520.0 + 260.0 * (PI * u).sin()) * 0.72;
+                b.add(i, (drone + whisper) * e * 0.65, rng.noise() * 0.1);
+            }
+        }
+    }
+    b
+}
+
+/// Spatialized environmental one-shots (overworld wildlife + underground & structure immersion).
+fn nature_shot(kind: &str, length: f32, sr: f32, rng: &mut Rng) -> Buf {
+    let n = frames(length.max(0.20), sr);
+    let mut b = Buf::zeros(n);
+    match kind {
+        "bird" => {
+            // Soft, natural distant woodland songbird (2-3 gentle melodic chirps, never shrill).
+            let notes = 2 + (rng.next() % 2) as usize;
+            let mut cursor = 0.02f32;
+            let base = rng.range(1950.0, 2850.0);
+            for k in 0..notes {
+                let dur = rng.range(0.048, 0.088);
+                let at = frames(cursor, sr);
+                let f_start = base * rng.range(0.88, 1.15);
+                let f_end = f_start * if k % 2 == 0 { rng.range(1.16, 1.34) } else { rng.range(0.74, 0.88) };
+                let mut ph = 0.0f32;
+                for i in 0..frames(dur, sr) {
+                    let t = i as f32 / sr;
+                    let u = (t / dur).clamp(0.0, 1.0);
+                    let hz = f_start + (f_end - f_start) * u * u * (3.0 - 2.0 * u);
+                    ph += TAU * hz / sr;
+                    let e = (PI * u).sin().powf(1.35);
+                    b.add(at + i, (ph.sin() + 0.08 * (2.0 * ph).sin()) * e * 0.36, rng.range(-0.2, 0.2));
+                }
+                cursor += dur + rng.range(0.055, 0.13);
+            }
+        }
+        "crow" => {
+            // Haunting distant raven/crow caw (2 raspy nasal *KAAWW-KAAW* croaks with pitch scoop).
+            let caws = 2usize;
+            let mut cursor = 0.02f32;
+            let base_p = rng.range(260.0, 320.0);
+            for c_i in 0..caws {
+                let dur = rng.range(0.28, 0.36);
+                let at = frames(cursor, sr);
+                let mut f1 = Filter::new(Pass::Band, 4.5, sr);
+                let mut f2 = Filter::new(Pass::Band, 5.5, sr);
+                let mut f3 = Filter::new(Pass::Band, 4.0, sr);
+                let mut ph = rng.unit();
+                let pitch = base_p * if c_i == 0 { 1.0 } else { 0.93 };
+                for i in 0..frames(dur, sr) {
+                    let t = i as f32 / sr;
+                    let u = (t / dur).clamp(0.0, 1.0);
+                    // Characteristic crow scoop: quick rise into harsh peak, then downward fall.
+                    let hz = pitch * (0.86 + 0.26 * (PI * u.powf(0.65)).sin() - 0.18 * u);
+                    ph = (ph + hz / sr).fract();
+                    // Harsh nasal crow buzz (pulse train + rapid vocal rasp).
+                    let pulse = if ph < 0.22 { 1.0 } else { -0.28 };
+                    let rasp_mod = 0.72 + 0.28 * (TAU * 58.0 * t).sin();
+                    let src = pulse * rasp_mod + rng.noise() * 0.25;
+                    let c = f1.tick(src, 1280.0 - 220.0 * u) * 0.95
+                        + f2.tick(src, 2150.0 - 320.0 * u) * 0.72
+                        + f3.tick(src, 3150.0 - 400.0 * u) * 0.32;
+                    let e = (u * 8.0).min(1.0) * ((1.0 - u) * 3.8).min(1.0);
+                    b.add(at + i, (c * e * 1.15).tanh() * 0.50, 0.0);
+                }
+                cursor += dur + rng.range(0.11, 0.18);
+            }
+        }
+        "owl" => {
+            // Lonely hollow nocturnal owl hoot ("hoo... hoo-hoo") in open night air.
+            let hoots = [(0.02f32, 0.28f32, 1.0f32), (0.48, 0.18, 0.96), (0.74, 0.38, 0.92)];
+            let base = rng.range(360.0, 440.0);
+            let mut f_air = Filter::new(Pass::Band, 4.0, sr);
+            for (start, dur, ratio) in hoots {
+                let at = frames(start, sr);
+                let mut ph = 0.0f32;
+                for i in 0..frames(dur, sr) {
+                    let t = i as f32 / sr;
+                    let u = (t / dur).clamp(0.0, 1.0);
+                    let hz = base * ratio * (0.96 + 0.06 * (PI * u).sin());
+                    ph += TAU * hz / sr;
+                    let e = (PI * u).sin().powf(1.3);
+                    let h = ph.sin() * 0.78 + f_air.tick(rng.noise(), hz * 1.4) * 0.16;
+                    b.add(at + i, h * e * 0.48, 0.0);
+                }
+            }
+        }
+        "stone_shift" => {
+            // Distant underground cavern settling groan + tumbling small pebbles.
+            let mut f_low = Filter::new(Pass::Low, 0.9, sr);
+            let mut f_creak = Filter::new(Pass::Band, 3.0, sr);
+            for i in 0..n {
+                let t = i as f32 / sr;
+                let u = (t / length).clamp(0.0, 1.0);
+                let e = (u * 4.0).min(1.0) * (1.0 - u).max(0.0).powf(1.4);
+                let groan = f_low.tick(rng.noise(), 95.0) * e * 1.1
+                    + f_creak.tick(rng.noise(), 210.0 - 70.0 * u) * e * 0.55;
+                b.add(i, groan * 0.65, 0.0);
+            }
+            // Scattered small pebbles clinking down into the dark.
+            let pebs = 4 + (rng.next() % 4) as usize;
+            for _ in 0..pebs {
+                let at = frames(rng.range(0.08, length * 0.78), sr);
+                let hz = rng.range(1200.0, 3200.0);
+                let pan = rng.range(-0.65, 0.65);
+                let mut f = Filter::new(Pass::Band, 4.5, sr);
+                for i in 0..frames(0.024, sr) {
+                    let t = i as f32 / sr;
+                    b.add(at + i, f.tick(rng.noise(), hz) * env(t, 0.0004, 0.010) * 0.52, pan);
+                }
+            }
+        }
+        "wood_creak" => {
+            // Unsettling old Haunted Manor settling floorboard / timber groan:
+            // continuous stick-slip sweep (145 -> 58 Hz) through warm oak formants.
+            let mut f1 = Filter::new(Pass::Band, 6.0, sr);
+            let mut f2 = Filter::new(Pass::Band, 7.5, sr);
+            let mut f3 = Filter::new(Pass::Band, 5.0, sr);
+            let mut slip_ph = rng.unit();
+            let mut slip = 0.0f32;
+            let r0 = rng.range(125.0, 175.0);
+            let r1 = rng.range(48.0, 74.0);
+            let hz1 = rng.range(310.0, 440.0);
+            let hz2 = rng.range(780.0, 1080.0);
+            let hz3 = rng.range(1450.0, 1950.0);
+            for i in 0..n {
+                let t = i as f32 / sr;
+                let u = (t / length).clamp(0.0, 1.0);
+                let rate = r0 * (r1 / r0).powf(u) + 14.0 * (TAU * 1.8 * u).sin();
+                slip_ph += rate / sr;
+                if slip_ph >= 1.0 {
+                    slip_ph -= 1.0;
+                    slip = rng.range(0.65, 1.0);
+                }
+                slip *= (-1.0 / (0.0022 * sr)).exp();
+                let exc = slip * (0.75 + 0.25 * rng.noise());
+                let e = (u * 3.5).min(1.0) * (1.0 - u).max(0.0).powf(1.1);
+                let s = f1.tick(exc, hz1 * (1.0 - 0.16 * u)) * 0.72
+                    + f2.tick(exc, hz2 * (1.0 - 0.18 * u)) * 0.52
+                    + f3.tick(exc, hz3 * (1.0 - 0.14 * u)) * 0.24;
+                b.add(i, (s * e * 1.3).tanh() * 0.68, rng.noise() * 0.08);
+            }
+        }
+        _ => {
+            // "hall_draft": lonely whistling cold draft through Citadel stone arches.
+            let mut f1 = Filter::new(Pass::Band, 6.5, sr);
+            let mut f2 = Filter::new(Pass::Band, 2.2, sr);
+            let base = rng.range(310.0, 490.0);
+            for i in 0..n {
+                let t = i as f32 / sr;
+                let u = (t / length).clamp(0.0, 1.0);
+                let e = (PI * u).sin().powf(1.5);
+                let x = rng.noise();
+                let whistle = f1.tick(x, base * (0.88 + 0.24 * (PI * u).sin())) * 0.72;
+                let air = f2.tick(x, 220.0 + 180.0 * (PI * u).sin()) * 0.55;
+                b.add(i, (whistle + air) * e * 0.58, (u - 0.5) * 0.6);
+            }
+        }
+    }
+    b
+}
+
+/// Seamless looping environmental immersion beds (`crickets_bed`, `gas_hiss_bed`, `crystal_hum_bed`).
+fn nature_bed(kind: &str, secs: f32, sr: f32, rng: &mut Rng) -> Buf {
+    let n = frames(secs, sr);
+    let mut b = Buf::zeros(n);
+    match kind {
+        "crickets_bed" => {
+            // Warm nocturnal cricket chorus: 3 gentle stereo-placed crickets chirping at natural offsets.
+            let crickets = [
+                (4150.0f32, 1.35f32, -0.62f32, 0.34f32),
+                (4520.0, 1.72, 0.58, 0.30),
+                (3880.0, 2.15, 0.12, 0.24),
+            ];
+            for (carrier, period, pan, amp) in crickets {
+                let mut at = rng.range(0.1, period * 0.8);
+                while at < secs - 0.4 {
+                    // Each chirp is 3-4 soft rapid pulses (~32 ms each).
+                    let pulses = 3 + (rng.next() % 2) as usize;
+                    for p in 0..pulses {
+                        let start = frames(at + p as f32 * 0.048, sr);
+                        let p_n = frames(0.032, sr);
+                        for i in 0..p_n {
+                            let t = i as f32 / sr;
+                            let u = t / 0.032;
+                            let e = (PI * u).sin().powf(1.4);
+                            let s = ((TAU * carrier * t).sin() * 0.75 + (TAU * (carrier * 1.006) * t).sin() * 0.25) * e * amp;
+                            b.add(start + i, s, pan);
+                        }
+                    }
+                    at += period * rng.range(0.82, 1.24);
+                }
+            }
+        }
+        "gas_hiss_bed" => {
+            // Subtle eerie underground marsh-gas / firedamp seepage hiss + soft chemical wisps.
+            let dt = 1.0 / sr;
+            for ch in 0..2 {
+                let mut r = Rng::new(rng.next());
+                let mut bp1 = Filter::new(Pass::Band, 2.4, sr);
+                let mut bp2 = Filter::new(Pass::Band, 4.5, sr);
+                let mut w = Wander::new(&mut r, 0.55);
+                let out = if ch == 0 { &mut b.l } else { &mut b.r };
+                for o in out.iter_mut() {
+                    let k = w.tick(&mut r, dt);
+                    let x = r.noise();
+                    let hiss = bp1.tick(x, 1950.0 + 1150.0 * k) * (0.45 + 0.55 * k);
+                    let wisp = bp2.tick(x, 3600.0 + 900.0 * (1.0 - k)) * 0.35;
+                    *o = (hiss + wisp) * 0.42;
+                }
+            }
+        }
+        _ => {
+            // "crystal_hum_bed": delicate shimmering harmonic glass-crystal aura near crystal clusters.
+            let dt = 1.0 / sr;
+            let notes = [587.33f32, 880.0, 1174.66, 1318.51]; // D5, A5, D6, E6
+            for ch in 0..2 {
+                let mut r = Rng::new(rng.next());
+                let mut w1 = Wander::new(&mut r, 0.22);
+                let mut w2 = Wander::new(&mut r, 0.31);
+                let phases: Vec<f32> = notes.iter().map(|_| r.unit() * TAU).collect();
+                let det = if ch == 0 { 0.9988 } else { 1.0012 };
+                let out = if ch == 0 { &mut b.l } else { &mut b.r };
+                for (i, o) in out.iter_mut().enumerate() {
+                    let t = i as f32 / sr;
+                    let a1 = 0.45 + 0.55 * w1.tick(&mut r, dt);
+                    let a2 = 0.35 + 0.65 * w2.tick(&mut r, dt);
+                    let s = (TAU * notes[0] * det * t + phases[0]).sin() * 0.42 * a1
+                        + (TAU * notes[1] * det * t + phases[1]).sin() * 0.30 * a2
+                        + (TAU * notes[2] * det * t + phases[2]).sin() * 0.18 * a1 * a2
+                        + (TAU * notes[3] * det * t + phases[3]).sin() * 0.12 * a2;
+                    *o = s * 0.35;
+                }
+            }
+        }
+    }
+    b
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1973,6 +2740,12 @@ mod tests {
             Make::Smash { wood: 0.0, hollow: 0.2, clay: 1.0, metal: 0.0, length: 0.32 },
             Make::HeroHit { sub: 1.0, crack: 1.0, shatter: 1.0, steel: 0.0, length: 0.38 },
             Make::HeroHit { sub: 0.72, crack: 0.85, shatter: 0.25, steel: 1.0, length: 0.34 },
+            Make::Parry { pitch: 1650.0, length: 0.36 },
+            Make::Bow { stage: "release".into(), length: 0.18 },
+            Make::Bones { pieces: 9, length: 0.42 },
+            Make::SpellCast { element: "frost".into(), length: 0.26 },
+            Make::Foley { kind: "dash".into(), length: 0.16 },
+            Make::Nature { kind: "crow".into(), length: 0.75 },
             Make::Fire { crackle: 20.0, roar: 0.6, hiss: 0.1 },
             Make::Cave { rumble: 0.6, wind: 0.5, hum: 0.3 },
             Make::Rain { drops: 60.0 },
@@ -1982,9 +2755,10 @@ mod tests {
             Make::Thrust { roar: 1.0, hiss: 0.4, flutter: 30.0 },
             Make::Pads { root: 110.0, chords: vec![vec![0.0, 7.0, 16.0], vec![5.0, 9.0, 12.0]], chord: 4.0, bright: 1200.0, plucks: 0.3, scale: vec![0.0, 2.0, 4.0, 7.0, 9.0] },
             Make::Score { mood: "day".into(), brightness: 1.0 },
+            Make::Nature { kind: "crickets_bed".into(), length: 1.0 },
         ];
         for (i, m) in makes.iter().enumerate() {
-            let loops = if i >= 22 { 6.0 } else { 0.0 };
+            let loops = if i >= 28 { 6.0 } else { 0.0 };
             let mut b = render(m, sr, i as u64, loops);
             assert!(!b.is_empty(), "{m:?}: empty");
             assert!(b.l.iter().chain(&b.r).all(|x| x.is_finite()), "{m:?}: not finite");

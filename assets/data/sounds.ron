@@ -87,8 +87,12 @@
         "bounce": (make: Clang(pitch: 1100, ring: 0.06, length: 0.15, grit: 0.4, muffle: 5000), variants: 3, pitch: 0.05, volume: 0.45),
         "slam": (make: Boom(length: 0.7, sub: 1.2), variants: 2, volume: 0.8),
         "glance": (make: Clang(pitch: 2900, ring: 0.12, length: 0.12, grit: 0.3), variants: 3, pitch: 0.12, volume: 0.45),
-        "bow_ready": (make: Blip(pitch: 1500, to: 2100, length: 0.06), variants: 1, volume: 0.3),
-        "bow": (make: Whoosh(from: 1800, to: 700, length: 0.12, q: 2.5), variants: 3, pitch: 0.08, volume: 0.4),
+        "bow_draw": (make: Bow(stage: "draw", length: 0.34), variants: 4, pitch: 0.08, volume: 0.42, every: 0.2),
+        "bow_ready": (make: Bow(stage: "ready", length: 0.08), variants: 3, pitch: 0.06, volume: 0.48),
+        "bow": (make: Bow(stage: "release", length: 0.19), variants: 5, pitch: 0.08, volume: 0.62),
+        "arrow_wood": (make: Bow(stage: "arrow_wood", length: 0.16), variants: 4, pitch: 0.09, volume: 0.56),
+        "arrow_dirt": (make: Bow(stage: "arrow_dirt", length: 0.14), variants: 4, pitch: 0.09, volume: 0.48),
+        "arrow_stone": (make: Bow(stage: "arrow_stone", length: 0.14), variants: 4, pitch: 0.10, volume: 0.54),
 
         // ---- moving ----
         "step_stone": (make: Step(heel: 90, scuff: 1400, q: 0.8, grit: 0.05, length: 0.07, muffle: 1800), variants: 6, pitch: 0.06, volume: 0.3),
@@ -105,10 +109,10 @@
         // Iron struck by a blade: a dread knight's flail batted along (a
         // short thin clink), and parried (a sharper clash, a little longer).
         "clink": (make: Clang(pitch: 1900, ring: 0.05, length: 0.14, grit: 0.4, muffle: 9500), variants: 4, pitch: 0.07, volume: 0.6),
-        "parry": (make: Clang(pitch: 1300, ring: 0.09, length: 0.26, grit: 0.6, muffle: 9000), variants: 3, pitch: 0.06, volume: 0.8),
-        "jump": (make: Burst(cutoff: 1500, length: 0.05, q: 0.7), variants: 3, pitch: 0.1, volume: 0.2),
+        "parry": (make: Parry(pitch: 1650, length: 0.36), variants: 4, pitch: 0.06, reverb: 0.22, room: 1.5, volume: 0.88),
+        "jump": (make: Foley(kind: "jump", length: 0.09), variants: 4, pitch: 0.10, volume: 0.32),
         "air_jump": (make: Whoosh(from: 1600, to: 400, length: 0.18, q: 0.8), variants: 2, pitch: 0.05, volume: 0.35),
-        "dash": (make: Whoosh(from: 600, to: 3000, length: 0.14, q: 0.9), variants: 3, pitch: 0.06, volume: 0.4),
+        "dash": (make: Foley(kind: "dash", length: 0.17), variants: 4, pitch: 0.08, volume: 0.54),
         "hook_throw": (make: Whoosh(from: 1200, to: 500, length: 0.2, q: 1.5), variants: 2, pitch: 0.05, volume: 0.35),
         "hook_bite": (make: Clang(pitch: 800, ring: 0.04, length: 0.12, grit: 0.6, muffle: 4000), variants: 3, pitch: 0.06, volume: 0.4),
         // A spider's strand of silk shot out: a thin, quick thwip.
@@ -157,7 +161,7 @@
         "chain_snap": (make: Clang(pitch: 2150, ring: 0.11, length: 0.24, grit: 0.65, muffle: 10500), variants: 3, pitch: 0.08, reverb: 0.20, room: 1.6, volume: 0.68),
         "cage_crash": (make: Smash(wood: 0.35, hollow: 1.0, clay: 0.0, metal: 1.25, length: 0.52), variants: 3, pitch: 0.06, reverb: 0.28, room: 2.2, volume: 0.88),
         "craft": (make: Chime(pitch: 700, notes: [0, 7], length: 0.4), volume: 0.35),
-        "toast": (make: Chime(pitch: 660, notes: [0, 4, 7, 12], length: 0.9), reverb: 0.3, volume: 0.4),
+        "toast": (make: Foley(kind: "discovery", length: 1.35), variants: 2, pitch: 0.02, reverb: 0.46, room: 2.8, volume: 0.56),
         // A potion: popped open and drunk (a pop and a fizz, a can opened,
         // smoother); not drunk (sick, or at full health).
         // Molten metal poured into a ladle at the furnace.
@@ -167,8 +171,8 @@
         "drink": (make: Fizz(pop: 0.8, hiss: 0.55, length: 0.65, bubbles: 70), variants: 3, pitch: 0.06, reverb: 0.15, volume: 0.6),
         // A raw herb eaten: a couple of soft crunches.
         "eat": (make: Burst(cutoff: 1200, length: 0.12, q: 0.9, body: 60, grit: 0.7), variants: 3, pitch: 0.12, volume: 0.4),
-        "potion_no": (make: Blip(pitch: 420, to: 300, length: 0.08), volume: 0.3, every: 0.3),
-        "pickup": (make: Blip(pitch: 700, to: 1400, length: 0.07), variants: 2, pitch: 0.05, volume: 0.25, every: 0.05),
+        "potion_no": (make: Foley(kind: "potion_no", length: 0.09), variants: 2, pitch: 0.06, volume: 0.36, every: 0.3),
+        "pickup": (make: Foley(kind: "pickup", length: 0.10), variants: 4, pitch: 0.10, volume: 0.34, every: 0.05),
         // A trap sprung: the rope snaps.
         // A rat's squeak (now and then; loud, scattering), and its teeth at
         // a body.
@@ -194,8 +198,8 @@
         // A kick: into something (a solid knock), into nothing (a swish).
         "kick": (make: Thud(pitch: 90, drop: 0.5, noise: 0.7, length: 0.16, bright: 1800), variants: 3, pitch: 0.06, volume: 0.6),
         "kick_miss": (make: Whoosh(from: 400, to: 900, length: 0.12, q: 1.2), variants: 2, pitch: 0.06, volume: 0.25),
-        // Gold taken (a bright two-note ting).
-        "gold": (make: Chime(pitch: 1900, notes: [0, 7], length: 0.2), variants: 3, pitch: 0.04, volume: 0.28, every: 0.035),
+        // Gold taken (tumbling metal coins).
+        "gold": (make: Foley(kind: "coins", length: 0.18), variants: 4, pitch: 0.07, volume: 0.34, every: 0.035),
         // A heart taken (hearts.rs): a soft rising chime; a gold one brighter.
         // A critical hit (hurt.rs): a bright, sharp ring over the blow.
         "crit": (make: Clang(pitch: 2400, ring: 0.24, length: 0.26, grit: 0.25, muffle: 9500), variants: 3, pitch: 0.06, volume: 0.62),
@@ -212,10 +216,16 @@
         "boom": (make: Thump(length: 2.0, sub: 1.0, crack: 0.35), variants: 3, pitch: 0.05, reverb: 0.3, room: 3.0, volume: 1.0),
         "thunder": (make: Boom(length: 3.0, sub: 1.3), variants: 2, pitch: 0.1, reverb: 0.4, room: 3.5, volume: 1.0),
         "zap": (make: Zap(pitch: 180, length: 0.35), variants: 3, volume: 0.55),
-        // The dead: a low groan now and then (it's near), a snarl as it
-        // reaches for you.
-        "groan": (make: Groan(pitch: 68, length: 1.4, sag: 0.35, rasp: 0.55), variants: 4, volume: 0.6),
-        "snarl": (make: Groan(pitch: 120, length: 0.45, sag: 0.5, rasp: 0.9), variants: 3, volume: 0.75),
+        // The dead: organic ragged throat groans (8 varied contours, pitch spread &
+        // anti-chorus cooldown) and guttural snarls, plus skeleton bone rattles,
+        // species deaths, wraith wails, and necromancer spectral chants.
+        "groan": (make: Groan(pitch: 76, length: 1.15, sag: 0.32, rasp: 0.62), variants: 8, pitch: 0.16, reverb: 0.18, room: 1.4, volume: 0.56, every: 2.8),
+        "snarl": (make: Groan(pitch: 118, length: 0.46, sag: 0.42, rasp: 0.88), variants: 6, pitch: 0.14, reverb: 0.14, room: 1.1, volume: 0.70, every: 0.65),
+        "bone_rattle": (make: Bones(pieces: 2, length: 0.14), variants: 6, pitch: 0.14, reverb: 0.20, room: 1.4, volume: 0.34, every: 1.8),
+        "bone_collapse": (make: Bones(pieces: 10, length: 0.48), variants: 5, pitch: 0.10, reverb: 0.24, room: 1.6, volume: 0.76),
+        "slime_die": (make: Foley(kind: "slime_die", length: 0.36), variants: 4, pitch: 0.12, reverb: 0.12, room: 1.0, volume: 0.64),
+        "wraith_wail": (make: Foley(kind: "wraith_wail", length: 0.88), variants: 4, pitch: 0.12, reverb: 0.42, room: 2.8, volume: 0.54, every: 2.4),
+        "necro_chant": (make: Foley(kind: "necro_chant", length: 0.72), variants: 4, pitch: 0.10, reverb: 0.38, room: 2.4, volume: 0.64),
         // Something catching fire: a soft rush of flame.
         "thoom": (make: Boom(length: 0.55, sub: 1.5), variants: 3, pitch: 0.08, reverb: 0.2, volume: 0.75),
         "field_set": (make: Whoosh(from: 260, to: 700, length: 0.35, q: 3.5), variants: 2, pitch: 0.08, volume: 0.3),
@@ -235,9 +245,21 @@
         "sizzle": (make: Fizz(pop: 0.0, hiss: 0.8, length: 0.35, bubbles: 25), variants: 3, pitch: 0.1, volume: 0.28),
         "acid_hiss": (make: Fizz(pop: 0.0, hiss: 1.0, length: 0.5, bubbles: 40), variants: 3, pitch: 0.12, volume: 0.24),
         "vent": (make: Fizz(pop: 0.0, hiss: 1.0, length: 1.3, bubbles: 0), variants: 2, pitch: 0.05, reverb: 0.15, volume: 0.6),
-        "cast": (make: Whoosh(from: 900, to: 3500, length: 0.22, q: 3.0), variants: 3, pitch: 0.08, reverb: 0.2, volume: 0.4),
+        "cast": (make: SpellCast(element: "arcane", length: 0.24), variants: 4, pitch: 0.08, reverb: 0.22, volume: 0.46),
+        "cast_fire": (make: SpellCast(element: "fire", length: 0.28), variants: 4, pitch: 0.08, reverb: 0.18, volume: 0.54),
+        "cast_frost": (make: SpellCast(element: "frost", length: 0.28), variants: 4, pitch: 0.08, reverb: 0.26, volume: 0.50),
+        "cast_void": (make: SpellCast(element: "void", length: 0.34), variants: 4, pitch: 0.07, reverb: 0.34, volume: 0.56),
+        "cast_storm": (make: SpellCast(element: "storm", length: 0.22), variants: 4, pitch: 0.10, reverb: 0.18, volume: 0.52),
+        "cast_acid": (make: SpellCast(element: "acid", length: 0.26), variants: 4, pitch: 0.10, reverb: 0.16, volume: 0.48),
         "spit": (make: Burst(cutoff: 1800, length: 0.15, q: 1.5, grit: 0.3), variants: 2, pitch: 0.1, volume: 0.45),
         "drip": (make: Drip(pitch: 650, rise: 0.6, length: 0.12), variants: 5, pitch: 0.12, echo: 0.35, reverb: 0.65, room: 4.0, volume: 0.45),
+        // Spatialized overworld, underground & structure immersion one-shots.
+        "bird": (make: Nature(kind: "bird", length: 0.42), variants: 6, pitch: 0.14, reverb: 0.24, room: 2.0, volume: 0.24, every: 3.5),
+        "crow": (make: Nature(kind: "crow", length: 0.78), variants: 4, pitch: 0.12, reverb: 0.34, room: 2.6, volume: 0.32, every: 5.0),
+        "owl": (make: Nature(kind: "owl", length: 1.20), variants: 3, pitch: 0.08, reverb: 0.38, room: 3.0, volume: 0.28, every: 6.0),
+        "stone_shift": (make: Nature(kind: "stone_shift", length: 1.05), variants: 5, pitch: 0.14, echo: 0.22, reverb: 0.55, room: 3.8, volume: 0.38, every: 4.0),
+        "wood_creak": (make: Nature(kind: "wood_creak", length: 0.72), variants: 5, pitch: 0.12, reverb: 0.28, room: 1.8, volume: 0.34, every: 3.5),
+        "hall_draft": (make: Nature(kind: "hall_draft", length: 1.90), variants: 4, pitch: 0.10, reverb: 0.46, room: 3.2, volume: 0.30, every: 5.0),
         // Heart & Steel Armour combat/forge foley (player hits route direct/unmuffled).
         "armor_clang": (make: Clang(pitch: 1280, ring: 0.45, length: 0.36, grit: 0.35, muffle: 7200), variants: 4, pitch: 0.08, reverb: 0.25, volume: 0.72),
         "anvil_mend": (make: Clang(pitch: 2150, ring: 0.72, length: 0.68, grit: 0.2, muffle: 9500), variants: 3, pitch: 0.06, reverb: 0.38, volume: 0.78),
@@ -255,6 +277,11 @@
         "lava_bed": (make: Lava(glops: 1.2), loops: 14, volume: 0.8),
         // Rocket boots firing (faded in while they fire, out when they stop).
         "rocket_bed": (make: Thrust(roar: 0.8, hiss: 1.2, flutter: 28), loops: 6, volume: 0.6),
+        // Immersion beds: nocturnal grass crickets, underground firedamp gas hiss,
+        // and delicate underground crystal resonance.
+        "crickets_bed": (make: Nature(kind: "crickets_bed"), loops: 16, reverb: 0.22, room: 2.0, volume: 0.24),
+        "gas_hiss_bed": (make: Nature(kind: "gas_hiss_bed"), loops: 12, reverb: 0.30, room: 2.8, volume: 0.42),
+        "crystal_hum_bed": (make: Nature(kind: "crystal_hum_bed"), loops: 16, reverb: 0.48, room: 3.6, volume: 0.30),
 
         // ---- music (a mood each, crossfaded by where you are and when) ----
         // Composed dark-fantasy acoustic/chamber pieces (felt piano, bowed cello

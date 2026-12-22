@@ -192,6 +192,10 @@ fn nock(
             }
             None => {
                 commands.entity(ask.archer).insert(Nocked { bow, t: 0.0, at: ask.at, asked: true });
+                if inv.is_some() {
+                    let at = hand.and_then(|h| h.at).unwrap_or(k.body.pos);
+                    sounds.write(crate::sound::PlaySound::at("bow_draw", at));
+                }
             }
         }
     }
@@ -322,6 +326,15 @@ fn fly(
                 }
                 if matches!(ph.kind, Kind::Static | Kind::Powder) {
                     a.stuck = Some(def.stuck);
+                    let mname = sim.world.materials().def(c.material).name.as_str();
+                    let hit_sfx = if mname.contains("wood") || mname.contains("plank") || mname.contains("log") || mname.contains("platform") {
+                        "arrow_wood"
+                    } else if ph.kind == Kind::Powder || mname.contains("dirt") || mname.contains("mud") || mname.contains("clay") || mname.contains("grass") || mname.contains("moss") || mname.contains("snow") {
+                        "arrow_dirt"
+                    } else {
+                        "arrow_stone"
+                    };
+                    sounds.write(crate::sound::PlaySound::at(hit_sfx, tip).volume((a.vel.length() / 260.0).clamp(0.45, 1.0)));
                     if a.burning > 0.0 {
                         sim.world.apply_edit(&WorldEdit::Ignite { center: p, radius: 1 });
                     }
