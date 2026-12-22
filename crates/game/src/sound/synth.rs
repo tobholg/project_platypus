@@ -2312,55 +2312,77 @@ fn spell_cast(element: &str, length: f32, sr: f32, rng: &mut Rng) -> Buf {
             }
         }
         "radiant" => {
-            // Crisp crystalline light-lance release: tight incandescent air-snap
-            // + fast-decaying glass-prism shimmer + soft breathy solar tail
-            // (zero flat organ chord!).
-            let mut f_snap = Filter::new(Pass::Band, 1.4, sr);
-            let mut f_tail = Filter::new(Pass::Band, 1.1, sr);
-            let f1 = rng.range(1950.0, 2350.0);
-            let f2 = f1 * 2.02;
-            let f3 = f1 * 2.76;
-            let mut ph1 = 0.0f32;
-            let mut ph2 = 0.0f32;
-            let mut ph3 = 0.0f32;
+            // Punchy dark-fantasy light-lance discharge (Elden Ring Glintstone /
+            // Hollow Knight Soul Spirit feel): tight sub-kinetic kick + saturated
+            // FM light-shear sweep + fast directional air-whoosh + warm stereo
+            // golden shimmer tail.
+            let mut f_core = Filter::new(Pass::Low, 1.3, sr);
+            let mut f_air = Filter::new(Pass::Band, 0.9, sr);
+            let mut f_crack = Filter::new(Pass::Band, 1.6, sr);
+            let mut ph_kick = 0.0f32;
+            let mut ph_lance = 0.0f32;
+            let mut ph_mod = 0.0f32;
+            let mut ph_sh_l = 0.0f32;
+            let mut ph_sh_r = 0.0f32;
+            let base = rng.range(235.0, 265.0);
+            let chim = rng.range(1140.0, 1280.0);
             for i in 0..n {
                 let t = i as f32 / sr;
                 let u = (t / length).clamp(0.0, 1.0);
                 let x = rng.noise();
-                // Quick bright air-crack release (4200 -> 1250 Hz).
-                let snap_hz = 4200.0 * (1250.0f32 / 4200.0).powf((t / 0.055).min(1.0));
-                let snap = f_snap.tick(x, snap_hz) * env(t, 0.001, 0.048) * 1.15;
-                // Delicate downward-gliding prism glint (fast decay, high and airy).
-                let glide = 1.0 - 0.18 * (1.0 - (-t / 0.035).exp());
-                ph1 += TAU * f1 * glide / sr;
-                ph2 += TAU * f2 * glide / sr;
-                ph3 += TAU * f3 * glide / sr;
-                let prism = (ph1.sin() * 0.45 * env(t, 0.001, 0.075)
-                    + ph2.sin() * 0.30 * env(t, 0.0006, 0.052)
-                    + ph3.sin() * 0.18 * env(t, 0.0005, 0.036)) * 0.62;
-                // Gentle breathy solar air-slip tail.
-                let tail_hz = 2600.0 * (950.0f32 / 2600.0).powf(u);
-                let tail = f_tail.tick(x, tail_hz) * env(t, 0.006, length * 0.72) * 0.52;
-                b.add(i, (snap + prism + tail) * 0.85, (u - 0.5) * 0.18);
+                // 1) Tight kinetic recoil kick (240 -> 58 Hz in 38 ms).
+                let kick_hz = 58.0 + 185.0 * (-t / 0.022).exp();
+                ph_kick += TAU * kick_hz / sr;
+                let kick = (ph_kick.sin() * 1.6).tanh() * env(t, 0.001, 0.058) * 0.72;
+                // 2) Focused radiant lance core: fast downward FM sweep with
+                //    incandescent transient bite blooming into resonant warmth.
+                let lance_hz = base * (1.0 + 2.8 * (-t / 0.028).exp());
+                let mod_idx = 2.4 * (-t / 0.024).exp() + 0.25;
+                ph_mod += TAU * (lance_hz * 2.0) / sr;
+                ph_lance += TAU * lance_hz / sr;
+                let raw_lance = (ph_lance + ph_mod.sin() * mod_idx).sin();
+                let lance = f_core.tick((raw_lance * 1.45).tanh(), 3800.0 * (-t / 0.065).exp() + 580.0)
+                    * env(t, 0.0015, 0.115) * 0.78;
+                // 3) Crisp air-shear whoosh + incandescent muzzle crack.
+                let crack = f_crack.tick(x, 4400.0 * (-t / 0.018).exp() + 1400.0) * env(t, 0.0004, 0.026) * 0.72;
+                let air_hz = 2600.0 * (480.0f32 / 2600.0).powf(u.powf(0.85));
+                let air = f_air.tick(x, air_hz) * (PI * u).sin().powf(1.25) * 1.15;
+                // 4) Warm stereo golden fifth shimmer tucked behind the punch.
+                let shimmer_env = env(t, 0.008, length * 0.85) * 0.22;
+                ph_sh_l += TAU * chim / sr;
+                ph_sh_r += TAU * (chim * 1.503) / sr;
+                let sh_l = (ph_sh_l.sin() * 0.7 + (ph_sh_l * 2.0).sin() * 0.3) * shimmer_env;
+                let sh_r = (ph_sh_r.sin() * 0.7 + (ph_sh_r * 2.0).sin() * 0.3) * shimmer_env;
+                let center = ((kick + lance + crack + air * 0.62) * 1.05).tanh() * 0.88;
+                b.l[i] += center + sh_l;
+                b.r[i] += center + sh_r;
             }
         }
         _ => {
-            // "arcane" / force: snappy breathy release + quick downward arcane pluck.
-            let mut f_air = Filter::new(Pass::Band, 1.2, sr);
-            let f0 = rng.range(1280.0, 1520.0);
-            let mut ph1 = 0.0f32;
-            let mut ph2 = 0.0f32;
+            // "arcane" / force: weighty kinetic pulse + darker resonant sweep +
+            // crisp air shear + subtle stereo arcane overtone.
+            let mut f_core = Filter::new(Pass::Low, 1.4, sr);
+            let mut f_air = Filter::new(Pass::Band, 0.95, sr);
+            let mut ph_kick = 0.0f32;
+            let mut ph_pulse = 0.0f32;
+            let mut ph_mod = 0.0f32;
+            let base = rng.range(190.0, 220.0);
             for i in 0..n {
                 let t = i as f32 / sr;
                 let u = (t / length).clamp(0.0, 1.0);
                 let x = rng.noise();
-                let air_hz = 2400.0 * (780.0f32 / 2400.0).powf(u.powf(0.8));
-                let air = f_air.tick(x, air_hz) * env(t, 0.002, length * 0.68) * 1.05;
-                let glide = 0.62 + 0.38 * (-t / 0.038).exp();
-                ph1 += TAU * f0 * glide / sr;
-                ph2 += TAU * (f0 * 1.502) * glide / sr;
-                let pluck = (ph1.sin() * 0.55 + ph2.sin() * 0.25) * env(t, 0.001, 0.068) * 0.5;
-                b.add(i, (air + pluck) * 0.82, 0.0);
+                let kick_hz = 52.0 + 160.0 * (-t / 0.024).exp();
+                ph_kick += TAU * kick_hz / sr;
+                let kick = (ph_kick.sin() * 1.55).tanh() * env(t, 0.001, 0.062) * 0.72;
+                let pulse_hz = base * (1.0 + 2.4 * (-t / 0.032).exp());
+                let mod_idx = 1.9 * (-t / 0.028).exp() + 0.2;
+                ph_mod += TAU * (pulse_hz * 1.5) / sr;
+                ph_pulse += TAU * pulse_hz / sr;
+                let pulse = f_core.tick(((ph_pulse + ph_mod.sin() * mod_idx).sin() * 1.4).tanh(), 3000.0 * (-t / 0.07).exp() + 520.0)
+                    * env(t, 0.002, 0.12) * 0.76;
+                let air_hz = 2200.0 * (420.0f32 / 2200.0).powf(u.powf(0.85));
+                let air = f_air.tick(x, air_hz) * (PI * u).sin().powf(1.25) * 1.1;
+                b.add(i, ((kick + pulse + air * 0.65) * 1.05).tanh() * 0.86, (u - 0.5) * 0.14);
             }
         }
     }
