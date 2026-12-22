@@ -9,9 +9,9 @@
 //!   one fades into the next. They sit on the ground as generated and
 //!   fade out underground. Over them, the sun by day, the moon and stars
 //!   by night; behind, the sky darkening upward.
-//! - Underground: behind the editable walls, a pair of scrolling layers
+//! - Underground: behind the editable walls, three scrolling layers
 //!   of buttresses, hanging growth and distant shafts. The camera's band
-//!   and zone choose the palette. Both layers have their own
+//!   and zone choose the palette. The scenery has its own
 //!   exposure inside the player’s line of sight.
 //! - Tiles are made in the background as the camera goes (from absolute
 //!   coordinates: they join up) and dropped when far. The sun, moon,
@@ -1053,10 +1053,10 @@ fn picture(
 
 const UG_TILE_PX: usize = 160;
 const UG_TILE_WORLD: f32 = 240.0; // 1.5x world cells per texel for monumental subterranean scale
-const UG_PARALLAX_X: [f32; 2] = [0.04, 0.10];
-const UG_PARALLAX_Y: [f32; 2] = [0.015, 0.04];
-const UG_Z: [f32; 2] = [-2.86, -2.74];
-const UG_SHADE: [f32; 2] = [0.93, 0.68];
+const UG_PARALLAX_X: [f32; 3] = [0.018, 0.04, 0.12];
+const UG_PARALLAX_Y: [f32; 3] = [0.007, 0.015, 0.045];
+const UG_Z: [f32; 3] = [-2.86, -2.83, -2.74];
+const UG_SHADE: [f32; 3] = [0.93, 0.93, 0.68];
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct UgKey {
@@ -1171,9 +1171,7 @@ impl DistantFlight {
     }
 }
 
-/// Renders a 2-layer parallax subterranean cavern backdrop (distant stalactites,
-/// basalt pillars, hanging roots, fungal domes, crystal clusters, and lava cracks)
-/// behind open underground voids — replacing the flat dark rectangle + fake stars!
+/// A distant skyline, middle cliffs and near rock, visible through breaches.
 #[allow(clippy::too_many_arguments)]
 fn underground_backdrop(
     mut commands: Commands,
@@ -1216,7 +1214,7 @@ fn underground_backdrop(
     let pool = AsyncComputeTaskPool::get();
     let mut want: Vec<UgKey> = Vec::new();
     for b in (0..ug.bands.len()).filter(|&i| ug.weights[i] > 0.0) {
-        for layer in 0..2 {
+        for layer in 0..UG_Z.len() {
             let shift = Vec2::new(c.x * (1.0 - UG_PARALLAX_X[layer]), c.y * (1.0 - UG_PARALLAX_Y[layer]));
             let lo = c - half - shift - Vec2::splat(64.0);
             let hi = c + half - shift + Vec2::splat(64.0);
@@ -1243,10 +1241,10 @@ fn underground_backdrop(
         let task = pool.spawn(async move {
             let band = &bands[key.band];
             // Note: `band_tile` uses y-down coordinates; map world tile ty cleanly (negated so world-up joins seamlessly!).
-            let x0 = key.tx * UG_TILE_PX as i64 + (key.layer as i64 * 4177);
-            let y0 = -(key.ty + 1) * UG_TILE_PX as i64 + (key.layer as i64 * 1931);
+            let x0 = key.tx * UG_TILE_PX as i64;
+            let y0 = -(key.ty + 1) * UG_TILE_PX as i64;
             let (mut rgba, glow) = platypus_backdrop::depths::band_tile(band, key.layer, x0, y0, UG_TILE_PX, UG_TILE_PX, seed);
-            // Gently bake distant subterranean feature glow (mushrooms, crystals, lava cracks, glowworms) into the tile.
+            // Gently bake distant subterranean feature glow (mushrooms, crystals, glowworms) into the tile.
             for (c_px, g_px) in rgba.chunks_exact_mut(4).zip(glow.chunks_exact(4)) {
                 let ga = g_px[3] as f32 / 255.0;
                 if ga > 0.01 {
@@ -1509,6 +1507,7 @@ fn sky(
     day: Option<Res<crate::light::Daylight>>,
     sim: Res<SimWorld>,
     bd: Res<Backdrops>,
+    shroud: Res<crate::light::VisibilityShroud>,
     mut sky: ResMut<Sky>,
     mut images: ResMut<Assets<Image>>,
     cam: Single<(&Transform, &ChunkLoader), With<MainCamera>>,
@@ -1691,17 +1690,14 @@ fn sky(
             }
         }
     }
-    // Underground: ONLY show sparse bioluminescent spores/crystal glints in special
-    // luminous zones (`fungal`, `crystal`, `underworld`), NOT generic starfield dots
-    // in normal rock caves, crypts, or mines (which now show layered cavern depths!).
+    // This sprite is above the light pass. Mask airborne spores and
+    // glints ourselves. All volcanic light lives in the scenery below it.
     let deep = 1.0 - surface;
     if deep > 0.01 {
         let zone = sim.generator.zone_at(c.x as i32, c.y as i32);
-        let band = sim.generator.band_hint(c.y as i32);
         let special_tint = match zone {
             Some("fungal") => Some([0.45, 0.95, 0.82]),
             Some("crystal") => Some([0.82, 0.64, 1.0]),
-            _ if band == Some("underworld") => Some([1.0, 0.52, 0.25]),
             _ => None,
         };
         if let Some(tint) = special_tint {
@@ -1719,7 +1715,7 @@ fn sky(
                         continue;
                     }
                     let beat = (t * (0.15 + 0.35 * r(3)) + r(4) * std::f32::consts::TAU).sin();
-                    let a = (0.2 + 0.8 * (beat * 0.5 + 0.5).powi(2)) * (0.12 + 0.24 * r(5).powi(2)) * deep;
+                    let a = (0.2 + 0.8 * (beat * 0.5 + 0.5).powi(2)) * (0.12 + 0.24 * r(5).powi(2)) * deep * shroud.at(at);
                     put(at.x - origin.x, at.y - origin.y, tint.map(|v| v * 0.65 + 0.1), a);
                 }
             }

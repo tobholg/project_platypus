@@ -134,15 +134,22 @@ checksums.
   breach to keep the rest of the chunk's random sequence stable.
 - The wall surface is drawn at chunk rebuild time (`render/geology.rs`).
   The lighting pass reads adjacent rear cells for edge highlights, even
-  across chunk boundaries. The two distant layers use world coordinates
-  (`backdrop/src/depths.rs`) and confer no collision, support or light.
+  across chunk boundaries. Three planes (`backdrop/src/depths.rs`) use
+  absolute coordinates and confer no collision, support or light.
+  The horizon, landmarks and nearer rock scroll at 1.8, 4 and 12 %
+  horizontally and 0.7, 1.5 and 4.5 % vertically. The Underworld keeps
+  its lava falls and reflections together on the middle plane. Volcanic
+  light is part of the scenery and obeys the same darkness mask.
   Below the surface transition, the light texture's alpha carries
   visibility times the cave fade. A pass behind the editable wall
   stores the visible share of the distant light in inverse target alpha.
   Opaque sprites cover it. The world multiply uses the surviving share
   to expose the distant scenery, restoring opaque alpha before glow.
   The outer two pixels of a rear wall scatter a trace of that colour.
-  This leaves the simulation and the light grid's RGB unchanged.
+  During upload, the visible face colour fades along contiguous opaque
+  foreground texels over six world cells, capped by the solved light.
+  The fade only affects underground display RGB. It leaves sight,
+  ambient light, glow, gameplay and the next lighting solve unchanged.
   To compare an untouched cave with a mined one, run
   `PLATYPUS_SCENARIO=voidlook` with and without `PLATYPUS_INTACT=1`
   at the same `PLATYPUS_SEED` and `PLATYPUS_DEPTH`.

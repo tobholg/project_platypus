@@ -233,18 +233,19 @@ A material can have a `pattern`: a small tile of shade indices anchored to the w
   chunks. Slate splits into thin plates, basalt into columns and obsidian
   catches light in sharp flecks. The broken lip of a hole can catch a
   torch from the side.
-- **Through a breach.** Two slower layers carry roots, rock buttresses
-  and distant shafts. Look for a broken viaduct in the mist, a waterfall,
-  a mine gantry with a hanging rope, fossil ribs or a distant flight of
-  bats. These are scenery behind the world. A real wall placed in front
-  covers them. In broad chambers the playable rock frames the view
-  right down to the floor. Slower layers carry broken ridges, a distant
-  belfry, trestles, fans of crystal, fungal groves and lava falls. Each
-  region has its own arrangement of pillars and hanging rock.
+- **Through a breach.** Three planes move at different speeds. The
+  slowest carries ridges in mist, with stepped basalt in the Deep.
+  Viaducts, waterfalls, mine trestles, fossil ribs and fungal groves
+  cross the middle distance. Occasional broad buttresses with roots
+  and hanging growth frame the view. Real walls cover all three.
+  In the Underworld, look across a molten sea to old furnaces pouring
+  lava off the cliffs. Smoke hangs over the ridges behind them and
+  slanting basalt plates break up the near shore.
   In sight, silhouettes read against steel-blue haze, violet-grey depths,
   pools of fungal light or ember light from below. The player can see
   across the gap with the torch put away. Its light still matters for
-  the ground underfoot and the creatures on it. Zone looks (fungal,
+  the ground underfoot and the creatures on it. A little light sinks
+  into exposed rock, fading to black within a few cells. Zone looks (fungal,
   toxic, crystal) take precedence over cold and depth.
 
 ## 5. Items and inventory

@@ -1296,13 +1296,11 @@ fn compute_light(
                     let ray = sun.as_ref().map_or([0.0; 3], |s| s[idx]);
                     let i = x * 4;
                     // Alpha carries sight, independent of local illumination.
-                    // Keep the RGB channels identical for gameplay and relief.
+                    // The extra rock shading goes into the display RGB only.
                     lrow[i + 3] = (255.0 * cave * v + 0.5) as u8;
-                    // (Unseen enclosed interiors/basements are shrouded to true
-                    // pitch black (`v == 0`), hiding both ambient light and
-                    // enemy/candle glow until you have line of sight.)
+                    let rim = if cave > 0.0 { g.rock_rim(idx) } else { [0.0; 3] };
                     for ch in 0..3 {
-                        lrow[i + ch] = encode(l[ch].max(amb) * v);
+                        lrow[i + ch] = encode((l[ch].max(amb) * v).max(rim[ch].min(l[ch]) * cave));
                         grow[i + ch] = encode((gl[ch] * haze + c[ch] + ray[ch] * shafts) * v);
                     }
                 }

@@ -1,12 +1,8 @@
-//! The underground's backdrop by depth band and zone: rock far off through
-//! the caves, two layers (far, nearer), with distant pools of backlight
-//! independent of nearby torches, plus what glows by itself
-//! (lava in cracks, mushroom caps, crystals), drawn over the dark. A band
-//! is its rock (colours, how it breaks: stones, strata, columns), how open
-//! it is, and its features (roots, stalactites, mushrooms, crystals,
-//! icicles, glowing cracks). Tiles from absolute coordinates, across and
-//! down (they join up).
+//! Three independently scrolling planes, sampled in absolute coordinates
+//! (rows down). The distance is opaque, the two nearer planes cut away.
+//! Glowing detail is composited into the scenery before the visibility pass.
 
+mod caldera;
 mod vault;
 
 use crate::{Rgb, Rock, bayer, fbm2, hash, mix, noise1, noise2, rgb, scale};
@@ -23,8 +19,6 @@ pub enum Feature {
     Mushrooms,
     /// Crystal clusters on floors and ceilings, glowing faintly.
     Crystals,
-    /// Cracks in the rock glowing with lava; a red glow from below.
-    Cracks,
     /// Glowworms: threads hanging from the ceilings, beaded with light.
     Glowworms,
 }
@@ -73,9 +67,8 @@ pub fn fracture(x: i32, y: i32, size: f32, seed: u64) -> f32 {
     face * bevel
 }
 
-/// Layer `k` (0 far, 1 nearer) of `band`, `w`×`h` from (`x0`, `y0`) (rows
-/// down), as (colour RGBA, glow RGBA): rock where it's solid, clear where
-/// it opens; the glow, what shines in the dark.
+/// One plane, from the distant skyline to the nearest rock. Returns
+/// colour and glow as separate RGBA buffers, both in row-major order.
 pub fn band_tile(band: &Band, k: usize, x0: i64, y0: i64, w: usize, h: usize, seed: u64) -> (Vec<u8>, Vec<u8>) {
     // The small parallax rates keep a shaft in sight for thousands
     // of cells. Change its stone formations as the camera enters a new
@@ -84,33 +77,48 @@ pub fn band_tile(band: &Band, k: usize, x0: i64, y0: i64, w: usize, h: usize, se
         "deep" => 0, "dirt" => 37, "stone" => 9, "ice" => 103,
         "fungal" => 59, "crystal" => 11, "underworld" => 85, _ => 31,
     };
-    let s = seed.wrapping_add(0xde9 + k as u64 * 7919 + salt);
-    let far = k == 0;
-    // Large vertical silhouettes leave room to see the crossing behind.
-    // Small shelves break the outlines, not the faces of the stone.
-    // Each buttress has a continuous spine. Grow ledges out from the
-    // spine rather than thresholding a 2D field into floating islands.
-    // Narrow the nearer layer. Let fractured shelves and fluted
-    // shafts frame long, uninterrupted views between pillars.
-    let span = if far { 154.0 } else { 242.0 };
+    let region = seed.wrapping_add(0xde9 + salt);
+    let s = region.wrapping_add(k as u64 * 7919);
+    let mut out = vec![0u8; w * h * 4];
+    let mut lit = vec![0u8; w * h * 4];
+    if k < 2 || band.name == "underworld" {
+        for yi in 0..h {
+            let y = y0 + yi as i64;
+            for xi in 0..w {
+                let x = x0 + xi as i64;
+                let colour = if band.name == "underworld" {
+                    caldera::pixel(k, x, y, s).map(|c| (c, 1.0))
+                } else {
+                    vault::vault(band, x, y, region ^ 931, k == 0)
+                };
+                if let Some((c, alpha)) = colour {
+                    write(&mut out, xi, yi, w, x, y, c, alpha);
+                }
+            }
+        }
+        return (out, lit);
+    }
+
+    // Occasional broad buttresses frame the middle distance. Keep
+    // a continuous spine and a gap between neighbouring formations.
+    let span = 357.0;
     let rock = |x: f32, y: f32| {
-        let u = (x + y * if far { 0.026 } else { -0.034 }) / span;
+        let u = (x - y * 0.085) / span;
         let id = u.floor() as i64;
-        let seed = s ^ (id as u64).wrapping_mul(731_987);
-        if hash(id, 26, s) < 0.21 { return false; }
-        let heart = 0.28 + hash(id, 9, s) * 0.44;
-        let warp = (noise1(y / 128.0, seed) - 0.5) * 0.11;
+        // Allow a double-width vista, never a run of empty spans.
+        if id.rem_euclid(3) == 2 && hash(id, 26, s) < 0.65 { return false; }
+        let key = s ^ (id as u64).wrapping_mul(731_987);
+        let heart = 0.38 + hash(id, 9, s) * 0.24;
+        let warp = (noise1(y / 86.0, key) - 0.5) * 0.095;
         let dx = (u - u.floor() - heart - warp) * span;
-        let side = if dx < 0.0 { seed ^ 417 } else { seed ^ 351 };
-        let mass = noise1(y / 125.0, side) * 0.6 + hash(id, 3, s) * 0.4;
+        let side = if dx < 0.0 { key ^ 417 } else { key ^ 351 };
         let plate = y + x * if band.rock == Rock::Strata { 0.16 } else { -0.08 };
-        let shelf = (plate / 14.0).floor();
-        let slab = noise1(shelf / 4.0, side ^ 28);
-        let bench = ((slab - 0.56) * 2.3).clamp(0.0, 1.0) * span * 0.10;
-        let steps = (noise1(shelf, side ^ 38) * 4.0).floor() * 1.7;
-        let chips = noise1(plate / 4.0, side ^ 37) * 2.6 + noise1(y, side) * 1.4;
-        let reach = (span * (mass - 0.30).max(0.0) * 0.22 + bench + steps + chips) * (1.46 - band.open);
-        dx.abs() < reach.max(2.0)
+        let shelf = (plate / 12.0).floor();
+        let steps = noise1(shelf, side ^ 38) * 7.0;
+        let chips = noise1(plate / 4.0, side ^ 37) * 3.0 + noise1(y, side) * 1.8;
+        let mass = noise1(y / 121.0, key ^ 704);
+        let reach = 12.0 + mass.powi(3) * 36.0 + noise1(shelf / 4.0, side ^ 28) * 15.0;
+        dx.abs() < (reach + steps + chips) * (1.46 - band.open)
     };
     // The solid grid, padded (features reach across tiles).
     let pad = 28i64;
@@ -120,9 +128,6 @@ pub fn band_tile(band: &Band, k: usize, x0: i64, y0: i64, w: usize, h: usize, se
         let (i, j) = (x - (x0 - pad), y - (y0 - pad));
         if i < 0 || j < 0 || i >= cw || j >= ch { rock(x as f32, y as f32) } else { solid[(j * cw + i) as usize] }
     };
-    let has = |ft: Feature| band.features.contains(&ft);
-    let mut out = vec![0u8; w * h * 4];
-    let mut lit = vec![0u8; w * h * 4];
     for yi in 0..h {
         let ya = y0 + yi as i64;
         for xi in 0..w {
@@ -157,34 +162,14 @@ pub fn band_tile(band: &Band, k: usize, x0: i64, y0: i64, w: usize, h: usize, se
                 } else if !at(xa - 5, ya - 4) {
                     c = mix(c, band.light, 0.16);
                 }
-                let mut g = None;
-                // Broken, tapering seams of lava down the sides of basalt
-                // prisms. Keep the light in the fissure instead of outlining
-                // every rock with a continuous bright line.
-                if has(Feature::Cracks) {
-                    let seam = joint + 0.22 * noise1(yf / 4.0, s ^ 23);
-                    let heat = noise2(seam.floor() * 2.0, yf / 31.0, s ^ 61);
-                    if heat > 0.60 && seam.rem_euclid(1.0) < 0.20 {
-                        let ember = ((heat - 0.60) * 2.2).min(0.8);
-                        c = mix(c, rgb(212, 57, 17), ember);
-                        g = Some((rgb(131, 28, 7), ember));
-                    }
-                }
-                px = Some((c, g));
+                px = Some((c, None));
             } else if let Some(p) = feature(band, xa, ya, &at, s) {
                 px = Some(p);
             }
-            if far && px.is_none() {
-                write(&mut out, xi, yi, w, xa, ya, vault::vault(band, xa, ya, s ^ 931), 1.0);
-                continue;
-            }
-            let Some((mut c, g)) = px else { continue };
-            if far {
-                c = mix(c, band.haze, 0.47);
-            }
+            let Some((c, g)) = px else { continue };
             write(&mut out, xi, yi, w, xa, ya, c, 1.0);
             if let Some((gc, a)) = g {
-                write(&mut lit, xi, yi, w, xa, ya, gc, if far { a * 0.6 } else { a });
+                write(&mut lit, xi, yi, w, xa, ya, gc, a);
             }
         }
     }
@@ -344,8 +329,8 @@ pub fn bands() -> Vec<Band> {
         Band { name: "stone", dark: rgb(52, 56, 66), light: rgb(140, 146, 158), rock: Rock::Cobble, haze: rgb(30, 34, 44), open: 0.48, features: &[Feature::Spikes], glow: rgb(0, 0, 0) },
         // Deep: black basalt in columns; glowworms in the dark.
         Band { name: "deep", dark: rgb(28, 30, 40), light: rgb(96, 100, 124), rock: Rock::Basalt, haze: rgb(18, 20, 30), open: 0.46, features: &[Feature::Glowworms], glow: rgb(90, 230, 220) },
-        // Over the underworld: dark red rock, lava in its cracks.
-        Band { name: "underworld", dark: rgb(46, 22, 20), light: rgb(140, 70, 50), rock: Rock::Cobble, haze: rgb(60, 20, 12), open: 0.5, features: &[Feature::Cracks, Feature::Spikes], glow: rgb(255, 120, 40) },
+        // The underworld has its own skyline and molten shoreline.
+        Band { name: "underworld", dark: rgb(46, 22, 20), light: rgb(140, 70, 50), rock: Rock::Cobble, haze: rgb(60, 20, 12), open: 0.5, features: &[], glow: rgb(255, 120, 40) },
         // Zones: fungal (teal, mushrooms), crystal (violet), toxic (moss-green), ice.
         Band { name: "fungal", dark: rgb(30, 50, 54), light: rgb(90, 140, 136), rock: Rock::Cobble, haze: rgb(16, 36, 40), open: 0.5, features: &[Feature::Mushrooms], glow: rgb(80, 255, 200) },
         Band { name: "crystal", dark: rgb(40, 34, 60), light: rgb(120, 106, 160), rock: Rock::Cobble, haze: rgb(26, 20, 44), open: 0.48, features: &[Feature::Crystals], glow: rgb(190, 120, 255) },
@@ -354,13 +339,12 @@ pub fn bands() -> Vec<Band> {
     ]
 }
 
-/// A band as the game might show it, `w`×`h` cells at (`x0`, `y0`): both
+/// A band as the game might show it, `w`×`h` cells at (`x0`, `y0`): all three
 /// layers; if `torch`, the world's rock in front (a cavern opening in the
 /// middle), everything dark but what a torch at the centre lights, and
 /// what glows by itself. RGBA.
 pub fn still(band: &Band, x0: i64, y0: i64, w: usize, h: usize, torch: bool, seed: u64) -> Vec<u8> {
-    let (far, far_glow) = band_tile(band, 0, x0, y0, w, h, seed);
-    let (near, near_glow) = band_tile(band, 1, x0 + 7000, y0 + 3000, w, h, seed);
+    let planes = [0, 1, 2].map(|k| band_tile(band, k, x0, y0, w, h, seed));
     let mut out = vec![0u8; w * h * 4];
     let (cx, cy) = (w as f32 * 0.5, h as f32 * 0.6);
     // What glows lights around it a little: the glows at a quarter size,
@@ -370,7 +354,7 @@ pub fn still(band: &Band, x0: i64, y0: i64, w: usize, h: usize, torch: bool, see
     for y in 0..h {
         for x in 0..w {
             let i = (y * w + x) * 4;
-            for gl in [&far_glow, &near_glow] {
+            for (_, gl) in &planes {
                 let a = gl[i + 3] as f32 / 255.0;
                 for k in 0..3 {
                     halo[(y / 4) * qw + x / 4][k] += gl[i + k] as f32 / 255.0 * a / 16.0;
@@ -406,9 +390,9 @@ pub fn still(band: &Band, x0: i64, y0: i64, w: usize, h: usize, torch: bool, see
             };
             let mut c = [0.0f32; 3];
             let mut g = [0.0f32; 3];
-            for (px, gl) in [(&far, &far_glow), (&near, &near_glow)] {
+            for (px, gl) in &planes {
                 if px[i + 3] > 0 {
-                    c = [px[i] as f32, px[i + 1] as f32, px[i + 2] as f32].map(|v| v / 255.0);
+                    c = mix(c, rgb(px[i], px[i + 1], px[i + 2]), px[i + 3] as f32 / 255.0);
                 }
                 let a = gl[i + 3] as f32 / 255.0;
                 if a > 0.0 {
@@ -463,34 +447,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn vault_joins_across_negative_and_odd_tile_origins() {
+    fn band_tiles_join_on_both_axes_including_negative_coordinates() {
+        let (w, h) = (83, 97);
         for band in bands() {
-            let (w, h) = (83, 97);
-            let (a, ga) = band_tile(&band, 0, -343, -271, w, h, 21);
-            let (b, gb) = band_tile(&band, 0, -332, -248, w, h, 21);
-            for y in 0..h - 23 {
-                let i = ((y + 23) * w + 11) * 4;
-                let j = y * w * 4;
-                let n = (w - 11) * 4;
-                assert_eq!(&a[i..i+n], &b[j..j+n], "{}", band.name);
-                assert_eq!(&ga[i..i+n], &gb[j..j+n], "{}", band.name);
+            for k in 0..3 {
+                for (x0, y0) in [(-343, -271), (-40, -70), (125, 35)] {
+                    let (a, ga) = band_tile(&band, k, x0, y0, w, h, 21);
+                    let (b, gb) = band_tile(&band, k, x0 + 11, y0 + 23, w, h, 21);
+                    for y in 0..h - 23 {
+                        let i = ((y + 23) * w + 11) * 4;
+                        let j = y * w * 4;
+                        let n = (w - 11) * 4;
+                        assert_eq!(&a[i..i+n], &b[j..j+n], "{} layer {k}", band.name);
+                        assert_eq!(&ga[i..i+n], &gb[j..j+n], "{} glow {k}", band.name);
+                    }
+                }
             }
         }
     }
 
     #[test]
-    fn band_tiles_join_without_a_seam() {
-        let (w, h) = (64, 48);
+    fn only_the_skyline_is_opaque_and_the_caldera_has_no_overlay_glow() {
         for band in bands() {
-            let (tall, tall_g) = band_tile(&band, 1, 0, 0, w, 2 * h, 5);
-            let (lower, lower_g) = band_tile(&band, 1, 0, h as i64, w, h, 5);
-            let (wide, _) = band_tile(&band, 0, 0, 0, 2 * w, h, 5);
-            let (right, _) = band_tile(&band, 0, w as i64, 0, w, h, 5);
-            for y in 0..h {
-                for x in 0..w {
-                    assert_eq!(&tall[((y + h) * w + x) * 4..][..4], &lower[(y * w + x) * 4..][..4], "{}: down ({x}, {y})", band.name);
-                    assert_eq!(&tall_g[((y + h) * w + x) * 4..][..4], &lower_g[(y * w + x) * 4..][..4], "{}: glow ({x}, {y})", band.name);
-                    assert_eq!(&wide[(y * 2 * w + w + x) * 4..][..4], &right[(y * w + x) * 4..][..4], "{}: across ({x}, {y})", band.name);
+            for k in 0..3 {
+                let (tile, glow) = band_tile(&band, k, -384, -121, 768, 208, 1);
+                let alpha = tile.chunks_exact(4).map(|p| p[3]);
+                assert_eq!(alpha.clone().min(), Some(if k == 0 { 255 } else { 0 }), "{} layer {k}", band.name);
+                assert_eq!(alpha.max(), Some(255), "{} layer {k}", band.name);
+                if band.name == "underworld" {
+                    assert!(glow.iter().all(|&v| v == 0));
                 }
             }
         }

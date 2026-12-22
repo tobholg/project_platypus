@@ -865,6 +865,35 @@ impl LightGrid {
         }
     }
 
+    /// Light carried just under an exposed face, for drawing only. Use
+    /// the visible face's colour so a hidden lamp cannot backlight the
+    /// wall. Stop at air, and never extend sight or feed this into glow.
+    pub fn rock_rim(&self, i: usize) -> Rgb {
+        const DEPTH: usize = 6;
+        let mut rim = [0.0; 3];
+        let step = self.texel as usize;
+        if step >= DEPTH || self.opacity[i] < 0.45 || self.vis[i] >= 0.99
+            || self.light[i].iter().all(|&c| c < 0.002)
+        {
+            return rim;
+        }
+        let (x, y) = (i % self.w, i / self.w);
+        let w = self.w as isize;
+        for (stride, limit) in [(-1, x), (1, self.w - x - 1), (-w, y), (w, self.h - y - 1)] {
+            for d in 1..=limit.min((DEPTH - 1) / step) {
+                let j = i.wrapping_add_signed(stride * d as isize);
+                if self.opacity[j] < 0.45 {
+                    break;
+                }
+                if self.vis[j] > self.vis[i] {
+                    let weight = self.vis[j] * (1.0 - (d * step) as f32 / DEPTH as f32).powi(2);
+                    max_into(&mut rim, self.light[j].map(|c| c * weight));
+                }
+            }
+        }
+        rim
+    }
+
     /// Phosphor drinks light and glows with it after: each phosphor texel's
     /// charge (carried from last frame's grid, world-anchored) rises toward
     /// the light falling on it beyond its own glow (last frame's spread
@@ -1731,6 +1760,26 @@ mod tests {
 
     fn at(g: &LightGrid, x: usize, y: usize) -> f32 {
         g.light[y * g.w + x][0]
+    }
+
+    #[test]
+    fn rock_rim_follows_the_lit_face_in_world_cells_and_stops_at_air() {
+        let mut g = grid(&[(20, 0, 40, 40)]);
+        let i = 20 * g.w + 20;
+        g.vis.fill(0.0);
+        g.light.fill([0.0, 0.0, 1.0]); // blue light hidden in the rock
+        assert_eq!(g.rock_rim(i + 1), [0.0; 3]);
+        g.vis[i] = 1.0;
+        g.light[i] = [1.0, 0.5, 0.0];
+        let rim = g.rock_rim(i + 2);
+        assert!(rim[0] > rim[1] && rim[1] > 0.0 && rim[2] == 0.0);
+        assert_eq!(g.rock_rim(i + 6), [0.0; 3]);
+        g.texel = 2;
+        assert_eq!(g.rock_rim(i + 1), rim);
+        g.opacity[i + 1] = 0.0;
+        assert_eq!(g.rock_rim(i + 1), [0.0; 3]);
+        assert_eq!(g.rock_rim(i + 2), [0.0; 3]);
+        assert_eq!(g.vis[i + 2], 0.0);
     }
 
     #[test]
