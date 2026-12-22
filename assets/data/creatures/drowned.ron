@@ -17,7 +17,7 @@
     kind: "rotting",
     // Killed, its body lies on the bed a while and, now and then, gets up
     // once more; fire, or its head off, ends it.
-    rises: Some((after: 9.0, health: 0.5, chance: 0.4, breaks: [fire], remains: Body, times: Some(1), glow: (110, 200, 190))),
+    rises: Some((after: 9.0, waking: 3.5, health: 0.5, chance: 0.4, breaks: [fire], remains: Body, times: Some(1), glow: (95, 225, 210))),
     headless: Dies,
     // (Its neck takes 55 % of its health in blows before its head can come
     // off, and even then a blow to it takes it off only one time in four:

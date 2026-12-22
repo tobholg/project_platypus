@@ -167,9 +167,12 @@ pub struct Bone {
 #[derive(Component, Clone, Copy, Debug)]
 pub struct Risen(pub u32);
 
-/// Its skull: what holds it together (`RiseDef::anchor`).
-#[derive(Component)]
-pub struct Skull;
+/// Its skull: what holds it together (`RiseDef::anchor`). Carries its
+/// necrotic glow colour so it visibly pulses on the floor until smashed.
+#[derive(Component, Clone, Copy)]
+pub struct Skull {
+    pub light: [f32; 3],
+}
 
 /// Headless, it goes to its skull to put it back on.
 #[derive(Component)]
@@ -291,8 +294,10 @@ pub fn make_pile(e: &mut EntityCommands, d: &Died, rise: &RiseDef, dust: Option<
         crate::creatures::nature::Nature::only(&rise.breaks, |h| d.def.nature.of(h) * weak)
     };
     let max = (d.def.health * if rise.remains == Remains::Rubble { BONES_SHARE } else { PILE_SHARE }).max(1.0);
+    let init_k = if rise.remains == Remains::Rubble { 0.48 } else { 0.40 };
     e.insert((
         Pile { lineage: d.lineage, lost: d.severed.clone(), kind: d.kind.clone(), def: d.def.clone(), rise: rise.clone(), left: rise.after, stuck: 0.0, facing: d.facing, sprite: d.sprite.clone(), risen: d.risen },
+        crate::light::LightSource { color: rise.light().map(|c| c * init_k), flicker: 0.0 },
         Health { nature, ..Health::new(max) },
         crate::creatures::MoveStats(d.def.movement.clone()),
         d.def.team,
@@ -363,29 +368,29 @@ fn streak(light: [f32; 3]) -> Emitter {
 
 type Waking<'a> = (Entity, &'a mut Pile, &'a Kinematics, &'a Corpse, Option<&'a mut crate::light::LightSource>, Option<&'a super::ragdoll::Limp>);
 
-type Crushed<'a> = (Entity, &'a Bone, &'a Health, &'a Kinematics);
+type Crushed<'a> = (Entity, &'a Bone, &'a Skull, &'a Health, &'a Kinematics);
 type Undone<'a> = (Entity, Option<&'a Lineage>, Option<&'a crate::creatures::Stable>, &'a mut Health);
 
-/// A skull broken (only what breaks its bones can): its owner never gets up
-/// again. Walking headless, it falls for good; a heap, it's broken; its
-/// other loose bones fade. Just before deaths.
+/// A skull broken: its owner never gets up again. Walking headless, it falls
+/// for good; a heap, it's broken; its other loose bones fade. Just before deaths.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn crush(
     mut commands: Commands,
     mut sparks: ResMut<crate::vfx::Sparks>,
     mut sounds: MessageWriter<crate::sound::PlaySound>,
-    skulls: Query<Crushed, With<Skull>>,
+    skulls: Query<Crushed>,
     mut owners: Query<Undone, (With<Rises>, Without<Pile>, Without<Skull>)>,
     mut piles: Query<(&Pile, &mut Health), (Without<Rises>, Without<Skull>)>,
     mut loose: Query<(&Bone, &mut super::wounds::CutPiece), Without<Skull>>,
 ) {
-    for (e, bone, h, k) in &skulls {
+    for (e, bone, skull, h, k) in &skulls {
         if h.hp > 0.0 {
             continue;
         }
         let burst = bone_burst();
         sparks.emit(&burst, burst.count as usize, k.body.pos, Vec2::Y, Vec2::ZERO);
-        sounds.write(crate::sound::PlaySound::at("break", k.body.pos).pitch(1.5));
+        sparks.emit(&wisp(skull.light), 14, k.body.pos, Vec2::Y, Vec2::ZERO);
+        sounds.write(crate::sound::PlaySound::at("bone_collapse", k.body.pos).pitch(1.25));
         commands.entity(e).despawn();
         for (o, l, s, mut oh) in &mut owners {
             if crate::creatures::lineage_of(Some((l, s))) == bone.lineage {
@@ -437,9 +442,11 @@ pub fn seek(
     }
 }
 
-/// A heap's time runs: the light grows in it the last `GLOW`, wisps rise,
-/// the ash about it is drawn in; then it stands (if there's room), a new
-/// one of its kind dressed in what's left in it, and the heap goes.
+/// A heap's time runs: from the moment it falls, living remains pulse softly
+/// with necrotic light and rising wisps so the player immediately knows they
+/// aren't truly dead; in the last `waking` seconds the light surges and ash is
+/// drawn back in; then it stands (if there's room). Severed skulls also glow
+/// and wisp continuously on the ground so players know to smash them.
 #[allow(clippy::too_many_arguments)]
 pub fn stand(
     mut commands: Commands,
@@ -449,46 +456,85 @@ pub fn stand(
     mut sparks: ResMut<crate::vfx::Sparks>,
     mut q: Query<Waking>,
     bones: Query<(Entity, &Bone, &super::ragdoll::Limp, Has<Skull>), Without<Pile>>,
-    mut skulls: Query<(Entity, &Bone, &Kinematics, Option<&mut crate::light::LightSource>), (With<Skull>, Without<Pile>)>,
+    mut skulls: Query<(Entity, &Bone, &Skull, &Kinematics, Option<&mut crate::light::LightSource>), Without<Pile>>,
     creatures: Res<crate::creatures::def::Creatures>,
 ) {
     let Some(items) = items else { return };
+    let tick = sim.world.tick();
+    let t_sec = tick as f32 * DT;
+
+    // Every severed skull lying on the floor visibly pulses with necrotic light
+    // and rising wisps so it clearly reads as a destroyable anchor.
+    let skull_wisp = tick.is_multiple_of(12);
+    for (s, _, skull, sk, skull_light) in &mut skulls {
+        let pulse = 0.55 + 0.30 * (t_sec * 4.5 + s.index_u32() as f32).sin();
+        let col = skull.light.map(|c| c * pulse);
+        match skull_light {
+            Some(mut l) => l.color = col,
+            None => {
+                commands.entity(s).insert(crate::light::LightSource { color: col, flicker: 0.0 });
+            }
+        }
+        if skull_wisp {
+            sparks.emit(&wisp(skull.light), 1, sk.body.pos + Vec2::Y * 2.0, Vec2::Y, Vec2::ZERO);
+        }
+    }
+
     for (e, mut pile, k, corpse, light, limp) in &mut q {
         pile.left -= DT;
         let pos = k.body.pos;
         let waking = pile.rise.waking.max(0.1);
+        let base_rgb = pile.rise.light();
+        let is_body = pile.rise.remains == Remains::Body;
         if pile.left < waking {
-            let glow = (1.0 - pile.left.max(0.0) / waking).powf(1.5);
-            let color = pile.rise.light().map(|c| c * LIGHT_MOST * glow);
+            let glow = (1.0 - pile.left.max(0.0) / waking).powf(1.35);
+            let strength = (if is_body { 0.42 } else { 0.48 }) + (LIGHT_MOST - 0.45) * glow;
+            let color = base_rgb.map(|c| c * strength);
             match light {
                 Some(mut l) => l.color = color,
                 None => {
                     commands.entity(e).insert(crate::light::LightSource { color, flicker: 0.0 });
                 }
             }
-            let wisps = sim.world.tick().is_multiple_of(3);
+            let wisps = tick.is_multiple_of(if is_body { 5 } else { 3 });
             if wisps {
-                let at = pos + Vec2::new((sim.world.tick() % 7) as f32 - 3.0, 0.0);
-                sparks.emit(&wisp(pile.rise.light()), 1, at, Vec2::Y, Vec2::ZERO);
+                let at = pos + Vec2::new(((tick + e.index_u32() as u64) % 9) as f32 - 4.0, 1.0);
+                sparks.emit(&wisp(base_rgb), 1, at, Vec2::Y, Vec2::ZERO);
             }
-            // (Its skull lying loose wakes with it: break that and it
-            // never stands.)
-            for (s, bone, sk, skull_light) in &mut skulls {
+            // Boost its loose skull's glow as its pile nears standing!
+            for (s, bone, _, sk, skull_light) in &mut skulls {
                 if bone.lineage != pile.lineage {
                     continue;
                 }
+                let s_col = color.map(|c| c * 0.85);
                 match skull_light {
-                    Some(mut l) => l.color = color.map(|c| c * 0.6),
+                    Some(mut l) => l.color = s_col,
                     None => {
-                        commands.entity(s).insert(crate::light::LightSource { color: color.map(|c| c * 0.6), flicker: 0.0 });
+                        commands.entity(s).insert(crate::light::LightSource { color: s_col, flicker: 0.0 });
                     }
                 }
                 if wisps {
-                    sparks.emit(&wisp(pile.rise.light()), 1, sk.body.pos, Vec2::Y, Vec2::ZERO);
+                    sparks.emit(&wisp(base_rgb), 1, sk.body.pos, Vec2::Y, Vec2::ZERO);
                 }
             }
             let blood = sim.world.materials().id(&pile.def.blood);
-            draw_in(&mut sim, &mut sparks, pos, blood, pile.rise.light());
+            draw_in(&mut sim, &mut sparks, pos, blood, base_rgb);
+        } else {
+            // Even right after falling, keep an unmistakable slow necrotic pulse
+            // + sparse wisps so living remains clearly stand out from dead corpses.
+            let beat = 0.5 + 0.5 * (t_sec * 3.4 + e.index_u32() as f32).sin();
+            let strength = if is_body { 0.30 + 0.24 * beat } else { 0.38 + 0.28 * beat };
+            let color = base_rgb.map(|c| c * strength);
+            match light {
+                Some(mut l) => l.color = color,
+                None => {
+                    commands.entity(e).insert(crate::light::LightSource { color, flicker: 0.0 });
+                }
+            }
+            if (tick + e.index_u32() as u64).is_multiple_of(15) {
+                let at = pos + Vec2::new(((tick * 3 + e.index_u32() as u64) % 11) as f32 - 5.0, 1.0);
+                sparks.emit(&wisp(base_rgb), 1, at, Vec2::Y, Vec2::ZERO);
+            }
         }
         if pile.left > 0.0 {
             continue;
@@ -834,18 +880,40 @@ pub(crate) fn picture(anim: &super::animation::Animator, k: &Kinematics, clip: &
     out
 }
 
-/// A heap waking: its bones take on the light, pulsing faster as it nears.
-pub fn tint_waking(piles: Query<(&Pile, &Children)>, mut sprites: Query<&mut Sprite>) {
+/// Living undead remains (skeleton piles, severed skulls, and rising zombie
+/// bodies) visibly pulse with necrotic tint from Frame 1, ramping urgently in
+/// the final `waking` seconds so they never blend into truly dead corpses.
+pub fn tint_waking(
+    time: Res<Time>,
+    piles: Query<(&Pile, &Children), Without<Ablaze>>,
+    skulls: Query<(&Skull, &Children)>,
+    mut sprites: Query<&mut Sprite>,
+) {
+    let now = time.elapsed_secs();
     for (pile, children) in &piles {
-        if pile.left >= GLOW {
-            continue;
-        }
-        let k = (1.0 - pile.left.max(0.0) / GLOW).powf(1.5);
-        let pulse = 0.5 + 0.5 * (pile.left * (6.0 + 14.0 * k)).sin();
-        let t = k * (0.6 + 0.4 * pulse);
+        let waking = pile.rise.waking.max(0.1);
+        let l = pile.rise.light();
+        let t = if pile.left < waking {
+            let k = (1.0 - pile.left.max(0.0) / waking).powf(1.3);
+            let pulse = 0.5 + 0.5 * (pile.left * (6.0 + 16.0 * k)).sin();
+            (0.28 + 0.72 * k) * (0.58 + 0.42 * pulse)
+        } else {
+            // Persistent subtle necrotic shimmer even in bright daylight!
+            let beat = 0.5 + 0.5 * (now * 3.8 + pile.lineage as f32).sin();
+            0.16 + 0.22 * beat
+        };
         for &c in children {
             if let Ok(mut s) = sprites.get_mut(c) {
-                let l = pile.rise.light();
+                s.color = Color::srgb(DIM + (l[0] - DIM) * t, DIM + (l[1] - DIM) * t, DIM + (l[2] - DIM) * t);
+            }
+        }
+    }
+    for (skull, children) in &skulls {
+        let beat = 0.5 + 0.5 * (now * 4.8).sin();
+        let t = 0.28 + 0.34 * beat;
+        let l = skull.light;
+        for &c in children {
+            if let Ok(mut s) = sprites.get_mut(c) {
                 s.color = Color::srgb(DIM + (l[0] - DIM) * t, DIM + (l[1] - DIM) * t, DIM + (l[2] - DIM) * t);
             }
         }
@@ -858,41 +926,73 @@ pub fn tint_waking(piles: Query<(&Pile, &Children)>, mut sprites: Query<&mut Spr
 #[derive(Component)]
 pub struct Ablaze(f32);
 
-/// How long a body burns; how near a held torch's hand must come to it.
-const PYRE: f32 = 4.0;
-const TORCH_REACH: f32 = 7.2;
+/// How long a body burns; how near a held/off-hand/planted torch must come to it.
+const PYRE: f32 = 2.8;
+const TORCH_REACH: f32 = 22.0;
 
-/// Bodies that get up catch: from a blow of fire, from flames on them, a
-/// torch held to them, or (the dead) the sun.
-#[allow(clippy::type_complexity)]
+/// Bodies that get up catch fire easily from any fire blow, burning state,
+/// lit torch in EITHER main or off hand, any nearby planted/thrown torch flame,
+/// or sunlight. Non-fire melee blows cannot kill downed zombies permanently
+/// (Option A) — they briefly stall the rise and puff crimson rot wisps as feedback.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn kindle(
     mut commands: Commands,
     mut felt: MessageReader<crate::combat::Felt>,
     weapons: Option<Res<crate::combat::Weapons>>,
-    piles: Query<(Entity, &Pile, &Kinematics, Option<&super::elements::Burning>), Without<Ablaze>>,
+    items: Option<Res<Items>>,
+    mut piles: Query<(Entity, &mut Pile, &Kinematics, Option<&super::elements::Burning>), Without<Ablaze>>,
     torches: Query<(&crate::combat::Wielding, &super::animation::HandPos)>,
+    offhands: Query<(&crate::gear::Equipment, &Kinematics)>,
+    flames: Query<&GlobalTransform, With<crate::light::torch::Flame>>,
+    mut sparks: ResMut<crate::vfx::Sparks>,
     mut sounds: MessageWriter<crate::sound::PlaySound>,
     (sim, day): (Res<SimWorld>, Res<crate::light::Daylight>),
 ) {
-    let struck: Vec<Entity> = felt.read().filter(|f| f.harm == Harm::Fire).map(|f| f.target).collect();
-    let held: Vec<Vec2> = match weapons {
-        Some(w) => torches
-            .iter()
-            .filter(|(wd, _)| wd.0.as_deref().and_then(|id| w.pointer_index(id)).is_some_and(|i| w.pointers[i].0.burns))
-            .filter_map(|(_, h)| h.at)
-            .collect(),
-        None => Vec::new(),
-    };
-    for (e, pile, k, burning) in &piles {
+    let mut fire_struck = Vec::new();
+    let mut nonfire_struck = Vec::new();
+    for f in felt.read() {
+        if f.harm == Harm::Fire {
+            fire_struck.push(f.target);
+        } else {
+            nonfire_struck.push(f.target);
+        }
+    }
+    let mut fire_sources: Vec<Vec2> = Vec::new();
+    if let Some(w) = weapons {
+        for (wd, h) in &torches {
+            if wd.0.as_deref().and_then(|id| w.pointer_index(id)).is_some_and(|i| w.pointers[i].0.burns)
+                && let Some(at) = h.at
+            {
+                fire_sources.push(at);
+            }
+        }
+    }
+    if let Some(items) = items.as_deref() {
+        for (eq, k) in &offhands {
+            if eq.worn[crate::gear::OFF_HAND].is_some_and(|s| items.def(s.item).light.is_some_and(|lk| lk.carry() == crate::light::Carry::Torch)) {
+                fire_sources.push(k.body.pos);
+            }
+        }
+    }
+    for tf in &flames {
+        fire_sources.push(tf.translation().truncate());
+    }
+    for (e, mut pile, k, burning) in &mut piles {
         if pile.rise.remains != Remains::Body {
             continue;
         }
         let near = |p: &Vec2| ((*p - k.body.pos).abs() - k.body.half).max_element() <= TORCH_REACH;
         // (And one that burns in the sun, lying in it.)
         let sun = pile.def.sunburns && sim.world.tick().is_multiple_of(15) && super::emerge::sunlit(&sim, &day, k.body.pos + Vec2::Y * k.body.half.y);
-        if struck.contains(&e) || burning.is_some_and(|b| b.share > 0.1) || held.iter().any(near) || sun {
+        if fire_struck.contains(&e) || burning.is_some_and(|b| b.share > 0.1) || fire_sources.iter().any(near) || sun {
             commands.entity(e).insert((Ablaze(PYRE), super::elements::Burning::new(1.0)));
             sounds.write(crate::sound::PlaySound::at("ignite", k.body.pos));
+        } else if nonfire_struck.contains(&e) {
+            // Option A: blades alone cannot finish a twitching zombie corpse —
+            // stall its re-animation briefly and emit crimson wisps as a clear cue.
+            pile.left = (pile.left + 1.2).min(pile.rise.after);
+            sparks.emit(&wisp(pile.rise.light()), 5, k.body.pos + Vec2::Y * 2.0, Vec2::Y, Vec2::ZERO);
+            sounds.write(crate::sound::PlaySound::at("snap", k.body.pos).pitch(0.55).volume(0.7));
         }
     }
 }

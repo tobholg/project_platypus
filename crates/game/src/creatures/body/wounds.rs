@@ -266,7 +266,7 @@ pub fn sever(
             // (One that rises: the piece is one of its bones; its head, if
             // that's what holds it together, its skull.)
             if let Some(r) = rises.filter(|r| r.0.remains == super::rise::Remains::Rubble) {
-                bone = Some((super::rise::Bone { lineage: crate::creatures::lineage_of(Some((lineage, stable))), limb: c.limb }, (r.0.anchor && c.limb == Limb::Head).then(|| r.0.breaks.clone())));
+                bone = Some((super::rise::Bone { lineage: crate::creatures::lineage_of(Some((lineage, stable))), limb: c.limb }, (r.0.anchor && c.limb == Limb::Head).then(|| (r.0.breaks.clone(), r.0.light()))));
             }
             match c.limb {
                 // Its weapon hand: what it held falls; it fights with what
@@ -306,12 +306,14 @@ pub fn sever(
         // hurts its kind (fire, light, a blade), what breaks its bones more.
         if let Some((b, skull)) = bone {
             e.insert((b, CutPiece { left: f32::INFINITY }));
-            if let Some(breaks) = skull {
-                // (Its box big enough to strike.)
+            if let Some((breaks, glow_rgb)) = skull {
+                // (Its box big enough to strike; glows immediately so the player
+                // knows destroying this skull kills the skeleton for good!)
                 e.insert((
                     Kinematics { body: Body::new(at, Vec2::splat(6.0)), loco: Default::default(), prev_pos: at },
                     Name::new("Skull"),
-                    super::rise::Skull,
+                    super::rise::Skull { light: glow_rgb },
+                    crate::light::LightSource { color: glow_rgb.map(|c| c * 0.72), flicker: 0.0 },
                     Health { nature: anim.def.nature.worse(&breaks, SKULL_WEAK), ..Health::new(SKULL_HEALTH) },
                     MoveStats(anim.def.movement.clone()),
                     anim.def.team,

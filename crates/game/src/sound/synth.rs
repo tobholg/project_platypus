@@ -2333,21 +2333,23 @@ fn foley(kind: &str, length: f32, sr: f32, rng: &mut Rng) -> Buf {
     let mut b = Buf::zeros(n);
     match kind {
         "dash" => {
-            // Hollow Knight Mothwing-Cloak style: snappy cloth-whip + hollow air burst!
-            let mut f_cloth = Filter::new(Pass::Band, 1.5, sr);
-            let mut f_whoosh = Filter::new(Pass::Band, 1.1, sr);
-            let mut ph = 0.0f32;
+            // Airy, breezy dash rush (close to the original rising wind-whoosh
+            // with a subtle silky cloak edge, no heavy thump).
+            let mut f_air = Filter::new(Pass::Band, 0.92, sr);
+            let mut f_silk = Filter::new(Pass::Band, 1.8, sr);
+            let mut f_low = Filter::new(Pass::Low, 0.8, sr);
             for i in 0..n {
                 let t = i as f32 / sr;
                 let u = (t / length).clamp(0.0, 1.0);
-                // Crisp initial cloak snap (0..22 ms).
-                let snap = f_cloth.tick(rng.noise(), 2400.0 - 1100.0 * (t / 0.025).min(1.0)) * env(t, 0.0006, 0.022) * 1.25;
-                // Hollow low-mid air push.
-                ph += TAU * (145.0 * (-t / 0.028).exp() + 58.0) / sr;
-                let push = ph.sin() * env(t, 0.001, 0.048) * 0.45;
-                // Airy trailing sweep.
-                let air = f_whoosh.tick(rng.noise(), 420.0 + 1750.0 * (PI * u.powf(0.7)).sin()) * env(t, 0.004, length * 0.72) * 0.95;
-                b.add(i, ((snap + push + air) * 1.1).tanh() * 0.82, 0.0);
+                let x = rng.noise();
+                // Main bright rising rush of air (540 -> 3100 Hz).
+                let hz = 540.0 * (3100.0f32 / 540.0).powf(u.powf(0.85));
+                let rush = f_air.tick(x, hz) * env(t, 0.008, length * 0.78) * 1.15;
+                // Delicate breathy cloak flutter riding on top.
+                let silk = f_silk.tick(x, 1950.0 + 1600.0 * u) * env(t, 0.003, length * 0.42) * 0.36;
+                // Whisper-soft low air pressure (no sine punch).
+                let breath = f_low.tick(x, 260.0) * env(t, 0.004, 0.055) * 0.32;
+                b.add(i, (rush + silk + breath) * 0.82, (u - 0.5) * 0.22);
             }
         }
         "jump" => {

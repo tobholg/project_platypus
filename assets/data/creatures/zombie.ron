@@ -27,7 +27,7 @@
     // it's killed again, half of those get up a last time as a crimson
     // head (`last`). Only fire destroys the body (burn it: a torch to it,
     // oil and a spark, fire); its head off, it's done.
-    rises: Some((after: 7.0, health: 0.6, chance: 0.5, breaks: [fire], remains: Body, times: Some(2), last: Some("zombie_crimson"), glow: (170, 120, 110))),
+    rises: Some((after: 7.0, waking: 3.5, health: 0.6, chance: 0.5, breaks: [fire], remains: Body, times: Some(2), last: Some("zombie_crimson"), glow: (225, 66, 58))),
     headless: Dies,
     // (Its neck takes 55 % of its health in blows before its head can come
     // off, and even then a blow to it takes it off only one time in four:
