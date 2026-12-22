@@ -292,6 +292,9 @@ struct ThingsFile {
     /// where, which way a beam goes (`hands::lights`).
     #[serde(default)]
     lights: Vec<(String, (f32, f32), (f32, f32))>,
+    /// Fallen torches store a grip and direction. Older saves planted every torch.
+    #[serde(default)]
+    lights_fallen: Vec<bool>,
     /// Drifters (`drift`): their box's bottom-left and size, where they
     /// float and wander about.
     #[serde(default)]
@@ -487,6 +490,7 @@ fn save(
             .map(|(key, origin, contents)| SavedStash { key, origin: (sim.world.canon(origin.x), origin.y), contents: contents.map(|i| slots_out(&items, &i.slots)) })
             .collect(),
         drops: drops.iter().map(|(d, k)| ((stored(k.body.pos.x), k.body.pos.y), stack_out(&items, &d.stack))).collect(),
+        lights_fallen: lights_down.iter().map(|l| l.fallen).collect(),
         lights: lights_down.iter().map(|l| (items.def(l.item).id.clone(), (stored(l.at.x), l.at.y), (l.dir.x, l.dir.y))).collect(),
         drifters: drifters
             .iter()
@@ -647,7 +651,15 @@ fn load_world(
             None => warn!("save: no station `{id}` any more"),
         }
     }
-    commands.insert_resource(crate::hands::lights::PendingLights(things.lights.iter().filter_map(|(id, (x, y), (dx, dy))| Some((items.id(id)?, Vec2::new(*x, *y), Vec2::new(*dx, *dy)))).collect()));
+    let lights = things.lights.iter().enumerate().filter_map(|(i, (id, (x, y), (dx, dy)))| {
+        Some(crate::hands::lights::PlacedLight {
+            item: items.id(id)?,
+            at: Vec2::new(*x, *y),
+            dir: Vec2::new(*dx, *dy),
+            fallen: things.lights_fallen.get(i).copied().unwrap_or(false),
+        })
+    });
+    commands.insert_resource(crate::hands::lights::PendingLights(lights.collect()));
     for ((x, y), s) in &things.drops {
         if let Some(stack) = stack_in(&items, s) {
             spawn_drop(&mut commands, &items, Vec2::new(*x, *y), stack);

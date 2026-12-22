@@ -92,7 +92,7 @@ pub struct HeldFlame;
 /// right) the flame and the lens are.
 #[derive(Resource)]
 pub struct OffHandArt {
-    torch: crate::combat::Turned,
+    pub(crate) torch: crate::combat::Turned,
     flashlight: crate::combat::Turned,
     lantern: crate::combat::Turned,
     flame: Vec2,
@@ -151,8 +151,8 @@ pub fn load_art(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     commands.insert_resource(TorchArt { image, size, flame: from_centre("flame") });
 }
 
-/// Both torches emit light at the wick, with motes rising one cell above it.
-fn torch_fire(settings: &LightSettings) -> impl Bundle {
+/// All torches emit light at the wick, with motes rising one cell above it.
+pub(crate) fn torch_fire(settings: &LightSettings) -> impl Bundle {
     (
         LightSource { color: rgb(settings.torch.color, settings.torch.strength), flicker: 1.0 },
         super::Haze(settings.torch.haze),

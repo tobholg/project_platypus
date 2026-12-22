@@ -58,7 +58,7 @@ impl Plugin for CombatPlugin {
 
 const DT: f32 = 1.0 / TICK_HZ as f32;
 /// Angles each weapon is drawn at, all the way round.
-const TURNS: usize = 64;
+pub(crate) const TURNS: usize = 64;
 const STEP: f32 = 360.0 / TURNS as f32;
 /// A dodge's cost and how long it keeps you untouchable (s).
 pub const DODGE_COST: f32 = 18.0;

@@ -6,7 +6,7 @@
 //! - a **torch** flies spinning, burning: what it hits catches fire (a
 //!   creature, a TNT barrel's fuse), firedamp it comes near goes up
 //!   (`hazards`), what burns where it lands catches, and where it comes to
-//!   rest it burns on, planted;
+//!   rest it lies on its side, still burning;
 //! - a **flashlight** flies lit, its beam sweeping round as it spins, and
 //!   lies where it lands, still shining;
 //! - a **lantern** smashes where it lands, its oil out and alight: a
@@ -26,6 +26,8 @@ use super::items::{ItemId, Items, Stack};
 use crate::creatures::Kinematics;
 use crate::light::{Carry, LightKind, LightSettings, LightSource};
 use crate::world::{SimWorld, TICK_HZ};
+
+mod landing;
 
 const DT: f32 = (1.0 / TICK_HZ) as f32;
 
@@ -58,15 +60,17 @@ pub struct LightOut {
 #[derive(Component, Clone, Copy, Debug)]
 pub struct PlacedLight {
     pub item: ItemId,
-    /// Where it was put (a block face's top, its middle).
+    /// The foot of a placed light, or the grip of a fallen torch.
     pub at: Vec2,
+    /// Beam direction, or from the grip towards a fallen torch's wick.
     pub dir: Vec2,
+    pub fallen: bool,
 }
 
 /// Lights down in a save, to put back once their pictures are loaded: what,
 /// where, which way.
 #[derive(Resource, Default)]
-pub struct PendingLights(pub Vec<(ItemId, Vec2, Vec2)>);
+pub struct PendingLights(pub Vec<PlacedLight>);
 
 /// A flashlight's beam, from where this is, `dir` that way (the big one's
 /// or the pocket one's: `LightSettings`).
@@ -91,9 +95,10 @@ struct ThrownLight {
     was: Vec2,
     /// What it's set alight already.
     hit: Vec<Entity>,
-    /// Its picture (a child), and its light's (a flashlight's beam, a
-    /// torch's flame) offset.
     sprite: Entity,
+    /// A torch's fire moves with the wick as the sprite turns.
+    wick: Option<Entity>,
+    landing: Option<landing::Landing>,
 }
 
 pub struct LightsPlugin;
@@ -136,11 +141,22 @@ fn picture(commands: &mut Commands, art: &crate::light::torch::OffHandArt, kind:
     Some((commands.spawn((sprite, Transform::from_xyz(0.0, 0.0, 0.01))).id(), tip))
 }
 
-/// Put down: what it is, at a block face's top (`at`, its middle), shining
-/// `dir` if it's a flashlight.
-pub fn place(commands: &mut Commands, settings: &LightSettings, art: &crate::light::torch::OffHandArt, torch_art: &crate::light::TorchArt, item: ItemId, kind: LightKind, at: Vec2, dir: Vec2) -> Entity {
-    let placed = PlacedLight { item, at, dir };
+/// Put down by hand, settled after a throw, or restored from a save.
+fn place(commands: &mut Commands, settings: &LightSettings, art: &crate::light::torch::OffHandArt, torch_art: &crate::light::TorchArt, kind: LightKind, placed: PlacedLight) -> Entity {
+    let PlacedLight { at, dir, .. } = placed;
     match kind.carry() {
+        Carry::Torch if placed.fallen => {
+            let (sprite, tip) = art.look(Carry::Torch, dir.to_angle().to_degrees()).expect("torch atlas");
+            commands.spawn((
+                Name::new("Fallen torch"),
+                placed,
+                crate::light::PlantedTorch,
+                crate::light::torch::torch_fire(settings),
+                Transform::from_translation((at + tip).extend(9.0)),
+                Visibility::default(),
+                children![(sprite, Transform::from_translation((-tip).extend(0.0)))],
+            )).id()
+        }
         Carry::Torch => {
             let e = crate::light::plant_torch(commands, at, settings, torch_art);
             commands.entity(e).insert(placed);
@@ -221,11 +237,17 @@ fn out(
     for o in outs.read() {
         match o.how {
             Out::Place { at, dir } => {
-                place(&mut commands, &settings, &art, &torch_art, o.item, o.kind, at, dir);
+                place(&mut commands, &settings, &art, &torch_art, o.kind, PlacedLight { item: o.item, at, dir, fallen: false });
             }
             Out::Throw { from, vel } => {
                 let left = vel.x < 0.0;
-                let Some((sprite, tip)) = picture(&mut commands, &art, o.kind, 0.0, left) else { continue };
+                let torch = o.kind == LightKind::Torch;
+                let angle = if torch && left { 180.0 } else { 0.0 };
+                let Some((sprite, tip)) = picture(&mut commands, &art, o.kind, angle, left && !torch) else { continue };
+                let wick = torch.then(|| {
+                    commands.entity(sprite).insert(Transform::from_translation(landing::grip_offset(angle).extend(0.01)));
+                    commands.spawn((crate::light::torch::torch_fire(&settings), Transform::from_translation(tip.extend(0.0)), ChildOf(sprite))).id()
+                });
                 let mut body = Body::new(from, Vec2::splat(2.5));
                 body.vel = vel;
                 let mut e = commands.spawn((
@@ -237,9 +259,7 @@ fn out(
                 ));
                 e.add_child(sprite);
                 match o.kind.carry() {
-                    Carry::Torch => {
-                        e.insert((LightSource { color: crate::light::rgb(settings.torch.color, settings.torch.strength), flicker: 1.0 }, crate::light::Haze(settings.torch.haze), crate::light::torch::Flame::at(tip)));
-                    }
+                    Carry::Torch => {}
                     Carry::SmallBeam | Carry::BigBeam => {
                         e.insert(BeamLight { dir: Vec2::new(if left { -1.0 } else { 1.0 }, 0.0), big: o.kind.carry() == Carry::BigBeam });
                     }
@@ -248,7 +268,7 @@ fn out(
                     }
                 }
                 let spin = if left { SPIN } else { -SPIN };
-                e.insert(ThrownLight { by: o.by, item: o.item, kind: o.kind, angle: 0.0, spin, still: 0.0, was: vel, hit: Vec::new(), sprite });
+                e.insert(ThrownLight { by: o.by, item: o.item, kind: o.kind, angle, spin, still: 0.0, was: vel, hit: Vec::new(), sprite, wick, landing: None });
             }
         }
     }
@@ -265,7 +285,8 @@ fn fly(
     torch_art: Option<Res<crate::light::TorchArt>>,
     mut thrown: Query<(Entity, &mut ThrownLight, &Kinematics, Option<&mut BeamLight>)>,
     bodies: Query<(Entity, &Kinematics, Has<crate::creatures::player::LocalPlayer>), (With<crate::creatures::Health>, Without<ThrownLight>)>,
-    mut sprites: Query<&mut Sprite>,
+    mut sprites: Query<(&mut Sprite, &mut Transform)>,
+    mut wicks: Query<&mut Transform, Without<Sprite>>,
     mut hits: MessageWriter<crate::combat::Hit>,
     mut sounds: MessageWriter<crate::sound::PlaySound>,
 ) {
@@ -277,11 +298,35 @@ fn fly(
         let struck = was > IMPACT_FROM && (vel - t.was).length() > IMPACT * was;
         t.was = vel;
         t.angle += t.spin * DT * (speed / 200.0).min(1.0);
-        let left = t.spin > 0.0;
-        if let Ok(mut s) = sprites.get_mut(t.sprite)
-            && let Some((look, _)) = art.look(t.kind.carry(), if left { 180.0 - t.angle } else { t.angle })
+        let feet = k.body.pos - Vec2::Y * k.body.half.y;
+        let stopped = speed < STILL && (t.wick.is_none() || vel == Vec2::ZERO);
+        t.still = if stopped { t.still + DT } else { 0.0 };
+        if t.wick.is_some() {
+            if !stopped {
+                t.landing = None;
+            } else if t.landing.is_none() {
+                t.landing = Some(landing::fit(&crate::creatures::WorldGrid(&sim.world), &art.torch, feet, t.angle));
+            }
+        }
+        let (angle, mut offset) = match t.landing {
+            Some(rest) => rest.pose(t.still / DOWN_AFTER, k.body.half.y),
+            None if t.wick.is_some() => (t.angle, landing::grip_offset(t.angle)),
+            None => (t.angle, Vec2::ZERO),
+        };
+        let mirror = t.spin > 0.0 && t.wick.is_none();
+        if let Ok((mut s, mut tf)) = sprites.get_mut(t.sprite)
+            && let Some((look, tip)) = art.look(t.kind.carry(), if mirror { 180.0 - angle } else { angle })
         {
             s.texture_atlas = look.texture_atlas;
+            if let Some(wick) = t.wick {
+                if t.still < DOWN_AFTER {
+                    offset.y += landing::clear_floor(&crate::creatures::WorldGrid(&sim.world), &art.torch, feet, angle, k.body.pos + offset);
+                }
+                tf.translation = offset.extend(0.01);
+                if let Ok(mut fire) = wicks.get_mut(wick) {
+                    fire.translation = tip.extend(0.0);
+                }
+            }
         }
         if let Some(mut b) = beam {
             b.dir = Vec2::from_angle(t.angle.to_radians());
@@ -332,15 +377,16 @@ fn fly(
             }
             _ => {}
         }
-        // Lying still: down, as if put there.
-        t.still = if speed < STILL { t.still + DT } else { 0.0 };
         if t.still >= DOWN_AFTER {
-            let feet = k.body.pos - Vec2::Y * k.body.half.y;
-            let dir = Vec2::new(if Vec2::from_angle(t.angle.to_radians()).x < 0.0 { -1.0 } else { 1.0 }, 0.08).normalize();
-            if t.kind.carry() == Carry::Torch {
+            let dir = Vec2::from_angle(angle.to_radians());
+            let placed = if t.landing.is_some() {
                 sim.queue(WorldEdit::Ignite { center: CellPos::from_world(feet.x, feet.y - 1.0), radius: TORCH_IGNITES });
-            }
-            place(&mut commands, &settings, &art, &torch_art, t.item, t.kind, feet, dir);
+                PlacedLight { item: t.item, at: k.body.pos + offset, dir, fallen: true }
+            } else {
+                let dir = Vec2::new(if dir.x < 0.0 { -1.0 } else { 1.0 }, 0.08).normalize();
+                PlacedLight { item: t.item, at: feet, dir, fallen: false }
+            };
+            place(&mut commands, &settings, &art, &torch_art, t.kind, placed);
             commands.entity(e).despawn();
         }
     }
@@ -359,9 +405,9 @@ fn put_back(
         return;
     }
     let (Some(items), Some(art), Some(torch_art)) = (items, art, torch_art) else { return };
-    for (item, at, dir) in std::mem::take(&mut pending.0) {
-        if let Some(kind) = throwable(items.def(item).light) {
-            place(&mut commands, &settings, &art, &torch_art, item, kind, at, dir);
+    for placed in std::mem::take(&mut pending.0) {
+        if let Some(kind) = throwable(items.def(placed.item).light) {
+            place(&mut commands, &settings, &art, &torch_art, kind, placed);
         }
     }
 }
@@ -385,7 +431,10 @@ fn pick_up(
     let near = placed
         .iter()
         // Pick up by the handle, independently of where the light originates.
-        .map(|(e, p, torch)| (e, p, p.at + Vec2::Y * if torch { 3.0 } else { 6.0 }))
+        .map(|(e, p, torch)| {
+            let handle = if p.fallen { p.dir * 3.0 } else if torch { Vec2::Y * 3.0 } else { Vec2::Y * 6.0 };
+            (e, p, p.at + handle)
+        })
         .filter(|(_, _, pos)| pos.distance(at) < PICK_NEAR && pos.distance(k.body.pos) < PICK_REACH)
         .min_by(|a, b| a.2.distance(at).total_cmp(&b.2.distance(at)));
     let Some((e, p, pos)) = near else { return };
