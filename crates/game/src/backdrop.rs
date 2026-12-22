@@ -46,17 +46,17 @@ impl Plugin for BackdropPlugin {
     }
 }
 
-/// The surface's layers, far to near: X parallax stays subtle for distant scale,
-/// while Y parallax is higher on nearer hills/meadows (`0.14 .. 0.44`) so the
-/// ground backdrop feels firmly anchored to the terrain instead of bobbing wildly
-/// against the foreground on every jump or hill!
+/// The surface's layers, far to near: X and Y parallax both stay subtle and
+/// calm (`0.01 .. 0.045`) so distant mountains and hills never bob or plunge
+/// aggressively across the screen when jumping or climbing tall structures.
 const PARALLAX: (f32, f32) = (0.01, 0.04);
-const PARALLAX_Y: (f32, f32) = (0.14, 0.44);
+const PARALLAX_Y: (f32, f32) = (0.01, 0.045);
 const FEET_STEP: f32 = 18.0;
-/// The layers (and the far clouds) keep up with the camera only this far
-/// over the ground (cells): higher (up in the sky, on the cloud deck),
-/// they fall away under you.
-const FOLLOW_UP: f32 = 420.0;
+/// The layers (and the far clouds) keep up with the camera up to this height
+/// over the ground (cells), with a smooth knee so high climbs into the sky
+/// islands ease them downward without a sudden snap.
+const FOLLOW_UP: f32 = 480.0;
+const FOLLOW_KNEE: f32 = 120.0;
 
 /// Layer `k` of `n`: its share of the camera's motion across and up and
 /// down, its feet over the ground.
@@ -68,7 +68,7 @@ fn layer_at(k: usize, n: usize) -> (f32, f32, f32) {
 /// The far clouds: their share of the camera's motion, how fast they
 /// drift (cells a second). (How high: their look's `clouds.foot`.)
 const CLOUD_PARALLAX: f32 = 0.008;
-const CLOUD_PARALLAX_Y: f32 = 0.08;
+const CLOUD_PARALLAX_Y: f32 = 0.008;
 /// The sea of clouds: its share of the camera's motion across, and how
 /// much of the way from where you are to its height it seems to lie
 /// (a world with no high air's layers: far, a little); its strip's rows.
@@ -378,8 +378,17 @@ impl Backdrops {
         let (w, h) = (w as f32, h as f32);
         let x = (key.tx as f32 + 0.5) * w + self.scroll(key.part, key.v, key.k, cam);
         let ground = self.ground.unwrap_or(cam.y);
-        // (How far over the ground they keep up with you.)
-        let up = (cam.y - ground).min(FOLLOW_UP);
+        // (How far over the ground they keep up with you, smoothly easing into
+        // the `FOLLOW_UP` cap when climbing up into the sky islands.)
+        let raw_up = cam.y - ground;
+        let up = if raw_up <= FOLLOW_UP - FOLLOW_KNEE {
+            raw_up
+        } else if raw_up >= FOLLOW_UP + FOLLOW_KNEE {
+            FOLLOW_UP
+        } else {
+            let d = raw_up - (FOLLOW_UP - FOLLOW_KNEE);
+            (FOLLOW_UP - FOLLOW_KNEE) + d - d * d / (4.0 * FOLLOW_KNEE)
+        };
         let y = match key.part {
             // Its foot (the layer's base row) a little above the ground; it
             // hardly moves as you climb.
@@ -1038,7 +1047,8 @@ fn picture(
 
 const UG_TILE_PX: usize = 160;
 const UG_TILE_WORLD: f32 = 240.0; // 1.5x world cells per texel for monumental subterranean scale
-const UG_PARALLAX: [f32; 2] = [0.06, 0.15];
+const UG_PARALLAX_X: [f32; 2] = [0.04, 0.10];
+const UG_PARALLAX_Y: [f32; 2] = [0.015, 0.04];
 const UG_Z: [f32; 2] = [-2.86, -2.74];
 const UG_SHADE: [f32; 2] = [0.46, 0.72];
 
@@ -1135,8 +1145,7 @@ fn underground_backdrop(
     let mut want: Vec<UgKey> = Vec::new();
     for b in (0..ug.bands.len()).filter(|&i| ug.weights[i] > 0.0) {
         for layer in 0..2 {
-            let p = UG_PARALLAX[layer];
-            let shift = c * (1.0 - p);
+            let shift = Vec2::new(c.x * (1.0 - UG_PARALLAX_X[layer]), c.y * (1.0 - UG_PARALLAX_Y[layer]));
             let lo = c - half - shift - Vec2::splat(64.0);
             let hi = c + half - shift + Vec2::splat(64.0);
             let tx0 = (lo.x / UG_TILE_WORLD).floor() as i64;
@@ -1217,8 +1226,7 @@ fn underground_backdrop(
     }
 
     for (&key, tile) in &ug.tiles {
-        let p = UG_PARALLAX[key.layer];
-        let shift = c * (1.0 - p);
+        let shift = Vec2::new(c.x * (1.0 - UG_PARALLAX_X[key.layer]), c.y * (1.0 - UG_PARALLAX_Y[key.layer]));
         let wx = (key.tx as f32 + 0.5) * UG_TILE_WORLD + shift.x;
         let wy = (key.ty as f32 + 0.5) * UG_TILE_WORLD + shift.y;
         let shade = UG_SHADE[key.layer];
