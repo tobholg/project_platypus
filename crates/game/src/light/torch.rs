@@ -151,20 +151,29 @@ pub fn load_art(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     commands.insert_resource(TorchArt { image, size, flame: from_centre("flame") });
 }
 
-/// A torch stuck in the ground, its foot at `at`.
-pub fn plant_torch(commands: &mut Commands, at: Vec2, settings: &LightSettings, art: &TorchArt) -> Entity {
-    let centre = Vec2::new(0.0, art.size.y / 2.0 - 1.0);
-    commands
-        .spawn((
-        Name::new("Torch"),
-        PlantedTorch,
+/// Both torches emit light at the wick, with motes rising one cell above it.
+fn torch_fire(settings: &LightSettings) -> impl Bundle {
+    (
         LightSource { color: rgb(settings.torch.color, settings.torch.strength), flicker: 1.0 },
         super::Haze(settings.torch.haze),
-        Flame { at: centre + art.flame + Vec2::Y, ..default() },
-        Transform::from_translation(at.extend(9.0)),
-        Visibility::default(),
-        children![(Sprite::from_image(art.image.clone()), Transform::from_translation(centre.extend(0.0)))],
-    ))
+        Flame::at(Vec2::Y),
+    )
+}
+
+/// A torch stuck in the ground, its foot at `at`. The light solver reads the
+/// root transform, so centre the root on the wick and hang the sprite below it.
+pub fn plant_torch(commands: &mut Commands, at: Vec2, settings: &LightSettings, art: &TorchArt) -> Entity {
+    let centre = Vec2::new(0.0, art.size.y / 2.0 - 1.0);
+    let wick = at + centre + art.flame;
+    commands
+        .spawn((
+            Name::new("Torch"),
+            PlantedTorch,
+            torch_fire(settings),
+            Transform::from_translation(wick.extend(9.0)),
+            Visibility::default(),
+            children![(Sprite::from_image(art.image.clone()), Transform::from_translation((-art.flame).extend(0.0)))],
+        ))
         .id()
 }
 
@@ -255,9 +264,7 @@ pub fn hold(
             e.with_child((
                 Name::new("Held torch's fire"),
                 HeldFlame,
-                LightSource { color: rgb(settings.torch.color, settings.torch.strength), flicker: 1.0 },
-                super::Haze(settings.torch.haze),
-                Flame { at: Vec2::Y, ..default() },
+                torch_fire(&settings),
                 Transform::default(),
                 Visibility::default(),
             ));
@@ -394,5 +401,35 @@ pub fn snuff(
                 hiss(at, &mut sparks);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::ecs::system::RunSystemOnce;
+
+    #[test]
+    fn planted_light_sits_on_the_wick_with_the_sprite_still_grounded() {
+        let mut world = World::new();
+        world.init_resource::<Assets<Image>>();
+        world.run_system_once(load_art).unwrap();
+        let art = world.remove_resource::<TorchArt>().unwrap();
+        let settings = crate::data::load_ron(&crate::data::data_path("lighting.ron")).unwrap();
+        let foot = Vec2::new(41.0, -75.0);
+        let torch = plant_torch(&mut world.commands(), foot, &settings, &art);
+        world.flush();
+
+        let wick = world.get::<Transform>(torch).unwrap().translation.truncate();
+        let sprite = world.get::<Children>(torch).unwrap()[0];
+        let centre = wick + world.get::<Transform>(sprite).unwrap().translation.truncate();
+        assert_eq!(centre, foot + Vec2::Y * (art.size.y / 2.0 - 1.0));
+        assert_eq!(wick, centre + art.flame);
+        assert!(wick.y > foot.y);
+        assert_eq!(world.get::<Flame>(torch).unwrap().at, Vec2::Y);
+        let source = world.get::<LightSource>(torch).unwrap();
+        assert_eq!(source.color, rgb(settings.torch.color, settings.torch.strength));
+        assert_eq!(source.flicker, 1.0);
+        assert_eq!(world.get::<super::super::Haze>(torch).unwrap().0, settings.torch.haze);
     }
 }

@@ -375,7 +375,7 @@ fn pick_up(
     items: Option<Res<Items>>,
     (open, over_ui, dying): (Res<super::InventoryOpen>, Res<crate::dev::PointerOverUi>, Res<crate::death::Dying>),
     mut player: Query<(&Kinematics, &mut super::items::Inventory), With<crate::creatures::player::LocalPlayer>>,
-    placed: Query<(Entity, &PlacedLight, &GlobalTransform)>,
+    placed: Query<(Entity, &PlacedLight, Has<crate::light::PlantedTorch>)>,
     mut sounds: MessageWriter<crate::sound::PlaySound>,
 ) {
     if !mouse.just_pressed(MouseButton::Right) || open.0 || over_ui.0 || dying.0.is_some() {
@@ -384,7 +384,8 @@ fn pick_up(
     let (Some(items), Some(at), Ok((k, mut inv))) = (items, cursor.0, player.single_mut()) else { return };
     let near = placed
         .iter()
-        .map(|(e, p, tf)| (e, p, tf.translation().truncate() + Vec2::Y * 3.0))
+        // Pick up by the handle, independently of where the light originates.
+        .map(|(e, p, torch)| (e, p, p.at + Vec2::Y * if torch { 3.0 } else { 6.0 }))
         .filter(|(_, _, pos)| pos.distance(at) < PICK_NEAR && pos.distance(k.body.pos) < PICK_REACH)
         .min_by(|a, b| a.2.distance(at).total_cmp(&b.2.distance(at)));
     let Some((e, p, pos)) = near else { return };
