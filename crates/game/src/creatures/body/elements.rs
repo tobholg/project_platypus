@@ -682,7 +682,8 @@ pub fn struck(
                 continue;
             }
             let damage = LIGHTNING_DAMAGE * (1.0 - d / LIGHTNING_REACH) * conducts(coated, &coatings);
-            health.harm_by(damage, Harm::Storm, || crate::death::Cause::new("Lightning", "struck"));
+            let dealt = health.harm_by(damage, Harm::Storm, || crate::death::Cause::new("Lightning", "struck"));
+            super::hurt::spell(&mut commands, entity, &health, damage, dealt, Harm::Storm, k.body.pos, Vec2::NEG_Y, false);
             catch_fire(&mut commands, entity, &health, coated, &coatings, 1.0);
         }
     }
@@ -702,7 +703,8 @@ pub fn zapped(mut commands: Commands, mut zaps: MessageReader<crate::fx::Zapped>
                 continue;
             }
             let damage = ZAP_DAMAGE * (1.0 - d / ZAP_REACH) * conducts(coated, &coatings);
-            health.harm_by(damage, Harm::Storm, || crate::death::Cause::new("A wand's lightning", "shocked"));
+            let dealt = health.harm_by(damage, Harm::Storm, || crate::death::Cause::new("A wand's lightning", "shocked"));
+            super::hurt::spell(&mut commands, entity, &health, damage, dealt, Harm::Storm, k.body.pos, Vec2::NEG_Y, false);
             catch_fire(&mut commands, entity, &health, coated, &coatings, 0.6);
         }
     }
@@ -737,6 +739,8 @@ pub fn catch_fire(commands: &mut Commands, entity: Entity, health: &crate::creat
     });
 }
 
+pub(crate) type BodySprites = Or<(With<CreatureSprite>, With<super::animation::ArmSprite>, With<super::legs::LimbLayer>)>;
+
 type Statuses<'a> = (&'a Children, Option<&'a Burning>, Option<&'a Coated>, Option<&'a Chilled>, Option<&'a mut crate::creatures::body::hurt::Hurt>);
 
 /// Just hit: a red flash. Otherwise burning creatures flicker orange; what
@@ -745,23 +749,25 @@ type Statuses<'a> = (&'a Children, Option<&'a Burning>, Option<&'a Coated>, Opti
 /// throbbing, glinting).
 pub fn tint(
     time: Res<Time>,
+    real: Res<Time<Real>>,
     coatings: Res<Coatings>,
     mut creatures: Query<Statuses>,
-    mut sprites: Query<&mut Sprite, With<CreatureSprite>>,
+    mut sprites: Query<&mut Sprite, BodySprites>,
 ) {
     let t = time.elapsed_secs();
     for (children, burning, coated, chilled, hurt) in &mut creatures {
         let dt = time.delta_secs();
-        let (flash, glow, pulse) = hurt.map_or((false, None, None), |mut h| {
-            h.flash = (h.flash - dt).max(0.0);
+        let (flash, glow, pulse) = hurt.map_or((None, None, None), |mut h| {
+            // A brief hitstop should not stretch the white contact frame.
+            let flash = h.flash_color(real.delta_secs());
             h.glow = (h.glow - dt).max(0.0);
             h.pulse = (h.pulse - dt).max(0.0);
             let glow = (h.glow > 0.0).then_some((h.glow_color, h.glow / crate::creatures::body::hurt::GLOW));
             let pulse = (h.pulse > 0.0).then_some((h.pulse_color, (h.pulse / crate::creatures::body::hurt::PULSE_FADE).min(1.0)));
-            (h.flash > 0.0, glow, pulse)
+            (flash, glow, pulse)
         });
-        let color = if flash {
-            Color::srgb(1.0, 0.3, 0.28)
+        let color = if let Some(flash) = flash {
+            flash
         } else if let Some(((r, g, b), f)) = glow {
             // (Drank it: its colour, fading.)
             Color::WHITE.mix(&Color::srgb_u8(r, g, b), 0.75 * f)

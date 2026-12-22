@@ -155,20 +155,33 @@ pub fn wound(mut commands: Commands, mut felt: MessageReader<crate::combat::Felt
             continue;
         }
         let max = limb_max(limb, health.max, &anim.def);
+        // HP loss stays the same. Edges cut flesh, clubs break bones,
+        // and a point generally leaves a hole with the limb still attached.
+        use crate::creatures::Harm;
+        let bone = anim.def.kind.as_deref() == Some("undead");
+        let leverage = match f.harm {
+            Harm::Slash if !bone => 1.25,
+            Harm::Blunt if bone => 1.45,
+            Harm::Slash => 1.0,
+            Harm::Pierce => 0.24,
+            Harm::Blunt => 0.56,
+            _ => continue,
+        };
+        let trauma = f.dealt * leverage * if health.hp <= 0.0 || f.crit { 1.35 } else { 1.0 };
         let took = match wounds {
             Some(mut w) => match w.0.iter_mut().find(|(l, _)| *l == limb) {
                 Some((_, t)) => {
-                    *t += f.dealt;
+                    *t += trauma;
                     *t
                 }
                 None => {
-                    w.0.push((limb, f.dealt));
-                    f.dealt
+                    w.0.push((limb, trauma));
+                    trauma
                 }
             },
             None => {
-                commands.entity(f.target).insert(Wounds(vec![(limb, f.dealt)]));
-                f.dealt
+                commands.entity(f.target).insert(Wounds(vec![(limb, trauma)]));
+                trauma
             }
         };
         // (Its head maybe not, even then: `behead`, a roll each blow.)

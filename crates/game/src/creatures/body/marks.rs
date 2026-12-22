@@ -108,10 +108,12 @@ impl Marks {
 pub fn mark(
     mut commands: Commands,
     mut felt: MessageReader<crate::combat::Felt>,
+    mut spells: MessageReader<super::hurt::SpellImpact>,
     mut masks: ResMut<super::wounds::LayerMasks>,
     mut q: Query<(&Kinematics, &super::animation::Animator, &crate::creatures::Health, Option<&mut Marks>, Option<&super::parts::Severed>)>,
 ) {
-    for f in felt.read() {
+    let direct = spells.read().filter(|event| !event.continuous).map(|event| &event.hit);
+    for f in felt.read().chain(direct) {
         if f.dealt <= 0.0 {
             continue;
         }

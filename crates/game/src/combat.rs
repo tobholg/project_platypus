@@ -1922,7 +1922,7 @@ fn apply_hits(
     for h in hits.read() {
         let attacker_x = h.by.and_then(|a| (a != h.target).then(|| q.get(a).ok().map(|(ak, ..)| ak.body.pos.x)).flatten());
         let Ok((mut k, mut health, sturdy, _, inv, player)) = q.get_mut(h.target) else { continue };
-        if inv.is_some_and(|i| i.left > 0.0) || graced.contains(&h.target) {
+        if health.hp <= 0.0 || inv.is_some_and(|i| i.left > 0.0) || graced.contains(&h.target) {
             continue;
         }
         // (Scaled by what it struck: a leg takes less, a weak spot more; on
@@ -1998,14 +1998,12 @@ fn apply_hits(
             continue;
         }
         let dealt = health.harm_by(damage, h.harm, || crate::death::blamed(&who, h.by, h.at, h.harm));
-        // (Most of a blow stopped (bone, a shell, iron, a spirit): it
-        // glances off, with a tink, so it's plain this is the wrong tool.)
-        if !player && damage > 1.0 && dealt < damage * GLANCE && matches!(h.harm, crate::creatures::Harm::Slash | crate::creatures::Harm::Pierce | crate::creatures::Harm::Blunt) {
-            sparks.emit(&GLANCED, GLANCED.count as usize, h.at, -h.dir, Vec2::ZERO);
-            sounds.write(crate::sound::PlaySound::at("glance", h.at).volume(0.6));
-        }
         let reaction = crate::creatures::body::hurt::reaction(damage, dealt);
         felt.write(Felt { target: h.target, meant: damage, dealt, share: dealt / health.max.max(1.0), harm: h.harm, at: h.at, dir: h.dir, weight: h.weight, crit: h.crit });
+        if !player && dealt <= 0.0 && guarded.is_none() {
+            continue;
+        }
+        let resisted = reaction == crate::creatures::body::hurt::Reaction::Resisted;
         // (A creature takes a share of a blow's push, and no more than so
         // much: a longsword's cleave shoves a skeleton back a few steps, not
         // across the cave. The player takes it all.)
@@ -2035,6 +2033,9 @@ fn apply_hits(
                 graced.insert(h.target);
             }
         }
+        if resisted && !player && !lethal {
+            knock *= 0.65;
+        }
         if lethal {
             knock = (knock * DEATH_KNOCK + Vec2::Y * (DEATH_LIFT + knock.length() * 0.12)) / heft.max(1.0);
             stun = stun.max(0.5);
@@ -2052,7 +2053,7 @@ fn apply_hits(
         // slashing sturdy enemies (zombies, armored skeletons) always creates
         // palpable fighting separation instead of zero-pixel statue hits!
         if !player && !lethal && guarded.is_none() && h.knock.length_squared() > 1.0 {
-            let min_push = 96.0 / heft.sqrt().max(1.0);
+            let min_push = (if resisted { 60.0 } else { 96.0 }) / heft.sqrt().max(1.0);
             if knock.x.abs() < min_push {
                 let dir_x = if h.knock.x.abs() > 0.1 { h.knock.x.signum() } else { h.dir.x.signum() };
                 knock.x = dir_x * min_push;
@@ -2074,19 +2075,10 @@ fn apply_hits(
         } else {
             k.body.vel += knock;
         }
-        // Sparks where it struck: bright off flesh, dull off what shrugs it
-        // off (and a shorter stop); what drank it glows instead (`hurt`).
-        use crate::creatures::body::hurt::Reaction;
-        let (e, stop_by) = match reaction {
-            Reaction::Hurt => (Some(&weapons.file.hit), 1.0),
-            Reaction::Resisted => (None, 0.5),
-            Reaction::Absorbed => (None, 0.3),
-        };
-        let heavier = if h.crit { 1.6 } else { 1.0 };
-        if let Some(e) = e {
-            let n = if h.crit { e.count as usize * 3 } else { e.count as usize };
-            sparks.emit(e, n, h.at, -h.dir, Vec2::ZERO);
-        }
+        // Material response and sound are emitted once by hurt::react.
+        let stop_by = if resisted { 0.5 } else { 1.0 };
+        let finisher = lethal && h.weight >= 1.0 && matches!(h.harm, crate::creatures::Harm::Slash | crate::creatures::Harm::Blunt);
+        let heavier = if h.crit { 1.6 } else if finisher { 1.38 } else { 1.0 };
         stop.hit(STOP * (0.7 + 0.3 * h.weight).min(2.0) * heavier * stop_by);
         trauma.0 = (trauma.0 + 0.12 * stop_by).min(1.0);
     }
@@ -2318,20 +2310,3 @@ fn draw(
         }
     }
 }
-
-/// A blow that gets less than this share of itself through glances off.
-const GLANCE: f32 = 0.4;
-
-/// A blow glancing off: pale sparks skittering back.
-static GLANCED: std::sync::LazyLock<crate::magic::runes::Emitter> = std::sync::LazyLock::new(|| crate::magic::runes::Emitter {
-    count: 7.0,
-    life: (0.08, 0.2),
-    colors: vec![(255, 255, 240), (220, 220, 210), (180, 180, 170)],
-    speed: 90.0,
-    spread: 0.9,
-    gravity: 200.0,
-    drag: 3.0,
-    size: 1.0,
-    jitter: 0.0,
-    glow: true,
-});

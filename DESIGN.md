@@ -977,9 +977,15 @@ twin, so the model can make, render and check what a person can.
 - **Wounds that show**: under half health it drips its own blood (ichor,
   ectoplasm, sparks); under a quarter it staggers, slows, breathes hard.
   (No darkening: decided 2026-10-01.)
-- **Three distinct hits**: hurt (flash, blood); resisted (dull sparks, a
-  clang, no flash, no blood); absorbed ("it drank that": a glow, the drip
-  stops). Damage numbers stay an option.
+- **Every damaging blow reads across the body.** A warm catch of light
+  fades through crimson on skin, armour and moving limbs together. A
+  glancing wound gives a softer flash. A complete block gives sparks alone.
+  Absorption glows in the element's colour and the dripping stops. A steady
+  beam pulses after first contact. Damage numbers stay optional.
+- **The material tells the rest.** A blade throws blood along the cut,
+  bone splinters under a club and a spent arrow can skip off plate. Fire
+  leaves a charred body, frost scatters ice and a spirit folds inward.
+  A heap that can rise keeps its pulse until the last wisp escapes.
 - All from what every creature's data already has (size, blood, maximum
   health, its profile): no per-creature work.
 - As built (`moves`, 2026-10-01): the three told apart by what got

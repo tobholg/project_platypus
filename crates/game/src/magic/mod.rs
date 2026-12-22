@@ -343,14 +343,14 @@ impl Plugin for MagicPlugin {
             // and a blade swung this tick meets what's on its way in first:
             // `combat::swing` cuts a spit out of the air a plunge closes on.
             // Unordered, the plunge sometimes moved onto it and was struck.)
-            .add_systems(FixedUpdate, (recharge, request, fire, void::stasis, field::age, field::mark, fly.before(crate::creatures::move_creatures), void::act, well::channel, conjure::hold, brush::keep, brush::flare).chain().in_set(TickSet::Bodies).before(crate::creatures::body::hurt::notice))
+            .add_systems(FixedUpdate, (recharge, request, fire, void::stasis, field::age, field::mark, fly.before(crate::creatures::move_creatures), void::act, well::channel, conjure::hold, brush::keep, brush::flare).chain().in_set(TickSet::Bodies).before(crate::creatures::body::hurt::spells))
             // (What hunts stops at a painted wall of fire: after brains have
             // their say, before bodies move.)
             .add_systems(FixedUpdate, brush::wary.after(crate::creatures::brain::BrainSet).before(crate::creatures::move_creatures))
             // (A repulsor throws back what moved into it; what's loose in an
             // updraft rises, and what's in a slow field waits, before the
             // cells step; what flew there, after.)
-            .add_systems(FixedUpdate, field::repel.in_set(TickSet::Bodies).after(crate::creatures::move_creatures).before(crate::creatures::body::hurt::notice))
+            .add_systems(FixedUpdate, field::repel.in_set(TickSet::Bodies).after(crate::creatures::move_creatures).before(crate::creatures::body::hurt::spells))
             .add_systems(FixedUpdate, field::cells.in_set(TickSet::Cells).before(crate::world::step_cells))
             .add_systems(FixedUpdate, field::motes.in_set(TickSet::Cells).after(crate::world::step_cells))
             .add_systems(
@@ -591,8 +591,9 @@ fn fire(
                     if e == f.caster || d.length() > reach || d.normalize_or_zero().dot(f.dir) < (spread * 1.5 + 0.1).cos() {
                         continue;
                     }
-                    h.harm(STREAM_DAMAGE, cast.harm);
-                    k.body.vel += f.dir * 9.0;
+                    let dealt = h.harm(STREAM_DAMAGE, cast.harm);
+                    crate::creatures::body::hurt::spell(&mut commands, e, &h, STREAM_DAMAGE, dealt, cast.harm, k.body.pos - f.dir * k.body.half.x, f.dir, true);
+                    if dealt > 0.0 { k.body.vel += f.dir * 9.0; }
                     if rng.chance(STREAM_CATCH) {
                         catch_fire(&mut commands, e, &h, coated, &coatings, 0.35);
                     }
@@ -947,8 +948,9 @@ fn land(commands: &mut Commands, world: &mut World, coatings: &Coatings, bodies:
                 if let Some(e) = hit
                     && let Ok((_, mut k, mut h, ..)) = bodies.get_mut(e)
                 {
-                    h.harm(d, cast.harm);
-                    if !beam {
+                    let dealt = h.harm(d, cast.harm);
+                    crate::creatures::body::hurt::spell(commands, e, &h, d, dealt, cast.harm, at, dir, beam);
+                    if !beam && dealt > 0.0 {
                         let k = &mut *k;
                         k.loco.knock(&mut k.body, (dir + Vec2::new(0.0, 0.5)).normalize() * d * 7.5, 0.2);
                     }
@@ -1007,7 +1009,11 @@ fn land(commands: &mut Commands, world: &mut World, coatings: &Coatings, bodies:
                             if cold >= 0.35 {
                                 commands.entity(e).remove::<crate::creatures::body::elements::Burning>();
                             }
-                            h.harm(FROST_BITE * cold, cast.harm);
+                            let dealt = h.harm(FROST_BITE * cold, cast.harm);
+                            // The direct payload already showed this target's impact.
+                            if Some(e) != hit || !cast.payloads.iter().any(|p| matches!(p, Payload::Damage(_))) {
+                                crate::creatures::body::hurt::spell(commands, e, &h, FROST_BITE * cold, dealt, cast.harm, k.body.pos, (k.body.pos - at).normalize_or(dir), beam);
+                            }
                         }
                     }
                 }

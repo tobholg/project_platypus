@@ -22,7 +22,7 @@ pub struct SpinePlugin;
 
 impl Plugin for SpinePlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Pieces>().add_systems(Update, (grow, follow).chain().after(super::animation::animate));
+        app.init_resource::<Pieces>().add_systems(Update, (grow, follow).chain().after(super::animation::animate).after(super::elements::tint));
     }
 }
 
@@ -421,7 +421,9 @@ fn follow(
             for (part, (wide, long, c, z)) in [(line, (w + 2.0, len + 1.0, rgb(outline), -0.05)), (fill, (w, len, rgb(shade), -0.04))] {
                 if let Ok((mut sprite, mut stf, _)) = parts.get_mut(part) {
                     sprite.custom_size = Some(Vec2::new(long, wide));
-                    sprite.color = c.mix(&color, 0.0);
+                    let base = c.to_linear();
+                    let tint = color.to_linear();
+                    sprite.color = Color::linear_rgba(base.red * tint.red, base.green * tint.green, base.blue * tint.blue, base.alpha * tint.alpha);
                     stf.translation = mid.extend(z);
                     stf.rotation = Quat::from_rotation_z(angle);
                     stf.scale = Vec3::ONE;

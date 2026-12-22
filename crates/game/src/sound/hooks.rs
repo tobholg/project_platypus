@@ -14,7 +14,7 @@ pub struct HooksPlugin;
 
 impl Plugin for HooksPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, (hits, hurts, deaths, steps, landings, world_sounds, casts, crafts).before(super::play));
+        app.add_systems(Update, (hurts, deaths, steps, landings, world_sounds, casts, crafts).before(super::play));
     }
 }
 
@@ -39,31 +39,9 @@ pub fn underfoot(world: &World, p: CellPos) -> Option<&'static str> {
     })
 }
 
-/// Every blow lands with a sound where it struck: the same sound for all
-/// (the one `PLATYPUS_HIT` picks), a heavy one (a longsword's, a crit)
-/// lower and louder.
-/// A hit heard as it landed: flesh (deeper the more of it it took), a clang
-/// off what shrugs it off, a draught for what drank it.
-fn hits(mut felt: MessageReader<crate::combat::Felt>, mut out: MessageWriter<PlaySound>) {
-    use crate::creatures::body::hurt::{Reaction, reaction};
-    for h in felt.read() {
-        let loud = (0.6 + h.weight * 0.3).min(1.3) * if h.crit { 1.3 } else { 1.0 };
-        let sound = match reaction(h.meant, h.dealt) {
-            Reaction::Hurt => {
-                // (A big share of it lower: a third of its health, ~0.8.)
-                let pitch = (1.12 - h.share * 0.9).clamp(0.72, 1.12) * if h.crit { 0.9 } else { 1.0 };
-                PlaySound::at(hit_name(), h.at).volume(loud).pitch(pitch)
-            }
-            Reaction::Resisted => PlaySound::at("clang", h.at).volume(loud * 0.8),
-            Reaction::Absorbed => PlaySound::at("drink", h.at).volume(0.7).pitch(0.8),
-        };
-        out.write(sound);
-    }
-}
-
 /// Which "hit" a blow plays: `PLATYPUS_HIT`=b, c, … for the other takes
 /// in sounds.ron (`hit_b`, …; to compare by ear), `old` for the first.
-fn hit_name() -> &'static str {
+pub(crate) fn hit_name() -> &'static str {
     static NAME: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
     NAME.get_or_init(|| match std::env::var("PLATYPUS_HIT") {
         Ok(v) if !v.is_empty() => Box::leak(format!("hit_{v}").into_boxed_str()),

@@ -53,7 +53,7 @@ impl Plugin for LegsPlugin {
             // (The bestiary's stage view: canvases may draw for it.)
             .init_resource::<crate::canvas::StageView>()
             .init_resource::<BodyArt>()
-            .add_systems(Update, (turn_over, grow_legs, aims, walk, turrets, parts, footfalls, draw).chain().after(crate::creatures::body::animation::animate).after(TransformSystems::Propagate));
+            .add_systems(Update, (turn_over, grow_legs, aims, walk, turrets, parts, footfalls, draw).chain().after(crate::creatures::body::animation::animate).after(super::elements::tint).after(TransformSystems::Propagate));
     }
 }
 
@@ -2653,7 +2653,7 @@ struct Layer {
 }
 
 #[derive(Component)]
-struct LimbLayer;
+pub(crate) struct LimbLayer;
 
 /// The limb images' sprites.
 type LayerSprites<'w, 's> = Query<'w, 's, (&'static mut Sprite, &'static mut Transform), (With<LimbLayer>, Without<crate::canvas::CanvasSprite>)>;

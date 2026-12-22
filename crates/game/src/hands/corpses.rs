@@ -405,7 +405,7 @@ fn lay_out(
             def.colors[def.colors.len() / 2]
         });
         // (Blown apart: a burst of its blood all round.)
-        if d.gib.is_some()
+        if d.gib.is_some() && d.fatal != Some(crate::creatures::Harm::Frost)
             && let Some(m) = sim.world.materials().id(&d.def.blood)
         {
             gore.push((d.body.pos, m, crate::creatures::body::hurt::sheds(sim.world.materials(), m, d.def.bleeds)));

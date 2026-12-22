@@ -701,24 +701,11 @@ fn draw(
 }
 
 /// Dead: it comes apart in mist, and leaves its chains.
-fn on_death(mut commands: Commands, mut died: MessageReader<Died>, items: Option<Res<crate::hands::items::Items>>, mut sparks: ResMut<crate::vfx::Sparks>, mut sounds: MessageWriter<crate::sound::PlaySound>) {
+fn on_death(mut commands: Commands, mut died: MessageReader<Died>, items: Option<Res<crate::hands::items::Items>>, mut sounds: MessageWriter<crate::sound::PlaySound>) {
     for d in died.read() {
         if d.kind != "chain_wraith" {
             continue;
         }
-        let mist = crate::magic::runes::Emitter {
-            count: 0.0,
-            life: (0.5, 1.4),
-            colors: vec![(220, 236, 255), (140, 170, 210), (70, 84, 120)],
-            speed: 60.0,
-            spread: std::f32::consts::PI,
-            gravity: -30.0,
-            drag: 1.5,
-            size: 1.6,
-            jitter: 10.0,
-            glow: true,
-        };
-        sparks.emit(&mist, 160, d.body.pos, Vec2::Y, Vec2::ZERO);
         sounds.write(crate::sound::PlaySound::at("clank", d.body.pos).pitch(0.45));
         if let Some(items) = items.as_ref()
             && let Some(id) = items.id("wraith_chain")

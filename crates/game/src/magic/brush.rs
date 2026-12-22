@@ -493,7 +493,8 @@ pub fn flare(
             sounds.write(crate::sound::PlaySound::at("ignite", at).volume(0.85).pitch(0.95));
             continue;
         }
-        h.harm_by(FLARE_HIT, crate::creatures::Harm::Fire, || crate::death::Cause::new("A wall of fire", "burned"));
+        let dealt = h.harm_by(FLARE_HIT, crate::creatures::Harm::Fire, || crate::death::Cause::new("A wall of fire", "burned"));
+        crate::creatures::body::hurt::spell(&mut commands, e, &h, FLARE_HIT, dealt, crate::creatures::Harm::Fire, at, Vec2::Y, false);
         crate::creatures::body::elements::catch_fire(&mut commands, e, &h, coated, &coatings, 0.6);
         // Thrown back out the way it came in, as light as it is.
         let away = (k.body.pos.x - at.x).signum();

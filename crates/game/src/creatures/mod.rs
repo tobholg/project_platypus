@@ -40,13 +40,14 @@ impl Plugin for CreaturesPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<Landed>()
             .add_message::<body::hurt::Reacted>()
+            .add_message::<body::hurt::SpellImpact>()
             .add_message::<Took>()
             .add_message::<AirJumped>()
             .add_message::<Died>()
             .add_message::<Rocketed>()
             .add_plugins((def::CreaturePlugin, brain::BrainPlugin, spawn::SpawnPlugin, body::animation::AnimationPlugin, factions::FactionsPlugin))
             .add_plugins((player::PlayerPlugin, brain::ai::AiPlugin, brain::critters::CrittersPlugin, brain::hunter::HunterPlugin, body::legs::LegsPlugin, body::spine::SpinePlugin, swim::SwimPlugin, custom::CustomPlugin, brain::villager::VillagerPlugin, moves::MovesPlugin, brain::way::WayPlugin, body::sight::SightPlugin))
-            .add_systems(FixedUpdate, (move_creatures, fall_damage, body::elements::expose, tick_heart_pool, crate::combat::guard, body::hurt::notice, nature::regenerate, tally, crate::observe::observe, body::rise::crush, body::rise::collapse, body::rise::shatter, deaths, body::rise::stand).chain().in_set(TickSet::Bodies))
+            .add_systems(FixedUpdate, (move_creatures, fall_damage, body::elements::expose, tick_heart_pool, crate::combat::guard, body::hurt::spells, body::hurt::notice, nature::regenerate, tally, crate::observe::observe, body::rise::crush, body::rise::collapse, body::rise::shatter, deaths, body::rise::stand).chain().in_set(TickSet::Bodies))
             .insert_resource(body::elements::Coatings::load())
             .init_resource::<PlayerDeaths>()
             .init_resource::<StableIds>()
@@ -55,9 +56,9 @@ impl Plugin for CreaturesPlugin {
             // What a grab holds stays in its grip.
             .add_systems(FixedUpdate, moves::pin.after(move_creatures).before(deaths).in_set(TickSet::Bodies))
             .add_systems(FixedUpdate, moves::struggle.before(moves::pin).after(move_creatures).in_set(TickSet::Bodies))
-            .add_systems(Update, (body::elements::tint, body::elements::blaze, body::elements::reload_coatings, body::hurt::watch, body::hurt::float, body::signs::watch, body::signs::show, invuln_blink))
+            .add_systems(Update, (body::elements::tint, body::elements::blaze, body::elements::reload_coatings, body::hurt::watch, body::hurt::float, body::signs::watch, body::signs::show, invuln_blink.after(body::elements::tint)))
             // Hits as they landed, shown (`hurt`); the badly hurt drip and falter.
-            .add_systems(FixedUpdate, (body::hurt::react, body::hurt::wounded).chain().after(crate::combat::Hits))
+            .add_systems(FixedUpdate, (body::hurt::react, body::hurt::finish, body::hurt::wounded).chain().after(crate::combat::Hits))
             // Blows on limbs wear them down and cut them off (`wounds`).
             .add_message::<body::wounds::Cut>()
             .init_resource::<body::wounds::LayerMasks>()
@@ -354,6 +355,8 @@ pub struct Health {
     /// What it's taken since the last tick's `tally`, by kind (`Harm as
     /// usize`): what was meant, and what got through (below 0: drunk in).
     pub took: [(f32, f32); 11],
+    /// The blow that crossed zero survives tally clearing the per-tick totals.
+    pub fatal: Option<Harm>,
     /// It keeps what hurt it lately (`recent`, for the death screen: the
     /// player's).
     pub records: bool,
@@ -417,7 +420,7 @@ impl Ward {
 
 impl Health {
     pub fn new(max: f32) -> Health {
-        Health { hp: max, max, ward: Ward::default(), nature: Nature::default(), felt: 0, took: [(0.0, 0.0); 11], records: false, recent: Vec::new(), hearts: None }
+        Health { hp: max, max, ward: Ward::default(), nature: Nature::default(), felt: 0, fatal: None, took: [(0.0, 0.0); 11], records: false, recent: Vec::new(), hearts: None }
     }
 
     /// How readily it catches fire: its kind's (`Nature::kindle`), less as
@@ -546,6 +549,9 @@ impl Health {
             return self.hurt_hearts(amount, kind, m);
         }
         let got = amount * self.ward.through(kind) * m;
+        if self.hp > 0.0 {
+            self.fatal = (got >= self.hp).then_some(kind);
+        }
         self.hp -= got;
         let t = &mut self.took[kind as usize];
         t.0 += amount;
@@ -1636,6 +1642,8 @@ pub struct Died {
     pub rising: Option<body::rise::RiseDef>,
     /// How many times it had got up already (`RiseDef::times`).
     pub risen: u32,
+    /// What killed this creature, if known.
+    pub fatal: Option<Harm>,
     /// Burnt away (a body that got up, set alight): it lies charred.
     pub charred: bool,
     /// The player's own body: dressed as it was, holding nothing (what it
@@ -1747,10 +1755,13 @@ pub(crate) fn deaths(
             let cut = severed.get(entity).ok();
             let limbs = parts.get(entity).map(|p| p.limbs().into_iter().filter(|l| l.limb.is_none_or(|x| !cut.is_some_and(|c| c.has(x)))).collect()).unwrap_or_default();
             let mut lost = cut.map(|c| c.0.clone()).unwrap_or_default();
-            let gib = gibbed.get(entity).ok().map(|g| g.0);
+            let fatal = if is_player { None } else { h.fatal };
+            let shatter = fatal == Some(Harm::Frost);
+            let gib = gibbed.get(entity).ok().map(|g| g.0)
+                .or_else(|| shatter.then_some(Vec2::Y * 38.0));
             // The player dies as it was killed: burnt, charred; a blade's
             // blow well past dead, its head off; a heavy one, an arm.
-            let mut charred = false;
+            let mut charred = fatal == Some(Harm::Fire);
             if is_player
                 && gib.is_none()
                 && let Some(last) = h.recent.iter().rev().find(|r| r.dealt > 0.0)
@@ -1770,9 +1781,10 @@ pub(crate) fn deaths(
                     cuts.write(body::wounds::Cut { target: entity, limb, dir: Vec2::new(-k.loco.facing, 0.6) });
                 }
             }
-            died.write(Died { kind, def: anim.def.clone(), body: k.body, facing: k.loco.facing, sprite, worn, spin, rising: None, risen: 0, charred, empty: is_player, limbs, severed: lost, lineage: lineage_of(lineages.get(entity).ok()), marks: wounds.get(entity).map(|m| m.list.clone()).unwrap_or_default(), gib });
+            died.write(Died { kind, def: anim.def.clone(), body: k.body, facing: k.loco.facing, sprite, worn, spin, rising: None, risen: 0, fatal, charred, empty: is_player, limbs, severed: lost, lineage: lineage_of(lineages.get(entity).ok()), marks: wounds.get(entity).map(|m| m.list.clone()).unwrap_or_default(), gib });
         }
-        if let Some(&body::hurt::Bleeds(blood, much)) = bleeds {
+        if let Some(&body::hurt::Bleeds(blood, much)) = bleeds
+            && (is_player || !matches!(h.fatal, Some(Harm::Fire | Harm::Frost)) || sim.world.materials().phys(blood).corrosive > 0 || sim.world.materials().phys(blood).hot) {
             // A burst of real blood cells: they fly, land, run and pool.
             sim.world.splash([k.body.pos.x, k.body.pos.y], blood, (body::hurt::DEATH_BLOOD as f32 * much) as usize, 3.9);
         }
@@ -1913,7 +1925,7 @@ fn tick_heart_pool(
 /// invulnerability frames so the player immediately feels their safe window.
 fn invuln_blink(
     player: Query<(&Health, &Children), With<player::LocalPlayer>>,
-    mut sprites: Query<&mut Sprite, With<body::animation::CreatureSprite>>,
+    mut sprites: Query<&mut Sprite, body::elements::BodySprites>,
 ) {
     let Ok((h, children)) = player.single() else { return };
     let inv = h.hearts.as_ref().map_or(0.0, |p| p.invuln);

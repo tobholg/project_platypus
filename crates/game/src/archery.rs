@@ -276,7 +276,7 @@ pub(crate) fn spawn_arrow(commands: &mut Commands, weapons: &Weapons, at: Vec2, 
     ));
 }
 
-type Target<'a> = (Entity, &'a Kinematics, Option<&'a Team>, Option<&'a Animator>, Has<Invulnerable>, Option<&'a crate::creatures::body::parts::Parts>);
+type Target<'a> = (Entity, &'a Kinematics, &'a Health, Option<&'a Team>, Option<&'a Animator>, Has<Invulnerable>, Option<&'a crate::creatures::body::parts::Parts>);
 
 /// Arrows fly a cell at a time: fall, catch fire, wade, stick, strike.
 #[allow(clippy::too_many_arguments)]
@@ -286,7 +286,7 @@ fn fly(
     mut sim: ResMut<SimWorld>,
     mut hits: MessageWriter<Hit>,
     mut arrows: Query<(Entity, &mut Arrow, &mut Transform)>,
-    targets: Query<Target, With<Health>>,
+    targets: Query<Target>,
     factions: Query<&crate::creatures::factions::Faction>,
     mut guards: Query<(&mut crate::gear::shield::Guard, &mut Stamina, &crate::gear::Equipment)>,
     items: Option<Res<Items>>,
@@ -419,7 +419,7 @@ fn fly(
                 commands.entity(e).despawn();
                 break 'flight;
             }
-            for (te, tk, tteam, anim, safe, parts) in &targets {
+            for (te, tk, health, tteam, anim, safe, parts) in &targets {
                 // (One fallen out of a body strikes nothing on its way down.)
                 // (Not who shot it, unless it came back at them.)
                 if (te == a.shooter && !a.back) || safe || a.damage <= 0.0 {
@@ -503,6 +503,15 @@ fn fly(
                 hits.write(Hit { by: Some(a.shooter), target: te, damage: a.damage, harm: crate::creatures::Harm::Pierce, knock: push, stun: a.stun, at: tip, dir, weight: a.damage / 12.0, crit: a.crit });
                 if a.burning > 0.0 {
                     sim.world.apply_edit(&WorldEdit::Ignite { center: p, radius: 1 });
+                }
+                // The hit above pays the damage once. Spent shafts skip off
+                // plate if at least half the point was stopped.
+                let pierce = crate::creatures::Harm::Pierce;
+                if !a.crit && health.hearts.is_none() && health.ward.armor >= crate::creatures::ARMOR_HALF
+                    && health.ward.through(pierce) * health.nature.of(pierce) <= 0.5 {
+                    a.vel = Vec2::new(-dir.x * 70.0, 52.0);
+                    a.damage = 0.0;
+                    break 'flight;
                 }
                 // It stays in it: its head in where it struck (out of sight),
                 // the shaft standing out of the wound.

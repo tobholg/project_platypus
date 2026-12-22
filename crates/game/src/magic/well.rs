@@ -346,7 +346,7 @@ pub fn channel(mut commands: Commands, mut sim: ResMut<SimWorld>, mut wells: Que
             // Force is the caster's: it goes where the hand does.
             well.pos = well.origin;
             well.vel = Vec2::ZERO;
-            force(world, well, &mut bodies, &mut sparks);
+            force(&mut commands, world, well, &mut bodies, &mut sparks);
             continue;
         }
 
@@ -496,7 +496,8 @@ pub fn channel(mut commands: Commands, mut sim: ResMut<SimWorld>, mut wells: Que
                     .filter(|f| f.pos.cmpge(lo).all() && f.pos.cmple(hi).all())
                     .map(|f| (f.vel - k.body.vel).length())
                     .sum();
-                h.harm_by(hits * GRIND, crate::creatures::Harm::Blunt, || crate::death::Cause::new("A gravity well", "ground up"));
+                let dealt = h.harm_by(hits * GRIND, crate::creatures::Harm::Blunt, || crate::death::Cause::new("A gravity well", "ground up"));
+                crate::creatures::body::hurt::spell(&mut commands, b, &h, hits * GRIND, dealt, crate::creatures::Harm::Blunt, k.body.pos, k.body.vel, true);
             }
         }
         // (Bodies gone from the world are gone from its hold.)
@@ -534,7 +535,7 @@ fn in_cone(well: &Well, at: Vec2) -> Option<f32> {
 }
 
 /// Force, push or pull, for a tick.
-fn force(world: &mut platypus_sim::World, well: &mut Well, bodies: &mut Bodies, sparks: &mut Sparks) {
+fn force(commands: &mut Commands, world: &mut platypus_sim::World, well: &mut Well, bodies: &mut Bodies, sparks: &mut Sparks) {
     let (origin, reach) = (well.origin, well.reach);
     let sign = if well.mode == Mode::Push { 1.0 } else { -1.0 };
     let mats = world.materials().clone();
@@ -658,7 +659,8 @@ fn force(world: &mut platypus_sim::World, well: &mut Well, bodies: &mut Bodies, 
         // The blow itself hurts, by how hard it changed its course (so the
         // first of a held push hurts, not every tick of it).
         if let Some(mut h) = health {
-            h.harm_by(kick * FORCE_HIT, crate::creatures::Harm::Blunt, || crate::death::Cause::new("A force blast", "thrown"));
+            let dealt = h.harm_by(kick * FORCE_HIT, crate::creatures::Harm::Blunt, || crate::death::Cause::new("A force blast", "thrown"));
+            crate::creatures::body::hurt::spell(commands, b, &h, kick * FORCE_HIT, dealt, crate::creatures::Harm::Blunt, k.body.pos, dir, true);
         }
     }
     // Motes rushing out along the cone, or in toward the hand.

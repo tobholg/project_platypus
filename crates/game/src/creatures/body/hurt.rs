@@ -1,16 +1,6 @@
-//! Being hurt, shown (DESIGN §14.3: no health bars). A hit is one of three
-//! (`reaction`): hurt (a red flash and blood, both as much as the share of
-//! its health it took: a big hit on a small thing is a big reaction, the
-//! same on a colossus small), resisted (it took half or less of what was
-//! meant: dull sparks and a clang, no flash, no blood) or absorbed (it
-//! healed from it: a glow of the hurt's colour, a draught, its dripping
-//! stops). Hurt badly, a creature shows it: under half its health it drips
-//! (its blood, or dust), under a quarter it falters (slower).
-//!
-//! What goes on hurting it (heat, venom, acid: anything but blows and
-//! falls) pulses that hurt's colour instead of flashing red, for as long as
-//! it goes on.
-//!
+//! A direct hit reads immediately across the entire silhouette. Glancing
+//! damage gets a softer flash, blocks only shed sparks, absorption glows.
+//! Streaming magic pulses after first contact, as does lingering damage.
 //! The damage floats up off it as a number, coloured by what did it (hits
 //! close together add up on one number for a moment, so a flame stream
 //! doesn't spray digits); a critical hit's its own, bigger, gold, with a
@@ -91,11 +81,6 @@ const BLEED_MOST: f32 = 158.0;
 /// ... and what a death bursts out.
 pub const DEATH_BLOOD: usize = 248;
 
-/// Seconds a creature flashes after a hit: this much, and this much more
-/// for each share of its health the hit took (at most `FLASH_MOST`).
-const FLASH: f32 = 0.08;
-const FLASH_PER_SHARE: f32 = 0.6;
-const FLASH_MOST: f32 = 0.3;
 /// Seconds a creature glows that drank a hit, and won't drip after.
 pub(crate) const GLOW: f32 = 0.35;
 const DRY: f32 = 3.0;
@@ -126,7 +111,8 @@ const CRIT_SIZE: f32 = 1.45;
 #[derive(Component)]
 pub struct Hurt {
     last: f32,
-    pub flash: f32,
+    flash: Flash,
+    streams: [u64; Harm::ALL.len()],
     pub glow: f32,
     pub glow_color: (u8, u8, u8),
     pub pulse: f32,
@@ -140,6 +126,42 @@ pub struct Hurt {
     /// One-shot diegetic wound-threshold flags (`< 50%` bloodied, `< 25%` faltering).
     crossed_half: bool,
     crossed_quarter: bool,
+}
+
+#[derive(Default)]
+struct Flash {
+    left: f32,
+    span: f32,
+    strength: f32,
+}
+
+impl Flash {
+    fn strike(&mut self, share: f32, resisted: bool, accent: bool) {
+        if share <= 0.0 { return; }
+        let power = (share * 2.5 + if accent { 0.5 } else { 0.0 }).min(1.0);
+        let strength = (0.78 + 0.48 * power) * if resisted { 0.68 } else { 1.0 };
+        if self.left > 0.0 && strength < self.strength { return; }
+        self.strength = strength;
+        self.span = 0.05 + 0.04 * power;
+        self.left = self.span;
+    }
+
+    /// Sample before advancing so even a slow frame shows the contact.
+    /// Sprite tint multiplies the albedo. Linear values above one lift dark iron.
+    fn color(&mut self, dt: f32) -> Option<Color> {
+        if self.left <= 0.0 { return None; }
+        let t = 1.0 - self.left / self.span;
+        self.left = (self.left - dt).max(0.0);
+        let warm = (1.0 - t * 3.8).max(0.0);
+        let a = self.strength * ((1.0 - t) * 2.3).min(1.0);
+        Some(Color::linear_rgb(1.0 + a * (1.55 + warm * 1.8), 1.0 + a * (warm * 2.9 - 0.74), 1.0 + a * (warm * 2.2 - 0.76)))
+    }
+}
+
+impl Hurt {
+    pub(super) fn flash_color(&mut self, dt: f32) -> Option<Color> {
+        self.flash.color(dt)
+    }
 }
 
 /// Hurt badly (under a quarter of its health): slower (`FALTER_SPEED`).
@@ -158,7 +180,8 @@ pub fn watch(mut commands: Commands, new: Query<(Entity, &Health), Without<Hurt>
     for (e, h) in &new {
         commands.entity(e).insert(Hurt {
             last: h.hp,
-            flash: 0.0,
+            flash: Flash::default(),
+            streams: [0; Harm::ALL.len()],
             glow: 0.0,
             glow_color: (255, 255, 255),
             pulse: 0.0,
@@ -199,14 +222,14 @@ pub fn notice(
         let kind = most(&health.took);
         let lingers = kind.is_some_and(|k| !physical(k));
         // What goes on hurting pulses its colour while it does...
-        if lingers && unshown > 0.0 {
+        if lingers && unshown > 0.001 {
             h.pulse = PULSE;
             h.pulse_color = kind.map_or((255, 255, 255), color_of);
         }
         // ... a real loss otherwise flashes and bleeds.
         if unshown >= FLASH_AT && !lingers {
             let share = unshown / health.max.max(1.0);
-            h.flash = h.flash.max((FLASH + share * FLASH_PER_SHARE).min(FLASH_MOST));
+            h.flash.strike(share, false, false);
             if let Some(&Bleeds(blood, much)) = bleeds {
                 bleed(&mut sim, k, blood, share, much);
             }
@@ -297,77 +320,233 @@ fn spray(sim: &mut SimWorld, at: Vec2, dir: Vec2, blood: platypus_sim::MaterialI
     }
 }
 
-/// Each hit as it landed, shown on what it struck (`reaction`): diegetic
-/// Hollow Knight-style feedback for crits, weaknesses, resisted armour clangs,
-/// and absorbed elements (readable even with floating damage numbers off!).
-pub fn react(
-    mut felt: MessageReader<Felt>,
-    mut sim: ResMut<SimWorld>,
-    mut sparks: ResMut<Sparks>,
-    mut reacted: MessageWriter<Reacted>,
-    mut sounds: MessageWriter<crate::sound::PlaySound>,
-    mut stop: ResMut<crate::combat::HitStop>,
-    mut trauma: ResMut<crate::fx::Trauma>,
-    mut q: Query<(&Kinematics, &mut Hurt, Option<&Bleeds>, Has<LocalPlayer>)>,
-) {
-    for f in felt.read() {
-        let Ok((k, mut h, bleeds, is_player)) = q.get_mut(f.target) else { continue };
+/// Spells already applied their damage. Keep them out of the weapon hit
+/// queue (which would apply damage again and cut limbs on every beam tick).
+#[derive(Message)]
+pub struct SpellImpact {
+    pub(super) hit: Felt,
+    pub(super) continuous: bool,
+}
+
+pub fn spell(commands: &mut Commands, target: Entity, health: &Health, meant: f32, dealt: f32, harm: Harm, at: Vec2, dir: Vec2, continuous: bool) {
+    if meant <= 0.0 || health.hearts.is_some() { return; }
+    commands.write_message(SpellImpact { hit: Felt {
+        target, meant, dealt, share: dealt / health.max.max(1.0), harm, at, dir,
+        weight: (meant / 12.0).clamp(0.3, 2.0), crit: false,
+    }, continuous });
+}
+
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct Impacts<'w, 's> {
+    sim: ResMut<'w, SimWorld>,
+    sparks: ResMut<'w, Sparks>,
+    reacted: MessageWriter<'w, Reacted>,
+    sounds: MessageWriter<'w, crate::sound::PlaySound>,
+    flares: MessageWriter<'w, crate::fx::Flare>,
+    stop: ResMut<'w, crate::combat::HitStop>,
+    trauma: ResMut<'w, crate::fx::Trauma>,
+    q: Query<'w, 's, (&'static Kinematics, &'static mut Hurt, Option<&'static Bleeds>, Has<LocalPlayer>, &'static Health, Option<&'static super::animation::Animator>)>,
+}
+
+pub fn spells(mut events: MessageReader<SpellImpact>, mut fx: Impacts) {
+    for event in events.read() {
+        fx.show(&event.hit, event.continuous);
+    }
+}
+
+pub fn react(mut events: MessageReader<Felt>, mut fx: Impacts) {
+    for f in events.read() {
+        fx.show(f, false);
+    }
+}
+
+fn sustained(until: &mut [u64; Harm::ALL.len()], kind: Harm, tick: u64) -> bool {
+    let expiry = &mut until[kind as usize];
+    let ongoing = *expiry != 0 && tick <= *expiry;
+    *expiry = tick.saturating_add(10);
+    ongoing
+}
+
+impl Impacts<'_, '_> {
+    fn show(&mut self, f: &Felt, continuous: bool) {
+        use crate::sound::PlaySound;
+        let Ok((k, mut h, bleeds, player, health, anim)) = self.q.get_mut(f.target) else { return };
         let reaction = reaction(f.meant, f.dealt);
-        let weakness = reaction == Reaction::Hurt && f.meant > 0.0 && f.dealt >= f.meant * 1.25;
-
-        // Critical hit: crisp golden-white cross-flash burst + extra hitstop + sharp ring!
-        if f.crit && reaction == Reaction::Hurt {
-            h.crit = true;
-            sounds.write(crate::sound::PlaySound::at("crit", f.at));
-            let dir = f.dir.normalize_or(Vec2::X);
-            let perp = Vec2::new(-dir.y, dir.x);
-            sparks.emit(&CRIT_FLASH, 14, f.at, dir, Vec2::ZERO);
-            sparks.emit(&CRIT_FLASH, 8, f.at, perp, Vec2::ZERO);
-            sparks.emit(&CRIT_FLASH, 8, f.at, -perp, Vec2::ZERO);
-            if !is_player {
-                stop.hit(0.055);
-                trauma.0 = (trauma.0 + 0.14).min(1.0);
-            }
-        }
-
-        match reaction {
-            Reaction::Hurt => {
-                let extra = if f.crit || weakness { 0.08 } else { 0.0 };
-                h.flash = h.flash.max((FLASH + f.share * FLASH_PER_SHARE + extra).min(FLASH_MOST + extra));
-                if let Some(&Bleeds(blood, much)) = bleeds {
-                    // (A blow's blood: from where it struck, sprayed on the
-                    // way it was going; weaknesses spray noticeably harder!)
-                    let mult = if weakness { 1.45 } else { 1.0 };
-                    spray(&mut sim, f.at, f.dir, blood, (f.share * mult).min(1.0), much);
-                }
-                if weakness && !is_player {
-                    // Unmistakable weakness crunch + elemental/amber spark burst!
-                    sounds.write(crate::sound::PlaySound::at("weak_crunch", f.at));
-                    let mut burst = WEAK_BURST.clone();
-                    burst.colors = vec![(255, 250, 224), color_of(f.harm), (255, 196, 92)];
-                    sparks.emit(&burst, 16, f.at, f.dir.normalize_or(Vec2::X), Vec2::ZERO);
-                    stop.hit(0.042);
-                    trauma.0 = (trauma.0 + 0.10).min(1.0);
-                }
-            }
-            Reaction::Resisted => {
-                // Sharp metallic glancing tink + steel-amber deflection fan!
-                sparks.emit(&DULL, 12, f.at, -f.dir.normalize_or(Vec2::X), Vec2::ZERO);
-                if !is_player && f.meant >= 4.0 {
-                    sounds.write(crate::sound::PlaySound::at("resist_tink", f.at));
-                }
-            }
-            Reaction::Absorbed => {
+        h.shown += f.dealt.max(0.0);
+        let dir = f.dir.normalize_or(Vec2::X);
+        if continuous {
+            let tick = self.sim.world.tick();
+            let ongoing = sustained(&mut h.streams, f.harm, tick);
+            if f.dealt > 0.0 {
+                h.pulse = PULSE;
+                h.pulse_color = color_of(f.harm);
+            } else if f.dealt < 0.0 {
                 h.glow = GLOW;
                 h.glow_color = color_of(f.harm);
                 h.dry = DRY;
-                let mut e = DRANK.clone();
-                e.colors = vec![(255, 255, 255), color_of(f.harm)];
-                sparks.emit(&e, e.count as usize, k.body.pos, Vec2::Y, Vec2::ZERO);
+            }
+            if ongoing {
+                if tick.is_multiple_of(8) && f.dealt > 0.0 && !physical(f.harm) {
+                    elemental(&mut self.sparks, f, dir, 2);
+                }
+                return;
             }
         }
-        h.shown += f.dealt.max(0.0);
-        reacted.write(Reacted { target: f.target, reaction, harm: f.harm, share: f.share });
+        self.reacted.write(Reacted { target: f.target, reaction, harm: f.harm, share: f.share });
+        if reaction == Reaction::Absorbed {
+            h.glow = GLOW;
+            h.glow_color = color_of(f.harm);
+            h.dry = DRY;
+            let mut e = DRANK.clone();
+            e.colors = vec![(255, 255, 255), color_of(f.harm)];
+            self.sparks.emit(&e, e.count as usize, k.body.pos, Vec2::Y, Vec2::ZERO);
+            self.sounds.write(PlaySound::at("drink", f.at).volume(0.7).pitch(0.8));
+            return;
+        }
+
+        let resisted = reaction == Reaction::Resisted;
+        let weakness = f.meant > 0.0 && f.dealt >= f.meant * 1.25;
+        let metal = health.ward.armor >= crate::creatures::ARMOR_HALF * 0.5;
+        let kind = anim.and_then(|a| a.def.kind.as_deref());
+        let count = 4 + (f.share.clamp(0.0, 0.6) * 12.0) as usize;
+        // Dark iron needs a little incident light for the tint to catch.
+        // A normal flare respects occlusion and never opens the vision mask.
+        if !player && f.dealt > 0.0 {
+            let color = if !physical(f.harm) {
+                let (r, g, b) = color_of(f.harm);
+                [r, g, b].map(|v| v as f32 / 510.0)
+            } else if metal || kind == Some("construct") {
+                [0.55, 0.48, 0.40]
+            } else {
+                [0.34, 0.22, 0.17]
+            };
+            self.flares.write(crate::fx::Flare { at: f.at, color, life: 0.085 });
+        }
+        let sound = if f.dealt <= 0.0 {
+            self.sparks.emit(&DULL, 6, f.at, -dir, Vec2::ZERO);
+            "resist_tink"
+        } else if !physical(f.harm) {
+            elemental(&mut self.sparks, f, dir, count + 2);
+            match f.harm {
+                Harm::Fire | Harm::Acid => "sizzle",
+                Harm::Storm => "zap",
+                Harm::Frost => "frost_set",
+                _ => "wisp_fire",
+            }
+        } else if metal || kind == Some("construct") {
+            self.sparks.emit(&DULL, count + 2, f.at, -dir, Vec2::Y * 25.0);
+            if resisted { "resist_tink" } else { "armor_clang" }
+        } else {
+            match kind {
+                Some("undead") => {
+                    self.sparks.emit(&CHIPS, count, f.at, dir, Vec2::Y * 28.0);
+                    "bone_rattle"
+                }
+                Some("spirit") => {
+                    self.sparks.emit(&DRANK, count, f.at, Vec2::Y, dir * 30.0);
+                    "wisp_fire"
+                }
+                Some("ooze") => "splash",
+                Some("insect") => "snap",
+                _ => crate::sound::hooks::hit_name(),
+            }
+        };
+        let loud = (0.6 + f.weight * 0.3).min(1.3) * if resisted || continuous { 0.66 } else { 1.0 };
+        let pitch = (1.12 - f.share * 0.9).clamp(0.72, 1.12) * if f.crit { 0.9 } else { 1.0 };
+        self.sounds.write(PlaySound::at(sound, f.at).volume(loud).pitch(pitch));
+        if f.dealt <= 0.0 { return; }
+        h.flash.strike(f.share, resisted, f.crit || weakness);
+        h.crit |= f.crit;
+        if physical(f.harm) && let Some(&Bleeds(blood, much)) = bleeds {
+            let cut = match f.harm { Harm::Slash => 1.35, Harm::Pierce => 0.68, _ => 0.82 };
+            let mult = if resisted { 0.32 } else if weakness || f.crit { 1.45 } else { 1.0 };
+            spray(&mut self.sim, f.at, dir, blood, (f.share * cut * mult).min(1.0), much);
+        }
+        if !player && !continuous && (f.crit || weakness) {
+            if f.crit {
+                self.sparks.emit(&CRIT_FLASH, 7, f.at, dir, Vec2::ZERO);
+                self.sparks.emit(&CRIT_FLASH, 4, f.at, dir.perp(), Vec2::ZERO);
+                self.sparks.emit(&CRIT_FLASH, 4, f.at, -dir.perp(), Vec2::ZERO);
+            } else {
+                self.sparks.emit(&WEAK_BURST, 7, f.at, dir, Vec2::ZERO);
+            }
+            self.sounds.write(PlaySound::at(if f.crit { "crit" } else { "weak_crunch" }, f.at));
+            self.stop.hit(if f.crit { 0.055 } else { 0.042 });
+            self.trauma.0 = (self.trauma.0 + 0.10).min(1.0);
+        }
+    }
+}
+
+fn elemental(sparks: &mut Sparks, f: &Felt, dir: Vec2, n: usize) {
+    let mut e = DULL.clone();
+    e.colors = vec![color_of(f.harm), (240, 244, 255), color_of(f.harm)];
+    let axis = match f.harm {
+        Harm::Fire => { e.gravity = -160.0; e.speed = 72.0; Vec2::Y }
+        Harm::Frost => { e.gravity = 260.0; e.size = 1.7; dir }
+        Harm::Storm => { e.speed = 230.0; e.life = (0.04, 0.13); e.spread = std::f32::consts::PI; dir }
+        _ => { e.gravity = -35.0; -dir }
+    };
+    sparks.emit(&e, n, f.at, axis, Vec2::ZERO);
+}
+
+static CHIPS: std::sync::LazyLock<Emitter> = std::sync::LazyLock::new(|| Emitter {
+    colors: vec![(230, 218, 182), (147, 137, 118), (191, 180, 146)],
+    life: (0.15, 0.36), size: 1.5, speed: 95.0, gravity: 440.0, glow: false,
+    ..DULL.clone()
+});
+
+/// A death is a single, larger gesture. The corpse and its inventory
+/// still belong to lay_out, and goo releases its own simulated liquid.
+pub fn finish(
+    mut deaths: MessageReader<crate::creatures::Died>,
+    mut sparks: ResMut<Sparks>,
+    mut flares: MessageWriter<crate::fx::Flare>,
+    mut sounds: MessageWriter<crate::sound::PlaySound>,
+) {
+    use crate::sound::PlaySound;
+    for d in deaths.read() {
+        if d.empty { continue; }
+        let at = d.body.pos;
+        let carry = d.body.vel.clamp_length_max(140.0) * 0.36;
+        let kind = d.def.kind.as_deref();
+        if kind == Some("spirit") {
+            // Pull a ragged halo through the centre of the vanished body.
+            let mist = Emitter {
+                colors: vec![(211, 239, 255), (129, 165, 214), (87, 84, 136)],
+                life: (0.19, 0.36), gravity: 0.0, speed: 0.0, drag: 0.0,
+                size: 1.6, jitter: 0.0, ..DULL.clone()
+            };
+            for i in 0..24 {
+                let offset = Vec2::from_angle(i as f32 * 2.4) * (d.body.half + Vec2::splat(9.0));
+                sparks.emit(&mist, 2, at + offset, Vec2::Y, -offset * 4.6);
+            }
+            sparks.emit(&DRANK, 9, at, Vec2::Y, Vec2::ZERO);
+            flares.write(crate::fx::Flare { at, color: [0.33, 0.54, 0.85], life: 0.25 });
+        } else if d.fatal == Some(Harm::Frost) {
+            let ice = Emitter {
+                colors: vec![(218, 248, 255), (129, 200, 241), (74, 133, 194)],
+                size: 1.7, speed: 165.0, spread: 1.45, glow: false, ..CHIPS.clone()
+            };
+            for i in 0..8 {
+                let axis = Vec2::from_angle(i as f32 * std::f32::consts::FRAC_PI_4);
+                sparks.emit(&ice, 4, at + axis * d.body.half * 0.72, axis, carry + Vec2::Y * 45.0);
+            }
+            flares.write(crate::fx::Flare { at, color: [0.4, 0.78, 1.0], life: 0.24 });
+            sounds.write(PlaySound::at("frost_set", at).pitch(0.6));
+            sounds.write(PlaySound::at("break", at).pitch(1.45).volume(0.7));
+        } else if d.charred {
+            let embers = Emitter {
+                colors: vec![(255, 188, 91), (208, 80, 33), (84, 54, 47)],
+                speed: 95.0, spread: 1.6, jitter: 7.0, ..DRANK.clone()
+            };
+            for i in -2..=2 {
+                sparks.emit(&embers, 5, at + Vec2::Y * (i as f32 * d.body.half.y * 0.41), Vec2::Y, carry);
+            }
+            flares.write(crate::fx::Flare { at, color: [0.96, 0.48, 0.14], life: 0.34 });
+            sounds.write(PlaySound::at("sizzle", at).pitch(0.7));
+        } else if kind == Some("undead") && (d.rising.is_some() || d.def.rises.is_none()) {
+            sparks.emit(&CHIPS, 17, at, Vec2::Y, carry);
+        }
     }
 }
 
@@ -568,5 +747,53 @@ pub fn float(mut commands: Commands, time: Res<Time>, mut q: Query<(Entity, &mut
         }
         tf.translation.y += NUMBER_RISE * dt * (1.0 - n.age / NUMBER_LIFE);
         color.0.set_alpha(((NUMBER_LIFE - n.age) / 0.3).min(1.0));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resisted_damage_still_flashes_with_a_short_warm_then_red_decay() {
+        let mut flash = Flash::default();
+        flash.strike(0.0, true, false);
+        assert!(flash.color(0.01).is_none());
+        let mut armor = Health::new(100.0);
+        armor.ward.armor = 44.0;
+        let got = armor.harm(10.0, Harm::Slash);
+        assert_eq!(reaction(10.0, got), Reaction::Resisted);
+        flash.strike(got / armor.max, true, false);
+        let warm = flash.color(0.02).unwrap().to_linear();
+        let red = flash.color(0.08).unwrap().to_linear();
+        assert!(warm.green > 1.0 && warm.blue > 1.0);
+        assert!(red.red > 1.0 && red.green < 1.0);
+        assert!(flash.color(0.0).is_none());
+        flash.strike(0.5, false, true);
+        assert!(flash.span <= 0.091);
+        assert!(flash.color(0.12).unwrap().to_linear().red > warm.red);
+        assert!(flash.color(0.0).is_none());
+    }
+
+    #[test]
+    fn a_stream_has_one_onset_and_rearms_after_a_gap() {
+        let mut stream = [0; Harm::ALL.len()];
+        assert!(!sustained(&mut stream, Harm::Fire, 0));
+        for tick in 1..90 {
+            assert!(sustained(&mut stream, Harm::Fire, tick));
+        }
+        assert!(!sustained(&mut stream, Harm::Fire, 115));
+        assert!(!sustained(&mut stream, Harm::Frost, 116));
+        assert!(sustained(&mut stream, Harm::Fire, 117));
+    }
+
+    #[test]
+    fn finishing_element_survives_late_damage() {
+        let mut h = Health::new(10.0);
+        h.harm(3.0, Harm::Slash);
+        assert_eq!(h.fatal, None);
+        h.harm(7.0, Harm::Frost);
+        h.harm(1.0, Harm::Fire);
+        assert_eq!(h.fatal, Some(Harm::Frost));
     }
 }

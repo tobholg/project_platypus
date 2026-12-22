@@ -440,7 +440,7 @@ impl Plugin for ScenarioPlugin {
             .add_systems(Update, ragdoll_script)
             .add_systems(Update, slope_script)
             .add_systems(Update, ledge_script)
-            .add_systems(Update, rise_script)
+            .add_systems(Update, (rise_script, impact_script))
             .add_systems(Update, limp_script)
             .add_systems(Update, sever_script)
             .add_systems(Update, zombie_script)
@@ -20131,4 +20131,72 @@ fn outfits_script(
         }
         info!("outfits: the player in the middle: {}", looks[mid]);
     }
+}
+
+/// PLATYPUS_SCENARIO=impact in a flat arena. Side by side, the same slash,
+/// sustained spell, then a finishing blow. PLATYPUS_FOE isolates one.
+fn impact_script(
+    mut commands: Commands,
+    s: Res<Scenario>,
+    player: Query<&Kinematics, With<LocalPlayer>>,
+    mut targets: Query<(Entity, &Kinematics, &mut crate::creatures::Health, &crate::creatures::Creature), Without<LocalPlayer>>,
+    mut hits: MessageWriter<crate::combat::Hit>,
+    mut gear: Query<&mut crate::gear::Equipment>,
+    time: Res<Time>,
+    mut stage: Local<u8>,
+) {
+    use crate::creatures::{Harm, body::hurt, def::spawn_creature};
+    if s.name != "impact" || s.elapsed < 0.5 || *stage >= 4 { return; }
+    let Ok(pk) = player.single() else { return };
+    if *stage == 0 {
+        for (e, _, _, c) in &targets {
+            if matches!(c.kind.as_str(), "dummy" | "sandbag") { commands.entity(e).despawn(); }
+        }
+        let line = std::env::var("PLATYPUS_FOE").unwrap_or_else(|_| "skeleton,armored_skeleton,zombie".into());
+        for (i, kind) in line.split(',').enumerate() {
+            let feet = Vec2::new(pk.body.pos.x + 58.0 + i as f32 * 68.0, platypus_worldgen::arena::FLOOR as f32);
+            spawn_creature(&mut commands, kind, feet, |c| {
+                c.remove::<crate::creatures::brain::hunter::Hunter>();
+            });
+        }
+        *stage = 1;
+        return;
+    }
+    let t = s.elapsed;
+    if t < 1.4 {
+        // Outfit rolls equipment independently of the creature file.
+        for (e, _, _, c) in &mut targets {
+            if c.kind == "skeleton" && let Ok(mut eq) = gear.get_mut(e) && eq.worn.iter().any(Option::is_some) {
+                eq.worn.fill(None);
+            }
+        }
+        return;
+    }
+    if (*stage == 2 && t < 2.2) || (*stage == 3 && t < 3.5) { return; }
+    for (e, k, mut h, c) in &mut targets {
+        let at = k.body.pos;
+        let dir = Vec2::new(1.0, 0.25).normalize();
+        if *stage == 2 && t < 2.85 {
+            let dose = 10.0 * time.delta_secs();
+            let dealt = h.harm(dose, Harm::Fire);
+            hurt::spell(&mut commands, e, &h, dose, dealt, Harm::Fire, at, dir, true);
+        } else if *stage != 2 {
+            info!("impact: {} at {:.3}, hp {:.1}, armor {:.1}", c.kind, t, h.hp, h.ward.armor);
+            let damage = if *stage == 1 { 12.0 } else { h.max * 4.0 };
+            if *stage == 3 {
+                let spell = match std::env::var("PLATYPUS_FINISH").as_deref() {
+                    Ok("frost") => Some(Harm::Frost),
+                    Ok("fire") => Some(Harm::Fire),
+                    _ => None,
+                };
+                if let Some(harm) = spell {
+                    let dealt = h.harm(damage, harm);
+                    hurt::spell(&mut commands, e, &h, damage, dealt, harm, at, dir, false);
+                    continue;
+                }
+            }
+            hits.write(crate::combat::Hit { by: None, target: e, damage, harm: Harm::Slash, knock: dir * 65.0, stun: 0.15, at, dir, weight: 1.2, crit: false });
+        }
+    }
+    if *stage != 2 || t >= 2.85 { *stage += 1; }
 }

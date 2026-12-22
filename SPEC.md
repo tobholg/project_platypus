@@ -2840,16 +2840,21 @@ player has seen creatures do) and `fight.rs` (the arena's readouts).
   struck ~0.53 s after it began); the stamp from 28 (up on its back legs, its
   front pair raised high, held, brought down: 22 blunt, knocked 380); in
   turn after that.
-- **Seeing that it hurts** (`body/hurt.rs`, DESIGN §14.3; no health
-  bars): every `Hit` as it lands is `combat::Felt` (what it meant, what it
-  did, as a share of the target's health), shown as one of three
-  (`hurt::reaction`, `Reacted`): **hurt** (a red flash and blood, both as
-  much as the share: 0.08 s + 0.6 × share, at most 0.3; blood 300 cells a
-  whole health, at most 158; the hit's pitch lower the more it took);
-  **resisted** (half or less of what was meant got through: dull sparks, a
-  clang, no flash, no blood, a third of the hit-stop); **absorbed** (it
-  healed: a glow of the hurt's colour, sparks of it, a draught; its
-  dripping stops for 3 s). Under half its health a creature drips (its
+- **Seeing that it hurts** (DESIGN §14.3). Weapons publish
+  `combat::Felt` and spells report the result of their own damage in
+  `hurt::SpellImpact`. Both use `hurt::reaction` and `Reacted`. A damaging
+  impact flashes warm white then red for 50–90 ms of real time across the
+  whole body, including articulated limbs and armour. Critical hits and
+  weaknesses accent it. At half or less of the intended damage it reads as
+  resisted, with a softer flash and half weapon hitstop. Zero damage gives
+  sparks alone. Absorption gives a coloured glow and stops drips for 3 s.
+  A continuing spell pulses after first contact and can flash again after
+  a gap of more than ten simulation ticks. Wounds, blood spray, chips and
+  impact sounds depend on the weapon, element and target material.
+  `PLATYPUS_SCENARIO=impact` in a flat arena compares a bare skeleton,
+  armoured skeleton and zombie. Set `PLATYPUS_FINISH=fire` or `frost` for
+  an elemental finish, or `PLATYPUS_FOE` for a comma-separated line-up.
+  Under half its health a creature drips (its
   blood, or dust: 5 a second); under a quarter it falters (`Faltering`:
   75 % speed). The player shows neither (the hearts say it). In the
   `reactions` scenario (arena), a skeleton struck with 3 of each kind:
