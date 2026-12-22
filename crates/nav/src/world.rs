@@ -49,7 +49,37 @@ impl WorldGrid<'_> {
         if occ == Occupancy::Solid && self.floating_on_liquid(x, y, c) {
             return Occupancy::Liquid;
         }
+        // Shallow powder (skeleton ash, charcoal, sand) or loose debris (wood
+        // splinters) resting on top of a one-way wooden platform must behave
+        // as part of the platform, not turn it into an impassable solid floor
+        // that blocks dropping down with S / Down Arrow or jumping up through it.
+        if occ == Occupancy::Solid && self.resting_on_platform(x, y, c) {
+            return Occupancy::Platform;
+        }
         occ
+    }
+
+    #[inline]
+    fn resting_on_platform(&self, x: i32, y: i32, c: platypus_sim::Cell) -> bool {
+        let ph = self.0.materials().phys(c.material);
+        let loose_or_powder = ph.kind == Kind::Powder || c.flags & platypus_sim::cell::flags::LOOSE != 0;
+        if !loose_or_powder {
+            return false;
+        }
+        for d in 1..=8 {
+            let Some(b) = self.0.get(CellPos::new(x, y - d)) else {
+                return false;
+            };
+            let bph = self.0.materials().phys(b.material);
+            if bph.platform {
+                return true;
+            }
+            if bph.kind == Kind::Powder || b.flags & platypus_sim::cell::flags::LOOSE != 0 {
+                continue;
+            }
+            return false;
+        }
+        false
     }
 
     #[inline]
@@ -242,5 +272,46 @@ mod tests {
         assert_eq!(g.occupancy(6, 7), Occupancy::Solid, "anchored wood bridge stays walkable");
         assert_eq!(g.occupancy(7, 7), Occupancy::Solid, "ash on solid stone stays solid");
         assert_eq!(g.occupancy(8, 1), Occupancy::Solid, "sand under water stays solid");
+    }
+
+    #[test]
+    fn powder_and_loose_debris_on_platform_still_allow_dropping_through() {
+        let mats = MaterialTable::from_ron(include_str!("../../../assets/data/materials.ron")).unwrap();
+        let platform = mats.expect_id("platform");
+        let ash = mats.expect_id("ash");
+        let wood = mats.expect_id("wood");
+        let stone = mats.expect_id("stone");
+        let mut w = World::new(1, std::sync::Arc::new(mats));
+        w.insert_chunk(Chunk::filled(ChunkPos::new(0, 0), Cell::AIR));
+        for x in 2..=14 {
+            w.set(CellPos::new(x, 10), Cell::new(platform, 128));
+            w.set(CellPos::new(x, 11), Cell::new(ash, 128));
+            w.set(CellPos::new(x, 12), Cell::new(ash, 128));
+        }
+        let mut chip = Cell::new(wood, 128);
+        chip.flags |= flags::LOOSE;
+        w.set(CellPos::new(6, 13), chip);
+        // Real anchored stone block placed on a platform stays Solid!
+        w.set(CellPos::new(14, 11), Cell::new(stone, 128));
+
+        let g = WorldGrid(&w);
+        assert_eq!(g.occupancy(6, 11), Occupancy::Platform, "ash on platform stays passable platform");
+        assert_eq!(g.occupancy(6, 12), Occupancy::Platform, "stacked ash on platform stays passable platform");
+        assert_eq!(g.occupancy(6, 13), Occupancy::Platform, "loose wood chip on ash/platform stays passable");
+        assert_eq!(g.occupancy(14, 11), Occupancy::Solid, "anchored solid block on platform remains solid");
+
+        // Standing normally holds the body on top; holding down drops cleanly through ash + platform!
+        let mut body = platypus_physics::Body::new(Vec2::new(7.0, 17.0), Vec2::new(4.0, 8.0));
+        body.vel.y = -40.0;
+        let c = platypus_physics::move_and_collide(&g, &mut body, 0.1);
+        assert!(c.ground, "standing on ash-covered platform catches from above");
+        assert!(body.pos.y - body.half.y >= 12.9, "feet rest cleanly on top of ash layer");
+
+        body.drop = true;
+        for _ in 0..8 {
+            body.vel.y = -60.0;
+            platypus_physics::move_and_collide(&g, &mut body, 0.05);
+        }
+        assert!(body.pos.y - body.half.y < 10.0, "holding down drops cleanly through ash and platform (bottom={})", body.pos.y - body.half.y);
     }
 }
