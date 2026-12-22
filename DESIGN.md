@@ -238,14 +238,14 @@ A material can have a `pattern`: a small tile of shade indices anchored to the w
   trickle of water. In the Deep, tilted slabs frame an almost black
   drop. A few have the remains of immense ribs embedded in them.
   Let some stretches go dark enough that the player needs the torch to
-  read the ground. A little light sinks into the rock underfoot.
+  read the ground. Light fades into the first twelve cells of rock.
   Save trestles, hoists, causeways and belfries for dedicated mine areas.
-- **Underground water.** Great lake halls feel enclosed. The shore
-  disappears into low mist, with cold reflections below the islands
-  and glowworms high overhead. The underground sea has a much more
-  distant horizon, long stretches of open water and the occasional
-  shadow of something enormous passing below. The shadow is scenery.
-  Submerged shelves and shafts of light fall away into darkness.
+- **Underground water.** One distant horizon runs through the great
+  lakes, the seas and the flooded passages between them. The shape
+  of the playable rock distinguishes a tight lake hall from open sea.
+  A shadow of something enormous occasionally passes below the sea.
+  The shadow is scenery. Submerged shelves and shafts of light fade
+  into a faint blue-green haze, with complete darkness behind rock.
   Silt drifts through the beam. Bright shoals of glowfish swim in
   from beyond the view. Keep airborne spores in their own caverns.
 - **The Underworld.** Long streams of lava split on the way down a
@@ -253,7 +253,7 @@ A material can have a `pattern`: a small tile of shade indices anchored to the w
   rafts of cooling crust. A low vault of black rock cuts across the
   smoke and the receding silhouettes of the far shore.
   Three planes move at different speeds behind the editable wall.
-  Great halls and seas select their own view. Elsewhere fungal, toxic
+  The waterline takes precedence over local zones. Elsewhere fungal, toxic
   and crystal zones take precedence over cold and depth.
 
 ## 5. Items and inventory

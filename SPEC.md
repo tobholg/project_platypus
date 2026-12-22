@@ -152,22 +152,25 @@ checksums.
   The outer two pixels of a rear wall scatter a trace of that colour.
   On the surface and underground, the visible face colour (including
   direct beams) fades along contiguous opaque foreground texels over
-  nine world cells. A faint minimum on visible solid faces gives the
+  twelve world cells. A faint minimum on visible solid faces gives the
   cut edge a little depth even beyond torch range. This affects only
   display RGB. Sight, glow and the next lighting solve stay unchanged.
   To compare an untouched cave with a mined one, run
   `PLATYPUS_SCENARIO=voidlook` with and without `PLATYPUS_INTACT=1`
   at the same `PLATYPUS_SEED` and `PLATYPUS_DEPTH`.
-- `ChunkGenerator::basin_at` shares the lake hall and sea outlines with
-  terrain generation. The view includes the air over the basin. Ordinary
-  flooded tunnels keep the local geology. Horizontal parallax continues
-  across the water, but all planes share one vertical datum at the water
-  table. Three nearby columns track modest changes in the loaded water
-  level (96 cells down to 48 up). Waves move the actual crest separately.
-  Basin water fades to opaque over 280 cells of depth below the planned
-  surface. Interpolating coverage between shared chunk corners avoids
-  a visible square at a tunnel mouth. The occasional swimming silhouette
-  in a sea stays behind the lighting mask and the playable terrain.
+- New worlds share one underground waterline. It lies 37.5% of the way
+  up the cavern band, raised if needed to fit the deepest planned sea
+  above the wandering floor. The old rock dams are unnecessary at equal
+  heights. Saves without `shared_water` retain regional levels and dams
+  when generating further chunks.
+- `ChunkGenerator::cavern_waterline` anchors all three ocean planes to
+  that surface throughout the flooded caverns, up to 240 cells above
+  them and to the roof inside taller basins. The water itself can move
+  independently. The distant horizon stays fixed. Opacity increases
+  smoothly over the first 560 cells to about half, preserving a trace
+  of blue in visible water even at great depth. The normal visibility
+  mask still occludes the scenery. `ChunkGenerator::basin_at` keeps
+  the actual chamber boundaries for the passing giant in open seas.
   Airborne fungal and crystal motes fade with their scenery layers.
   Submerged sediment responds to local light without a glint cycle.
   For an intact scene use `PLATYPUS_SCENARIO=lakes` with
@@ -356,8 +359,7 @@ checksums.
   - underground: the planned caves, sand and gravel pockets, coal;
   - caverns: huge chambers (wider than tall) with stalactites and pillars
     (vertically streaked noise), fading in over the band's top 450 cells;
-    chambers below the regional water table (one per 3 072 columns) are
-    flooded: underground lakes;
+    the shared water table floods chambers and their connecting passages;
   - deep: slate (with obsidian seams), chambers, lava pools;
   - underworld: basalt; a vault with a ragged, dripping roof, basalt islands
     hanging in it, and a lava sea at one flat level (asleep on load, the

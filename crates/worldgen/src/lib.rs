@@ -130,6 +130,16 @@ pub trait ChunkGenerator: Send + Sync {
         None
     }
 
+    /// Height for the underwater view, including the passages between
+    /// large basins. Keep the precise basin outline for terrain generation.
+    fn cavern_waterline(&self, x: i32, y: i32) -> Option<i32> {
+        self.basin_at(x, y).map(|(_, level)| level)
+    }
+
+    fn shared_water(&self) -> bool {
+        true
+    }
+
     /// The depth band a height lies in, by name (sky, peaks, surface,
     /// underground, caverns, deep, underworld), if the world has bands.
     fn band_hint(&self, _y: i32) -> Option<&'static str> {
@@ -3068,6 +3078,21 @@ impl ChunkGenerator for TerrainGen {
         Some((basin, self.plan.water_table(x)))
     }
 
+    fn shared_water(&self) -> bool {
+        self.plan.shared_water
+    }
+
+    fn cavern_waterline(&self, x: i32, y: i32) -> Option<i32> {
+        let x = self.plan.wrap(x);
+        let table = self.plan.water_table(x);
+        if self.plan.rock_band(x, y) != Band::Caverns {
+            return None;
+        }
+        // Carry the horizon through side passages. Above the shoreline
+        // keep the high vaults, but leave unrelated dry caves alone.
+        (y <= table + 240 || self.plan.caves.basin_at(x as f32, y as f32).is_some()).then_some(table)
+    }
+
     fn band_hint(&self, y: i32) -> Option<&'static str> {
         Some(self.plan.band_at(y).name())
     }
@@ -3485,6 +3510,28 @@ mod tests {
         for sea in &g.plan.caves.seas {
             assert!(g.plan.caves.rear_opening(sea.x as i32, sea.y as i32, &g.open_rooms));
         }
+    }
+
+    #[test]
+    fn one_waterline_across_seas_halls_and_their_side_passages() {
+        let m = mats();
+        for preset in Preset::ALL {
+            let g = TerrainGen::new(1, preset, &m);
+            let p = g.plan();
+            let level = p.water_table(0);
+            assert!(p.caves.seas.iter().all(|s| s.table == level));
+            for x in (-100..p.width + 100).step_by(193) {
+                assert_eq!(p.water_table(x), level);
+                assert!(!p.dam_at(x, level - 60));
+                for y in [level + 100, level, level - 350] {
+                    assert_eq!(g.cavern_waterline(x, y), Some(level));
+                }
+                assert_eq!(g.cavern_waterline(x, 10), None);
+            }
+        }
+        let old = WorldPlan::with_shared_water(1, Preset::Large, false);
+        assert!(old.stretches().iter().any(|s| s.table != old.water_table(0)));
+        assert!(old.caves.seas.iter().any(|s| s.x as i32 == 101471 && s.table == 23786));
     }
 
     #[test]

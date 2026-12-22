@@ -31,7 +31,6 @@ use bevy::shader::ShaderRef;
 use bevy::sprite_render::{AlphaMode2d, Material2d, Material2dPlugin};
 use platypus_backdrop::peaks::{Look, Looks, albedo, cloud_data, cloud_sea_data, layer_data};
 use platypus_sim::{CellPos, Kind};
-use platypus_worldgen::Basin;
 
 use crate::camera::MainCamera;
 use crate::sound::synth::Rng;
@@ -1107,10 +1106,9 @@ impl UndergroundBackdrop {
     }
 
     fn band_index(&mut self, sim: &SimWorld, x: i32, y: i32) -> usize {
-        let basin = sim.generator.basin_at(x, y);
-        let want = match basin {
-            Some((Basin::Lake, _)) => "lake",
-            Some((Basin::Sea, _)) => "sea",
+        let waterline = sim.generator.cavern_waterline(x, y);
+        let want = match waterline {
+            Some(_) => "sea",
             None => match sim.generator.zone_at(x, y) {
                 Some("fungal") => "fungal",
                 Some("crystal") => "crystal",
@@ -1125,29 +1123,11 @@ impl UndergroundBackdrop {
             },
         };
         let index = self.bands.iter().position(|b| b.name == want).expect("known cave band");
-        self.levels[index] = basin.map(|(_, table)| basin_surface(sim, x, y, table) as f32);
+        // One distant horizon. Local ripples, pockets of air and changes
+        // to the water under the camera must not drag the far shore.
+        self.levels[index] = waterline.map(|table| table as f32);
         index
     }
-}
-
-/// Follow a lowered or raised pool when the shoreline is loaded.
-/// Ignore splashes, single-column holes and the visual motion of waves.
-fn basin_surface(sim: &SimWorld, x: i32, y: i32, table: i32) -> i32 {
-    if (table - y).abs() > 450 { return table; }
-    let Some(water) = sim.materials().id("water") else { return table };
-    let wet = |x, y| sim.world.get(CellPos::new(x, y)).is_some_and(|cell| cell.material == water);
-    let mut samples = [-24, 0, 24].map(|dx| {
-        let x = x + dx;
-        if wet(x, table - 1) && !wet(x, table) { return table; }
-        for h in (table - 96..=table + 48).rev() {
-            if wet(x, h - 1) && wet(x, h - 2) && sim.world.get(CellPos::new(x, h)).is_some_and(|c| c.is_air()) {
-                return h;
-            }
-        }
-        table
-    });
-    samples.sort_unstable();
-    samples[1]
 }
 
 // Tiny silhouettes between the two rock layers. They cross a fixed
@@ -1232,7 +1212,9 @@ fn underground_backdrop(
     let target_idx = if deep > 0.01 { ug.band_index(&sim, c.x as i32, c.y as i32) } else { 0 };
     let level = ug.levels[target_idx];
     let flight_alpha = if level.is_some() { 0.0 } else { deep };
-    let sea = level.filter(|_| ug.bands[target_idx].name == "sea");
+    // The horizon is shared. Giants still visit only the great seas.
+    let sea = level.filter(|_| matches!(sim.generator.basin_at(c.x as i32, c.y as i32),
+        Some((platypus_worldgen::Basin::Sea, _))));
     passage.place(&mut commands, &mut images, &mut sprites, c, sea, time.elapsed_secs());
     flight.place(&mut commands, &mut images, &mut sprites, c, flight_alpha, time.elapsed_secs());
     if deep <= 0.01 {

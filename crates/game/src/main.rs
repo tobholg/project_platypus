@@ -138,10 +138,13 @@ fn main() {
         None if std::env::var("PLATYPUS_SCENARIO").is_ok() || matches!(kind.as_str(), "arena" | "flat") => None,
         None => Some(format!("{kind}-{seed}")),
     };
+    let slot = save.as_deref().and_then(save::peek);
+    let shared_water = save::fresh_world() || slot.as_ref()
+        .is_none_or(|s| s.kind != kind || s.seed != seed || s.shared_water);
     // Play or dev: as asked, else as the save was, else dev (`mode.rs`).
-    let mode = behind.as_ref().map(|(l, _)| l.mode).or_else(mode::Mode::from_env).or_else(|| save.as_deref().and_then(save::peek).map(|s| s.mode)).unwrap_or_default();
+    let mode = behind.as_ref().map(|(l, _)| l.mode).or_else(mode::Mode::from_env).or_else(|| slot.as_ref().map(|s| s.mode)).unwrap_or_default();
     // How hard it hits: as asked, else as the save was, else Wayfarer.
-    let difficulty = behind.as_ref().and_then(|(l, _)| l.difficulty).or_else(difficulty::Difficulty::from_env).or_else(|| save.as_deref().and_then(save::peek).map(|s| s.difficulty)).unwrap_or_default();
+    let difficulty = behind.as_ref().and_then(|(l, _)| l.difficulty).or_else(difficulty::Difficulty::from_env).or_else(|| slot.as_ref().map(|s| s.difficulty)).unwrap_or_default();
     let (launch, fresh) = behind.unwrap_or_else(|| (title::Launch { kind: kind.clone(), seed, save: save.clone(), mode, difficulty: None }, false));
     let generator: Arc<dyn ChunkGenerator> = match kind.as_str() {
         // PLATYPUS_WORLD=arena: a sandbox for weapons, spells and creatures
@@ -151,9 +154,11 @@ fn main() {
         "arena" => Arc::new(ArenaGen::with_layout(&materials, platypus_worldgen::arena::Layout::parse(&std::env::var("PLATYPUS_ARENA").unwrap_or_default()))),
         "flat" => Arc::new(FlatGen { width_chunks: 96, height_chunks: 36, floor: 300, stone: materials.expect_id("stone") }),
         // PLATYPUS_WORLD=small: the small preset (quicker to look around).
-        "small" => Arc::new(TerrainGen::new(seed, Preset::Small, &materials).with_lairs(&lairs(), &materials)),
-        "medium" => Arc::new(TerrainGen::new(seed, Preset::Medium, &materials).with_lairs(&lairs(), &materials)),
-        _ => Arc::new(TerrainGen::new(seed, Preset::Large, &materials).with_lairs(&lairs(), &materials)),
+        _ => {
+            let preset = Preset::from_name(&kind).unwrap_or(Preset::Large);
+            let plan = platypus_worldgen::WorldPlan::with_shared_water(seed, preset, shared_water);
+            Arc::new(TerrainGen::from_plan(Arc::new(plan), &materials).with_lairs(&lairs(), &materials))
+        }
     };
     let spawn = generator.spawn_point();
     // Scenarios run uncapped, unless PLATYPUS_VSYNC=1 (to see the frame

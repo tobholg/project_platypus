@@ -94,8 +94,7 @@ impl Plugin for SavePlugin {
         app.add_message::<SaveNow>();
         let Some(name) = &self.name else { return };
         let dir = saves_dir().join(name);
-        let fresh = std::env::var("PLATYPUS_FRESH").is_ok_and(|v| !v.is_empty());
-        let load = !fresh && dir.join("world.ron").exists();
+        let load = !fresh_world() && dir.join("world.ron").exists();
         info!("save: {} ({})", dir.display(), if load { "loading it" } else { "a new one" });
         app.insert_resource(SaveSlot { dir, kind: self.kind.clone(), seed: self.seed, mode: self.mode, next: AUTOSAVE, load, writing: None, hold: false, encoded: Default::default() })
             .add_systems(PostStartup, load_world)
@@ -105,6 +104,10 @@ impl Plugin for SavePlugin {
             // it is quitting, and quitting saves.)
             .add_systems(Last, save.after(bevy::window::ExitSystems));
     }
+}
+
+pub fn fresh_world() -> bool {
+    std::env::var("PLATYPUS_FRESH").is_ok_and(|v| !v.is_empty())
 }
 
 /// Where saves go: `PLATYPUS_SAVE_DIR`, or `saves/` beside the assets.
@@ -162,6 +165,9 @@ fn slots_in(items: &Items, slots: &[Option<SavedStack>]) -> Vec<Option<Stack>> {
 #[derive(Serialize, Deserialize)]
 struct WorldFile {
     version: u32,
+    // Old saves must generate untouched chunks with their original water tables.
+    #[serde(default)]
+    shared_water: bool,
     kind: String,
     seed: u64,
     tick: u64,
@@ -193,6 +199,7 @@ fn dev_mode_name() -> String {
 /// A save as the title screen lists it.
 #[derive(Clone, Debug)]
 pub struct SlotInfo {
+    pub shared_water: bool,
     pub name: String,
     pub kind: String,
     pub seed: u64,
@@ -207,7 +214,7 @@ pub fn peek(name: &str) -> Option<SlotInfo> {
     let path = saves_dir().join(name).join("world.ron");
     let file: WorldFile = read_ron(&path).ok()?;
     let saved = std::fs::metadata(&path).and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
-    (file.version == VERSION).then(|| SlotInfo { name: name.to_string(), kind: file.kind, seed: file.seed, mode: crate::mode::Mode::parse(&file.mode).unwrap_or_default(), difficulty: crate::difficulty::Difficulty::parse(&file.difficulty).unwrap_or_default(), saved })
+    (file.version == VERSION).then(|| SlotInfo { shared_water: file.shared_water, name: name.to_string(), kind: file.kind, seed: file.seed, mode: crate::mode::Mode::parse(&file.mode).unwrap_or_default(), difficulty: crate::difficulty::Difficulty::parse(&file.difficulty).unwrap_or_default(), saved })
 }
 
 /// Every save there is, the last saved first.
@@ -418,6 +425,7 @@ fn save(
     let mats = world.materials();
     let file = WorldFile {
         version: VERSION,
+        shared_water: sim.generator.shared_water(),
         kind: slot.kind.clone(),
         seed: slot.seed,
         tick: world.tick(),
@@ -757,5 +765,22 @@ fn settle_hp(mut commands: Commands, mut q: Query<(Entity, &mut Health, &Pending
         }
         h.hp = p.hp.min(h.max);
         commands.entity(e).remove::<PendingHp>();
+    }
+}
+
+#[cfg(test)]
+mod water_tests {
+    use super::*;
+
+    #[test]
+    fn old_worlds_keep_their_water_tables_when_saved_again() {
+        let old = r#"(version:2,kind:"large",seed:1,tick:0,materials:[],spawned:[],keys:0)"#;
+        let mut file: WorldFile = ron::from_str(old).unwrap();
+        assert!(!file.shared_water);
+        for shared in [false, true] {
+            file.shared_water = shared;
+            let saved = ron::to_string(&file).unwrap();
+            assert_eq!(ron::from_str::<WorldFile>(&saved).unwrap().shared_water, shared);
+        }
     }
 }

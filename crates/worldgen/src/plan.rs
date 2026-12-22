@@ -357,9 +357,11 @@ pub struct WorldPlan {
     pub spires: Vec<Spire>,
     /// Vertical shafts from the surface down into the deep.
     pub chasms: Vec<Chasm>,
-    /// The caverns' stretches, left to right, each under one water table
-    /// (cavern chambers below it are flooded), a dam between each two.
+    /// Horizontal regions used to place sea branches and great halls.
+    /// Only legacy worlds separate them with dams.
     stretches: Vec<Stretch>,
+    /// Older saves keep the regional tables used for their stored chunks.
+    pub shared_water: bool,
     pub climate: Climate,
     pub forest: Forest,
     /// Trees on the sky islands.
@@ -411,6 +413,10 @@ fn blur(v: &[f64], r: i32) -> Vec<f64> {
 
 impl WorldPlan {
     pub fn new(seed: u64, preset: Preset) -> WorldPlan {
+        Self::with_shared_water(seed, preset, true)
+    }
+
+    pub fn with_shared_water(seed: u64, preset: Preset, shared_water: bool) -> WorldPlan {
         let s = |salt: u64| (hash(&[seed, salt]) & 0xFFFF_FFFF) as u32;
         let mut rng = Rng::seeded(&[seed, 0x9A4B]);
         let (wc, hc) = preset.chunks();
@@ -767,8 +773,36 @@ impl WorldPlan {
             }
         }
         chasms.sort_by_key(|c| c.x);
-        let seas = plan_seas(seed, (width, ocean_w), band_floors, scale, &mut chasms);
-        let stretches = stretches(seed, width, band_floors, scale, &seas);
+        let mut seas = plan_seas(seed, (width, ocean_w), band_floors, scale);
+        // Keep each sea's size, horizontal position and air gap. Lift the
+        // common surface just enough for the deepest bed on small maps.
+        let table = shared_water.then(|| {
+            let height = (band_floors[3] - band_floors[4]) as f64;
+            let deepest = seas.iter().map(|s| s.ry as f64).fold(0.0, f64::max);
+            let clearance = FLOOR_WAVE.0 * height + 220.0 + (1.15 + 2.0 * SEA_WATER - 1.0) * deepest;
+            band_floors[4] + (height * 0.375).max(clearance).ceil() as i32
+        });
+        if let Some(level) = table {
+            for sea in &mut seas {
+                sea.table = level;
+                sea.y = level as f32 - (2.0 * SEA_WATER as f32 - 1.0) * sea.ry;
+            }
+        }
+        // A chasm above a sea stops at the final waterline.
+        for c in &mut chasms {
+            let reach = c.wander + c.width * 3.0;
+            for sea in &seas {
+                if (c.x as f64 - sea.x as f64).abs() < 1.3 * sea.rx as f64 + reach {
+                    c.bottom = c.bottom.max(sea.table);
+                }
+            }
+        }
+        let mut stretches = stretches(seed, width, band_floors, scale, &seas);
+        if let Some(level) = table {
+            for st in &mut stretches {
+                st.table = level;
+            }
+        }
 
         let mut caves = Caves::plan(
             seed,
@@ -960,7 +994,7 @@ impl WorldPlan {
             (a, b, surface[a as usize..b as usize].iter().copied().max().unwrap_or(sea_level))
         };
         let asteroids = crate::space::Space::plan(seed, width, sky_layers(band_floors[0], height, space).weightless.1, height + space - 1, (sw, sh), cw);
-        WorldPlan { seed, preset, width, height, space, asteroids, sea_level, band_floors, biomes, surface, plain, start, water, rugged, islands, chasms, stretches, climate, forest, island_forest, structures, sites, caves, spires, ocean: ocean_w, ocean_floor, sunken_city, drifters, cloud_sea: (band_floors[0] as f64 + CLOUD_SEA_AT * (height - 1 - band_floors[0]) as f64) as i32 }
+        WorldPlan { seed, preset, width, height, space, asteroids, sea_level, band_floors, biomes, surface, plain, start, water, rugged, islands, chasms, stretches, shared_water, climate, forest, island_forest, structures, sites, caves, spires, ocean: ocean_w, ocean_floor, sunken_city, drifters, cloud_sea: (band_floors[0] as f64 + CLOUD_SEA_AT * (height - 1 - band_floors[0]) as f64) as i32 }
     }
 
     /// How high rain and snow come in from: the sky band's floor (the
@@ -1106,6 +1140,9 @@ impl WorldPlan {
     /// In the dam of rock between two stretches of the water table (so
     /// neither's water stands beside the other's air, or above its level).
     pub fn dam_at(&self, x: i32, y: i32) -> bool {
+        if self.shared_water {
+            return false;
+        }
         let x = self.wrap(x);
         let i = self.stretch_index(x);
         let st = self.stretches[i];
@@ -1143,7 +1180,7 @@ impl WorldPlan {
 
     /// Cavern chambers below this height are flooded.
     pub fn water_table(&self, x: i32) -> i32 {
-        self.stretches[self.stretch_index(x)].table
+        if self.shared_water { self.stretches[0].table } else { self.stretches[self.stretch_index(x)].table }
     }
 
     /// The band a height lies in.
@@ -1222,10 +1259,7 @@ impl WorldPlan {
     }
 }
 
-/// A vertical shaft: opens as a funnel at the surface, wanders sideways,
-/// narrows and widens (ledges), and ends in the deep.
-/// A stretch of the caverns under one water table (from x, to x; a dam
-/// of rock at each end): a sea's own, if it holds one.
+/// A sea and its branches or a region between seas, from x0 up to x1.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Stretch {
     pub x0: i32,
@@ -1235,8 +1269,8 @@ pub struct Stretch {
 }
 
 /// The underground seas (`SEAS`): in the lower caverns, apart, each with
-/// room round it in its stretch; a chasm over one ends in its air.
-fn plan_seas(seed: u64, (width, ocean_w): (i32, i32), band_floors: [i32; 7], scale: Scale, chasms: &mut [Chasm]) -> Vec<caves::Sea> {
+/// room round it in its stretch. Sample the original heights for legacy saves.
+fn plan_seas(seed: u64, (width, ocean_w): (i32, i32), band_floors: [i32; 7], scale: Scale) -> Vec<caves::Sea> {
     let mut rng = Rng::seeded(&[seed, 0x5EA5]);
     let tall = (band_floors[3] - band_floors[4]) as f64;
     let wave = FLOOR_WAVE.0 * tall;
@@ -1270,22 +1304,12 @@ fn plan_seas(seed: u64, (width, ocean_w): (i32, i32), band_floors: [i32; 7], sca
         seas.push(caves::Sea { x: x as f32, y: y as f32, rx: rx as f32, ry: ry as f32, table });
     }
     seas.sort_by(|a, b| a.x.total_cmp(&b.x));
-    // A chasm over a sea ends in its air (it would run dry through the
-    // water, and on down under its floor).
-    for c in chasms.iter_mut() {
-        let reach = c.wander + c.width * 3.0;
-        for sea in &seas {
-            if (c.x as f64 - sea.x as f64).abs() < 1.3 * sea.rx as f64 + reach {
-                c.bottom = c.bottom.max(sea.table);
-            }
-        }
-    }
     seas
 }
 
-/// The stretches: each sea's own (it and its room), the rest between cut
-/// about `WATER_TABLE_SPAN` wide, each its own table, between a tenth and
-/// nearly half the caverns' height up.
+/// Leave room for each sea. Split the rest into regions about
+/// `WATER_TABLE_SPAN` wide. New worlds replace the legacy levels together
+/// before planning any great halls or branches.
 fn stretches(seed: u64, width: i32, band_floors: [i32; 7], scale: Scale, seas: &[caves::Sea]) -> Vec<Stretch> {
     let room = SEA_ROOM * scale.size.0.max(0.25) + (DAM.0 + DAM.1) as f64;
     let mut out: Vec<Stretch> = Vec::new();
@@ -1315,6 +1339,7 @@ fn stretches(seed: u64, width: i32, band_floors: [i32; 7], scale: Scale, seas: &
     out
 }
 
+/// A shaft that opens at the surface and wanders sideways into the deep.
 pub struct Chasm {
     pub x: i32,
     pub top: i32,

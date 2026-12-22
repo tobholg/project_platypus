@@ -869,7 +869,7 @@ impl LightGrid {
     /// the visible face's colour so a hidden lamp cannot backlight the
     /// wall. Stop at air, and never extend sight or feed this into glow.
     pub fn rock_rim(&self, i: usize) -> Rgb {
-        const DEPTH: usize = 9;
+        const DEPTH: usize = 12;
         // A barely visible cut edge even beyond torch reach. Apply it
         // only to solid surfaces with sight, never to air or hidden rooms.
         const EDGE: f32 = 0.018;
@@ -1797,7 +1797,8 @@ mod tests {
         let rim = g.rock_rim(i + 2);
         assert!(rim[0] > rim[1] && rim[1] > 0.0 && rim[2] < 0.018);
         assert!(g.rock_rim(i + 6)[0] > 0.08);
-        assert_eq!(g.rock_rim(i + 9), [0.0; 3]);
+        assert!(g.rock_rim(i + 9)[0] > 0.05);
+        assert_eq!(g.rock_rim(i + 12), [0.0; 3]);
         g.texel = 2;
         assert_eq!(g.rock_rim(i + 1), rim);
         g.opacity[i + 1] = 0.0;

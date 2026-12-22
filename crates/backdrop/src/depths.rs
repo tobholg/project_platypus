@@ -480,6 +480,16 @@ mod tests {
     }
 
     #[test]
+    fn the_deep_sea_keeps_a_faint_colour_after_the_shafts_end() {
+        let sea = bands().into_iter().find(|b| b.name == "sea").unwrap();
+        for depth in [186, 344, 1_800] {
+            let (rgba, glow) = band_tile(&sea, 0, -192, depth, 384, 4, 1);
+            assert!(rgba.chunks_exact(4).all(|p| p[2] >= 26 && p[2] <= 60 && p[2] > p[0]));
+            assert!(glow.iter().all(|&c| c == 0));
+        }
+    }
+
+    #[test]
     fn band_tiles_join_on_both_axes_including_negative_coordinates() {
         let (w, h) = (83, 97);
         for band in bands() {

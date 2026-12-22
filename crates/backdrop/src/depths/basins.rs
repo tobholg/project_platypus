@@ -25,11 +25,16 @@ pub(super) fn pixel(sea: bool, layer: usize, x: i64, y: i64, s: u64) -> Option<(
     let depth = v.max(0.0);
     if layer == 0 {
         if v >= 0.0 {
-            let light = ramp(1.0 - v / if sea { 116.0 } else { 150.0 });
+            // Below the shafts, leave only broad, very dark folds of cold
+            // water. These remain behind terrain and the visibility mask.
+            let flow = noise2(u / 106.0, v / 83.0, s ^ 78);
+            let veil = noise2((u + flow * 82.0) / 68.0, (v + u * 0.16) / 118.0, s ^ 84);
+            let deep = mix(rgb(10, 23, 34), rgb(15, 38, 48), 0.34 * flow + 0.66 * veil);
+            let light = 1.0 / (1.0 + (v / 83.0).powi(2));
             let slant = u + v * 0.29 + 3.0 * noise1(v / 15.0, s);
             let shaft = noise1(slant / 43.0, s) * 0.71 + noise1(slant / 8.0, s) * 0.29;
             let gloss = (ripple - 0.35).max(0.0) * ramp(1.0 - v / 23.0);
-            let c = mix(ink, petrol, light * (0.29 + 0.68 * shaft));
+            let c = mix(deep, petrol, light * (0.21 + 0.69 * shaft));
             return Some((mix(c, mist, gloss), 1.0));
         }
         let cloud = noise2(u / 73.0, v / 19.0, s);
@@ -77,7 +82,8 @@ pub(super) fn pixel(sea: bool, layer: usize, x: i64, y: i64, s: u64) -> Option<(
             let c = mix(ink, mist, 0.05 + 0.13 * facet + 0.08 * rock);
 
             if v >= 0.0 {
-                return Some((c, ramp(1.0 - v / 31.0) * (0.34 + 0.62 * ripple)));
+                let reflection = ramp(1.0 - v / 31.0) * (0.34 + 0.62 * ripple);
+                return Some((c, reflection * ramp((height - v) / 5.0)));
             }
             return Some((mix(c, mist, ramp(1.0 + v / 14.0) * 0.34), 1.0));
         }
@@ -90,7 +96,8 @@ pub(super) fn pixel(sea: bool, layer: usize, x: i64, y: i64, s: u64) -> Option<(
             if v < ledge {
                 return None;
             }
-            return Some((ink, ramp((170.0 - v) / 70.0) * 0.81));
+            let relief = ramp((v - ledge) / 21.0) * ramp((208.0 - v) / 104.0);
+            return Some((ink, relief * 0.64));
         }
         // Long broken pendants and stepped galleries over lake halls.
         // The sea has hundreds of cells of empty air instead.
@@ -135,5 +142,10 @@ pub(super) fn pixel(sea: bool, layer: usize, x: i64, y: i64, s: u64) -> Option<(
         0.0
     };
     let c = mix(scale(ink, 0.6), mist, face * 0.12 + rim);
-    Some((c, ramp((174.0 - depth) / 86.0)))
+    // Only the exposed island has a crisp silhouette. Lose its contour
+    // in the water over the first few dozen cells.
+    let edge = ramp((0.81 - slope) / 0.24);
+    let submerged = ramp(depth / 41.0);
+    let opacity = 1.0 - submerged * (1.0 - 0.7 * edge);
+    Some((c, opacity * ramp((174.0 - depth) / 115.0)))
 }

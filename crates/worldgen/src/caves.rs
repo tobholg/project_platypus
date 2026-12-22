@@ -809,7 +809,10 @@ impl Caves {
         // pocket at their end), and sea caves: short wide bays in its
         // walls. All in its stretch, short of the dams at its ends.
         for (si, sea) in g.seas.iter().enumerate() {
-            let Some(st) = g.stretches.iter().find(|st| st.sea && st.table == sea.table) else { continue };
+            // Neighbouring seas share a height. Select the rock around this
+            // sea by its horizontal extent so its bays stay local.
+            let x = sea.x as i32;
+            let Some(st) = g.stretches.iter().find(|st| st.sea && (st.x0..st.x1).contains(&x)) else { continue };
             let (x0, x1) = (st.x0 as f32 + g.dam as f32 + SEA_EDGE, st.x1 as f32 - g.dam as f32 - SEA_EDGE);
             let floor = (g.deep_top + g.floor_wave) as f32 + SEA_EDGE;
             let table = sea.table as f32;

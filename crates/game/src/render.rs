@@ -789,7 +789,7 @@ struct BasinWater {
 impl BasinWater {
     fn at(generator: &dyn platypus_worldgen::ChunkGenerator, o: CellPos) -> Option<Self> {
         let n = CHUNK as i32;
-        let levels = [(0, 0), (n, 0), (0, n), (n, n)].map(|(x, y)| generator.basin_at(o.x + x, o.y + y).map(|(_, level)| level));
+        let levels = [(0, 0), (n, 0), (0, n), (n, n)].map(|(x, y)| generator.cavern_waterline(o.x + x, o.y + y));
         let level = levels.into_iter().flatten().next()?;
         Some(Self { level, coverage: levels.map(|v| if v.is_some() { 1.0 } else { 0.0 }) })
     }
@@ -798,8 +798,11 @@ impl BasinWater {
         let (u, v) = (x as f32 / N as f32, y as f32 / N as f32);
         let [a, b, c, d] = self.coverage;
         let amount = (a + (b - a) * u) * (1.0 - v) + (c + (d - c) * u) * v;
-        let depth = ((self.level - wy) as f32 / 280.0).clamp(0.0, 1.0);
-        rgba[3] = (255.0 - amount * 199.0 * (1.0 - depth * depth)) as u8;
+        // Leave a trace of the distant water even at the bottom. Smooth
+        // both ends of the descent so no opaque stripe crosses the view.
+        let t = ((self.level - wy) as f32 / 560.0).clamp(0.0, 1.0);
+        let depth = t * t * (3.0 - 2.0 * t);
+        rgba[3] = (255.0 - amount * (199.0 - 71.0 * depth)) as u8;
         for ch in &mut rgba[..3] {
             *ch = (*ch as f32 * (1.0 - amount * (0.58 + 0.22 * depth))) as u8;
         }
@@ -1561,7 +1564,11 @@ mod tests {
         assert_eq!(tint([0.0; 4], 0, 0), [40, 85, 119, 255]);
         assert_eq!(tint([1.0, 0.0, 1.0, 1.0], N, 10), tint([0.0, 0.0, 1.0, 0.0], 0, 10));
         assert!(tint([1.0; 4], 0, 0)[3] < tint([1.0; 4], 0, 170)[3]);
-        assert_eq!(tint([1.0; 4], 0, 280)[3], 255);
+        let alpha = |d| tint([1.0; 4], 0, d)[3];
+        assert!(alpha(1_500) < 150);
+        for d in 1..=1_500 {
+            assert!((alpha(d - 1)..=alpha(d - 1) + 1).contains(&alpha(d)));
+        }
     }
 
     /// A body dropped through a pool's surface pushes it down there; the
