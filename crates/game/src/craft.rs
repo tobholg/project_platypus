@@ -499,7 +499,7 @@ fn smash_props(
         }
         if hit_dir.is_none() {
             for b in &blasts {
-                if pos.distance(b.at) < b.radius * 1.65 + 14.0 {
+                if pos.distance(b.at) < b.radius * 1.65 + 14.0 && crate::creatures::moves::unwalled(&sim, b.at, pos) {
                     hit_dir = Some((pos - b.at).normalize_or(Vec2::Y));
                     break;
                 }
@@ -599,7 +599,8 @@ fn smash_props(
             "crate_smash"
         };
         sounds.write(crate::sound::PlaySound::at(smash_sfx, pos).pitch(p_var));
-        trauma.0 = (trauma.0 + 0.055).min(0.45);
+        // A box breaking cannot shake a loose roof into a cave-in.
+        trauma.0 = trauma.0.max((trauma.0 + 0.055).min(0.25));
 
         // 5. Loot! Player-placed decorative props return their item; world props
         //    occasionally burst out gold, a heart, or handy dungeon supplies (~42% total).

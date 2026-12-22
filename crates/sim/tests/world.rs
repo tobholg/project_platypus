@@ -894,6 +894,41 @@ fn snow_depends_on_climate() {
 }
 
 #[test]
+fn hot_shrapnel_cools_before_it_rains_down_but_lava_stays_hot() {
+    let mut w = boxed_world(1, 2, 42);
+    let m = w.materials().clone();
+    for (x, material, heat) in [(14.0, "stone", 450), (36.0, "lava", 1200)] {
+        let mut cell = Cell::new(m.expect_id(material), 0);
+        cell.heat = heat;
+        w.emit(Particle::new([x, 110.0], [0.0, 0.0], cell, 150, Landing::Settle));
+    }
+    for _ in 0..21 {
+        w.step();
+    }
+    let heat = |mat| w.particles().iter().find(|p| p.cell.material == m.expect_id(mat)).unwrap().cell.heat;
+    assert!(heat("stone") < 40);
+    assert_eq!(heat("lava"), 1200);
+}
+
+#[test]
+fn stray_methane_burns_without_blasting_even_beside_a_sealed_reservoir() {
+    for seed in 0..16 {
+        let mut w = boxed_world(2, 1, seed);
+        fill(&mut w, "stone", 1, 127, 1, 63);
+        fill(&mut w, "methane", 62, 66, 30, 33);
+        fill(&mut w, "methane", 60, 70, 35, 45);
+        w.apply_edit(&WorldEdit::Ignite { center: CellPos::new(63, 31), radius: 0 });
+        let mut flashed = 0;
+        for _ in 0..12 {
+            let s = w.step();
+            flashed += s.flashed.len();
+            assert!(s.detonated.is_empty(), "tiny wisp blasted on seed {seed}");
+        }
+        assert!(flashed > 0);
+    }
+}
+
+#[test]
 fn a_methane_pocket_goes_up_in_a_chain_of_explosions() {
     let mut w = boxed_world(3, 2, 26);
     fill(&mut w, "stone", 1, 191, 1, 127);

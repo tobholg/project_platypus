@@ -499,12 +499,12 @@
         // An elder watcher's cloud: heavy blight that sinks and pools and
         // lingers, eating at what breathes it.
         (name: "blight_fog", kind: Gas, heavy: true, density: 3, dispersion: 4, lifetime: (200, 255), decay_every: 12, corrosive: 9, glow: (60, 18, 90), opacity: 18, colors: [(130, 60, 160), (104, 44, 136), (150, 84, 180)]),
-        (name: "methane",  kind: Gas, density: 1, dispersion: 2, flammability: 255, ignites_at: 500, explodes: (radius: 15, power: 70, chance: 40), opacity: 6, glow: (2, 4, 1), colors: [(136, 198, 112), (112, 176, 96), (160, 212, 130)]),
+        (name: "methane",  kind: Gas, density: 1, dispersion: 2, flammability: 255, ignites_at: 500, explodes: (radius: 15, power: 70, chance: 18), opacity: 6, glow: (3, 5, 2), colors: [(173, 196, 129), (159, 181, 117), (187, 211, 146)]),
         // Firedamp: a coal seam's gas, gathered under a cave's roof (caves.rs):
         // near-zero self-glow so caves stay dark, but catches torch/glowstick
         // light strongly as billowing chartreuse-amber haze; an open flame sets
         // it off in a blue-flash whoomph!
-        (name: "firedamp", kind: Gas, density: 1, dispersion: 2, flammability: 255, ignites_at: 320, explodes: (radius: 4, power: 18, chance: 10), opacity: 6, glow: (2, 4, 1), pulse: 140, colors: [(164, 212, 98), (138, 190, 84), (188, 224, 118)]),
+        (name: "firedamp", kind: Gas, density: 1, dispersion: 2, flammability: 255, ignites_at: 320, explodes: (radius: 4, power: 18, chance: 3), opacity: 6, glow: (3, 5, 2), pulse: 140, colors: [(180, 199, 122), (159, 182, 105), (199, 215, 147)]),
         // A toxic cloud's (the acid staff): heavy, so it sinks and pools in
         // pits and down shafts; eats at what breathes it; flammable, and a
         // spark flashes it through with pops.

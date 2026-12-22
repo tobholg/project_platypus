@@ -356,14 +356,19 @@ pub struct Firedamp {
 }
 
 /// A naked flame lights firedamp this near it (cells).
-const FLAME_REACH: i32 = 8;
+const FLAME_REACH: i32 = 5;
 /// The safety lamp: firedamp sniffed for this far round the player
 /// (cells), every this many cells, every this many ticks; this many cells'
 /// worth right by it is as thick as it reads.
-const SNIFF_REACH: i32 = 64;
+const SNIFF_REACH: i32 = 100;
 const SNIFF_STEP: i32 = 4;
-const SNIFF_EVERY: u64 = 10;
-const SNIFF_FULL: f32 = 14.0;
+const SNIFF_EVERY: u64 = 5;
+const SNIFF_FULL: f32 = 6.0;
+
+fn gas_in_reach(sim: &SimWorld, flame: Vec2, p: CellPos) -> bool {
+    let gas = Vec2::new(p.x as f32 + 0.5, p.y as f32 + 0.5);
+    flame.distance(gas) <= FLAME_REACH as f32 && crate::creatures::moves::unwalled(sim, flame, gas)
+}
 
 /// Naked flames in firedamp set it off; and how much of it's near the
 /// player.
@@ -372,7 +377,7 @@ fn firedamp(
     mut damp: ResMut<Firedamp>,
     (toggles, switched): (Res<crate::light::LightToggles>, Res<crate::light::switch::Switch>),
     player: Query<&Kinematics, With<LocalPlayer>>,
-    flames: Query<(Entity, &GlobalTransform, &crate::light::LightSource, Has<crate::light::torch::HeldFlame>, Option<&crate::combat::AuraGlow>), Without<crate::creatures::body::signs::HurtGlow>>,
+    flames: Query<(Entity, &GlobalTransform, &crate::light::LightSource, Has<crate::light::torch::HeldFlame>, Option<&crate::combat::AuraGlow>, Option<&crate::light::torch::Flame>), Without<crate::creatures::body::signs::HurtGlow>>,
     names: Query<&Name>,
     mut quiet: Local<u64>,
 ) {
@@ -387,7 +392,7 @@ fn firedamp(
     // by its own flame.)
     let mut lit = Vec::new();
     let mut by = None;
-    for (e, tf, light, held, aura) in &flames {
+    for (e, tf, light, held, aura, flame) in &flames {
         if aura.is_some_and(|a| !a.flame) {
             continue;
         }
@@ -396,9 +401,19 @@ fn firedamp(
         if !naked {
             continue;
         }
-        let at = tf.translation();
+        let at = tf.translation().truncate() + flame.map_or(Vec2::ZERO, |f| f.at);
+        // A held flame can clip inside a wall when the player faces it.
+        if held && player.single().is_ok_and(|k| !crate::creatures::moves::unwalled(&sim, k.body.pos, at)) {
+            continue;
+        }
         let c = CellPos::from_world(at.x, at.y);
-        if let Some(p) = (-FLAME_REACH..=FLAME_REACH).flat_map(|dy| (-FLAME_REACH..=FLAME_REACH).map(move |dx| c.offset(dx, dy))).find(|&p| is_gas(&sim, p)) {
+        if sim.world.is_solid(c) {
+            continue;
+        }
+        if let Some(p) = (-FLAME_REACH..=FLAME_REACH)
+            .flat_map(|dy| (-FLAME_REACH..=FLAME_REACH).map(move |dx| c.offset(dx, dy)))
+            .find(|&p| is_gas(&sim, p) && gas_in_reach(&sim, at, p))
+        {
             lit.push(p);
             by.get_or_insert((e, names.get(e).map_or(String::new(), |n| n.to_string()), light.flicker, held));
         }
@@ -411,7 +426,7 @@ fn firedamp(
         *quiet = tick + 30;
         info!("hazards: firedamp lit at ({}, {}) by a naked flame {:?}", p.x, p.y, by);
         for &p in &lit {
-            sim.queue(platypus_sim::WorldEdit::Ignite { center: p, radius: 2 });
+            sim.queue(platypus_sim::WorldEdit::Ignite { center: p, radius: 0 });
         }
     }
     // Sniffed: each cell of it in reach counts the more the nearer.
@@ -421,10 +436,14 @@ fn firedamp(
     let Ok(k) = player.single() else { return };
     let c = CellPos::from_world(k.body.pos.x, k.body.pos.y);
     let mut sum = 0.0;
-    for dy in (-SNIFF_REACH..=SNIFF_REACH).step_by(SNIFF_STEP as usize) {
+    'scan: for dy in (-SNIFF_REACH..=SNIFF_REACH).step_by(SNIFF_STEP as usize) {
         for dx in (-SNIFF_REACH..=SNIFF_REACH).step_by(SNIFF_STEP as usize) {
-            if is_gas(&sim, c.offset(dx, dy)) {
+            let p = c.offset(dx, dy);
+            if is_gas(&sim, p) && crate::creatures::moves::unwalled(&sim, k.body.pos, Vec2::new(p.x as f32 + 0.5, p.y as f32 + 0.5)) {
                 sum += (1.0 - ((dx * dx + dy * dy) as f32).sqrt() / SNIFF_REACH as f32).max(0.0);
+                if sum >= SNIFF_FULL {
+                    break 'scan;
+                }
             }
         }
     }
@@ -435,14 +454,15 @@ fn firedamp(
 /// A whoomph: gas flashing, gathered in `BIN`-cell squares, one fireball
 /// while it goes on (flashes within `JOINS` bins of it join it), over when
 /// none has for `OVER` ticks.
-const BIN: i32 = 8;
-const JOINS: i32 = 2;
+const BIN: i32 = 4;
+const JOINS: i32 = 1;
 const OVER: u64 = 30;
 /// What it does at the fireball's edge: this much harm and more the more
 /// gas went (by the square root of the cells: about its breadth), this much
 /// at most; felt this far out past it, and further the more; how hard it
 /// throws (per harm); in it or this near it, you catch fire.
-const WHOOMPH_HARM: (f32, f32) = (8.0, 0.6);
+const WHOOMPH_MIN: u32 = 24;
+const WHOOMPH_HARM: (f32, f32) = (2.0, 0.6);
 const WHOOMPH_WORST: f32 = 60.0;
 const WHOOMPH_REACH: (f32, f32) = (6.0, 0.35);
 const WHOOMPH_THROW: f32 = 7.0;
@@ -450,7 +470,7 @@ const WHOOMPH_SCORCH: f32 = 3.0;
 
 #[derive(Default)]
 struct Fireball {
-    bins: HashSet<(i32, i32)>,
+    bins: HashMap<(i32, i32), Vec2>,
     cells: u32,
     sum: Vec2,
     last: u64,
@@ -458,6 +478,7 @@ struct Fireball {
     /// of it does, not each tick's again).
     dealt: HashMap<Entity, f32>,
     boomed: bool,
+    hissed: bool,
 }
 
 /// Gas flashing: each fireball felt by what's near it, as big as it's got.
@@ -468,7 +489,7 @@ fn whoomph(
     metrics: Res<crate::world::SimMetrics>,
     mut trauma: ResMut<crate::fx::Trauma>,
     mut fireballs: Local<Vec<Fireball>>,
-    mut bodies: Query<(Entity, &mut Kinematics, &mut crate::creatures::Health, Has<LocalPlayer>, Option<&crate::combat::Sturdy>, Has<crate::creatures::body::elements::Burning>), Without<crate::creatures::Dormant>>,
+    mut bodies: Query<(Entity, &mut Kinematics, &mut crate::creatures::Health, Has<LocalPlayer>, Option<&crate::combat::Sturdy>, Has<crate::creatures::body::elements::Burning>, Option<&mut crate::creatures::custom::explosive::Explosive>), Without<crate::creatures::Dormant>>,
     mut sparks: ResMut<crate::vfx::Sparks>,
     mut flares: MessageWriter<crate::fx::Flare>,
     mut sounds: MessageWriter<PlaySound>,
@@ -506,7 +527,7 @@ fn whoomph(
     let mut grown = HashSet::new();
     for p in &metrics.last.flashed {
         let bin = (p.x.div_euclid(BIN), p.y.div_euclid(BIN));
-        let near = |f: &Fireball| (-JOINS..=JOINS).any(|dy| (-JOINS..=JOINS).any(|dx| f.bins.contains(&(bin.0 + dx, bin.1 + dy))));
+        let near = |f: &Fireball| (-JOINS..=JOINS).any(|dy| (-JOINS..=JOINS).any(|dx| f.bins.contains_key(&(bin.0 + dx, bin.1 + dy))));
         let i = match fireballs.iter().position(near) {
             Some(i) => i,
             None => {
@@ -515,7 +536,7 @@ fn whoomph(
             }
         };
         let f = &mut fireballs[i];
-        f.bins.insert(bin);
+        f.bins.insert(bin, Vec2::new(p.x as f32 + 0.5, p.y as f32 + 0.5));
         f.cells += 1;
         f.sum += Vec2::new(p.x as f32 + 0.5, p.y as f32 + 0.5);
         f.last = tick;
@@ -527,35 +548,53 @@ fn whoomph(
         let harm = (WHOOMPH_HARM.0 + WHOOMPH_HARM.1 * size).min(WHOOMPH_WORST);
         let reach = WHOOMPH_REACH.0 + WHOOMPH_REACH.1 * size;
         let middle = f.sum / f.cells as f32;
+        if f.cells < WHOOMPH_MIN {
+            if !f.hissed {
+                sounds.write(PlaySound::at("sizzle", middle).pitch(1.25).volume(0.6));
+                f.hissed = true;
+            }
+            continue;
+        }
         if !f.boomed {
             f.boomed = true;
             sounds.write(PlaySound::at("boom", middle).pitch(0.55).volume(0.7));
         }
-        for (e, mut k, mut health, is_player, sturdy, burning) in &mut bodies {
-            // How far it is from the fireball (its nearest square's edge).
+        for (e, mut k, mut health, is_player, sturdy, burning, explosive) in &mut bodies {
+            // Use a real flash in each occupied square. A different fireball
+            // on this side of the wall must not let a blocked one hit us.
             let at = k.body.pos;
-            let near = f
-                .bins
-                .iter()
-                .map(|&(bx, by)| {
-                    let c = Vec2::new((bx * BIN) as f32 + BIN as f32 / 2.0, (by * BIN) as f32 + BIN as f32 / 2.0);
-                    let d = (at - c).abs() - Vec2::splat(BIN as f32 / 2.0) - k.body.half;
-                    d.max(Vec2::ZERO).length()
-                })
-                .fold(f32::MAX, f32::min);
-            if near > reach {
+            let mut near = reach;
+            for &source in f.bins.values() {
+                let gap = ((at - source).abs() - k.body.half).max(Vec2::ZERO).length();
+                if gap < near && crate::creatures::moves::unwalled(&sim, source, at) {
+                    near = gap;
+                    if near == 0.0 {
+                        break;
+                    }
+                }
+            }
+            if near >= reach {
                 continue;
             }
             let owed = harm * (1.0 - near / reach);
+            if let Some(mut x) = explosive {
+                if owed >= 14.0 {
+                    x.light();
+                }
+                continue;
+            }
             let was = f.dealt.get(&e).copied().unwrap_or(0.0);
             if owed <= was {
                 continue;
             }
             f.dealt.insert(e, owed);
-            health.harm_by(owed - was, crate::creatures::nature::Harm::Fire, || crate::death::Cause::new("A gas explosion", "caught in the blast"));
+            let dealt = health.harm_by(owed - was, crate::creatures::nature::Harm::Fire, || crate::death::Cause::new("A gas explosion", "caught in the blast"));
+            if is_player && dealt <= 0.0 {
+                continue;
+            }
             let dir = ((at - middle).normalize_or(Vec2::Y) + Vec2::new(0.0, 0.5)).normalize();
             let knock = dir * (owed - was) * WHOOMPH_THROW;
-            let knock = if is_player { knock } else { (knock * crate::combat::KNOCK_TAKEN / sturdy.map_or(1.0, |s| s.heft).max(1.0)).clamp_length_max(crate::combat::KNOCK_MOST * 1.5) };
+            let knock = if is_player { knock.clamp_length_max(240.0) } else { (knock * crate::combat::KNOCK_TAKEN / sturdy.map_or(1.0, |s| s.heft).max(1.0)).clamp_length_max(crate::combat::KNOCK_MOST * 1.5) };
             let k = &mut *k;
             k.loco.knock(&mut k.body, knock, 0.35);
             if near < WHOOMPH_SCORCH && !burning {
@@ -564,6 +603,41 @@ fn whoomph(
             if is_player {
                 trauma.0 = (trauma.0 + 0.1 + owed / 80.0).min(1.0);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::light::{Carry, LightSource, LightToggles, switch::Switch};
+    use platypus_sim::{Chunk, ChunkPos, MaterialTable, World};
+    use std::sync::Arc;
+
+    #[test]
+    fn an_open_flame_cannot_reach_methane_through_a_single_cell_wall() {
+        let mats = Arc::new(MaterialTable::from_ron(include_str!("../../../assets/data/materials.ron")).unwrap());
+        let stone = mats.expect_id("stone");
+        let mut world = World::new(1, mats.clone());
+        world.insert_chunk(Chunk::filled(ChunkPos::new(0, 0), Cell::AIR));
+        let generator = Arc::new(platypus_worldgen::FlatGen { width_chunks: 1, height_chunks: 1, floor: 1, stone });
+        let wall = CellPos::new(12, 10);
+        let gas = CellPos::new(14, 10);
+        world.set(wall, Cell::new(stone, 0));
+        world.set(gas, Cell::new(mats.expect_id("methane"), 0));
+        let mut app = App::new();
+        app.insert_resource(SimWorld { world, generator, store: Default::default() })
+            .insert_resource(LightToggles { enabled: true, carry: Carry::Torch, headlamp: false, dive_lamp: false })
+            .init_resource::<Switch>()
+            .init_resource::<Firedamp>()
+            .add_systems(Update, firedamp);
+        app.world_mut().spawn((LightSource { color: [1.0; 3], flicker: 1.0 }, GlobalTransform::from_xyz(10.5, 10.5, 0.0)));
+        for closed in [true, false] {
+            app.update();
+            let mut sim = app.world_mut().resource_mut::<SimWorld>();
+            assert_eq!(sim.world.step().flashed.contains(&gas), !closed);
+            sim.world.set(wall, Cell::AIR);
+            sim.world.set(gas, Cell::new(mats.expect_id("methane"), 0));
         }
     }
 }

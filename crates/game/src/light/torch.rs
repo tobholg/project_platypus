@@ -311,7 +311,7 @@ pub fn hold(
         } else {
             0.0
         };
-        let near = if carry == Carry::SafetyLamp { damp } else { sputter };
+        let near = if carry == Carry::SafetyLamp { damp } else { (0.18 * damp + sputter).min(0.9) };
         for (mut ftf, mut light, flame) in &mut flames {
             ftf.translation = tip_at.extend(0.0);
             let warm = rgb(lamp.color, lamp.strength * (1.0 + 0.6 * near) * on);

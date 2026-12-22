@@ -74,6 +74,8 @@ struct GasPx {
     depth: u8,
     /// Extra density from material opacity (smoke/thick fumes stay fuller).
     dense: u8,
+    volatile: bool,
+    lower_edge: bool,
 }
 
 struct Layer {
@@ -873,7 +875,8 @@ fn rebuild(layer: &mut Layer, cells: &[Cell], mats: &MaterialTable, origin: Cell
                         || air_at(x + 1, y + 1) || air_at(x - 1, y + 1) || air_at(x + 1, y - 1) || air_at(x - 1, y - 1));
                 let near_air3 = !near_air1 && !near_air2 && (air_at(x, y - 3) || air_at(x + 3, y) || air_at(x - 3, y));
                 let depth = if near_air1 { 1 } else if near_air2 { 2 } else if near_air3 { 3 } else { 4 };
-                layer.gas.push(GasPx { x: lx as u8, y: ly as u8, rgb: [rgba[0], rgba[1], rgba[2]], depth, dense: ph.opacity });
+                layer.gas.push(GasPx { x: lx as u8, y: ly as u8, rgb: [rgba[0], rgba[1], rgba[2]], depth, dense: ph.opacity,
+                    volatile: matches!(def.name.as_str(), "methane" | "firedamp"), lower_edge: air_at(x, y - 1) });
                 continue;
             }
             // Flames lick upward: a tongue of a pixel or two above a flame
@@ -971,10 +974,14 @@ fn compose(layer: &Layer, data: &mut [u8], origin: (i32, i32), sway: &Sway, spri
             _ => (94.0, 148.0),
         };
         let extra = (g.dense as f32 * 2.4).min(78.0);
-        let alpha = (lo_a + (hi_a - lo_a) * swirl + extra * (g.depth as f32 / 4.0)).clamp(14.0, 215.0) as u8;
+        // Give the underside of an ignitable cloud a rolling, lit lip.
+        // Smoke, steam and nonflammable haze keep their soft edges.
+        let crest = if g.volatile && g.lower_edge { 0.35 + 0.65 * swirl } else { 0.0 };
+        let veil = if g.volatile { 24.0 + 52.0 * crest } else { 0.0 };
+        let alpha = (lo_a + (hi_a - lo_a) * swirl + extra * (g.depth as f32 / 4.0) + veil).clamp(14.0, 215.0) as u8;
         // Bright shimmering Tyndall crest & occasional drifting vapor glint (lit by world light!).
         let glint = swirl > 0.84 && ((wx.wrapping_mul(31) ^ wy.wrapping_mul(17) ^ (t * 4.0) as i32) & 7) == 0;
-        let boost: u8 = if glint { 42 } else { (swirl * 18.0) as u8 };
+        let boost: u8 = (crest * 28.0) as u8 + if glint { 42 } else { (swirl * 18.0) as u8 };
         let c = [
             g.rgb[0].saturating_add(boost),
             g.rgb[1].saturating_add(boost),

@@ -1,9 +1,8 @@
 //! Explosives (TNT barrels, dynamite, a mine cart loaded with them): props
 //! the miners left in the caves, creatures with no mind (their creature
 //! file's own code: `custom: (name: "explosive")`), so whatever hurts a creature sets them off:
-//! a blade, an arrow, a spell, another blast (they go off in a chain).
-//! Broken, one goes off at once; caught alight (a spark, embers, a fire
-//! bolt), its fuse fizzes for `fuse` seconds first. Either way the blast is
+//! a blade, an arrow, a spell. Broken, one goes off at once. A nearby
+//! blast or a flame lights a visible fuse first. Either way the blast is
 //! a bomb's (`WorldEdit::Explode`: it digs, burns and throws; creatures
 //! feel it through `fx::Explosion`), `radius` and `power` its own.
 //!
@@ -38,6 +37,13 @@ impl Default for Explosive {
     }
 }
 
+impl Explosive {
+    /// Secondary ignition never restarts an already burning fuse.
+    pub(crate) fn light(&mut self) {
+        self.lit.get_or_insert(self.fuse);
+    }
+}
+
 impl super::CustomCreature for Explosive {
     const NAME: &'static str = "explosive";
 
@@ -49,10 +55,13 @@ impl super::CustomCreature for Explosive {
 
 /// Broken: it goes off now; alight: when its fuse runs down. (Before
 /// `deaths`, which then takes it away: it leaves no body.)
-pub fn detonate(mut sim: ResMut<SimWorld>, mut named: ResMut<crate::death::NamedBlasts>, mut q: Query<(&mut Explosive, &Kinematics, &mut Health, Has<Burning>, Option<&crate::creatures::Creature>, Option<&crate::creatures::body::animation::Animator>)>) {
+pub fn detonate(mut sim: ResMut<SimWorld>, mut sounds: MessageWriter<crate::sound::PlaySound>, mut named: ResMut<crate::death::NamedBlasts>, mut q: Query<(&mut Explosive, &Kinematics, &mut Health, Has<Burning>, Option<&crate::creatures::Creature>, Option<&crate::creatures::body::animation::Animator>)>) {
     for (mut x, k, mut health, burning, creature, anim) in &mut q {
         if burning && x.lit.is_none() && health.hp > 0.0 {
-            x.lit = Some(x.fuse);
+            x.light();
+        }
+        if x.lit == Some(x.fuse) && health.hp > 0.0 {
+            sounds.write(crate::sound::PlaySound::at("sizzle", k.body.pos).pitch(0.85).volume(1.4));
         }
         if let Some(left) = x.lit.as_mut() {
             *left -= DT;

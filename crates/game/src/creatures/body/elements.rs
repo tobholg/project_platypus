@@ -445,7 +445,24 @@ pub fn expose(mut commands: Commands, mut sim: ResMut<SimWorld>, coatings: Res<C
         let (pos, half) = (k.body.pos, k.body.half);
         // The same cells collision uses.
         let (lo, hi) = k.body.cells_at(pos);
-        let e = sim.world.exposure(CellPos::new(lo.x, lo.y), CellPos::new(hi.x, hi.y));
+        let mut e = sim.world.exposure(CellPos::new(lo.x, lo.y), CellPos::new(hi.x, hi.y));
+        // An isolated hot fleck or ember should hiss, not apply the
+        // hottest cell's full damage or start a lingering burn. A stream
+        // builds exposure, while lava and a bed of fire hurt immediately.
+        if let Some(pool) = health.hearts.as_mut() {
+            const GRACE: f32 = 0.30;
+            if e.hot_cells == 0 {
+                pool.ember_contact = (pool.ember_contact - DT * 1.5).max(0.0);
+            } else if !e.immediate && e.hot_cells <= 6 {
+                pool.ember_contact = (pool.ember_contact + DT).min(GRACE);
+                if pool.ember_contact < GRACE {
+                    e.heat = 0.0;
+                    e.flames = 0.0;
+                }
+            } else {
+                pool.ember_contact = GRACE;
+            }
+        }
 
         // What's on it: each coating it's in rises towards how deep in it
         // it is (the rain wets it all over, slowly), pushing the others
@@ -839,6 +856,29 @@ mod tests {
 
     const IN: Vec2 = Vec2::new(13.0, 15.0);
     const OUT: Vec2 = Vec2::new(40.0, 15.0);
+
+    #[test]
+    fn a_hot_drop_warns_a_stream_burns_and_lava_has_no_grace() {
+        for material in ["steam", "fire", "lava"] {
+            let mut app = app_region(material, 12..13, 16..17);
+            let e = creature(&mut app, IN, Nature::default());
+            app.world_mut().get_mut::<Health>(e).unwrap().hearts = Some(Default::default());
+            if material == "steam" {
+                app.world_mut().resource_mut::<SimWorld>().world.apply_edit(&WorldEdit::Heat { center: CellPos::new(12, 16), radius: 1, amount: 150 });
+            }
+            tick(&mut app, 5);
+            let cracked = |app: &App| app.world().get::<Health>(e).unwrap().hearts.as_ref().unwrap().crack;
+            assert_eq!(cracked(&app) > 0.0, material == "lava", "{material}");
+            if material == "lava" { continue; }
+            assert!(app.world().get::<Burning>(e).is_none());
+            app.world_mut().get_mut::<Kinematics>(e).unwrap().body.pos = OUT;
+            tick(&mut app, 8);
+            assert_eq!(app.world().get::<Health>(e).unwrap().hearts.as_ref().unwrap().ember_contact, 0.0);
+            app.world_mut().get_mut::<Kinematics>(e).unwrap().body.pos = IN;
+            tick(&mut app, 24);
+            assert!(cracked(&app) > 0.0, "sustained {material}");
+        }
+    }
 
     #[test]
     fn lava_burns_acid_eats_air_is_harmless() {

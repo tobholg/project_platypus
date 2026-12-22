@@ -217,6 +217,14 @@ fn fly_one(p: &mut Particle, world: &impl ParticleView) -> Flight {
     if p.landing == Landing::Ember && crate::rng::hash(&[p.pos[0].to_bits() as u64, p.pos[1].to_bits() as u64, p.life as u64]).is_multiple_of(EMBER_FADE) {
         return dead(None, None);
     }
+    // Small rock fragments shed their blast heat quickly in flight.
+    // Leave burning embers, hot fluids and heat sources alone.
+    if p.landing == Landing::Settle && p.cell.heat > 0 && p.cell.flags & flags::BURNING == 0 {
+        let ph = world.mats().phys(p.cell.material);
+        if matches!(ph.kind, Kind::Static | Kind::Powder) && !ph.heat_source {
+            p.cell.heat -= (p.cell.heat / 8).max(1);
+        }
+    }
     p.vel[1] -= GRAVITY * p.gravity * world.gravity(p.pos[1]);
     // (Rain keeps the slant it came in at, the wind's when it started: it
     // fell nearly straight once drag took its lean.)

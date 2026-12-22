@@ -169,8 +169,8 @@ fn explode_bombs(
         // going off together.
         if cfg.chain_reaction {
             for (_, mut other, ok) in &mut bombs {
-                if ok.body.pos.distance(at) < reach {
-                    other.fuse = other.fuse.min(0.12);
+                if ok.body.pos.distance(at) < reach && crate::creatures::moves::unwalled(&sim, at, ok.body.pos) {
+                    other.fuse = other.fuse.min(0.45);
                 }
             }
         }

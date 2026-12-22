@@ -28,6 +28,11 @@ pub struct Exposure {
     /// Damage per second from temperature: the hottest (or, below
     /// `HARMFUL_COLD`, coldest) cell it touches.
     pub heat: f32,
+    /// Cells contributing heat or flame. A few stray embers give the
+    /// player a warning before a sustained burn.
+    pub hot_cells: u32,
+    /// Lava and damaging cold bypass the grace for incidental heat.
+    pub immediate: bool,
     /// Damage per second from corrosives (the worst it touches).
     pub corrosion: f32,
     /// Touching flames or something burning: it catches fire.
@@ -83,14 +88,20 @@ impl World {
                 if burning {
                     // Flames set it alight; that does the harm, not their heat.
                     e.ignites = true;
+                    e.hot_cells += 1;
                     flames += if inside { 1.0 } else { TOUCH_SHARE };
                 } else {
                     let t = self.climate().ambient(x, y) + c.heat as i32;
                     let harmful = if inside { HARMFUL_HEAT } else { HARMFUL_CONTACT };
+                    if t > harmful {
+                        e.hot_cells += 1;
+                        e.immediate |= ph.hot && ph.kind == Kind::Liquid;
+                    }
                     e.heat = e.heat.max((t - harmful).max(0) as f32 * HEAT_DAMAGE);
                     // Cold only from what it's in (freezing water, a frost
                     // cloud): ice or snow underfoot doesn't chill.
                     if inside {
+                        e.immediate |= t < HARMFUL_COLD;
                         e.heat = e.heat.max((HARMFUL_COLD - t).max(0) as f32 * HEAT_DAMAGE);
                         e.cold = e.cold.max(((CHILLING_COLD - t) as f32 / 60.0).clamp(0.0, 1.0));
                     }

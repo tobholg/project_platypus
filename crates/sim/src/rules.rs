@@ -280,15 +280,50 @@ const EMBER_CHANCE: u8 = 3;
 /// Heat a burning cell holds (it glows, and heats its neighbours).
 const BURN_HEAT: i16 = 650;
 
+/// An isolated wisp burns but cannot excavate rock. Check only when a
+/// gas wins its detonation roll, before that cell turns to flame. A
+/// four-connected sample keeps gas on opposite sides of a wall separate.
+pub(crate) fn dense_gas(mut same: impl FnMut(i32, i32) -> bool) -> bool {
+    const NEED: usize = 24;
+    let mut queue = [(0i32, 0i32); NEED];
+    let mut seen = [false; 81];
+    seen[40] = true;
+    let (mut head, mut tail) = (0, 1);
+    while head < tail {
+        let (x, y) = queue[head];
+        head += 1;
+        for (dx, dy) in NEIGHBOURS {
+            let (a, b) = (x + dx, y + dy);
+            if a.abs() > 4 || b.abs() > 4 {
+                continue;
+            }
+            let i = ((b + 4) * 9 + a + 4) as usize;
+            if !std::mem::replace(&mut seen[i], true) && same(a, b) {
+                queue[tail] = (a, b);
+                tail += 1;
+                if tail == NEED {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 /// Set a cell on fire. Gases flash into flame; everything else starts burning
 /// in place (`flags::BURNING`). Explosive materials sometimes blow up too.
 pub(crate) fn ignite(h: &mut Hood, x: i32, y: i32, p: &MatPhys) {
+    let Some(mut c) = h.get(x, y) else { return };
     if let Some(ex) = p.explodes
         && h.rng.chance(ex.chance)
+        && (p.kind != Kind::Gas || dense_gas(|dx, dy| {
+            // Stay inside the job's owned read area even at the end of a spread.
+            let allowed = |i| (-crate::coords::MAX_REACH..crate::coords::CHUNK + crate::coords::MAX_REACH).contains(&i);
+            allowed(x + dx) && allowed(y + dy) && h.get(x + dx, y + dy).is_some_and(|n| n.material == c.material)
+        }))
     {
         h.request_explosion(x, y, ex);
     }
-    let Some(mut c) = h.get(x, y) else { return };
     if matches!(p.kind, Kind::Gas | Kind::Fire) {
         if p.kind == Kind::Gas {
             h.flashes.push(h.origin.offset(x, y));

@@ -172,7 +172,7 @@ fn listen(time: Res<Time<Real>>, sim: Res<SimWorld>, day: Option<Res<crate::ligh
                 lava += w;
             } else if ph.kind == Kind::Liquid && tick.wrapping_sub(cell.clock) < 4 {
                 water += w;
-            } else if ph.kind == Kind::Gas && (mname.contains("firedamp") || mname.contains("gas")) {
+            } else if ph.kind == Kind::Gas && (matches!(mname, "firedamp" | "methane") || mname.contains("gas")) {
                 gas += w;
                 gas_at += Vec2::new(x as f32, y as f32) * w;
             } else if mname.contains("crystal") {
@@ -243,7 +243,7 @@ fn listen(time: Res<Time<Real>>, sim: Res<SimWorld>, day: Option<Res<crate::ligh
     heard.site = in_site;
     heard.manor_wood = sat(wood, 260.0);
     heard.foliage = sat(foliage, 220.0);
-    heard.gas = sat(gas, 120.0);
+    heard.gas = sat(gas, 65.0);
     heard.gas_at = if gas > 0.0 { gas_at / gas } else { Vec2::ZERO };
     heard.crystal = sat(crystal, 85.0).max(crystal_zone * covered);
     heard.crystal_at = if crystal > 0.0 { crystal_at / crystal } else { Vec2::ZERO };

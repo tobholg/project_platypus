@@ -1752,6 +1752,24 @@ impl TerrainGen {
         (above < grass).then_some(self.ids.tall_grass)
     }
 
+    fn methane_at(&self, x: i32, y: i32) -> bool {
+        const PATCH: i32 = 192;
+        let h = hash(&[self.plan.seed, 0x6A57, x.div_euclid(PATCH) as u64, y.div_euclid(PATCH) as u64]);
+        if h % 100 >= 54 {
+            return false;
+        }
+        // Margins keep the entire lens inside its patch, even across chunks.
+        let dx = x.rem_euclid(PATCH) - 24 - ((h >> 8) % 144) as i32;
+        let dy = y.rem_euclid(PATCH) - 18 - ((h >> 24) % 156) as i32;
+        if dx.abs() > 22 || dy.abs() > 16 {
+            return false;
+        }
+        let rx = 12.0 + ((h >> 44) & 7) as f64;
+        let ry = 8.0 + ((h >> 48) % 6) as f64;
+        let edge = self.pockets.get([x as f64 / 9.0, y as f64 / 7.0, 23.3]);
+        (dx as f64 / rx).powi(2) + (dy as f64 / ry).powi(2) < 1.0 + 0.23 * edge
+    }
+
     fn material_at(&self, x: i32, y: i32) -> MaterialId {
         let i = &self.ids;
         let plan = &*self.plan;
@@ -1897,8 +1915,9 @@ impl TerrainGen {
                 return i.gravel;
             }
         }
-        // Sealed gas bubbles deep in the rock: bomb or dig into one with fire nearby.
-        if depth > 135 && self.seam(xf, |xf| self.pockets.get([xf / 51.0, yf / 33.0, 23.3])) > 0.66 {
+        // One broad reservoir per occupied patch. A high noise threshold
+        // alone used to leave single-cell pinpricks all through the rock.
+        if depth > 270 && self.methane_at(plan.wrap(x), y) {
             return i.methane;
         }
         let shallow = matches!(band, Band::Sky | Band::Peaks | Band::Surface | Band::Underground);
@@ -2605,11 +2624,8 @@ impl TerrainGen {
         }
     }
 
-    /// What miners left in the caves: now and then a camp (a mine cart
-    /// loaded with TNT, a barrel of it beside it, a bundle of dynamite, a
-    /// lantern still burning on its post, each on the floor beside the cart
-    /// where there's room), more often a lone barrel or a bundle of
-    /// dynamite. Blow them up from afar.
+    /// A broad floor can hold a camp. Only a powder depot deliberately
+    /// groups explosives. On cramped ledges leave an occasional lone charge.
     fn mine_camp(&self, pos: ChunkPos, cells: &[Cell], rng: &mut Rng) -> Vec<(CellPos, Spawn)> {
         let origin = pos.origin();
         // (Tries, as a cave chest's: a camp needs a floor nearly the
@@ -2623,13 +2639,17 @@ impl TerrainGen {
         let feet = |lx: i32, ly: i32| CellPos::new(origin.x + lx, origin.y + ly);
         // (Footprints: each prop's size (its creature file's) and a little
         // room round it; the feet in the middle.)
+        let roll = rng.next_u32() % 100;
+        let (centre, height) = match roll {
+            0..60 => (Spawn::Station("crate"), 23),
+            60..85 => (Spawn::Station("ore_cart"), 30),
+            85..97 => (Spawn::Prop("tnt_barrel"), 23),
+            _ => (Spawn::Prop("mine_cart"), 23),
+        };
         if rng.chance(camp)
-            && let Some((lx, ly)) = self.floor_spot(cells, 39, 23, rng)
+            && let Some((lx, ly)) = self.floor_spot(cells, 39, height, rng)
         {
-            // The cart; its barrel, dynamite and lantern each on the nearest
-            // floor beside it (caves aren't flat), barrel and dynamite on one
-            // side, the lantern on the other, whichever way there's room.
-            let mut out = vec![(feet(lx + 20, ly), Spawn::Prop("mine_cart"))];
+            let mut out = vec![(feet(lx + 20, ly), centre)];
             let side = if rng.chance(128) { 1 } else { -1 };
             // (A camp is wider than a chunk: what's beside the cart may stand
             // in the next one over, its floor read from the world's own
@@ -2650,10 +2670,13 @@ impl TerrainGen {
             // prop `w` wide starts going out one way (`dir`).
             let (right, left) = (lx + 41, lx - 2);
             let out_from = |dir: i32, w: i32| if dir > 0 { right } else { left - w };
-            // The barrel and dynamite on one side (the chosen first, else
-            // whichever has room: a cart on a ledge has a wall at one end)...
+            // A loaded cart marks a powder depot. Keep the other camps
+            // clear of secondary charges even if they have plenty of space.
             let mut used: Option<(i32, i32)> = None;
             for dir in [side, -side] {
+                if centre != Spawn::Prop("mine_cart") {
+                    break;
+                }
                 let Some((x, y)) = beside(out_from(dir, 13), dir, 13, 19) else { continue };
                 out.push((feet(x + 7, y), Spawn::Prop("tnt_barrel")));
                 let mut reach = if dir > 0 { x + 13 } else { x };
@@ -2672,10 +2695,18 @@ impl TerrainGen {
             if let Some((x, y)) = lantern {
                 out.push((feet(x + 3, y), Spawn::Prop("mine_lantern")));
             }
-            // (A cart with no room beside it for anything isn't a camp.)
-            return if out.len() > 1 { out } else { Vec::new() };
+            return out;
         }
-        if rng.chance(lone)
+        // A small powder store can fit a ledge too narrow for a cart.
+        // Require room under both charges so a pair reads as one cache.
+        if roll >= 97 && rng.chance(lone)
+            && let Some((x, y)) = self.floor_spot(cells, 28, 21, rng)
+            && self.floor_at(cells, x, y, 13, 19)
+            && self.floor_at(cells, x + 17, y, 10, 13)
+        {
+            return vec![(feet(x + 6, y), Spawn::Prop("tnt_barrel")), (feet(x + 22, y), Spawn::Prop("dynamite"))];
+        }
+        if rng.chance(lone / 4)
             && let Some((lx, ly)) = self.floor_spot(cells, 18, 21, rng)
         {
             let what = if rng.chance(128) { "tnt_barrel" } else { "dynamite" };
@@ -4615,19 +4646,23 @@ mod tests {
         let (lo, hi) = (a.0.min(a.1).min(b.0).min(b.1), a.0.max(a.1).max(b.0).max(b.1));
         let mut props: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
         let mut chunks = 0;
-        // Camps: (with an explosive beside the cart, with a lantern). (All
-        // its columns: camps are rare in a small world, and the slab sealing
-        // the caverns' floor took one from the half that used to be looked at.)
-        let (mut camps, mut armed, mut lit) = (0, 0, 0);
+        let (mut depots, mut safe, mut lit) = (0, 0, 0);
         for cx in (0..g.plan.width / CHUNK).step_by(1) {
             for cy in (lo / CHUNK..hi / CHUNK).step_by(1) {
                 chunks += 1;
                 let spawns = g.generate_with_spawns(ChunkPos::new(cx, cy)).1;
                 let has = |k: &'static str| spawns.iter().any(|(_, w)| *w == Spawn::Prop(k));
-                if has("mine_cart") {
-                    camps += 1;
-                    armed += (has("tnt_barrel") || has("dynamite")) as usize;
-                    lit += has("mine_lantern") as usize;
+                let charges = ["mine_cart", "tnt_barrel", "dynamite"].into_iter().filter(|&k| has(k)).count();
+                if charges > 1 {
+                    assert!(has("mine_cart") || has("tnt_barrel") && has("dynamite"));
+                    depots += 1;
+                }
+                if has("mine_lantern") {
+                    lit += 1;
+                }
+                if spawns.iter().any(|(_, w)| matches!(w, Spawn::Station("ore_cart" | "crate"))) && !g.plan.sites.has_in_chunk(cx, cy) {
+                    assert_eq!(charges, 0);
+                    safe += 1;
                 }
                 for (_, what) in spawns {
                     if let Spawn::Prop(kind) = what {
@@ -4636,13 +4671,42 @@ mod tests {
                 }
             }
         }
-        eprintln!("{chunks} chunks (all the underground's): {props:?}; {camps} camps, {armed} with explosives beside, {lit} lit");
-        // (Wider than a chunk at this scale: what's beside the cart stands
-        // in the next chunk if it must.)
-        // (Before the rescale: 5 of 12 armed, 8 lit; caves aren't flat.)
-        assert!(armed * 3 >= camps && lit * 2 >= camps, "camps have their explosives and lantern: {camps} camps, {armed} armed, {lit} lit");
-        assert!(props.get("mine_cart").copied().unwrap_or(0) >= 2, "camps: {props:?}");
-        assert!(props.get("tnt_barrel").copied().unwrap_or(0) + props.get("dynamite").copied().unwrap_or(0) >= 4, "explosives about: {props:?}");
+        eprintln!("{chunks} chunks: {props:?}, {safe} safe camps, {lit} lit, {depots} depots");
+        assert!(safe > 0 && lit > 0 && depots < safe);
+        assert!(props.get("tnt_barrel").copied().unwrap_or(0) + props.get("dynamite").copied().unwrap_or(0) >= 1);
+
+        // A flat test floor still has occasional full depots, including
+        // charges placed across the chunk boundary.
+        let mut cells = vec![Cell::AIR; (CHUNK * CHUNK) as usize];
+        let mut rng = Rng::seeded(&[727]);
+        let mut full = 0;
+        let mut seen = [0; 4];
+        let pos = ChunkPos::new(4, (a.0 + a.1) / (2 * CHUNK));
+        for v in &mut cells[..CHUNK as usize] {
+            *v = m.spawn(g.ids.stone, &mut rng);
+        }
+        for _ in 0..2000 {
+            let camp = g.mine_camp(pos, &cells, &mut rng);
+            let Some(&(p, what)) = camp.first() else { continue };
+            if p.x - pos.origin().x < 20 { continue; }
+            let n = camp.iter().filter(|(_, v)| matches!(v, Spawn::Prop("mine_cart" | "tnt_barrel" | "dynamite"))).count();
+            match what {
+                Spawn::Station("crate") => seen[0] += 1,
+                Spawn::Station("ore_cart") => seen[1] += 1,
+                Spawn::Prop("tnt_barrel" | "dynamite") => seen[2] += 1,
+                Spawn::Prop("mine_cart") => seen[3] += 1,
+                _ => unreachable!(),
+            }
+            if n > 1 {
+                if what == Spawn::Prop("mine_cart") {
+                    full += 1;
+                } else {
+                    assert_eq!(what, Spawn::Prop("tnt_barrel"));
+                    assert_eq!(n, 2);
+                }
+            }
+        }
+        assert!(seen[0] > seen[1] && seen[1] > seen[2] && seen[2] > seen[3] && full > 0, "{seen:?} with {full} chains");
     }
 
     /// Boulder traps hang in the tunnels (the medium world): so many, each

@@ -327,7 +327,7 @@ fn step_chains(
             }
             for i in 1..n {
                 let d = chain.nodes[i].distance(b.at);
-                if d < reach {
+                if d < reach && crate::creatures::moves::unwalled(&sim, b.at, chain.nodes[i]) {
                     let away = (chain.nodes[i] - b.at).normalize_or(Vec2::Y);
                     let falloff = 1.0 - d / reach;
                     chain.impulse_node(i, away * (b.power * 3.8 * falloff).min(260.0));

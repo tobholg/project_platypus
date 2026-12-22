@@ -95,6 +95,7 @@ pub fn show(
     mut sparks: ResMut<Sparks>,
     mut sounds: MessageWriter<crate::sound::PlaySound>,
     mut player: Query<Shown, With<LocalPlayer>>,
+    health: Query<&crate::creatures::Health>,
     mut lights: Query<&mut LightSource>,
 ) {
     let Ok((me, k, mut signs, burning, coated)) = player.single_mut() else {
@@ -132,7 +133,8 @@ pub fn show(
     let rules = &coatings.by_name;
     let (wet, oily) = coated.map_or((0.0, 0.0), |c| (c.wet(rules).min(1.0), c.oily(rules).min(1.0)));
     let heat = signs.heat();
-    let searing = if burning.is_some() { 0.0 } else { heat };
+    let brushing = health.get(me).ok().and_then(|h| h.hearts.as_ref()).is_some_and(|p| p.ember_contact > 0.0);
+    let searing = if burning.is_some() { 0.0 } else if brushing { heat.max(0.24) } else { heat };
     let mut glow = [0.0f32; 3];
     let mut light = |(r, g, b): (u8, u8, u8), s: f32| {
         glow[0] += r as f32 / 255.0 * s;
@@ -148,6 +150,9 @@ pub fn show(
         signs.sizzle -= dt;
         if signs.sizzle <= 0.0 {
             signs.sizzle = SIZZLE_EVERY;
+            if brushing {
+                sparks.emit(&OIL_WARNING, 2, pos + Vec2::Y * half.y, Vec2::Y, carry);
+            }
             sounds.write(crate::sound::PlaySound::at("sizzle", pos));
         }
     } else {

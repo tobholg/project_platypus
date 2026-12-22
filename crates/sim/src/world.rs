@@ -1584,12 +1584,13 @@ impl World {
     /// Edit-side ignition, same rules as the stepper's: gases flash into
     /// flame, everything else starts burning in place; explosives may go off.
     fn ignite_cell(&mut self, p: CellPos, ph: &MatPhys, rng: &mut Rng) {
+        let Some(mut c) = self.get(p) else { return };
         if let Some(ex) = ph.explodes
             && rng.chance(ex.chance)
+            && (ph.kind != Kind::Gas || crate::rules::dense_gas(|dx, dy| self.get(p.offset(dx, dy)).is_some_and(|n| n.material == c.material)))
         {
             self.pending_explosions.push((p, ex));
         }
-        let Some(mut c) = self.get(p) else { return };
         if matches!(ph.kind, Kind::Gas | Kind::Fire) {
             if ph.kind == Kind::Gas {
                 self.flashes.push(p);

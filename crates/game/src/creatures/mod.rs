@@ -65,7 +65,7 @@ impl Plugin for CreaturesPlugin {
             .add_systems(Update, (body::wounds::fade, body::wounds::sit.before(body::animation::animate), body::marks::settle))
             .add_systems(FixedUpdate, body::marks::mark.after(crate::combat::Hits).before(TickSet::Cells))
             .add_systems(FixedUpdate, body::rise::seek.after(brain::BrainSet).before(move_creatures))
-            .add_systems(FixedUpdate, (body::elements::struck, body::elements::zapped, blasted, pelted).after(TickSet::Cells))
+            .add_systems(FixedUpdate, (body::elements::struck, body::elements::zapped, blasted, pelted.after(blasted)).after(TickSet::Cells))
             .add_systems(PostUpdate, interpolate.before(TransformSystems::Propagate))
             .add_systems(Update, (body::rise::assemble, body::rise::tint_waking))
             .add_systems(PreUpdate, dormancy)
@@ -231,6 +231,13 @@ pub struct HeartPool {
     pub steel_damage: u8,
     /// Remaining post-hit invulnerability seconds after a direct hit.
     pub invuln: f32,
+    /// Seconds brushing against stray embers, cools off between drops.
+    pub ember_contact: f32,
+    /// Prevent a series of distant pressure waves from pinning the player.
+    pub pressure_cooldown: f32,
+    /// A volley ends after a quiet gap, including when its first impacts
+    /// were absorbed by the original blast's invulnerability window.
+    pub rubble_quiet: f32,
     /// Continuous DoT "Cracking Heart" fill (`0.0..1.0`) on the active rightmost
     /// heart (fire, acid, poison, lava, drowning). At `1.0` the heart shatters!
     pub crack: f32,
@@ -304,6 +311,9 @@ impl HeartPool {
         self.crack_bypasses_steel = false;
         self.crack_calm = 0.0;
         self.invuln = 0.0;
+        self.ember_contact = 0.0;
+        self.pressure_cooldown = 0.0;
+        self.rubble_quiet = 0.0;
         self.muffle = 0.0;
         self.muffle_peak = 0.0;
     }
@@ -1441,8 +1451,6 @@ fn fall_damage(mut landed: MessageReader<Landed>, mut q: Query<(&FallDamage, &mu
 #[derive(Resource, Default)]
 pub struct PlayerDeaths(pub u32);
 
-/// Dead creatures burst into blood particles that land as real cells (they
-/// run and pool). The player wakes at its checkpoint (`respawn.rs`).
 /// Particles of solid, powder or liquid (not rain, dust or embers) faster
 /// than this (cells/s) hurt what they fly through...
 const PELT_SAFE: f32 = 135.0;
@@ -1452,6 +1460,12 @@ const PELT_SAFE_LIQUID: f32 = 375.0;
 /// ... by their weight (density against water's; liquids half) × how many
 /// times faster × this, and are mostly stopped by it, shoving it.
 const PELT: f32 = 0.8;
+
+// A spray of fragments costs at most one heart. Ignore individual
+// grains and the little upward fountain of coins when breaking a crate.
+fn fragment_hit(total: f32, hits: u32) -> f32 {
+    if hits < 3 || total < 8.0 { 0.0 } else { (total * 0.25).min(12.0) }
+}
 
 type Pelted<'a> = (&'a mut Kinematics, &'a mut Health, Option<&'a brain::way::DigFace>, Option<&'a body::hurt::Bleeds>, Has<player::LocalPlayer>);
 
@@ -1465,7 +1479,7 @@ pub const PLAYER_DEBRIS: f32 = 0.5;
 /// face: what it digs rains on it).
 /// (Not a heap of bones or a loose skull: its own dust, flung as it fell,
 /// would wear it down; nor its own blood, spurting from a wound.)
-fn pelted(mut sim: ResMut<SimWorld>, mut q: Query<Pelted, (Without<body::rise::Pile>, Without<body::rise::Skull>)>) {
+fn pelted(mut sim: ResMut<SimWorld>, mut q: Query<Pelted, (Without<body::rise::Pile>, Without<body::rise::Skull>, Without<custom::explosive::Explosive>)>) {
     let boxes: Vec<(Vec2, Vec2)> = q.iter().map(|(k, ..)| (k.body.pos - k.body.half, k.body.pos + k.body.half)).collect();
     // (How fast it hits is how fast it goes against the body: dust
     // drifting along with you in space doesn't batter you.)
@@ -1475,13 +1489,18 @@ fn pelted(mut sim: ResMut<SimWorld>, mut q: Query<Pelted, (Without<body::rise::P
         return;
     }
     let mats = sim.world.materials().clone();
+    let gold = mats.id("gold");
+    let mut hits = vec![0u32; boxes.len()];
     let mut hurt = vec![0.0f32; boxes.len()];
     let mut shove = vec![Vec2::ZERO; boxes.len()];
     for p in sim.world.particles_mut() {
-        if p.landing != platypus_sim::Landing::Settle {
+        if p.landing != platypus_sim::Landing::Settle || Some(p.cell.material) == gold {
             continue;
         }
         let ph = mats.phys(p.cell.material);
+        if !matches!(ph.kind, Kind::Static | Kind::Powder | Kind::Liquid) {
+            continue;
+        }
         let safe = if ph.kind == Kind::Liquid { PELT_SAFE_LIQUID } else { PELT_SAFE };
         if Vec2::new(p.vel[0], p.vel[1]).length() * (TICK_HZ as f32) < safe * 0.5 {
             continue;
@@ -1497,6 +1516,7 @@ fn pelted(mut sim: ResMut<SimWorld>, mut q: Query<Pelted, (Without<body::rise::P
             continue;
         }
         let weight = (ph.density as f32 / 1000.0).clamp(0.2, 5.0) * if ph.kind == Kind::Liquid { 0.5 } else { 1.0 };
+        hits[i] += 1;
         hurt[i] += weight * (speed - safe) / safe * PELT;
         shove[i] += v * weight * 0.02;
         p.vel = [p.vel[0] * 0.3, p.vel[1] * 0.3];
@@ -1504,51 +1524,79 @@ fn pelted(mut sim: ResMut<SimWorld>, mut q: Query<Pelted, (Without<body::rise::P
     for (i, (mut k, mut h, dig, _, player)) in q.iter_mut().enumerate() {
         // (A digger shrugs off the dirt it's digging.)
         if hurt[i] > 0.0 && dig.is_none_or(|d| d.face.is_empty()) {
-            h.harm_by(hurt[i] * if player { PLAYER_DEBRIS } else { 1.0 }, Harm::Blunt, || crate::death::Cause::new("Flying rubble", "pelted"));
-            k.body.vel += shove[i];
+            let damage = if player { fragment_hit(hurt[i], hits[i]) } else { hurt[i] };
+            if player && damage > 0.0 && let Some(pool) = h.hearts.as_mut() {
+                let same_shower = pool.rubble_quiet > 0.0;
+                pool.rubble_quiet = 1.35;
+                if same_shower {
+                    continue;
+                }
+            }
+            let dealt = h.harm_by(damage, Harm::Blunt, || crate::death::Cause::new("Flying rubble", "pelted"));
+            if !player {
+                k.body.vel += shove[i];
+            } else if dealt > 0.0 {
+                k.body.vel += shove[i].clamp_length_max(85.0);
+            }
         }
     }
 }
 
-/// Every explosion (a bomb, a fireball, a gas pocket, lightning's burst)
-/// hurts and throws the creatures near it, less the farther they are: out
-/// to 1.6 times its radius, up to 0.65 × its power in damage and 3 × in
-/// knockback (a bomb: 90 and 420).
-/// What a blast throws: its body, health, spin, and whether it's the player.
-type Blasted<'a> = (Entity, &'a mut Kinematics, &'a mut Health, Option<&'a mut body::tumble::Tumble>, Has<player::LocalPlayer>, Option<&'a crate::combat::Sturdy>);
+/// The pressure wave extends past the damaging part of the blast.
+fn blast_damage(power: f32, falloff: f32, player: bool) -> f32 {
+    let f = if player { ((falloff - 0.30) / 0.70).max(0.0) } else { falloff };
+    power * 0.65 * f
+}
 
-fn blasted(mut commands: Commands, mut blasts: MessageReader<crate::fx::Explosion>, mut q: Query<Blasted>, (named, who): (Res<crate::death::NamedBlasts>, crate::death::Who)) {
+type Blasted<'a> = (Entity, &'a mut Kinematics, &'a mut Health, Option<&'a mut body::tumble::Tumble>, Has<player::LocalPlayer>, Option<&'a crate::combat::Sturdy>, Option<&'a mut custom::explosive::Explosive>);
+
+fn blasted(mut commands: Commands, sim: Res<SimWorld>, mut blasts: MessageReader<crate::fx::Explosion>, mut q: Query<Blasted>, (named, who): (Res<crate::death::NamedBlasts>, crate::death::Who)) {
     for b in blasts.read() {
         let reach = b.radius * 1.6;
-        for (e, mut k, mut health, tumble, is_player, sturdy) in &mut q {
+        for (e, mut k, mut health, tumble, is_player, sturdy, explosive) in &mut q {
             let d = k.body.pos - b.at;
             let dist = d.length();
-            if dist > reach {
+            if dist >= reach || !moves::unwalled(&sim, b.at, k.body.pos) {
                 continue;
             }
             let f = 1.0 - dist / reach;
-            let dealt = health.harm_by(b.power * 0.65 * f, Harm::Blunt, || named.blamed(&who, b.at, reach));
+            if let Some(mut x) = explosive {
+                // A nearby blast lights a fuse. Direct weapon hits can
+                // still break the charge instantly.
+                if b.power * f >= 28.0 {
+                    x.light();
+                }
+                continue;
+            }
+            if is_player && health.hearts.as_ref().is_some_and(|h| h.invuln > 0.0) {
+                continue;
+            }
+            let dealt = health.harm_by(blast_damage(b.power, f, is_player), Harm::Blunt, || named.blamed(&who, b.at, reach));
             // (The player's blown apart only by what kills it.)
             let gibs = health.hp <= 0.0 || !is_player && dealt >= health.max * GIB_SHARE;
             let dir = (d.normalize_or(Vec2::Y) + Vec2::new(0.0, 0.6)).normalize();
             let k = &mut *k;
-            let knock = dir * b.power * 4.5 * (0.4 + 0.6 * f);
-            // (A creature takes a share of it, less the heavier it is, and no
-            // more than so much (a blast throws harder than a blade); the
-            // player all of it.)
-            let knock = if is_player { knock } else { (knock * crate::combat::KNOCK_TAKEN / sturdy.map_or(1.0, |s| s.heft).max(1.0)).clamp_length_max(crate::combat::KNOCK_MOST * 1.5) };
-            k.loco.knock(&mut k.body, knock, 0.35);
             if gibs {
                 commands.entity(e).insert(Gibbed(dir * b.power * 1.2));
             }
-            // (Thrown spinning: `tumble`; not the player.)
-            if !is_player {
-                let spin = body::tumble::spin_of(knock, sturdy.map_or(1.0, |s| s.heft));
-                match tumble {
-                    Some(mut t) => t.omega = (t.omega + spin).clamp(-30.0, 30.0),
-                    None => {
-                        commands.entity(e).insert(body::tumble::Tumble { angle: 0.0, omega: spin });
-                    }
+            if is_player {
+                // A distant shock can nudge you without stun-locking you.
+                if dealt > 0.0 {
+                    k.loco.knock(&mut k.body, dir * (b.power * 2.6 * f).min(360.0), 0.18);
+                } else if b.power * f > 8.0 && let Some(pool) = health.hearts.as_mut() && pool.pressure_cooldown <= 0.0 {
+                    k.body.vel += dir * (b.power * f).min(58.0);
+                    pool.pressure_cooldown = 0.35;
+                }
+                continue;
+            }
+            let knock = dir * b.power * 4.5 * (0.4 + 0.6 * f);
+            let knock = (knock * crate::combat::KNOCK_TAKEN / sturdy.map_or(1.0, |s| s.heft).max(1.0)).clamp_length_max(crate::combat::KNOCK_MOST * 1.5);
+            k.loco.knock(&mut k.body, knock, 0.35);
+            let spin = body::tumble::spin_of(knock, sturdy.map_or(1.0, |s| s.heft));
+            match tumble {
+                Some(mut t) => t.omega = (t.omega + spin).clamp(-30.0, 30.0),
+                None => {
+                    commands.entity(e).insert(body::tumble::Tumble { angle: 0.0, omega: spin });
                 }
             }
         }
@@ -1791,6 +1839,8 @@ fn tick_heart_pool(
     });
     for (k, mut h) in &mut q {
         let Some(pool) = h.hearts.as_mut() else { continue };
+        pool.pressure_cooldown = (pool.pressure_cooldown - DT).max(0.0);
+        pool.rubble_quiet = (pool.rubble_quiet - DT).max(0.0);
         if pool.invuln > 0.0 {
             pool.invuln = (pool.invuln - DT).max(0.0);
         }
@@ -1918,6 +1968,72 @@ mod tests {
         assert!(skel_s >= 24.0 && skel_s <= 31.0, "skeleton fights at clean sword range ({skel_s})");
         let zomb_s = combat_spacing(player, Vec2::new(4.5, 9.5), true, AttackStyle::Swing(29.0));
         assert!(zomb_s >= 24.0 && zomb_s <= 26.5, "zombie fights at clean claw range ({zomb_s})");
+    }
+
+    fn hazard_room() -> (App, Entity) {
+        use platypus_sim::{MaterialTable, Cell, Chunk, ChunkPos};
+        let mats = std::sync::Arc::new(MaterialTable::from_ron(include_str!("../../../../assets/data/materials.ron")).unwrap());
+        let mut world = World::new(1, mats.clone());
+        world.insert_chunk(Chunk::filled(ChunkPos::new(0, 0), Cell::AIR));
+        let generator = std::sync::Arc::new(platypus_worldgen::FlatGen { width_chunks: 1, height_chunks: 1, floor: 1, stone: mats.expect_id("stone") });
+        let mut app = App::new();
+        app.insert_resource(SimWorld { world, generator, store: Default::default() });
+        let pos = Vec2::splat(32.0);
+        let player = app.world_mut().spawn((
+            Kinematics { body: Body::new(pos, Vec2::new(4.0, 8.0)), loco: Locomotion::default(), prev_pos: pos },
+            Health { hearts: Some(HeartPool::default()), ..Health::new(100.0) },
+            player::LocalPlayer,
+        )).id();
+        (app, player)
+    }
+
+    #[test]
+    fn coins_and_stray_splinters_are_safe_and_a_stone_shower_hits_once() {
+        use bevy::ecs::system::RunSystemOnce;
+        let (mut app, e) = hazard_room();
+        for (kind, count, hp) in [("gold", 20, 100.0), ("stone", 1, 100.0), ("water", 1, 100.0), ("stone", 45, 80.0), ("stone", 45, 80.0)] {
+            let mut sim = app.world_mut().resource_mut::<SimWorld>();
+            let cell = platypus_sim::Cell::new(sim.materials().expect_id(kind), 0);
+            for _ in 0..count {
+                sim.world.emit(platypus_sim::Particle::new([32.0, 32.0], [12.0, 0.0], cell, 90, platypus_sim::Landing::Settle));
+            }
+            app.world_mut().run_system_once(pelted).unwrap();
+            assert_eq!(app.world().get::<Health>(e).unwrap().hp, hp, "{kind}");
+            let speed = app.world().get::<Kinematics>(e).unwrap().body.vel.length();
+            assert!(speed <= if hp == 100.0 { 0.0 } else { 85.01 });
+            // Later debris can arrive after the general hit protection expires.
+            app.world_mut().get_mut::<Health>(e).unwrap().hearts.as_mut().unwrap().invuln = 0.0;
+        }
+    }
+
+    #[test]
+    fn surviving_walls_shield_people_and_fuses_and_a_chain_has_a_delay() {
+        use crate::creatures::custom::explosive::Explosive;
+        use crate::fx::Explosion;
+        let (mut app, e) = hazard_room();
+        app.init_resource::<crate::death::NamedBlasts>().add_message::<Explosion>().add_systems(Update, blasted);
+        let pos = Vec2::new(36.0, 32.0);
+        let charge = app.world_mut().spawn((
+            Kinematics { body: Body::new(pos, Vec2::splat(3.0)), loco: Locomotion::default(), prev_pos: pos },
+            Health::new(8.0), Explosive::default(),
+        )).id();
+        let blast = Explosion { at: Vec2::new(10.0, 32.0), radius: 66.0, power: 180.0 };
+        let stone = app.world().resource::<SimWorld>().materials().expect_id("stone");
+        for blocked in [true, false] {
+            let mut sim = app.world_mut().resource_mut::<SimWorld>();
+            sim.world.set(CellPos::new(20, 32), if blocked { platypus_sim::Cell::new(stone, 0) } else { platypus_sim::Cell::AIR });
+            app.world_mut().write_message(blast);
+            app.update();
+            assert_eq!(app.world().get::<Health>(e).unwrap().hp == 100.0, blocked);
+            assert_eq!(app.world().get::<Explosive>(charge).unwrap().lit.is_none(), blocked);
+            assert_eq!(app.world().get::<Health>(charge).unwrap().hp, 8.0);
+        }
+        assert_eq!(blast_damage(255.0, 0.2, true), 0.0);
+        assert!(blast_damage(180.0, 1.0, true) >= 88.0);
+        let mut x = app.world_mut().get_mut::<Explosive>(charge).unwrap();
+        x.lit = Some(0.25);
+        x.light();
+        assert_eq!(x.lit, Some(0.25));
     }
 
     #[test]

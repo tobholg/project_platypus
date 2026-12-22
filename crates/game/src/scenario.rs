@@ -201,7 +201,7 @@
 //!   and after, whether the hole's there, the creatures about and where
 //!   the player is
 //! - `camplook`   (a generated world) the nearest miners' camp the world
-//!   made (a mine cart, TNT, dynamite, a lantern), the player beside it with
+//!   made (a crate or cart, sometimes TNT), the player beside it with
 //!   a torch; logs where
 //! - `camp`       (`PLATYPUS_WORLD=arena`) a miners' camp 225 cells off (a
 //!   lantern, a mine cart loaded with TNT, a TNT barrel, dynamite); at 2 s a
@@ -6664,7 +6664,7 @@ fn camplook_script(
             let pos = platypus_sim::ChunkPos::new(cx0 + dx, cy0 - dy);
             for (at, what) in sim.generator.generate_with_spawns(pos).1 {
                 props += matches!(what, platypus_worldgen::Spawn::Prop(_)) as usize;
-                if what == platypus_worldgen::Spawn::Prop("mine_cart") {
+                if matches!(what, platypus_worldgen::Spawn::Prop("mine_cart" | "mine_lantern") | platypus_worldgen::Spawn::Station("ore_cart")) {
                     let d = Vec2::new(at.x as f32, at.y as f32).distance(start);
                     if best.is_none_or(|(b, _)| d < b) {
                         best = Some((d, at));
@@ -6675,7 +6675,7 @@ fn camplook_script(
     }
     match best {
         Some((d, at)) => {
-            info!("camplook: a camp's cart at ({}, {}), {d:.0} cells from the start", at.x, at.y);
+            info!("camplook: a camp at ({}, {}), {d:.0} cells from the start", at.x, at.y);
             state.1 = Vec2::new(at.x as f32 - 21.0, at.y as f32 + k.body.half.y + 0.5);
             toggles.carry = crate::light::Carry::Torch;
             state.0 = 1;
@@ -6728,11 +6728,11 @@ fn camp_script(
             *state = 3;
         }
         3 if t > 5.0 => {
-            info!("camp: 3 s after the spark: {}; the player {:.0} hp", left(&props), hp.hp);
+            info!("camp: 3 s after the spark: {}; the player {:.0} hp, hits {:?}", left(&props), hp.hp, crate::death::last_moments(&hp.recent));
             *state = 4;
         }
         4..=7 if t > 5.0 + (*state - 3) as f32 * 0.8 => {
-            info!("camp: {:.1} s after the spark: the player {:.0} hp", t - 2.0, hp.hp);
+            info!("camp: {:.1} s after the spark: the player {:.0} hp, hits {:?}", t - 2.0, hp.hp, crate::death::last_moments(&hp.recent));
             *state += 1;
         }
         _ => {}

@@ -182,13 +182,13 @@ fn crush(
             }
             hit.insert((body.id, entity));
             let share = if player { crate::creatures::PLAYER_DEBRIS } else { 1.0 };
-            health.harm_by((speed * DAMAGE_PER_SPEED).min(MAX_DAMAGE) * share, crate::creatures::Harm::Blunt, || crate::death::Cause::new("Something heavy", "crushed"));
-            if weightless {
+            let dealt = health.harm_by((speed * DAMAGE_PER_SPEED).min(MAX_DAMAGE) * share, crate::creatures::Harm::Blunt, || crate::death::Cause::new("Something heavy", "crushed"));
+            if weightless || player && dealt <= 0.0 {
                 continue;
             }
             let k = &mut *k;
             let push = v * TICK_HZ as f32 * 0.7 + Vec2::new(0.0, 180.0);
-            k.loco.knock(&mut k.body, push, 0.4);
+            k.loco.knock(&mut k.body, if player { push.clamp_length_max(300.0) } else { push }, if player { 0.2 } else { 0.4 });
         }
     }
 }
