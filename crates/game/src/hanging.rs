@@ -233,7 +233,8 @@ pub fn spawn_hanging(commands: &mut Commands, kind: HangingKind, anchor: Vec2, l
                 commands
                     .spawn((
                         Name::new("LanternLight"),
-                        LightSource { color: [1.05, 0.74, 0.36], flicker: 0.18 },
+                        LightSource { color: [1.35, 0.86, 0.46], flicker: 0.18 },
+                        crate::light::Haze(0.065),
                         Transform::from_translation((bot - Vec2::Y * 4.0).extend(Z_CHAINS)),
                     ))
                     .id(),
@@ -826,28 +827,43 @@ fn draw_chandelier(px: &mut Pixels<'_>, bot: Vec2, tilt: f32, t: f32) {
 
 fn draw_lantern(px: &mut Pixels<'_>, bot: Vec2, tilt: f32, t: f32) {
     let (cx, cy) = (bot.x.round() as i32, bot.y.round() as i32);
-    let ox = (6.0 * tilt * 0.4).round() as i32;
-    let glow_pulse = (0.85 + 0.15 * (t * 7.2).sin()).clamp(0.7, 1.0);
-    let warm = [(255.0 * glow_pulse) as u8, (206.0 * glow_pulse) as u8, (96.0 * glow_pulse) as u8, 255];
-    let core = [255, 248, 208, 255];
-    for dy in 0i32..13 {
-        let sy = cy - dy;
-        let hw: i32 = match dy {
-            0..=1 | 12 => 2,
-            2 | 11 => 4,
-            _ => 4,
-        };
-        let cap = matches!(dy, 0..=2 | 11..=12);
-        for dx in -hw..=hw {
-            let frame = cap || dx.abs() == hw;
-            let col = if frame {
-                if dx == -hw { IRON_LIT } else if dx == hw || dy == 12 { IRON_OUT } else { IRON_DARK }
-            } else if dx.abs() <= 1 && (5..=8).contains(&dy) {
-                core
-            } else {
-                warm
+    // Riveted hood, narrow amber side panes and a suspended wick.
+    // Each row shifts with the swing so the loop stays on the last link.
+    let pulse = 0.92 + 0.08 * (t * 7.2).sin();
+    let pane = [227, (145.0 * pulse) as u8, 59, 255];
+    let glass = [255, (204.0 * pulse) as u8, 109, 255];
+    for (dy, row) in [
+        ".....I.....",
+        "....ioi....",
+        "....iIi....",
+        "...Iiiio...",
+        "..Iiiiioo..",
+        ".Igggggggo.",
+        "oiiiiiiiiio",
+        ".Iaipppiao.",
+        ".Iaipwpiao.",
+        ".Iaiwwwiao.",
+        ".Iaiwwwiao.",
+        ".Iaipwpiao.",
+        "..iapppao..",
+        ".iggggggio.",
+        "..iiiiioo..",
+        "....igo....",
+        ".....o.....",
+    ].iter().enumerate() {
+        let ox = (dy as f32 * tilt * 0.4).round() as i32;
+        for (dx, c) in row.bytes().enumerate() {
+            let col = match c {
+                b'I' => IRON_LIT,
+                b'i' => IRON_DARK,
+                b'o' => IRON_OUT,
+                b'g' => GOLD_TRIM,
+                b'a' => pane,
+                b'p' => glass,
+                b'w' => [255, 248, 208, 255],
+                _ => continue,
             };
-            px.put(cx + ox + dx, sy, col);
+            px.put(cx + ox + dx as i32 - 5, cy - dy as i32, col);
         }
     }
 }

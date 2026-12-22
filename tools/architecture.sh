@@ -25,7 +25,12 @@ while read -r name x y zoom hour seed; do
     echo "$name"
     # Capture combat rooms before knockback carries the camera away.
     duration=$PLATYPUS_SCENARIO_SECS
-    case "$name" in Manor|Manor-night|Supper-2|Throne|Apothecary|Crypt|Mine) duration=1.75 ;; esac
+    case "$name" in
+        Manor|Manor-night|Supper-2|Throne|Apothecary|Crypt|Mine) duration=1.75 ;;
+        # Underground, wait for the player to take out the torch at 3.5s.
+        Cistern) duration=4.83 ;; # before the wraith strikes
+        Hoist|Seam|Loading|Pit|Hollow|Fissure) duration=5.85 ;;
+    esac
     PLATYPUS_SCENARIO_SECS="$duration" PLATYPUS_SEED="$seed" PLATYPUS_HOUR="$hour" PLATYPUS_TP="$x,$y" PLATYPUS_ZOOM="$zoom" \
         PLATYPUS_SCREENSHOT="$out/$name.png" "$game" >"$out/$name.log" 2>&1
     test -s "$out/$name.png"
@@ -47,4 +52,11 @@ Chapel 172145 38248 2 18 1
 Crypt 169212 37420 3 23 1
 Mine 169144 37268 3 23 1
 Tomb 172534 37320 3 16 1
+Hoist 169290 37274 3 23 1
+Seam 164131 36447 4 23 1
+Loading 168520 37204 3 23 1
+Pit 169906 37204 3 23 1
+Cistern 169190 37666 3 23 1
+Hollow 162979 36917 3 23 1
+Fissure 163171 36120 3 23 1
 ROOMS

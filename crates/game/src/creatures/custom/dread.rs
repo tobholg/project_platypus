@@ -407,7 +407,13 @@ fn think(
         for r in d.ready.iter_mut() {
             *r -= DT;
         }
-        let target = hunted.iter().filter(|(_, _, t)| t.hunted()).map(|(e, tk, _)| (e, tk.body.pos, tk.body.half)).filter(|(_, p, _)| p.distance(pos) < AGGRO).min_by(|a, b| a.1.distance(pos).total_cmp(&b.1.distance(pos)));
+        // The cathedral sits directly over the mine. The knight can see
+        // through staging, but cannot acquire or reel through solid floors.
+        let target = hunted.iter()
+            .filter(|(_, _, t)| t.hunted())
+            .map(|(e, tk, _)| (e, tk.body.pos, tk.body.half))
+            .filter(|(_, p, _)| p.distance(pos) < AGGRO && crate::creatures::moves::unwalled(&sim, pos, *p))
+            .min_by(|a, b| a.1.distance(pos).total_cmp(&b.1.distance(pos)));
         if target.is_some() && !d.shrieked {
             d.shrieked = true;
             sounds.write(crate::sound::PlaySound::at("snarl", pos).pitch(1.7).volume(1.0));
@@ -585,7 +591,8 @@ fn think(
             Doing::Pull(t, who, done) => {
                 anim.play("reach");
                 hang_ball(&sim, &mut d);
-                let near = hunted.get(who).ok().map(|(_, tk, _)| tk.body.pos);
+                let near = hunted.get(who).ok().map(|(_, tk, _)| tk.body.pos)
+                    .filter(|&p| crate::creatures::moves::unwalled(&sim, pos, p));
                 let moving = hunted.get(who).ok().map_or(Vec2::ZERO, |(_, tk, _)| tk.body.vel);
                 let close = near.is_some_and(|p| (p.x - pos.x).abs() < SWEEP_NEAR.0 * 0.8);
                 let (throb, tug, speed, rest) = TUG;

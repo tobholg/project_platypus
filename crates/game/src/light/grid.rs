@@ -514,6 +514,46 @@ impl LightGrid {
         }
     }
 
+    /// A single upward bounce from a lit pool. Trace to the first ceiling
+    /// and let the wall between catch a little scattered light. This lives
+    /// in the visibility-masked overlay, never feeding next frame's solve.
+    pub fn pool_light(&mut self, time: f32) {
+        if !self.optical || self.h < 3 {
+            return;
+        }
+        let reach = (148 / self.texel) as usize;
+        for y in 1..self.h - 1 {
+            for x in 0..self.w {
+                let i = y * self.w + x;
+                if self.water[i] < 0.5 || self.water[i - self.w] < 0.5 || self.water[i + self.w] >= 0.5 {
+                    continue;
+                }
+                let source = self.light[i + self.w];
+                if self.vis[i] < 0.1 || source.iter().all(|&v| v < 0.012) {
+                    continue;
+                }
+                let limit = reach.min(self.h - y - 1);
+                // A slatted platform is translucent, but its underside
+                // still catches the reflection.
+                let Some(hit) = (1..=limit).find(|&dy| self.opacity[i + dy * self.w] >= 0.14) else { continue };
+                // Crossing wave trains focus light into irregular moving arcs.
+                let wx = (self.origin.x + x as i32 * self.texel) as f32;
+                let a = (0.104 * wx + time * 1.37).sin();
+                let b = (0.171 * wx - time * 0.88).sin();
+                let gain = 0.32 + 0.68 * (a * b).abs();
+                let reflected = [0, 1, 2].map(|ch| source[ch].min(1.4) * self.tint[i][ch].powi(3) * gain * self.vis[i]);
+                for dy in 1..=hit {
+                    let j = i + dy * self.w;
+                    let height = (dy as i32 * self.texel) as f32;
+                    let gap = ((hit - dy) as i32 * self.texel) as f32;
+                    let rim = (1.0 - gap / 9.0).max(0.0);
+                    let k = (0.021 + rim * rim * 0.32) / (1.0 + height * 0.021);
+                    add3(&mut self.caustic[j], reflected.map(|c| c * k));
+                }
+            }
+        }
+    }
+
     /// A point light at `at` (cells).
     pub fn seed_point(&mut self, at: [f32; 2], color: Rgb) {
         if let Some(i) = self.index_of(CellPos::from_world(at[0], at[1])) {
@@ -1597,6 +1637,23 @@ fn max_into(a: &mut Rgb, b: Rgb) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pool_bounce_needs_visible_light_and_stops_at_the_first_ceiling() {
+        let mut g = LightGrid::new(CellPos::new(0, 0), 4, 32, 2);
+        g.optical = true;
+        g.vis.fill(1.0);
+        g.water[..8].fill(1.0);
+        g.tint.fill([0.5, 0.8, 1.0]);
+        g.opacity[40..44].fill(1.0);
+        g.light[8..11].fill([0.5; 3]);
+        g.vis[5] = 0.0;
+        g.water[2] = 0.0;
+        g.pool_light(1.0);
+        assert!(g.caustic[40][2] > g.caustic[40][0] && g.caustic[40][0] > g.caustic[20][0]);
+        // Hidden, shallow and unlit pools. No light behind the rock.
+        assert!(g.caustic.iter().enumerate().all(|(i, v)| (i % 4 == 0 && i <= 40) || *v == [0.0; 3]));
+    }
 
     #[test]
     fn the_same_glass_casts_the_same_light_when_panning() {

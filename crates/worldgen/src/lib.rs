@@ -3201,9 +3201,17 @@ impl ChunkGenerator for TerrainGen {
         // (A drifter: from the chunk its corner's in.)
         let o = pos.origin();
         spawns.extend(self.plan.drifters.iter().filter(|d| (o.x..o.x + CHUNK).contains(&d.x0) && (o.y..o.y + CHUNK).contains(&d.y0)).map(|d| (CellPos::new(d.x0, d.y0), Spawn::Drifter(d.w as u16, d.h as u16))));
-        spawns.extend(self.cave_chest(pos, &cells, &mut rng).map(|p| (p, Spawn::Chest)));
-        if self.plan.structures.pieces_in(pos.x, pos.y).next().is_none() {
-            spawns.extend(self.mine_camp(pos, &cells, &mut rng));
+        // Broad, flat floors are ideal camp candidates in a natural cave,
+        // but authored rooms already own their furniture and explosives.
+        // A camp can straddle the chunk boundary, so check the props too.
+        if !self.plan.sites.has_in_chunk(pos.x, pos.y) {
+            spawns.extend(self.cave_chest(pos, &cells, &mut rng).map(|p| (p, Spawn::Chest)));
+            if self.plan.structures.pieces_in(pos.x, pos.y).next().is_none() {
+                let camp = self.mine_camp(pos, &cells, &mut rng);
+                if !camp.iter().any(|(p, _)| self.plan.sites.contains(p.x, p.y)) {
+                    spawns.extend(camp);
+                }
+            }
         }
         // (After the chests and camps have found their floors: a herb keeps
         // clear of them.)
@@ -4767,6 +4775,25 @@ mod tests {
             }
         }
         assert!(open > 1_500 && wet > 200, "caverns: {open} open, {wet} flooded samples");
+    }
+
+    #[test]
+    fn cave_camps_do_not_fill_the_cistern_or_mine() {
+        let m = mats();
+        let g = TerrainGen::new(1, Preset::Large, &m);
+        let site = g.plan.sites.list.iter().find(|s| s.kind == sites::SiteKind::HauntedMansion).unwrap();
+        for y in [50, 118, 504] {
+            let lo = CellPos::new(site.x0 + 1000, site.y0 + y).chunk();
+            let hi = CellPos::new(site.x0 + 1590, site.y0 + y).chunk();
+            for cx in lo.x..=hi.x {
+                let (_, spawns) = g.generate_with_spawns(ChunkPos::new(cx, lo.y));
+                for (p, what) in spawns {
+                    if matches!(what, Spawn::Chest | Spawn::Prop(_)) {
+                        assert!(site.spawns.contains(&(p.x, p.y, what)), "extra {what:?} at {p:?}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

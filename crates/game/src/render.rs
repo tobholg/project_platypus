@@ -60,6 +60,7 @@ struct SurfPx {
     rgba: [u8; 4],
     room: u8,
     depth: u8,
+    cave_water: bool,
 }
 
 /// A gas cell drawn softly in `compose` with feathered edges and billowing drift
@@ -474,7 +475,7 @@ impl Plugin for ChunkRenderPlugin {
             .init_resource::<FoliageSprings>()
             .init_resource::<WaterWaves>()
             .insert_resource(SwayClock(Timer::from_seconds(1.0 / SWAY_HZ, TimerMode::Repeating)))
-            .add_systems(Update, (excite_foliage, excite_water, sparkle))
+            .add_systems(Update, (excite_foliage, excite_water, sparkle, cave_dust))
             .add_systems(Update, shock_world.after(crate::fx::shocks).before(excite_foliage).before(excite_water))
             .add_systems(PostUpdate, sync_chunks);
     }
@@ -731,8 +732,7 @@ fn backdrop(x: i32, y: i32, depth: i32) -> [u8; 4] {
 }
 
 /// Rebuild a layer's base image and plant list from its cells. `ground`: the
-/// generated surface height of each of the chunk's columns (background layers
-/// of generated worlds), for the backdrop.
+/// generated surface height of each column, for rock and enclosed pools.
 #[allow(clippy::too_many_arguments)]
 fn rebuild(layer: &mut Layer, cells: &[Cell], mats: &MaterialTable, origin: CellPos, climate: &Climate, back: bool, ground: Option<&[i32]>, front: Option<&[Cell]>, hidden: Option<&[u64; N]>) {
     layer.base.fill(0);
@@ -759,7 +759,7 @@ fn rebuild(layer: &mut Layer, cells: &[Cell], mats: &MaterialTable, origin: Cell
                 continue;
             }
             if c.is_air() {
-                if let Some(ground) = ground {
+                if back && let Some(ground) = ground {
                     let (x, y) = (origin.x + lx as i32, origin.y + ly as i32);
                     let depth = ground[lx] - y;
                     // (Only just under the ground; deeper, the cave's far
@@ -794,9 +794,33 @@ fn rebuild(layer: &mut Layer, cells: &[Cell], mats: &MaterialTable, origin: Cell
                 1.0
             };
             let dim = if back { bg_dim(mats, c) * shade.as_ref().map_or(1.0, |s| s[ly * N + lx]) } else { 1.0 };
-            let rgba = cell_rgba_rime(mats, c, ambient, dim, lx, ly, rime_exposure, wx, wy);
+            let mut rgba = cell_rgba_rime(mats, c, ambient, dim, lx, ly, rime_exposure, wx, wy);
             let def = mats.def(c.material);
-            if let Some(face) = relief::Face::new(lx, ly, back, &def.name) {
+            let cave_water = !back && def.name == "water" && ground.is_some_and(|g| g[lx] - wy > 84);
+            if cave_water {
+                // In a deep pool the blue is mostly lost. Keep a little
+                // of the cold colour below the reflected torchlight.
+                rgba[1] = (rgba[1] as f32 * 0.83) as u8;
+                rgba[2] = (rgba[2] as f32 * 0.58) as u8;
+            }
+            if back && matches!(def.name.as_str(), "stone" | "slate" | "basalt" | "sandstone")
+                && ground.is_some_and(|g| g[lx] - wy > BACKDROP_BELOW)
+            {
+                relief::strata(&mut rgba, wx, wy);
+            }
+            // Only animate exposed rock. Keep seam candidates because a
+            // neighbouring chunk can be mined without rebuilding this one.
+            let exposed = || {
+                if lx == 0 || ly == 0 || lx + 1 == N || ly + 1 == N {
+                    return true;
+                }
+                let i = ly * N + lx;
+                [i - 1, i + 1, i - N, i + N].iter().any(|&j| {
+                    let c = cells[j];
+                    c.is_air() || !matches!(mats.phys(c.material).kind, Kind::Static | Kind::Powder)
+                })
+            };
+            if let Some(face) = relief::Face::new(lx, ly, back, &def.name, exposed) {
                 layer.faces.push(face);
             }
             if def.motes {
@@ -874,7 +898,7 @@ fn rebuild(layer: &mut Layer, cells: &[Cell], mats: &MaterialTable, origin: Cell
                 let room = (1..=most).take_while(|k| ly + k < N && cells[(ly + k) * N + lx].is_air()).count() as u8;
                 let depth = (1..=most).take_while(|k| ly >= *k && cells[(ly - k) * N + lx].material == c.material).count() as u8;
                 if depth > 0 {
-                    layer.surface.push(SurfPx { x: lx as u8, y: ly as u8, rgba, room, depth });
+                    layer.surface.push(SurfPx { x: lx as u8, y: ly as u8, rgba, room, depth, cave_water });
                 }
             }
             if !back && is_plant(mats, c) && c.flags & flags::BURNING == 0 {
@@ -1067,16 +1091,20 @@ fn sync_chunks(
         let o = chunk.pos.origin();
         // (The background's shaded by the front: redrawn when what's solid
         // in front changes.)
+        let ground: Option<Vec<i32>> = if dirty || bg_dirty {
+            (0..N as i32).map(|lx| generator.surface_hint(o.x + lx)).collect()
+        } else {
+            None
+        };
         let mut reshade = false;
         if dirty {
-            rebuild(&mut g.front, chunk.cells(), mats, o, &climate, false, None, None, g.hidden.as_ref());
+            rebuild(&mut g.front, chunk.cells(), mats, o, &climate, false, ground.as_deref(), None, g.hidden.as_ref());
             g.aero = aerolite_box(chunk.cells(), aerolite);
             let solid = solid_mask(chunk.cells(), mats);
             reshade = solid != g.solid;
             g.solid = solid;
         }
         if bg_dirty || reshade {
-            let ground: Option<Vec<i32>> = (0..N as i32).map(|lx| generator.surface_hint(o.x + lx)).collect();
             rebuild(&mut g.back, chunk.background(), mats, o, &climate, true, ground.as_deref(), Some(chunk.cells()), None);
         }
         for (layer, dirty) in [(&mut g.front, dirty), (&mut g.back, bg_dirty || reshade)] {
@@ -1087,6 +1115,21 @@ fn sync_chunks(
                 out.resize(N * N * 4, 0);
                 compose(layer, &mut out, (seen.x, seen.y), &sway, &springs, &waves);
                 if let Some(light) = &lighting {
+                    for p in layer.surface.iter().filter(|p| p.cave_water) {
+                        let (x, y) = (seen.x + p.x as i32, seen.y + p.y as i32);
+                        let lift = waves.lift(x, y, &sway).clamp(-(p.depth as i32), p.room as i32);
+                        let crest = p.y as i32 + lift;
+                        // A broken reflection follows the moving surface.
+                        // The shimmer falls away rapidly below the crest.
+                        let incoming = light.value(x, y + 12).max(light.value(x, y + 34) * 0.85);
+                        for k in 0..=(p.depth as i32 + lift).min(4) {
+                            let i = px(p.x as usize, (crest - k) as usize);
+                            let gleam = relief::ripple(x, k, sway.t, incoming);
+                            for c in &mut out[i..i + 3] {
+                                *c = c.saturating_add(gleam);
+                            }
+                        }
+                    }
                     for face in &layer.faces {
                         face.shade(&mut out, seen, light, &sim.world, chunk);
                     }
@@ -1140,6 +1183,66 @@ fn sync_chunks(
         merged.push(b);
     }
     glow.0 = merged;
+}
+
+#[derive(Component)]
+struct Dust;
+
+/// One slow drifting mote per patch of air. The position follows the
+/// world, independent of the camera. Draw behind the player and under
+/// the light pass, so a dead torch leaves absolutely nothing to see.
+fn cave_dust(
+    mut commands: Commands,
+    time: Res<Time>,
+    sim: Res<SimWorld>,
+    images: Res<Assets<Image>>,
+    shroud: Res<crate::light::VisibilityShroud>,
+    camera: Query<(&GlobalTransform, &ChunkLoader), With<MainCamera>>,
+    mut motes: Query<(&mut Sprite, &mut Transform, &mut Visibility), With<Dust>>,
+) {
+    let mut pool = motes.iter_mut();
+    if let Ok((tf, loader)) = camera.single()
+        && let Some(light) = shroud.surface_light(&images)
+    {
+        let centre = tf.translation().truncate();
+        let lo = (centre - loader.half_extent).as_ivec2();
+        let hi = (centre + loader.half_extent).as_ivec2();
+        let t = time.elapsed_secs();
+        let mut count = 0;
+        const PITCH: i32 = 29;
+        'columns: for u in lo.x.div_euclid(PITCH) - 1..=hi.x.div_euclid(PITCH) + 1 {
+            let Some(ground) = sim.generator.surface_hint(u * PITCH) else { continue };
+            let ceiling = (ground - 88).min(hi.y + PITCH);
+            for v in lo.y.div_euclid(PITCH) - 1..=ceiling.div_euclid(PITCH) {
+                let h = platypus_sim::rng::hash(&[u as u64, v as u64, 0xD057]);
+                let phase = (h & 255) as f32 * 0.025;
+                let angle = phase + t * (0.29 + ((h >> 8) & 15) as f32 * 0.023);
+                let x = u * PITCH + ((h >> 12) % PITCH as u64) as i32 + (angle.sin() * 8.0) as i32;
+                let y = v * PITCH + ((h >> 20) % PITCH as u64) as i32 + ((angle * 1.3 + phase).cos() * 12.0) as i32;
+                let lit = light.value(x, y);
+                if lit < 0.20 || !sim.world.get(CellPos::new(x, y)).is_some_and(|c| c.is_air()) {
+                    continue;
+                }
+                let alpha = (lit - 0.2).min(0.52) * (0.59 + 0.4 * (angle * 2.3).sin());
+                let color = Color::srgba(0.95, 0.90, 0.82, alpha);
+                let pos = Vec3::new(x as f32 + 0.5, y as f32 + 0.5, -0.04);
+                if let Some((mut sprite, mut tf, mut vis)) = pool.next() {
+                    sprite.color = color;
+                    tf.translation = pos;
+                    *vis = Visibility::Inherited;
+                } else {
+                    commands.spawn((Dust, Sprite::from_color(color, Vec2::ONE), Transform::from_translation(pos)));
+                }
+                count += 1;
+                if count >= 160 {
+                    break 'columns;
+                }
+            }
+        }
+    }
+    for (_, _, mut vis) in pool {
+        *vis = Visibility::Hidden;
+    }
 }
 
 /// Creatures in foliage part it: every tile near a body is pulled towards a

@@ -3,10 +3,12 @@
 //! Shade the chunk itself so a player standing in front occludes the rim.
 use super::{CellPos, N, px};
 use crate::light::SurfaceLight;
-use platypus_sim::{Chunk, World};
+use platypus_sim::{Chunk, Kind, World};
 
 enum Profile {
     Board,
+    Timber,
+    Rock { ore: bool },
     Column,
     Glass,
     Moulding,
@@ -19,9 +21,12 @@ pub(super) struct Face {
 }
 
 impl Face {
-    pub fn new(x: usize, y: usize, back: bool, material: &str) -> Option<Self> {
+    pub fn new(x: usize, y: usize, back: bool, material: &str, exposed: impl Fn() -> bool) -> Option<Self> {
         let profile = match (back, material) {
             (false, "platform" | "planks") => Profile::Board,
+            (true, "timber") => Profile::Timber,
+            (false, "stone" | "slate" | "basalt" | "sandstone") if exposed() => Profile::Rock { ore: false },
+            (false, m) if m.ends_with("_ore") && exposed() => Profile::Rock { ore: true },
             (true, "fluted_wall") => Profile::Column,
             (true, "moon_glass" | "diamond_pane") => Profile::Glass,
             (true, "ashlar") => Profile::Moulding,
@@ -61,6 +66,47 @@ impl Face {
                 } else {
                     (0.81, 0.0)
                 }
+            }
+            Profile::Timber => {
+                // A squared beam with a worn arris. Read the silhouette so
+                // a diagonal brace catches the same light as an upright.
+                let here = back(0, 0);
+                let mut edge = 0.0_f32;
+                for (dx, dy) in [(0, 1), (-1, 0), (1, 0), (0, -1)] {
+                    if back(dx, dy) != here {
+                        edge = edge.max(sample(dx * 13, dy * 13) * if dy < 0 { 0.38 } else { 1.0 });
+                    }
+                }
+                let wear = grain(p.x, p.y) as f32 / 255.0;
+                (1.18, edge * (47.0 + 44.0 * wear))
+            }
+            Profile::Rock { ore } => {
+                let mut catch = 0.0_f32;
+                let mut wet = false;
+                for (dx, dy) in [(0, 1), (-1, 0), (1, 0), (0, -1)] {
+                    let neighbour = match local(dx, dy) {
+                        Some(j) => chunk.cells()[j],
+                        None => match world.get(p.offset(dx, dy)) {
+                            Some(c) => c,
+                            None => continue,
+                        },
+                    };
+                    if !neighbour.is_air() {
+                        let mats = world.materials();
+                        match mats.phys(neighbour.material).kind {
+                            Kind::Gas | Kind::Plant | Kind::Fire => (),
+                            Kind::Liquid if mats.def(neighbour.material).coats.as_deref() == Some("wet") => wet = true,
+                            _ => continue,
+                        }
+                    }
+                    catch = catch.max(sample(dx * 8, dy * 8));
+                }
+                if catch == 0.0 {
+                    return;
+                }
+                let facet = grain(p.x.div_euclid(3), p.y.div_euclid(2)) as f32 / 255.0;
+                let polish = if wet { 155.0 } else if ore { 118.0 } else { 57.0 };
+                (if wet { 0.74 } else { 1.0 }, polish * catch * (0.14 + facet * facet))
             }
             Profile::Column => {
                 let here = back(0, 0);
@@ -106,6 +152,47 @@ impl Face {
     }
 }
 
+/// Short, horizontal glints in the top few cells of a pool.
+pub(super) fn ripple(x: i32, depth: i32, t: f32, light: f32) -> u8 {
+    let u = x as f32 * 0.24 + depth as f32 * 4.7;
+    let wave = 0.5 + 0.25 * (u + t * 1.7).sin() + 0.25 * (u * 1.67 - t * 1.13).sin();
+    let crest = if depth == 0 { 40.0 } else { 0.0 };
+    (light * (crest + 176.0 * wave.powi(4) / (1.0 + 0.75 * depth as f32))) as u8
+}
+
+fn grain(x: i32, y: i32) -> u8 {
+    let h = (x as u32).wrapping_mul(0x9e37_79b1) ^ (y as u32).wrapping_mul(0x85eb_ca77);
+    ((h ^ (h >> 16)).wrapping_mul(0xc2b2_ae35) >> 24) as u8
+}
+
+/// Sloping beds split along faults. Group the original noisy cell colours
+/// into larger planes with broken lips and dark fissures. Bake this into
+/// the background only, behind the walkable outline.
+pub(super) fn strata(rgb: &mut [u8; 4], x: i32, y: i32) {
+    let warp = |u: i32, period: i32, salt: i32| {
+        let i = u.div_euclid(period);
+        let t = u.rem_euclid(period);
+        (grain(i, salt) as i32 * (period - t) + grain(i + 1, salt) as i32 * t) / period
+    };
+    let v = y + x.div_euclid(5) + warp(x, 63, 21) / 9 + warp(x, 13, 39) / 36;
+    let bed = v.div_euclid(17);
+    let u = x + (y * 2).div_euclid(5) + warp(y, 15, 67) / 21 + grain(bed, 14) as i32;
+    let chip = grain(u.div_euclid(38), bed);
+    let (a, b) = (u.rem_euclid(38), v.rem_euclid(17));
+    let line = grain(x, y);
+    let face = 0.57 + 0.47 * chip as f32 / 255.0;
+    let relief = match (a, b) {
+        (0, _) if chip < 154 && line < 210 => 0.53,
+        (_, 0) if line < 224 => 0.46,
+        (_, 16) if chip > 55 && line > 38 => 1.38,
+        (_, 1..=3) => 0.76,
+        _ => 1.0,
+    };
+    for (c, tint) in rgb[..3].iter_mut().zip([0.84, 0.98, 1.14]) {
+        *c = (*c as f32 * face * relief * tint) as u8;
+    }
+}
+
 /// A rounded shaft with shallow grooves. Roll the reflection off before
 /// the silhouette so the last pixel never turns into a bright outline.
 fn column(normal: f32, x: i32, left: f32, right: f32) -> (f32, f32) {
@@ -121,6 +208,15 @@ fn column(normal: f32, x: i32, left: f32, right: f32) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ripples_need_light_and_fade_below_the_crest() {
+        for x in -64..64 {
+            assert_eq!(ripple(x, 0, 1.0, 0.0), 0);
+        }
+        let sum = |k| (-64..64).map(|x| ripple(x, k, 1.0, 0.9) as u32).sum::<u32>();
+        assert!(sum(0) > sum(1) && sum(1) > sum(4));
+    }
 
     #[test]
     fn reflection_follows_the_source_and_rolls_off_at_the_edge() {

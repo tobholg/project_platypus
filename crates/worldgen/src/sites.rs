@@ -1364,6 +1364,42 @@ impl Canvas {
         }
     }
 
+    /// A braced timber bent behind the player. Span the posts with a
+    /// continuous lintel so the braces actually meet what they carry.
+    fn shoring(&mut self, posts: &[i32], floor: i32, beam: i32) {
+        let wood = SiteMat::Timber;
+        self.rect_bg(posts[0] - 12, beam - 7, posts[posts.len() - 1] + 12, beam, wood);
+        for (j, &x) in posts.iter().enumerate() {
+            self.rect_bg(x - 4, floor, x + 4, beam, wood);
+            self.rect_bg(x - 8, beam - 11, x + 8, beam - 7, wood);
+            self.rect_bg(x - 6, floor, x + 6, floor + 6, SiteMat::CrackedStone);
+            for side in [-1, 1] {
+                if (j == 0 && side < 0) || (j + 1 == posts.len() && side > 0) {
+                    continue;
+                }
+                for d in 2..=28 {
+                    let u = x + side * d;
+                    self.rect_bg(u - 2, beam - 35 + d, u + 3, beam - 31 + d, wood);
+                }
+            }
+        }
+    }
+
+    /// A ragged opening in the rear wall onto the deeper parallax layers.
+    /// No foreground cells change, including the ledge around the shaft.
+    fn rock_cut(&mut self, seed: u64, cx: i32, cy: i32, rx: i32, ry: i32) {
+        for dy in -ry..=ry {
+            for dx in -rx..=rx {
+                let (x, y) = (cx + dx, cy + dy);
+                let rough = |scale| (hash(&[seed, (x / scale) as u64, (y / scale) as u64]) % 100) as f32 * 0.001;
+                let d = (dx as f32 / rx as f32).powi(2) + (dy as f32 / ry as f32).powi(2) + rough(19) * 2.8 + rough(5);
+                if d < 1.0 {
+                    self.set_bg(x, y, if d < 0.79 { SiteMat::Air } else { SiteMat::Slate });
+                }
+            }
+        }
+    }
+
     fn vaulted_chamber(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, wall_t: i32, arch_drop: i32, wall: SiteMat, bg: SiteMat) {
         self.rect(x0, y0, x1, y1, wall, wall);
         let ix0 = x0 + wall_t;
@@ -2237,42 +2273,54 @@ fn build_haunted_mansion(seed: u64, cx: i32, surface: &dyn Fn(i32) -> i32) -> Si
     // Breached shaft descending from Stratum 4 Deep Ossuary into the Deep Mine!
     c.stair_shaft(520, 584, m_hi, s4_y, SiteMat::WoodWall);
     c.stair_shaft(704, 768, s5_y, m_hi, SiteMat::WoodWall);
-    // Rotting timber support frames along the mine tunnels (bg posts + overhead beams).
-    for tx in (430..960).step_by(72) {
-        c.rect_bg(tx, s5_y, tx + 6, m_hi - 10, SiteMat::Timber);
-        c.rect_bg(tx - 6, m_hi - 16, tx + 44, m_hi - 10, SiteMat::Timber);
-    }
-    for tx in (430..780).step_by(76) {
-        c.rect_bg(tx, m_hi, tx + 6, s4_y - 24, SiteMat::Timber);
-        c.rect_bg(tx - 6, s4_y - 30, tx + 44, s4_y - 24, SiteMat::Timber);
-    }
+    c.shoring(&[424, 520, 618, 716, 810, 944], s5_y, m_hi - 12);
+    c.shoring(&[422, 510, 620, 706, 784], m_hi, s4_y - 24);
+    c.spawn(508, m_hi - 14, Spawn::Hanging(HangingKind::Lantern, 25));
     c.cave_intrusion(seed ^ 0xD1, 460, m_hi - 10, 38, 16, SiteMat::Stone);
     c.cave_intrusion(seed ^ 0xD2, 870, m_hi - 10, 42, 18, SiteMat::Basalt);
     c.spawn(436, s5_y, Spawn::Chest);
-    c.spawn(456, s5_y, Spawn::Station("crate"));
-    c.spawn(480, s5_y, Spawn::Station("barrel"));
-    c.spawn(640, s5_y, Spawn::Creature("spider"));
+    c.spawn(474, s5_y, Spawn::Station("ore_cart"));
+    c.spawn(608, s5_y, Spawn::Station("crate"));
     c.spawn(840, s5_y, Spawn::Creature("zombie_crimson"));
 
     // 5B. Central Grand Collapsed Mine Haulage Hall (992..1688) — multi-level timber scaffold!
     c.vaulted_chamber(992, s5_y - 8, 1696, s4_y - 16, 10, 26, SiteMat::Stone, SiteMat::Basalt);
     c.wooden_door(992, s5_y, SiteMat::WoodWall);
-    for tx in (1060..1640).step_by(88) {
-        c.rect_bg(tx, s5_y, tx + 8, s4_y - 28, SiteMat::Timber);
-        c.rect_bg(tx - 10, s5_y + 64, tx + 64, s5_y + 70, SiteMat::Timber);
-        c.rect_bg(tx - 10, s5_y + 132, tx + 64, s5_y + 138, SiteMat::Timber);
+    // A flooded winding shaft divides the loading floor. Step across
+    // the broken staging or climb the hoist to the strongbox above.
+    let floor = s5_y + 2;
+    c.rect(1232, 18, 1376, floor, SiteMat::Stone, SiteMat::Basalt);
+    c.rect(1240, 26, 1368, floor, SiteMat::Water, SiteMat::Basalt);
+    c.rect_fg(1240, floor - 3, 1368, floor, SiteMat::Air);
+    c.rock_cut(seed ^ 0xA17, 1304, 139, 184, 92);
+    c.shoring(&[1032, 1120, 1224], floor, 114);
+    c.shoring(&[1384, 1504, 1624], floor, 114);
+    c.shoring(&[1120, 1224, 1384, 1504], 114, 172);
+    c.shoring(&[1032, 1120, 1224, 1384, 1504, 1624], 172, 230);
+    for x in [1032, 1624] {
+        c.rect_bg(x - 4, 114, x + 4, 172, SiteMat::Timber);
     }
-    c.platform(1040, 1260, s5_y + 66);
-    c.platform(1340, 1580, s5_y + 66);
-    c.platform(1160, 1460, s5_y + 124);
-    c.cave_intrusion(seed ^ 0xD3, 1240, s4_y - 24, 54, 22, SiteMat::Stone);
-    c.cave_intrusion(seed ^ 0xD4, 1510, s4_y - 20, 48, 20, SiteMat::Basalt);
-    c.spawn(1100, s5_y, Spawn::Station("barrel"));
-    c.spawn(1124, s5_y, Spawn::Station("crate"));
-    c.spawn(1300, s5_y + 128, Spawn::Chest);
-    c.spawn(1220, s5_y, Spawn::Creature("armored_skeleton"));
-    c.spawn(1420, s5_y + 70, Spawn::Creature("chain_wraith"));
-    c.spawn(1540, s5_y, Spawn::Creature("spider"));
+    c.platform(1024, 1248, 114);
+    c.platform(1360, 1632, 114);
+    c.platform(1112, 1512, 172);
+    c.platform(1056, 1104, 80);
+    c.platform(1544, 1592, 80);
+    c.platform(1136, 1184, 144);
+    c.platform(1432, 1480, 144);
+    c.platform(1280, 1328, 64);
+    c.cave_intrusion(seed ^ 0xD3, 1144, 232, 54, 22, SiteMat::Stone);
+    c.cave_intrusion(seed ^ 0xD4, 1510, 236, 48, 20, SiteMat::Basalt);
+    c.spawn(1050, floor, Spawn::Station("barrel"));
+    c.spawn(1110, floor, Spawn::Station("crate"));
+    c.spawn(1190, floor, Spawn::Station("ore_cart"));
+    c.spawn(1170, 112, Spawn::Hanging(HangingKind::Lantern, 23));
+    c.spawn(1304, 170, Spawn::Hanging(HangingKind::ClimbChain, 96));
+    c.spawn(1352, 170, Spawn::Hanging(HangingKind::Lantern, 79));
+    c.spawn(1468, 118, Spawn::Station("crate"));
+    c.spawn(1250, 176, Spawn::Chest);
+    // One sentry in the far bay. A player on the chain needs room
+    // to read the landing before a fight, especially in the dark.
+    c.spawn(1596, floor, Spawn::Creature("armored_skeleton"));
     c.marker(1320, s5_y + 8, SiteMarkerKind::Lore("manor_deep_mine"));
 
     // 5C. East Deep Shaft & Breached Cavern Drop (1688..2160) — links up to Cathedral & down to Caverns!
@@ -2280,14 +2328,15 @@ fn build_haunted_mansion(seed: u64, cx: i32, surface: &dyn Fn(i32) -> i32) -> Si
     c.wooden_door(1688, s5_y, SiteMat::WoodWall);
     // Second vertical mine shaft connecting East Cathedral / Aqueduct down into East Mine!
     c.stair_shaft(1744, 1808, s5_y, s4_y, SiteMat::WoodWall);
-    for tx in (1840..2110).step_by(84) {
-        c.rect_bg(tx, s5_y, tx + 7, s4_y - 28, SiteMat::Timber);
-        c.rect_bg(tx - 8, s4_y - 34, tx + 52, s4_y - 28, SiteMat::Timber);
-    }
+    c.rock_cut(seed ^ 0xA18, 2016, 132, 115, 92);
+    c.shoring(&[1832, 1936, 2088], floor, 230);
+    c.spawn(1960, 221, Spawn::Hanging(HangingKind::Lantern, 122));
+    c.spawn(2016, 221, Spawn::Hanging(HangingKind::ClimbChain, 181));
+    c.spawn(1880, floor, Spawn::Station("ore_cart"));
     // Natural broken floor chute at bottom of the East Mine opening downward into the world's caverns!
     c.rect(1984, 0, 2048, s5_y + 4, SiteMat::Air, SiteMat::Keep);
     c.platform(1980, 2052, s5_y - 2);
-    c.spawn(1900, s5_y, Spawn::Creature("necromancer"));
+    c.spawn(2108, floor, Spawn::Station("barrel"));
     c.spawn(2080, s5_y, Spawn::Chest);
 
     // =========================================================================
@@ -4545,6 +4594,17 @@ mod tests {
             let hall = guards.iter().filter(|(x,y,_)| (1360..2048).contains(x) && (1152..1512).contains(y));
             assert_eq!(hall.map(|g| g.2).collect::<Vec<_>>(), ["dread_knight"]);
             let residents = creatures(&manor);
+            let haulage = residents.iter().filter(|(x, y, _)| (992..1688).contains(x) && *y < 230);
+            assert_eq!(haulage.map(|g| g.2).collect::<Vec<_>>(), ["armored_skeleton"]);
+            let fg = |x, y| manor.cell_at(manor.x0 + x, manor.y0 + y).unwrap().0;
+            for x in 1240..1368 {
+                assert!(fg(x, 25).is_solid());
+                assert_eq!(fg(x, 26), SiteMat::Water);
+                assert_eq!(fg(x, 47), SiteMat::Air);
+            }
+            for y in 26..47 {
+                assert!(fg(1239, y).is_solid() && fg(1368, y).is_solid());
+            }
             assert!(!residents.iter().any(|(x,y,_)| (1080..1296).contains(x) && (1024..1312).contains(y)));
             assert_eq!(residents.iter().filter(|(x,y,_)| (1448..1784).contains(x) && (1192..1344).contains(y)).count(), 1);
         }
@@ -4673,7 +4733,8 @@ mod tests {
             ("Stratum 4 Deep Ossuary", 640, 256),
             ("Stratum 4 Great Dread Cathedral (Boss)", 1360, 272),
             ("Stratum 5 Deep Mine West Ore Seam", 640, 48),
-            ("Stratum 5 Deep Mine Central Haulage", 1300, 48),
+            ("Stratum 5 Deep Mine Central Haulage", 1300, 64),
+            ("Stratum 5 Strongbox", 1250, 176),
             ("Stratum 5 Deep Mine East Cavern Breach", 1900, 48),
         ];
         for (name, lx, ly) in checkpoints {

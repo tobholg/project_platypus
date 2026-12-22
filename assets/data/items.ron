@@ -230,6 +230,7 @@
         (id: "bookcase", name: "Bookcase", stack: 20, color: (104, 68, 38), use: Station("bookcase")),
         (id: "bed", name: "Bed", stack: 20, color: (150, 38, 44), use: Station("bed"),
             about: "Set it down; right-click it (or Q) and you wake there after dying."),
+        (id: "ore_cart", name: "Ore cart", stack: 20, color: (153, 98, 62), use: Station("ore_cart"), about: "A retired ore cart. Someone left their pick in the last load of copper."),
         (id: "barrel", name: "Barrel", stack: 20, color: (140, 96, 52), use: Station("barrel")),
         (id: "crate", name: "Crate", stack: 20, color: (140, 96, 52), use: Station("crate")),
         (id: "potted_plant", name: "Potted plant", stack: 20, color: (80, 168, 70), use: Station("potted_plant")),

@@ -1259,6 +1259,7 @@ fn compute_light(
             g.ease_from(prev, rise, fall);
         }
         let spread = if legacy { (g.light.clone(), g.glow.clone()) } else { g.add_direct() };
+        g.pool_light(now);
         let glints = g.glints(dt, glint_seed);
         phase("task: ease+direct+glints", tp);
         let tp = Instant::now();
