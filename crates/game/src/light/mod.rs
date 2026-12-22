@@ -1298,9 +1298,9 @@ fn compute_light(
                     // Alpha carries sight, independent of local illumination.
                     // The extra rock shading goes into the display RGB only.
                     lrow[i + 3] = (255.0 * cave * v + 0.5) as u8;
-                    let rim = if cave > 0.0 { g.rock_rim(idx) } else { [0.0; 3] };
+                    let rim = g.rock_rim(idx);
                     for ch in 0..3 {
-                        lrow[i + ch] = encode((l[ch].max(amb) * v).max(rim[ch].min(l[ch]) * cave));
+                        lrow[i + ch] = encode((l[ch].max(amb) * v).max(rim[ch]));
                         grow[i + ch] = encode((gl[ch] * haze + c[ch] + ray[ch] * shafts) * v);
                     }
                 }

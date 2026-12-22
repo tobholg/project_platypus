@@ -246,9 +246,12 @@ A material can have a `pattern`: a small tile of shade indices anchored to the w
   distant horizon, long stretches of open water and the occasional
   shadow of something enormous passing below. The shadow is scenery.
   Submerged shelves and shafts of light fall away into darkness.
-- **The Underworld.** Look across a molten sea to old furnaces pouring
-  lava off the cliffs. Smoke hangs over the ridges behind them and
-  slanting basalt plates break up the near shore.
+  Silt drifts through the beam. Bright shoals of glowfish swim in
+  from beyond the view. Keep airborne spores in their own caverns.
+- **The Underworld.** Long streams of lava split on the way down a
+  broken basalt cliff. Reflected light moves in the cracks between
+  rafts of cooling crust. A low vault of black rock cuts across the
+  smoke and the receding silhouettes of the far shore.
   Three planes move at different speeds behind the editable wall.
   Great halls and seas select their own view. Elsewhere fungal, toxic
   and crystal zones take precedence over cold and depth.

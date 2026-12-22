@@ -161,9 +161,6 @@ fn come_and_go(mut commands: Commands, time: Res<Time>, sim: Res<SimWorld>, mut 
         let edge = (half.x / dir.x.abs().max(1e-3)).min(half.y / dir.y.abs().max(1e-3));
         let r = if near { 45.0 + 15.0 * unit(tick ^ (k << 32) ^ 0x5402) } else { edge + BEYOND.0 + (BEYOND.1 - BEYOND.0) * unit(tick ^ (k << 32) ^ 0x5402) };
         let at = if near { me } else { eye } + dir * r;
-        if !near && seen(at, BEYOND.0 * 0.5) {
-            continue;
-        }
         // (A great shoal wants a great water: where there isn't one, fewer.)
         // (`PLATYPUS_SHOALS_FISH=N`: that many, to look at a great one.)
         let mut n = std::env::var("PLATYPUS_SHOALS_FISH").ok().and_then(|v| v.parse().ok()).unwrap_or(FISH.0 + (unit(tick ^ 0x5403).powi(3) * (FISH.1 - FISH.0) as f32) as usize);
@@ -181,6 +178,11 @@ fn come_and_go(mut commands: Commands, time: Res<Time>, sim: Res<SimWorld>, mut 
             continue;
         }
         let size = (n as f32 / TYPICAL).sqrt();
+        // The centre can be offscreen while dozens of fish pop into view.
+        // Allow for the entire starting spread and the trailing tail.
+        if !near && seen(at, 0.5 * SPREAD * size.max(1.0) + LONG + 1.0) {
+            continue;
+        }
         let heading = unit(tick ^ 0x5404) * std::f32::consts::TAU;
         let speed = SPEED.0 + (SPEED.1 - SPEED.0) * unit(tick ^ 0x5405);
         let fish = (0..n as u64)

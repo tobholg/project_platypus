@@ -869,12 +869,17 @@ impl LightGrid {
     /// the visible face's colour so a hidden lamp cannot backlight the
     /// wall. Stop at air, and never extend sight or feed this into glow.
     pub fn rock_rim(&self, i: usize) -> Rgb {
-        const DEPTH: usize = 6;
+        const DEPTH: usize = 9;
+        // A barely visible cut edge even beyond torch reach. Apply it
+        // only to solid surfaces with sight, never to air or hidden rooms.
+        const EDGE: f32 = 0.018;
         let mut rim = [0.0; 3];
         let step = self.texel as usize;
-        if step >= DEPTH || self.opacity[i] < 0.45 || self.vis[i] >= 0.99
-            || self.light[i].iter().all(|&c| c < 0.002)
-        {
+        if self.opacity[i] < 0.45 {
+            return rim;
+        }
+        rim.fill(self.vis[i] * EDGE);
+        if step >= DEPTH || self.vis[i] >= 0.99 {
             return rim;
         }
         let (x, y) = (i % self.w, i / self.w);
@@ -887,7 +892,8 @@ impl LightGrid {
                 }
                 if self.vis[j] > self.vis[i] {
                     let weight = self.vis[j] * (1.0 - (d * step) as f32 / DEPTH as f32).powi(2);
-                    max_into(&mut rim, self.light[j].map(|c| c * weight));
+                    // Include direct beams, which arrive after the spread solve.
+                    max_into(&mut rim, self.light[j].map(|c| c.clamp(EDGE, 1.0) * weight));
                 }
             }
         }
@@ -1763,6 +1769,23 @@ mod tests {
     }
 
     #[test]
+    fn visible_rock_has_a_faint_edge_and_carries_a_direct_beam_without_revealing_air() {
+        let mut g = grid(&[(20, 0, 26, 40)]);
+        let i = 20 * g.w + 20;
+        g.vis.fill(0.0);
+        g.vis[i] = 1.0;
+        let edge = g.rock_rim(i)[0];
+        assert!(edge > 0.0 && edge < 0.025);
+        assert!(g.rock_rim(i + 4)[0] < edge && g.rock_rim(i + 4)[0] > 0.0);
+        g.direct[i] = [0.8, 0.5, 0.2];
+        g.add_direct();
+        assert!(g.rock_rim(i + 4)[0] > 0.2);
+        assert_eq!(g.rock_rim(i + 6), [0.0; 3]);
+        assert_eq!(g.vis[i + 4], 0.0);
+        assert_eq!(g.light[i + 4], [0.0; 3]);
+    }
+
+    #[test]
     fn rock_rim_follows_the_lit_face_in_world_cells_and_stops_at_air() {
         let mut g = grid(&[(20, 0, 40, 40)]);
         let i = 20 * g.w + 20;
@@ -1772,8 +1795,9 @@ mod tests {
         g.vis[i] = 1.0;
         g.light[i] = [1.0, 0.5, 0.0];
         let rim = g.rock_rim(i + 2);
-        assert!(rim[0] > rim[1] && rim[1] > 0.0 && rim[2] == 0.0);
-        assert_eq!(g.rock_rim(i + 6), [0.0; 3]);
+        assert!(rim[0] > rim[1] && rim[1] > 0.0 && rim[2] < 0.018);
+        assert!(g.rock_rim(i + 6)[0] > 0.08);
+        assert_eq!(g.rock_rim(i + 9), [0.0; 3]);
         g.texel = 2;
         assert_eq!(g.rock_rim(i + 1), rim);
         g.opacity[i + 1] = 0.0;

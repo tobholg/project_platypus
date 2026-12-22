@@ -1072,6 +1072,7 @@ struct UgKey {
 struct UgTile {
     entity: Entity,
     image: Handle<Image>,
+    frames: usize,
 }
 
 #[derive(Resource)]
@@ -1304,7 +1305,11 @@ fn underground_backdrop(
                     c_px[3] = c_px[3].max((ga * 220.0) as u8);
                 }
             }
-            rgba
+            if band.name == "underworld" && key.layer == 1 {
+                platypus_backdrop::depths::lava_strip(rgba, x0, y0, UG_TILE_PX)
+            } else {
+                rgba
+            }
         });
         ug.making.insert(key, task);
     }
@@ -1325,8 +1330,9 @@ fn underground_backdrop(
     let ready: Vec<(UgKey, Vec<u8>)> = ug.making.iter_mut().filter_map(|(k, t)| block_on(poll_once(t)).map(|px| (*k, px))).collect();
     for (key, px) in ready {
         ug.making.remove(&key);
+        let frames = px.len() / (UG_TILE_PX * UG_TILE_PX * 4);
         let mut image = Image::new(
-            Extent3d { width: UG_TILE_PX as u32, height: UG_TILE_PX as u32, depth_or_array_layers: 1 },
+            Extent3d { width: UG_TILE_PX as u32, height: (UG_TILE_PX * frames) as u32, depth_or_array_layers: 1 },
             TextureDimension::D2,
             px,
             TextureFormat::Rgba8UnormSrgb,
@@ -1338,11 +1344,13 @@ fn underground_backdrop(
         let entity = commands
             .spawn((
                 Name::new("Underground cavern layer"),
+                // Position the tile and select its frame before first display.
+                Visibility::Hidden,
                 Sprite { image: handle.clone(), custom_size: Some(Vec2::splat(UG_TILE_WORLD)), ..default() },
                 Transform::from_xyz(0.0, 0.0, z),
             ))
             .id();
-        ug.tiles.insert(key, UgTile { entity, image: handle });
+        ug.tiles.insert(key, UgTile { entity, image: handle, frames });
     }
 
     for (&key, tile) in &ug.tiles {
@@ -1355,6 +1363,11 @@ fn underground_backdrop(
             stf.translation.x = wx;
             stf.translation.y = wy;
             sp.color = Color::srgba(shade, shade, shade, alpha);
+            if tile.frames > 1 {
+                let frame = (time.elapsed_secs() * 8.0) as usize % tile.frames;
+                let start = Vec2::new(0.0, (frame * UG_TILE_PX) as f32);
+                sp.rect = Some(Rect::from_corners(start, start + Vec2::splat(UG_TILE_PX as f32)));
+            }
             vis.set_if_neq(if alpha > 0.01 { Visibility::Inherited } else { Visibility::Hidden });
         }
     }
@@ -1558,6 +1571,7 @@ fn sky(
     sim: Res<SimWorld>,
     bd: Res<Backdrops>,
     shroud: Res<crate::light::VisibilityShroud>,
+    ug: Res<UndergroundBackdrop>,
     mut sky: ResMut<Sky>,
     mut images: ResMut<Assets<Image>>,
     cam: Single<(&Transform, &ChunkLoader), With<MainCamera>>,
@@ -1744,13 +1758,15 @@ fn sky(
     // glints ourselves. All volcanic light lives in the scenery below it.
     let deep = 1.0 - surface;
     if deep > 0.01 {
-        let zone = sim.generator.zone_at(c.x as i32, c.y as i32);
-        let special_tint = match zone {
-            Some("fungal") => Some([0.45, 0.95, 0.82]),
-            Some("crystal") => Some([0.82, 0.64, 1.0]),
-            _ => None,
-        };
-        if let Some(tint) = special_tint {
+        // Use the actual scenery mix. A lake can overlap a fungal zone,
+        // and crossing that invisible boundary used to toggle the entire sky.
+        for (band, &weight) in ug.bands.iter().zip(&ug.weights) {
+            if weight <= 0.0 { continue; }
+            let tint = match band.name {
+                "fungal" => [0.45, 0.95, 0.82],
+                "crystal" => [0.82, 0.64, 1.0],
+                _ => continue,
+            };
             let shift = c * (1.0 - TWINKLE_PARALLAX);
             let (lo, hi) = (origin - shift, origin + Vec2::new(vw, vh) - shift);
             for by in (lo.y / TWINKLE_CELL).floor() as i64..=(hi.y / TWINKLE_CELL).floor() as i64 {
@@ -1765,7 +1781,7 @@ fn sky(
                         continue;
                     }
                     let beat = (t * (0.15 + 0.35 * r(3)) + r(4) * std::f32::consts::TAU).sin();
-                    let a = (0.2 + 0.8 * (beat * 0.5 + 0.5).powi(2)) * (0.12 + 0.24 * r(5).powi(2)) * deep * shroud.at(at);
+                    let a = (0.2 + 0.8 * (beat * 0.5 + 0.5).powi(2)) * (0.12 + 0.24 * r(5).powi(2)) * deep * weight * shroud.at(at);
                     put(at.x - origin.x, at.y - origin.y, tint.map(|v| v * 0.65 + 0.1), a);
                 }
             }

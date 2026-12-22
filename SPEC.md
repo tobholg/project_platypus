@@ -141,18 +141,20 @@ checksums.
   middle plane carries limestone arches. In the Deep, inclined plates
   and occasional fossil impressions cut across the shafts. Only the
   reserved `mine` band can draw trestles or viaducts. The Underworld keeps
-  its lava falls and reflections together on the middle plane. Volcanic
-  light is part of the scenery and obeys the same darkness mask.
+  its lava falls and reflections together on the middle plane. Only
+  tiles containing molten highlights need a 12-frame strip. They share
+  one clock at 8 fps. Volcanic light obeys the scenery darkness mask.
   Below the surface transition, the light texture's alpha carries
   visibility times the cave fade. A pass behind the editable wall
   stores the visible share of the distant light in inverse target alpha.
   Opaque sprites cover it. The world multiply uses the surviving share
   to expose the distant scenery, restoring opaque alpha before glow.
   The outer two pixels of a rear wall scatter a trace of that colour.
-  During upload, the visible face colour fades along contiguous opaque
-  foreground texels over six world cells, capped by the solved light.
-  The fade only affects underground display RGB. It leaves sight,
-  ambient light, glow, gameplay and the next lighting solve unchanged.
+  On the surface and underground, the visible face colour (including
+  direct beams) fades along contiguous opaque foreground texels over
+  nine world cells. A faint minimum on visible solid faces gives the
+  cut edge a little depth even beyond torch range. This affects only
+  display RGB. Sight, glow and the next lighting solve stay unchanged.
   To compare an untouched cave with a mined one, run
   `PLATYPUS_SCENARIO=voidlook` with and without `PLATYPUS_INTACT=1`
   at the same `PLATYPUS_SEED` and `PLATYPUS_DEPTH`.
@@ -166,6 +168,8 @@ checksums.
   surface. Interpolating coverage between shared chunk corners avoids
   a visible square at a tunnel mouth. The occasional swimming silhouette
   in a sea stays behind the lighting mask and the playable terrain.
+  Airborne fungal and crystal motes fade with their scenery layers.
+  Submerged sediment responds to local light without a glint cycle.
   For an intact scene use `PLATYPUS_SCENARIO=lakes` with
   `PLATYPUS_LAKE_SEAS=1 PLATYPUS_LAKE_UP=28` or, for the nearest hall
   on large seed 1, `PLATYPUS_LAKE_HALLS=1 PLATYPUS_LAKE_UP=-216`.

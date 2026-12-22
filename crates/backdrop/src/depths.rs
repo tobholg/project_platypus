@@ -7,6 +7,8 @@ mod caldera;
 mod karst;
 mod vault;
 
+pub use caldera::lava_strip;
+
 use crate::{Rgb, Rock, bayer, fbm2, hash, mix, noise1, noise2, rgb, scale};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -495,6 +497,31 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn moving_lava_matches_across_tiles_without_moving_the_rock() {
+        let band = bands().into_iter().find(|b| b.name == "underworld").unwrap();
+        let (w, h) = (121, 90);
+        let strip = |x, y| {
+            let (rgba, _) = band_tile(&band, 1, x, y, w, h, 1);
+            lava_strip(rgba, x, y, w)
+        };
+        let a = strip(-75, -57);
+        let b = strip(-62, -45);
+        let len = w * h * 4;
+        assert!(a.len() > len && a.len() == b.len());
+        assert_ne!(a[..len], a[len..2 * len]);
+        for (fa, fb) in a.chunks_exact(len).zip(b.chunks_exact(len)) {
+            for y in 0..h - 12 {
+                let i = ((y + 12) * w + 13) * 4;
+                let j = y * w * 4;
+                let n = (w - 13) * 4;
+                assert_eq!(&fa[i..i+n], &fb[j..j+n]);
+            }
+            assert!(fa.iter().skip(3).step_by(4).eq(a[..len].iter().skip(3).step_by(4)));
+        }
+        assert_eq!(strip(0, -500).len(), len);
     }
 
     #[test]

@@ -1318,11 +1318,12 @@ fn cave_dust(
                 let Some(cell) = sim.world.get(CellPos::new(x, y)) else { continue };
                 let submerged = Some(cell.material) == water;
                 if !cell.is_air() && !submerged { continue; }
-                let alpha = (lit - 0.2).min(0.52) * (0.59 + 0.4 * (angle * 2.3).sin());
+                let alpha = (lit - 0.2).min(0.52);
                 let color = if submerged {
-                    Color::srgba(0.53, 0.77, 0.79, alpha * 0.56)
+                    // Suspended silt drifts through the beam without flashing.
+                    Color::srgba(0.56, 0.67, 0.70, alpha * 0.30)
                 } else {
-                    Color::srgba(0.95, 0.90, 0.82, alpha)
+                    Color::srgba(0.95, 0.90, 0.82, alpha * (0.59 + 0.4 * (angle * 2.3).sin()))
                 };
                 let pos = Vec3::new(x as f32 + 0.5, y as f32 + 0.5, -0.04);
                 if let Some((mut sprite, mut tf, mut vis)) = pool.next() {
