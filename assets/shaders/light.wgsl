@@ -38,10 +38,12 @@ fn smooth_sample(uv: vec2<f32>) -> vec3<f32> {
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let s = smooth_sample(in.uv);
-    var l = s * s;
-    // Ordered dither, a quarter of an 8-bit step.
+    let l = s * s;
+    // Both passes must preserve zero. A constant dither gets clipped on
+    // its negative half and reveals terrain through the darkness mask.
+    // Taper per channel so even the brightest sample adds <10% in shadow.
+    let amplitude = min(vec3<f32>(1.0 / 255.0), l * 0.25);
     let p = vec2<u32>(in.position.xy);
     let bayer = f32(((p.x ^ p.y) & 1u) * 2u + (p.y & 1u)) / 4.0 - 0.375;
-    l = max(l + vec3<f32>(bayer / 255.0), vec3<f32>(0.0));
-    return vec4<f32>(l, 1.0);
+    return vec4<f32>(l + bayer * amplitude, 1.0);
 }
