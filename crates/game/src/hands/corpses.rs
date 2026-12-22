@@ -423,13 +423,15 @@ fn lay_out(
                 Visibility::default(),
             ));
             for (i, (look, z)) in looks.into_iter().enumerate() {
+                let is_sprite = matches!(look, ragdoll::Look::Sprite(_));
                 let mut s = match look {
                     ragdoll::Look::Image(image, flip) => Sprite { flip_x: flip, ..Sprite::from_image(images.add(image)) },
                     ragdoll::Look::Sprite(s) => s,
                 };
                 let k = if d.charred { CHARRED } else { DIM };
                 s.color = Color::srgb(k, k * 0.92, k * 0.88);
-                e.with_child((CorpseSprite, ragdoll::LimpPiece(i), s, Transform::from_xyz(0.0, 0.0, z)));
+                let tf = if is_sprite { Transform::from_xyz(0.0, 0.0, z).with_scale(Vec3::splat(d.def.scale)) } else { Transform::from_xyz(0.0, 0.0, z) };
+                e.with_child((CorpseSprite, ragdoll::LimpPiece(i), s, tf));
             }
             e.insert(limp);
             if let Some(rise) = &d.rising {
@@ -474,7 +476,8 @@ fn lay_out(
             sprite.color = Color::srgb(DIM, DIM, DIM);
             let flip = sprite.flip_x;
             let offset = *offset + Vec3::Y * lowered;
-            e.with_child((CorpseSprite, sprite, Transform::from_translation((rot * offset.with_z(0.0)).with_z(0.0)).with_rotation(rot)));
+            let scale = Vec3::splat(d.def.scale);
+            e.with_child((CorpseSprite, sprite, Transform::from_translation((rot * offset.with_z(0.0)).with_z(0.0)).with_rotation(rot).with_scale(scale)));
             // Legs: kept, curled in over the body (folded under it, seen
             // from the side).
             if let Some(legs) = &d.def.legs {
@@ -483,7 +486,7 @@ fn lay_out(
                 s.flip_x = flip;
                 s.color = Color::srgb(DIM, DIM, DIM);
                 let centre = if flip { Vec2::new(-centre.x, centre.y) } else { centre };
-                e.with_child((CorpseSprite, s, Transform::from_translation((offset.truncate() + centre).extend(0.01))));
+                e.with_child((CorpseSprite, s, Transform::from_translation((offset.truncate() + centre * d.def.scale).extend(0.01)).with_scale(scale)));
             }
         }
     }
