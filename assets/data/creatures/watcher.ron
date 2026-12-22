@@ -11,7 +11,8 @@
 // Found in the deep dark. (custom/watcher.rs)
 (
     name: "Watcher",
-    size: (26, 26),
+    size: (18, 18),
+    scale: 0.72,
     health: 75,
     heft: 2,
     poise: 20,

@@ -1031,6 +1031,7 @@ fn separate_creatures(
         team: Team,
         player: bool,
         style: AttackStyle,
+        ranged: bool,
     }
     let mut list: Vec<Entry> = Vec::new();
     for (e, k, team, stats, phasing, held, is_player, inv, (hunter, mv, has_touch)) in &q {
@@ -1040,6 +1041,7 @@ fn separate_creatures(
         if k.loco.is_dashing() || inv.is_some_and(|i| i.dodge) {
             continue;
         }
+        let ranged = hunter.is_some_and(|h| matches!(h.close, brain::hunter::Close::Range { .. }));
         let style = if is_player {
             AttackStyle::Other
         } else if let Some(brain::hunter::Attack::Swing { reach, .. }) = hunter.map(|h| &h.attack)
@@ -1064,6 +1066,7 @@ fn separate_creatures(
             team: *team,
             player: is_player,
             style,
+            ranged,
         });
     }
     if list.len() < 2 {
@@ -1149,6 +1152,14 @@ fn separate_creatures(
                 continue;
             }
 
+            // Combat squad yielding: when a ranged archer backs up while a
+            // melee fighter advances (or two allies intentionally cross in
+            // opposite directions), soften separation & skip hard velocity
+            // clamps so archers don't wall off melee comrades in corridors!
+            let squad_crossing = both_enemies
+                && ((a.ranged != b.ranged && (a.vel.x.abs() > 10.0 || b.vel.x.abs() > 10.0))
+                    || (a.vel.x * b.vel.x < -144.0));
+
             let pen = spacing - abs_dx;
             let (wa, wb, stiffness, max_step) = if enemy_on_player_head {
                 // Slide enemy off the player's head without jerking the player.
@@ -1180,6 +1191,8 @@ fn separate_creatures(
                     (0.50, 0.50)
                 };
                 if a.player { (wp, we, 0.92, 11.0) } else { (we, wp, 0.92, 11.0) }
+            } else if squad_crossing {
+                (0.5, 0.5, 0.18, 2.0)
             } else if both_enemies {
                 (0.5, 0.5, 0.82, 8.0)
             } else {
@@ -1191,9 +1204,8 @@ fn separate_creatures(
             dx_push[j] += sign * step * wb;
 
             // Clamp inward horizontal velocity on BOTH player-vs-enemy AND
-            // enemy-vs-enemy contact so packs queue cleanly instead of cramping
-            // into one overlapping stack or shoving the front enemy into you!
-            if (player_vs_enemy || both_enemies) && !enemy_on_player_head {
+            // non-crossing enemy-vs-enemy contact so packs queue cleanly.
+            if (player_vs_enemy || (both_enemies && !squad_crossing)) && !enemy_on_player_head {
                 if sign > 0.0 {
                     block_right[i] = true;
                     block_left[j] = true;

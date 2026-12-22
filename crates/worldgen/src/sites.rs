@@ -2994,9 +2994,15 @@ fn build_ruined_citadel(seed: u64, cx: i32, surface: &dyn Fn(i32) -> i32) -> Sit
     c.citadel_door(gh0, y3, SiteMat::StoneWall);
     c.citadel_door(gh0, y_gh2, SiteMat::StoneWall);
 
+    // Great Hall centerpiece: Dread Knight guarding the Throne Dais, Watcher
+    // floating high under the Rose Window, Vampire Bats in the rafters, and
+    // Skeleton Archer covering from the upper Choir Gallery!
     c.spawn(1540, y3, Spawn::Creature("armored_skeleton"));
+    c.spawn(1704, y3 + 12, Spawn::Creature("dread_knight"));
     c.spawn(1868, y3, Spawn::Creature("skeleton_mage"));
-    c.spawn(1704, y3 + 140, Spawn::Creature("chain_wraith"));
+    c.spawn(1704, y3 + 168, Spawn::Creature("watcher"));
+    c.spawn(1560, y_rafter - 14, Spawn::Creature("vampire_bat"));
+    c.spawn(1860, y_rafter - 14, Spawn::Creature("vampire_bat"));
     c.spawn(1928, y_gh2, Spawn::Creature("skeleton_archer"));
 
     // =========================================================================
@@ -3102,6 +3108,7 @@ fn build_ruined_citadel(seed: u64, cx: i32, surface: &dyn Fn(i32) -> i32) -> Sit
     c.stair_shaft(2420, 2476, y_gh2, y_ek3, SiteMat::WoodWall);
     c.spawn(2444, y_gh2 + 36, Spawn::Station("shackles"));
     c.spawn(2448, y_ek3 - 12, Spawn::Hanging(HangingKind::Chain, 52));
+    c.spawn(2444, y_gh2, Spawn::Creature("phase_spider"));
     // 2D: Alchemist's Apothecary (`2498..2632`)
     c.bg_bookshelf(2516, y_gh2 + 2, 2556, y_gh2 + 78);
     c.spawn(2540, y_gh2, Spawn::Station("alembic_desk"));
@@ -3113,6 +3120,7 @@ fn build_ruined_citadel(seed: u64, cx: i32, surface: &dyn Fn(i32) -> i32) -> Sit
     }
     c.spawn(2672, y_gh2, Spawn::Station("lectern"));
     c.spawn(2692, y_gh2, Spawn::Chest);
+    c.spawn(2732, y_gh2, Spawn::Creature("mimic"));
 
     // --- INNER KEEP FLOOR 3 (`y_ek3 = 1504`): Lord's Bedchamber, Cobwebbed Attic Maze & Upper Library ---
     c.rect(2256, y_ek3, 2266, y_ek_top - 10, SiteMat::Ashlar, SiteMat::WoodWall);
@@ -3142,8 +3150,9 @@ fn build_ruined_citadel(seed: u64, cx: i32, surface: &dyn Fn(i32) -> i32) -> Sit
     c.spawn(2516, y_ek3 + 62, Spawn::Station("stone_urn"));
     c.spawn(2396, y_ek_top - 12, Spawn::Hanging(HangingKind::Cage, 54));
     c.spawn(2576, y_ek_top - 12, Spawn::Hanging(HangingKind::Chain, 62));
+    c.spawn(2340, y_ek3 + 92, Spawn::Creature("vampire_bat"));
     c.spawn(2420, y_ek3 + 92, Spawn::Creature("vampire_bat"));
-    c.spawn(2556, y_ek3, Spawn::Creature("spider"));
+    c.spawn(2556, y_ek3, Spawn::Creature("phase_spider"));
 
     // Upper Library Mezzanine (`2642..2774`) stepping +16 UP (`1504 → 1520`) into Clock Spire Level 3!
     c.rect(2752, y_ek3, 2768, y_ek3 + 8, SiteMat::CarvedStone, SiteMat::WoodWall);
@@ -3225,6 +3234,7 @@ fn build_ruined_citadel(seed: u64, cx: i32, surface: &dyn Fn(i32) -> i32) -> Sit
     c.clockwork_gear_bg(sp1 - 80, y_sp3 + 64, 24);
     c.spawn(sp0 + 68, y_sp3, Spawn::Station("crate"));
     c.spawn(sp1 - 76, y_sp3, Spawn::Creature("armored_skeleton"));
+    c.spawn((sp0 + sp1) / 2, y_sp3 + 64, Spawn::Creature("vampire_bat"));
 
     // Level 4 (`1672..1880` — 208 tall!): GRAND ROSE CLOCKFACE CHAMBER!
     let sp_mid = (sp0 + sp1) / 2;
@@ -3285,7 +3295,7 @@ fn build_ruined_citadel(seed: u64, cx: i32, surface: &dyn Fn(i32) -> i32) -> Sit
     c.spawn(sp0 + 58, y_sp6 + 114, Spawn::Hanging(HangingKind::Lantern, 42));
     c.spawn(sp1 - 58, y_sp6 + 114, Spawn::Hanging(HangingKind::Lantern, 42));
     c.spawn(sp1 - 52, y_sp6, Spawn::Chest); // Sovereign's Spire Crown Chest!
-    c.spawn(sp_mid, y_sp6 + 52, Spawn::Creature("chain_wraith"));
+    c.spawn(sp_mid, y_sp6 + 52, Spawn::Creature("frost_wraith"));
 
     // =========================================================================
     // 7. TOWER #4: RUINED ASTRONOMER'S TOWER (3232..3456, peak 1848!) &
@@ -3357,6 +3367,7 @@ fn build_ruined_citadel(seed: u64, cx: i32, surface: &dyn Fn(i32) -> i32) -> Sit
     c.spawn(at1 - 68, y3, Spawn::Creature("skeleton_mage"));
     c.spawn(at0 + 100, y_at2, Spawn::Creature("zombie_warlock"));
     c.spawn((at0 + at1) / 2, y_sp3, Spawn::Creature("necromancer"));
+    c.spawn((at0 + at1) / 2, y_at4 + 34, Spawn::Creature("watcher"));
 
     // East Stepped Descent (`1152 → 1088`) & Mossy Ruined Cloister (`3456..3760`)!
     c.rect(at1, y2 - 8, at1 + 20, y3, SiteMat::Ashlar, SiteMat::Ashlar);
@@ -3445,6 +3456,7 @@ fn build_ruined_citadel(seed: u64, cx: i32, surface: &dyn Fn(i32) -> i32) -> Sit
     c.spawn(544, s2_bot, Spawn::Station("stone_urn"));
     c.spawn(464, s1_y, Spawn::Creature("zombie"));
     c.spawn(732, oub_t2, Spawn::Creature("rat_lithe"));
+    c.spawn(600, oub_t2 + 40, Spawn::Creature("gnasher"));
     c.spawn(460, oub_t3, Spawn::Creature("skeleton"));
     c.spawn(540, s2_bot, Spawn::Creature("zombie_crimson"));
     c.spawn(648, s2_bot, Spawn::Creature("drowned"));
@@ -3538,6 +3550,7 @@ fn build_ruined_citadel(seed: u64, cx: i32, surface: &dyn Fn(i32) -> i32) -> Sit
     c.spawn(1104, s2_bot + 184, Spawn::Hanging(HangingKind::Chain, 92));
     c.spawn(1496, s2_bot + 184, Spawn::Hanging(HangingKind::Chain, 84));
     c.spawn(1104, s2_bot + 6, Spawn::Creature("drowned"));
+    c.spawn(1280, s2_bot + 44, Spawn::Creature("gnasher"));
     c.spawn(1304, s2_bot - 24, Spawn::Creature("cave_eel"));
     c.spawn(1460, s2_bot + 6, Spawn::Creature("drowned"));
 
@@ -3628,7 +3641,7 @@ fn build_ruined_citadel(seed: u64, cx: i32, surface: &dyn Fn(i32) -> i32) -> Sit
     c.spawn(2740, s2_mid, Spawn::Creature("zombie_crimson"));
     c.spawn(1860, s2_bot, Spawn::Creature("rat_lithe"));
     c.spawn(2260, s2_bot, Spawn::Creature("spider"));
-    c.spawn(2420, s2_bot, Spawn::Creature("spider"));
+    c.spawn(2420, s2_bot, Spawn::Creature("phase_spider"));
     c.spawn(2760, s2_bot, Spawn::Creature("necromancer"));
 
     // =========================================================================
@@ -3672,6 +3685,7 @@ fn build_ruined_citadel(seed: u64, cx: i32, surface: &dyn Fn(i32) -> i32) -> Sit
     c.spawn(1000, s3_w, Spawn::Station("stone_urn"));
     c.spawn(1000, s3_w + 140, Spawn::Hanging(HangingKind::Chandelier, 56));
     c.spawn(920, s3_w, Spawn::Creature("armored_skeleton"));
+    c.spawn(1040, s3_w + 48, Spawn::Creature("frost_wraith"));
     c.spawn(1140, s3_w, Spawn::Creature("necromancer"));
 
     // Colossal Cathedral Tomb Boss Arena (`1372..2312`, 288 cells tall — Fallen Templar!)
@@ -3720,7 +3734,9 @@ fn build_ruined_citadel(seed: u64, cx: i32, surface: &dyn Fn(i32) -> i32) -> Sit
     c.spawn(2600, s3_hi, Spawn::Station("armor_stand"));
     c.marker(2520, s3_y + 8, SiteMarkerKind::Lore("citadel_vault_edict"));
     c.spawn(2840, s3_y, Spawn::Creature("armored_skeleton"));
+    c.spawn(2560, s3_hi + 42, Spawn::Creature("watcher"));
     c.spawn(2660, s3_hi, Spawn::Creature("skeleton_mage"));
+    c.spawn(2540, s3_hi, Spawn::Creature("mimic"));
 
     // Organic weathering (collapse kept above the highest spire eave so walkable
     // battlements, sky-bridges, towers, rooftops & doors stay 100% clean!).

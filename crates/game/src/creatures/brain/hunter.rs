@@ -164,9 +164,12 @@ impl Default for Wander {
 /// What a hunter remembers (ticks).
 #[derive(Component, Default)]
 pub struct HunterMind {
-    /// Where it's wandering, until when.
+    /// Where it's wandering, until when, and stuck-progress tracking so idle
+    /// creatures never walk indefinitely into walls, corners, or comrades.
     wander: Vec2,
     wander_until: u64,
+    stuck_x: f32,
+    stuck_ticks: u16,
     /// When it may act next (pounce, hop, attack, shot), a dive's end, its
     /// tell's end, the line it dives along (set as the tell ends).
     next: u64,
@@ -285,6 +288,9 @@ fn hunt(
             *l = (p.rank, pk.body.pos);
         }
     }
+    // Lightweight peer snapshot for idle look-ahead so comrades yield/turn
+    // cleanly before ever bumping into each other.
+    let peers: Vec<(Entity, Vec2, Vec2)> = q.iter().map(|(e, _, k, ..)| (e, k.body.pos, k.body.half)).collect();
     for (e, h, k, mut c, mind, marching, keeps, swinging, wielding, moves, (kind, way, mut alert_mut, pack)) in &mut q {
         let alert = alert_mut.as_deref();
         let (Some(mut m), Some(mut way)) = (mind, way) else {
@@ -930,7 +936,7 @@ fn hunt(
                 move_y = m.wander.y.signum();
                 m.wander.x.signum() * h.wander.speed
             }
-            // On foot, no one about: on the march, or pottering.
+            // On foot, no one about: on the march, or smart dungeon guard patrol.
             (Close::Walk { .. } | Close::Range { .. }, None) => {
                 let go = march(marching, pos.x);
                 if go != 0.0 {
@@ -938,24 +944,88 @@ fn hunt(
                 } else {
                     if tick >= m.wander_until {
                         let mut rng = Rng::seeded(&[sim.world.seed(), tick, id]);
-                        m.wander.x = [-1.0, 0.0, 1.0][(rng.next_u32() % 3) as usize];
-                        m.wander_until = tick + ticks(h.wander.every * (0.5 + (rng.next_u32() % 1000) as f32 / 1000.0));
+                        // Natural guard rhythm: ~48% stand watch, ~26% patrol left, ~26% patrol right.
+                        let roll = rng.next_u32() % 100;
+                        m.wander.x = if roll < 48 {
+                            0.0
+                        } else if roll < 74 {
+                            -1.0
+                        } else {
+                            1.0
+                        };
+                        m.wander_until = tick + ticks(h.wander.every * (0.65 + (rng.next_u32() % 1000) as f32 / 1000.0));
+                        m.stuck_x = pos.x;
+                        m.stuck_ticks = 0;
                     }
-                    // Turn back before closed doors while idle so manor enemies
-                    // pace naturally inside their rooms instead of pressing up
-                    // against closed doorframes.
-                    if m.wander.x != 0.0
-                        && let Some(did) = sim.world.materials().id("door")
-                    {
+                    if m.wander.x != 0.0 {
                         let dir = m.wander.x.signum();
-                        let near_door = [k.body.half.x + 6.0, k.body.half.x + 12.0, k.body.half.x + 18.0].into_iter().any(|off| {
-                            sim.world
-                                .get(platypus_sim::CellPos::from_world(pos.x + dir * off, pos.y))
-                                .is_some_and(|cell| cell.material == did)
-                        });
-                        if near_door {
-                            m.wander.x = -dir;
+                        // 1. Stuck-detector: if trying to walk but making < 2.5 cells
+                        //    progress over ~0.36 s (blocked by crate, corner, or peer), abort!
+                        if (pos.x - m.stuck_x).abs() >= 2.5 {
+                            m.stuck_x = pos.x;
+                            m.stuck_ticks = 0;
+                        } else {
+                            m.stuck_ticks = m.stuck_ticks.saturating_add(1);
                         }
+                        let stuck = m.stuck_ticks >= 22;
+
+                        // 2. Peer look-ahead: detect comrades ahead BEFORE hitting
+                        //    the 32-cell separation boundary so two skeletons never
+                        //    march endlessly into each other.
+                        let peer_ahead = peers.iter().any(|&(oe, op, oh)| {
+                            if oe == e {
+                                return false;
+                            }
+                            let dx = (op.x - pos.x) * dir;
+                            let dy = (op.y - pos.y).abs();
+                            dx > -2.0 && dx < (k.body.half.x + oh.x + 28.0) && dy < (k.body.half.y + oh.y) && crate::creatures::moves::unwalled(&sim, pos, op)
+                        });
+
+                        // 3. Wall, closed door, or hazard look-ahead.
+                        let mats = sim.world.materials();
+                        let wall_hit = (dir > 0.0 && k.loco.contacts.wall_right) || (dir < 0.0 && k.loco.contacts.wall_left);
+                        let obstacle_ahead = wall_hit
+                            || [k.body.half.x + 6.0, k.body.half.x + 12.0, k.body.half.x + 18.0].into_iter().any(|off| {
+                                sim.world.get(platypus_sim::CellPos::from_world(pos.x + dir * off, pos.y)).is_some_and(|cell| {
+                                    let ph = mats.phys(cell.material);
+                                    let name = mats.def(cell.material).name.as_str();
+                                    name == "door"
+                                        || (ph.kind == platypus_sim::Kind::Static && !ph.platform && off <= k.body.half.x + 12.0)
+                                        || ph.kind == platypus_sim::Kind::Fire
+                                        || (ph.kind == platypus_sim::Kind::Liquid && (ph.hot || name.contains("acid")))
+                                })
+                            });
+
+                        // 4. Ledge / drop-off look-ahead while grounded so idle guards
+                        //    don't wander blindly off castle platforms.
+                        let ledge_ahead = grounded && {
+                            let check_x = (pos.x + dir * (k.body.half.x + 8.0)).floor() as i32;
+                            let feet_y = (pos.y - k.body.half.y).floor() as i32;
+                            !(1..=18).any(|dy| {
+                                sim.world.get(platypus_sim::CellPos::new(check_x, feet_y - dy)).is_some_and(|cell| {
+                                    let ph = mats.phys(cell.material);
+                                    ph.platform || ph.kind == platypus_sim::Kind::Static || ph.kind == platypus_sim::Kind::Powder
+                                })
+                            })
+                        };
+
+                        if peer_ahead || obstacle_ahead || ledge_ahead || stuck {
+                            let mut rng = Rng::seeded(&[sim.world.seed(), tick, id, 0x5709]);
+                            // Pause to stand watch ~55% of the time when meeting a peer or wall,
+                            // or smoothly turn around (always turn away from ledges/hazards).
+                            if (peer_ahead || obstacle_ahead || stuck) && !ledge_ahead && rng.next_u32() % 100 < 55 {
+                                m.wander.x = 0.0;
+                                m.wander_until = tick + ticks(1.4 + 2.0 * (rng.next_u32() % 1000) as f32 / 1000.0);
+                            } else {
+                                m.wander.x = -dir;
+                                m.wander_until = tick + ticks(h.wander.every * (0.6 + 0.8 * (rng.next_u32() % 1000) as f32 / 1000.0));
+                            }
+                            m.stuck_x = pos.x;
+                            m.stuck_ticks = 0;
+                        }
+                    } else {
+                        m.stuck_x = pos.x;
+                        m.stuck_ticks = 0;
                     }
                     // (One of a pack strayed from its leader: back to it.)
                     match leader {

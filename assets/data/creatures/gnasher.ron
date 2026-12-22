@@ -9,7 +9,8 @@
 // (custom/gnasher.rs)
 (
     name: "Gnasher",
-    size: (26, 24),
+    size: (18, 17),
+    scale: 0.72,
     health: 60,
     heft: 1.5,
     poise: 14,

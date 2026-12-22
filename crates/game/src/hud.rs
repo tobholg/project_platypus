@@ -19,8 +19,8 @@ pub struct HudPlugin;
 const SLOTS: usize = 10;
 /// Status icon size, and a status's width with its label under it
 /// (pixels; even, so the icon sits on whole pixels).
-const ICON: u32 = 34;
-const SLOT_WIDTH: f32 = 76.0;
+const ICON: u32 = 40;
+const SLOT_WIDTH: f32 = 84.0;
 /// Life, mana or stamina an icon stands for.
 const PER: f32 = 20.0;
 /// Most icons of a kind shown (and hearts to a row).
@@ -28,7 +28,7 @@ const MOST: usize = 20;
 const ROW: usize = 10;
 /// Steps an icon fills in, and the pixels a cell of its art is drawn.
 const LEVELS: usize = 8;
-const SCALE: u32 = 2;
+const SCALE: u32 = 3;
 
 /// The icons, as text art: a heart, a star, a bolt ('o' the outline, 'W' a
 /// highlight, anything else the fill).
@@ -248,18 +248,18 @@ fn spawn_hud(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     commands
         .spawn(Node {
             position_type: PositionType::Absolute,
-            top: Val::Px(10.0),
-            right: Val::Px(12.0),
+            top: Val::Px(12.0),
+            right: Val::Px(14.0),
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::FlexEnd,
-            row_gap: Val::Px(3.0),
+            row_gap: Val::Px(5.0),
             ..default()
         })
         .with_children(|root| {
             root.spawn((
                 LifeText,
                 Text::new(""),
-                TextFont { font_size: FontSize::Px(13.0), ..default() },
+                TextFont { font_size: FontSize::Px(16.0), ..default() },
                 TextColor(Color::WHITE),
             ));
             for (k, v) in VITALS.iter().enumerate() {
@@ -269,9 +269,9 @@ fn spawn_hud(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
                 root.spawn(Node {
                     flex_wrap: FlexWrap::Wrap,
                     justify_content: JustifyContent::FlexEnd,
-                    max_width: Val::Px((w + 2.0) * ROW as f32),
-                    column_gap: Val::Px(2.0),
-                    row_gap: Val::Px(2.0),
+                    max_width: Val::Px((w + 3.0) * ROW as f32),
+                    column_gap: Val::Px(3.0),
+                    row_gap: Val::Px(3.0),
                     ..default()
                 })
                 .with_children(|row| {
@@ -281,10 +281,10 @@ fn spawn_hud(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
                 });
             }
             // Gold: a nugget and the count.
-            root.spawn(Node { column_gap: Val::Px(5.0), align_items: AlignItems::Center, margin: UiRect::top(Val::Px(2.0)), ..default() }).with_children(|row| {
+            root.spawn(Node { column_gap: Val::Px(6.0), align_items: AlignItems::Center, margin: UiRect::top(Val::Px(3.0)), ..default() }).with_children(|row| {
                 let (w, h) = (crate::gold::ICON[0].len() as f32 * SCALE as f32, crate::gold::ICON.len() as f32 * SCALE as f32);
                 row.spawn((ImageNode::new(nugget.clone()), Node { width: Val::Px(w), height: Val::Px(h), ..default() }));
-                row.spawn((GoldText, Text::new("0"), TextFont { font_size: FontSize::Px(14.0), ..default() }, TextColor(Color::srgb_u8(255, 222, 120))));
+                row.spawn((GoldText, Text::new("0"), TextFont { font_size: FontSize::Px(17.0), ..default() }, TextColor(Color::srgb_u8(255, 222, 120))));
             });
             // Statuses: round timers with their name under them.
             root.spawn(Node { column_gap: Val::Px(10.0), margin: UiRect::top(Val::Px(4.0)), ..default() }).with_children(|row| {
@@ -293,7 +293,7 @@ fn spawn_hud(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
                     row.spawn((StatusSlot(i), Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Center, width: Val::Px(SLOT_WIDTH), display: Display::None, ..default() }))
                         .with_children(|slot| {
                             slot.spawn((ImageNode::new(icon.clone()), Node { width: Val::Px(ICON as f32), height: Val::Px(ICON as f32), ..default() }));
-                            slot.spawn((StatusLabel(i), Text::new(""), TextFont { font_size: FontSize::Px(11.0), ..default() }, TextColor(Color::WHITE)));
+                            slot.spawn((StatusLabel(i), Text::new(""), TextFont { font_size: FontSize::Px(12.0), ..default() }, TextColor(Color::WHITE)));
                         });
                 }
             });
