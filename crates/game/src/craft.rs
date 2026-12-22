@@ -47,6 +47,10 @@ pub struct StationDef {
     /// A glow (a furnace's).
     #[serde(default)]
     pub light: Option<[f32; 3]>,
+    /// An off-centre flame, measured from the middle of the sprite in
+    /// cells. Its light follows the furniture when moved or mirrored.
+    #[serde(default)]
+    pub light_offset: Option<(f32, f32)>,
     /// How much its glow flickers (a fire's a lot; a lamp's a little).
     #[serde(default = "flicker")]
     pub flicker: f32,
@@ -220,7 +224,12 @@ impl Crafting {
             e.insert(Thrown { bounce: 0.0, slide: 0.75 });
         }
         if let Some(c) = def.light {
-            e.insert(crate::light::LightSource { color: c, flicker: def.flicker });
+            let light = crate::light::LightSource { color: c, flicker: def.flicker };
+            if let Some((x, y)) = def.light_offset {
+                e.with_child((light, crate::light::Haze(0.10), Transform::from_xyz(if flip { -x } else { x }, y, 0.0)));
+            } else {
+                e.insert(light);
+            }
         }
         if let Some((x, y)) = def.flame {
             // (Behind whoever stands at it: you walk in front of a fire.)
@@ -730,6 +739,50 @@ mod tests {
             }
             if let Some(at) = &r.at {
                 assert!(file.stations.iter().any(|s| &s.id == at), "`{}` is made at no such station `{at}`", r.makes);
+            }
+        }
+    }
+
+    /// Exercise the real station sizes against completed, weathered rooms.
+    /// The spawn system remembers positions, so two spawns on the same
+    /// cell would also silently lose the second object (or its guard).
+    #[test]
+    fn landmark_furniture_fits_its_rooms() {
+        use platypus_worldgen::{Preset, Spawn, WorldPlan, sites::{SiteKind, SiteMat}};
+        let (_, file) = setup();
+        for seed in 1..=3 {
+            let plan = WorldPlan::new(seed, Preset::Medium);
+            for site in &plan.sites.list {
+                if !matches!(site.kind, SiteKind::HauntedMansion | SiteKind::RuinedCitadel) {
+                    continue;
+                }
+                let mut taken = std::collections::HashMap::new();
+                let mut occupied = std::collections::HashMap::new();
+                for &(x, y, what) in &site.spawns {
+                    let prior = taken.insert((x, y), what);
+                    assert!(prior.is_none(), "seed {seed} {:?}: {what:?} and {prior:?} at {x},{y}", site.kind);
+                    let Spawn::Station(id) = what else { continue };
+                    let def = file.stations.iter().find(|st| st.id == id).unwrap_or_else(|| panic!("unknown furniture {id}"));
+                    if y < site.y0 + 1024 {
+                        continue; // Lower dungeons include intentional cave-ins.
+                    }
+                    let (w, h) = def.size();
+                    let left = x - w / 2;
+                    let span = left..left + w;
+                    if def.mount == Mount::Floor {
+                        let supported = span.clone().any(|u| site.cell_at(u, y - 1).is_some_and(|(fg, _)| fg.is_solid() || fg == SiteMat::Platform));
+                        assert!(supported, "seed {seed}: {id} has no floor at {x},{y}");
+                    }
+                    for u in span {
+                        for v in y..y + h {
+                            let prior = occupied.insert((u,v), id);
+                            assert!(prior.is_none(), "seed {seed}: {id} overlaps {prior:?} at {u},{v}");
+                            if let Some((fg, _)) = site.cell_at(u,v) {
+                                assert!(!fg.is_solid(), "seed {seed}: {id} embedded in {fg:?} at {u},{v}");
+                            }
+                        }
+                    }
+                }
             }
         }
     }

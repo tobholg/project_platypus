@@ -516,6 +516,12 @@ struct Ids {
     roof_tiles: MaterialId,
     stone_wall: MaterialId,
     wood_wall: MaterialId,
+    dusk_plaster: MaterialId,
+    keep_wall: MaterialId,
+    fluted_wall: MaterialId,
+    oak_panel: MaterialId,
+    moon_glass: MaterialId,
+    diamond_pane: MaterialId,
     plaster: MaterialId,
     leaded_glass: MaterialId,
     stained_glass: MaterialId,
@@ -550,6 +556,12 @@ impl Ids {
             S::WoodWall => self.wood_wall,
             S::Timber => self.timber,
             S::RoofTiles => self.roof_tiles,
+            S::DuskPlaster => self.dusk_plaster,
+            S::KeepWall => self.keep_wall,
+            S::FlutedWall => self.fluted_wall,
+            S::OakPanel => self.oak_panel,
+            S::MoonGlass => self.moon_glass,
+            S::DiamondPane => self.diamond_pane,
             S::Plaster => self.plaster,
             S::Platform => self.platform,
             S::Door => self.door,
@@ -732,6 +744,12 @@ impl TerrainGen {
             roof_tiles: mats.expect_id("roof_tiles"),
             stone_wall: mats.expect_id("stone_wall"),
             wood_wall: mats.expect_id("wood_wall"),
+            dusk_plaster: mats.expect_id("dusk_plaster"),
+            keep_wall: mats.expect_id("keep_wall"),
+            fluted_wall: mats.expect_id("fluted_wall"),
+            oak_panel: mats.expect_id("oak_panel"),
+            moon_glass: mats.expect_id("moon_glass"),
+            diamond_pane: mats.expect_id("diamond_pane"),
             plaster: mats.expect_id("plaster"),
             leaded_glass: mats.expect_id("leaded_glass"),
             stained_glass: mats.expect_id("stained_glass"),
@@ -1435,7 +1453,7 @@ impl TerrainGen {
         }
 
         // Skip patina/streaks on doors, glowing glass, crystals, water, or plants.
-        if matches!(sm, S::Door | S::LeadedGlass | S::StainedGlass | S::RoseGlass | S::Glass | S::Crystal | S::Water | S::Oil | S::Moss | S::GlowVine | S::Cobweb | S::TallGrass) {
+        if matches!(sm, S::MoonGlass | S::DiamondPane | S::Door | S::LeadedGlass | S::StainedGlass | S::RoseGlass | S::Glass | S::Crystal | S::Water | S::Oil | S::Moss | S::GlowVine | S::Cobweb | S::TallGrass) {
             return c;
         }
 

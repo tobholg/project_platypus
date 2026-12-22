@@ -1,0 +1,45 @@
+#!/bin/sh
+# Capture matched views of generated rooms at playing resolution.
+# After cargo build --release -p platypus --bin platypus:
+#   tools/architecture.sh                  # all views
+#   tools/architecture.sh Manor Gallery    # named views only
+set -eu
+cd "$(dirname "$0")/.."
+game="${CARGO_TARGET_DIR:-target}/release/platypus"
+out=$(mktemp -d "${TMPDIR:-/tmp}/platypus-architecture.XXXXXXXX")
+echo "Screenshots and logs in $out"
+export BEVY_ASSET_ROOT="$PWD" PLATYPUS_SAVE_DIR="$out/saves"
+export PLATYPUS_OFFSCREEN=1 PLATYPUS_SAVE=off PLATYPUS_MUTE=1 PLATYPUS_MODE=play
+# The generated-world branch of firedamp teleports the player on the
+# first tick. Allow the light grid to settle before the screenshot
+# (one second before exit), while the player still has the lamp.
+unset PLATYPUS_WORLD
+export PLATYPUS_SCENARIO=firedamp PLATYPUS_SCENARIO_SECS=2.35
+while read -r name x y zoom hour seed; do
+    if [ "$#" -gt 0 ]; then
+        case " $* " in
+            *" $name "*) ;;
+            *) continue ;;
+        esac
+    fi
+    echo "$name"
+    # In the second manor a skeleton can knock the player off centre.
+    duration=$PLATYPUS_SCENARIO_SECS
+    if [ "$name" = Supper-2 ]; then duration=1.75; fi
+    PLATYPUS_SCENARIO_SECS="$duration" PLATYPUS_SEED="$seed" PLATYPUS_HOUR="$hour" PLATYPUS_TP="$x,$y" PLATYPUS_ZOOM="$zoom" \
+        PLATYPUS_SCREENSHOT="$out/$name.png" "$game" >"$out/$name.log" 2>&1
+    test -s "$out/$name.png"
+done <<'ROOMS'
+Manor 169591 38184 4 16 1
+Gallery 172656 38514 3 16 1
+Library 169610 38346 3 16 1
+Throne 172652 38322 2 16 1
+Foyer 169165 38180 3 16 1
+Council 173256 38514 3 16 1
+Manor-night 169591 38184 3 23 1
+Castle-night 172656 38514 3 23 1
+Supper-2 118175 38280 3 16 2
+Council-3 119696 38794 3 16 3
+Library-2 118194 38442 3 21 2
+Chapel 172145 38248 2 18 1
+ROOMS

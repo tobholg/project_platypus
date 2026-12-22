@@ -64,6 +64,9 @@ pub enum Art {
     /// Plaster in a timber frame: beams round its edges (where it meets
     /// anything else), a post every `panel` blocks, braces across.
     Framed { panel: i32 },
+    /// Rebated oak panels and vertically reeded stone, in world cells.
+    Panelling,
+    Fluting,
     /// Mottled, nothing laid (plain stone, a wall of earth).
     Plain,
     /// Clear glass in a lattice of lead (diamonds `size` cells across), a
@@ -464,6 +467,26 @@ fn art(tile: &Tile, x: i32, y: i32, a: Around) -> f32 {
                 t -= 0.08;
             }
             t + jitter
+        }
+        Art::Panelling => {
+            let (u, v) = (x.rem_euclid(2 * BLOCK), y.rem_euclid(3 * BLOCK));
+            let edge = u.min(15 - u).min(v.min(23 - v));
+            let lit = u == edge || 23 - v == edge;
+            match edge {
+                0 => 0.18,
+                1 => if lit { 0.75 } else { 0.34 },
+                2 => if lit { 0.22 } else { 0.54 },
+                _ => 0.39 + roll(&[x as i64, 76]) * 0.10 + jitter,
+            }
+        }
+        Art::Fluting => {
+            let flute = [0.24, 0.67, 0.54, 0.38][x.rem_euclid(4) as usize];
+            let joint = match y.rem_euclid(3 * BLOCK) {
+                0 => -0.16,
+                1 => 0.08,
+                _ => 0.0,
+            };
+            flute + joint + jitter
         }
         Art::Framed { panel } => {
             let b = BLOCK;

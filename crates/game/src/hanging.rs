@@ -220,7 +220,8 @@ pub fn spawn_hanging(commands: &mut Commands, kind: HangingKind, anchor: Vec2, l
                 commands
                     .spawn((
                         Name::new("ChandelierLight"),
-                        LightSource { color: [1.35, 0.88, 0.42], flicker: 0.32 },
+                        LightSource { color: [1.52, 0.96, 0.51], flicker: 0.24 },
+                        crate::light::Haze(0.105),
                         Transform::from_translation((bot - Vec2::Y * 4.0).extend(Z_CHAINS)),
                     ))
                     .id(),
@@ -771,39 +772,55 @@ fn draw_cage(px: &mut Pixels<'_>, bot: Vec2, tilt: f32) {
 
 fn draw_chandelier(px: &mut Pixels<'_>, bot: Vec2, tilt: f32, t: f32) {
     let (cx, cy) = (bot.x.round() as i32, bot.y.round() as i32);
-    // Suspension struts fanning down from hub to wide 42-cell iron wheel!
-    for dy in 0..10 {
-        let spread = (dy * 18) / 10;
-        let ox = (dy as f32 * tilt * 0.4).round() as i32;
-        for sx in [-spread, 0, spread] {
-            px.put(cx + ox + sx, cy - dy, IRON_MID);
-            px.put(cx + ox + sx - 1, cy - dy, IRON_OUT);
+    // Draw in local coordinates so the bridle, wax and pendant move as
+    // one with the ironwork, including when the chain is cut.
+    let mut put = |x: i32, y: i32, colour| {
+        let u = x - (y as f32 * tilt * 0.35).round() as i32;
+        let v = y + (x as f32 * tilt * 0.35).round() as i32;
+        px.put(cx + u, cy + v, colour);
+    };
+    for side in [-1, 1] {
+        for i in 0..=18 {
+            let y = -i * 2 / 3;
+            put(i * side, y, IRON_OUT);
+            put(i * side, y + 1, if i % 3 == 0 { IRON_LIT } else { IRON_DARK });
         }
     }
-    // Wide wrought-iron wheel ring (`y = cy - 10 .. cy - 14`, width 42).
-    let wy = cy - 11;
-    let wox = (11.0 * tilt * 0.4).round() as i32;
-    for dx in -21..=21 {
-        let droop = (dx as f32 * tilt * 0.25).round() as i32;
-        let y = wy + droop;
-        px.put(cx + wox + dx, y + 1, IRON_OUT);
-        px.put(cx + wox + dx, y, if dx.abs() % 5 == 0 { GOLD_TRIM } else { IRON_LIT });
-        px.put(cx + wox + dx, y - 1, IRON_DARK);
-        px.put(cx + wox + dx, y - 2, IRON_OUT);
-    }
-    // 5 flickering wax candles mounted along the iron wheel!
-    for (ci, &cdx) in [-18i32, -9, 0, 9, 18].iter().enumerate() {
-        let droop = (cdx as f32 * tilt * 0.25).round() as i32;
-        let kx = cx + wox + cdx;
-        let ky = wy + droop + 2;
-        for dy in 0..4 {
-            px.put(kx, ky + dy, [232, 224, 198, 255]);
-            px.put(kx - 1, ky + dy, [196, 186, 162, 255]);
+    for x in -20i32..=20 {
+        let y = -17 + x * x / 60;
+        put(x, y, IRON_MID);
+        put(x, y - 1, IRON_DARK);
+        put(x, y - 2, IRON_OUT);
+        if x % 9 == 0 {
+            for u in -2..=2 {
+                put(x + u, y + 1, if u == 0 { GOLD_TRIM } else { IRON_LIT });
+            }
+            let h = 14 - x.abs() / 2;
+            for v in 2..h {
+                put(x - 1, y + v, [240, 224, 194, 255]);
+                put(x, y + v, [186, 155, 124, 255]);
+            }
+            let flick = (t * 9.5 + x as f32).sin().round() as i32;
+            put(x - 1, y + h, [255, 181, 78, 255]);
+            put(x, y + h, [255, 240, 175, 255]);
+            put(x, y + h + 1, [255, 204, 119, 255]);
+            put(x + flick, y + h + 2, [255, 129, 49, 220]);
         }
-        let flick = ((t * 9.5 + ci as f32 * 2.1).sin() * 1.2).round() as i32;
-        px.put(kx + flick.clamp(-1, 1), ky + 4, [255, 246, 196, 255]);
-        px.put(kx + flick.clamp(-1, 1), ky + 5, [255, 176, 54, 255]);
-        px.put(kx, ky + 6, [232, 92, 24, 210]);
+    }
+    for y in -3i32..=3 {
+        for x in -3i32..=3 {
+            let colour = match x.abs() + y.abs() {
+                0 => [255, 222, 151, 255],
+                1 => IRON_DARK,
+                2 => GOLD_TRIM,
+                3 => IRON_OUT,
+                _ => continue,
+            };
+            put(x, y - 18, colour);
+        }
+    }
+    for y in [0, -1, -22, -23, -24] {
+        put(0, y, GOLD_TRIM);
     }
 }
 

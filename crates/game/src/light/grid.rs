@@ -452,10 +452,42 @@ impl LightGrid {
         if sky.iter().all(|&c| c <= 0.0) {
             return;
         }
+        // Preserve the colour of moonlight without losing the pale panes at
+        // night. A new moon, storm or eclipse still dims the entire window.
+        let light = sky.map(|v| v.max(0.0).powf(0.42));
+        let mut any = false;
         for (s, w) in self.seed.iter_mut().zip(&self.window) {
-            if w.iter().any(|&c| c > 0.0) {
-                for ch in 0..3 {
-                    s[ch] = s[ch].max(w[ch] * sky[ch] * WINDOW_GAIN);
+            if *w != [0.0; 3] {
+                any = true;
+                max_into(s, [0, 1, 2].map(|ch| w[ch] * light[ch] * WINDOW_GAIN));
+            }
+        }
+        if !any {
+            return;
+        }
+        // Two soft fans of dust-lit air below each pane. Carry just one
+        // scanline per direction. Interpolation spreads the rays as they
+        // descend, and foreground solids stop them. They contribute to the
+        // visibility-masked overlay only, never to the next lighting solve.
+        let scatter = light.map(|v| 0.55 + v * 0.45);
+        let decay = 0.982_f32.powi(self.texel);
+        let mut row = vec![[0.0f32; 3]; self.w];
+        for left in [true, false] {
+            row.fill([0.0; 3]);
+            for y in (0..self.h).rev() {
+                let mut adjacent = [0.0; 3];
+                for k in 0..self.w {
+                    let x = if left { self.w - 1 - k } else { k };
+                    let i = y * self.w + x;
+                    let above = row[x];
+                    let pass = if self.opacity[i] >= 0.9 { 0.0 } else { (1.0 - self.opacity[i]) * decay };
+                    for ch in 0..3 {
+                        let incoming = (above[ch] * 0.62 + adjacent[ch] * 0.38) * pass;
+                        let pane = self.window[i][ch] * light[ch];
+                        row[x][ch] = incoming.max(pane);
+                        self.caustic[i][ch] += (incoming * 0.012 + pane * 0.018) * scatter[ch];
+                    }
+                    adjacent = above;
                 }
             }
         }
@@ -1543,6 +1575,26 @@ fn max_into(a: &mut Rgb, b: Rgb) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn window_light_tracks_the_pane_and_stops_at_a_floor() {
+        let mut g = grid(&[(0, 15, 60, 16)]);
+        let pane = 30 * g.w + 30;
+        g.window[pane] = [0.6, 0.7, 0.9];
+        g.seed_windows([0.0; 3]);
+        assert_eq!(g.seed[pane], [0.0; 3]);
+        g.seed_windows([0.04, 0.06, 0.12]);
+        assert!(g.seed[pane][2] > g.seed[pane][0]);
+        for x in [26, 34] {
+            assert!(g.caustic[20 * g.w + x][2] > 0.0);
+        }
+        assert!(g.caustic[..16 * g.w].iter().all(|c| *c == [0.0; 3]));
+        g.window[pane] = [0.0; 3];
+        g.caustic.fill([0.0; 3]);
+        g.seed.fill([0.0; 3]);
+        g.seed_windows([1.0; 3]);
+        assert!(g.caustic.iter().chain(&g.seed).all(|c| *c == [0.0; 3]));
+    }
 
     const P: Params = Params { air_falloff: 0.955, iterations: 2, rim: 0.0 };
 

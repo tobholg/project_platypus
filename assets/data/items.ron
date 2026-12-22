@@ -286,6 +286,17 @@
         (id: "starmetal_bar",  name: "Starmetal bar",  stack: 99, color: (196, 204, 226), about: "Iron from between the stars: heavy, cold, bright."),
         (id: "sunstone",       name: "Sunstone",       stack: 99, color: (250, 176, 60), about: "Solarite, cut: warm in the hand, glowing."),
         (id: "stormglass",     name: "Stormglass",     stack: 99, color: (190, 214, 250), about: "Lightning, fused into glass. It hums."),
+        // Manor and Citadel furnishings.
+        (id: "oak_table", name: "Turned oak table", stack: 20, color: (165, 101, 68), use: Station("oak_table")),
+        (id: "vigil_table", name: "Vigil table", stack: 20, color: (204, 197, 180), use: Station("vigil_table")),
+        (id: "silver_supper", name: "The last supper", stack: 20, color: (157, 151, 148), use: Station("silver_supper")),
+        (id: "velvet_chair", name: "Velvet chair", stack: 20, color: (146, 47, 66), use: Station("velvet_chair")),
+        (id: "lady_portrait", name: "Lady of the house", stack: 20, color: (197, 149, 83), use: Station("lady_portrait")),
+        (id: "slashed_portrait", name: "Defaced portrait", stack: 20, color: (197, 149, 83), use: Station("slashed_portrait")),
+        (id: "moth_banner", name: "Mourning moth", stack: 20, color: (99, 31, 50), use: Station("moth_banner")),
+        (id: "royal_standard", name: "Crown standard", stack: 20, color: (99, 31, 50), use: Station("royal_standard")),
+        (id: "choir_book", name: "Choir psalter", stack: 20, color: (204, 197, 180), use: Station("choir_book")),
+        (id: "folio_case", name: "Gabled bookcase", stack: 20, color: (119, 70, 53), use: Station("folio_case")),
     ],
     // Kits: what a new player starts with (`play` in a new game, `dev` in
     // dev mode: `mode.rs`), and more for the dev menu to hand out. Carried

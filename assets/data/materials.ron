@@ -528,6 +528,20 @@
         (name: "flower_red",    kind: Plant, living: true, density: 100, hardness: 1, flammability: 8, spread: 176, ignites_at: 240, burn_time: 5, chars_at: 1.0, colors: [(222, 72, 64), (198, 54, 58)]),
         (name: "flower_violet", kind: Plant, living: true, density: 100, hardness: 1, flammability: 8, spread: 176, ignites_at: 240, burn_time: 5, chars_at: 1.0, colors: [(158, 112, 222), (132, 92, 204)]),
         (name: "bush",          kind: Plant, living: true, density: 150, hardness: 2, flammability: 12, spread: 120, ignites_at: 250, burn_time: 20, chars_at: 1.0, opacity: 40, colors: [(40, 104, 44), (54, 128, 50), (72, 150, 58), (34, 88, 40)]),
+
+        // Architectural finishes. These are mineable walls, including the glass.
+        (name: "dusk_plaster", kind: Static, wall: true, density: 1700, hardness: 30, crumbles_into: "sand",
+            colors: [(15,13,18), (32,25,27), (49,39,36), (66,58,57), (87,77,69), (101,94,85)], tile: (art: Framed(panel: 5), round: 0, outline: false)),
+        (name: "keep_wall", kind: Static, wall: true, density: 2400, hardness: 60, crumbles_into: "gravel",
+            colors: [(13,16,24), (24,29,39), (33,43,56), (46,57,71), (61,76,90), (83,96,108)], tile: (art: Bricks(course: 9, length: (14, 23)), round: 0, outline: false)),
+        (name: "fluted_wall", kind: Static, wall: true, density: 2400, hardness: 60, crumbles_into: "gravel",
+            colors: [(14,19,26), (27,34,45), (42,52,64), (74,85,95), (107,117,125), (147,154,156)], tile: (art: Fluting, round: 0, outline: false)),
+        (name: "oak_panel", kind: Static, wall: true, density: 650, hardness: 22, flammability: 7, ignites_at: 270, burn_time: 225, burns_into: "charcoal", chars_into: "charcoal",
+            colors: [(17,12,16), (31,19,20), (47,30,27), (67,43,34), (94,63,47), (128,88,58)], tile: (art: Panelling, round: 0, outline: false)),
+        (name: "moon_glass", kind: Static, wall: true, density: 2500, hardness: 30, inert: true, window: true, opacity: 18,
+            colors: [(77,99,130), (110,135,161), (144,171,197), (176,198,218), (202,219,234), (226,239,249)], tile: (art: Plain, round: 0, outline: false)),
+        (name: "diamond_pane", kind: Static, wall: true, density: 2500, hardness: 30, inert: true, window: true, opacity: 18,
+            colors: [(17,24,35), (39,49,64), (89,110,135), (139,163,187), (188,208,224), (222,233,244)], tile: (art: Leaded(size: 12), round: 0, outline: false)),
     ],
 
     // (latent: the heat freezing, melting and boiling take, held at the point
