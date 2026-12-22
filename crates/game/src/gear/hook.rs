@@ -180,8 +180,8 @@ struct Hold {
 enum Line {
     #[default]
     Stowed,
-    /// Thrown: where the hook is, how it's going, how much rope is out.
-    Out { tip: Vec2, vel: Vec2, paid: f32 },
+    /// Measure reach from the release point, not along the curved flight.
+    Out { origin: Vec2, tip: Vec2, vel: Vec2 },
     /// Coming back, having missed or let go.
     Back { tip: Vec2 },
     Held(Hold),
@@ -268,25 +268,79 @@ pub fn toss_path(rope: &Rope, eq: &Equipment, items: &Items, k: &Kinematics, to:
     }
     let def = worn_hook(eq, items)?;
     let grid = WorldGrid(world);
-    let mut tip = hand_of(k);
+    let origin = hand_of(k);
+    let mut tip = origin;
     let mut vel = def.launch(tip, to);
-    let (mut paid, mut out) = (0.0, vec![tip]);
-    while paid < def.thrown() && out.len() < 400 {
-        vel -= Vec2::Y * def.gravity * world.gravity(tip.y) * DT;
-        let go = vel.length() * DT;
-        let steps = go.ceil().max(1.0) as i32;
-        for _ in 0..steps {
-            let next = tip + vel * DT / steps as f32;
-            if grips(&grid, CellPos::from_world(next.x, next.y)) {
-                out.push(tip);
-                return Some((out, true));
-            }
-            tip = next;
-        }
-        paid += go;
+    let mut out = vec![tip];
+    for _ in 0..400 {
+        let flight = flight_step(def, &grid, origin, tip, vel);
+        tip = flight.tip;
+        vel = flight.vel;
         out.push(tip);
+        if flight.hit.is_some() || flight.done {
+            return Some((out, flight.hit.is_some()));
+        }
     }
     Some((out, false))
+}
+
+struct Flight {
+    tip: Vec2,
+    vel: Vec2,
+    hit: Option<CellPos>,
+    done: bool,
+}
+
+/// Both the arc preview and the live toss sample the same trajectory.
+/// Only a live hook can be intercepted by a moving body.
+fn flight_step(def: &HookDef, grid: &WorldGrid, origin: Vec2, tip: Vec2, vel: Vec2) -> Flight {
+    let vel = vel - Vec2::Y * def.gravity * grid.0.gravity(tip.y) * DT;
+    let mut flight = Flight { tip, vel, hit: None, done: false };
+    let steps = (vel.length() * DT).ceil().max(1.0) as i32;
+    let step = vel * DT / steps as f32;
+    for _ in 0..steps {
+        let next = flight.tip + step;
+        let c = CellPos::from_world(next.x, next.y);
+        let d = next - origin;
+        // A near-vertical miss returns as it falls back to the hand.
+        if d.length() > def.thrown() || !grid.0.is_loaded(c.chunk())
+            || (vel.y < 0.0 && tip.y > origin.y && d.y <= 0.0 && d.x.abs() < 8.0)
+        {
+            flight.done = true;
+            break;
+        }
+        if grips(grid, c) {
+            flight.hit = Some(c);
+            break;
+        }
+        flight.tip = next;
+    }
+    flight
+}
+
+/// A descending hook can land behind the lip. Its rope was above the
+/// shelf in flight, so take up slack over the exposed edge instead of
+/// trying to pull straight through rock on the first held tick.
+fn landing_lip(grid: &WorldGrid, cell: CellPos, point: Vec2, pos: Vec2) -> Option<Pivot> {
+    if pos.y >= point.y || !solid(grid, cell) || solid(grid, cell.offset(0, 1))
+        || first_solid(grid, point, pos, HELD_CLEAR).is_none() {
+        return None;
+    }
+    let side = if pos.x < point.x { -1 } else { 1 };
+    for n in 1..=(pos.x - point.x).abs().ceil() as i32 {
+        let c = cell.offset(side * n, 0);
+        if solid(grid, c.offset(0, 1)) {
+            return None;
+        }
+        if !solid(grid, c) {
+            let at = Vec2::new(c.x as f32 + 0.5, c.y as f32 + 1.5);
+            if first_solid(grid, point, at, 0.0).is_none() && first_solid(grid, at, pos, HELD_CLEAR).is_none() {
+                return Some(Pivot { at, side: cross(at - point, pos - at).signum() });
+            }
+            return None;
+        }
+    }
+    None
 }
 
 /// The harpoon in the player's hand (a held item with a hook: the skyhook
@@ -459,7 +513,7 @@ pub fn rope(
             let aim = if intent.aim != Vec2::ZERO { intent.aim } else { hand + Vec2::new(facing, 1.0) };
             let vel = def.launch(hand, aim);
             let dir = vel.normalize_or(Vec2::new(facing, 0.0));
-            rope.line = Line::Out { tip: hand, vel, paid: 0.0 };
+            rope.line = Line::Out { origin: hand, tip: hand, vel };
             rope.prev_tip = hand;
             rope.last = None;
             sparks.emit(&THROW, THROW.count as usize, hand, dir, Vec2::ZERO);
@@ -467,25 +521,15 @@ pub fn rope(
         }
         match rope.line.clone() {
             Line::Stowed => {}
-            Line::Out { tip, vel, paid } => {
+            Line::Out { origin, tip, vel } => {
                 rope.prev_tip = tip;
-                // (Tossed: falling as it flies.)
-                let vel = vel - Vec2::Y * def.gravity * sim.world.gravity(tip.y) * DT;
-                let go = vel.length() * DT;
-                let steps = go.ceil().max(1.0) as i32;
-                let step = vel * DT / steps as f32;
-                let mut at = tip;
-                let mut took = None;
-                for _ in 0..steps {
-                    let next = at + step;
-                    let c = CellPos::from_world(next.x, next.y);
-                    if !sim.world.is_loaded(c.chunk()) {
-                        break;
-                    }
-                    if grips(&grid, c) {
-                        took = Some((Anchor::Cell { cell: c, at }, None));
-                        break;
-                    }
+                let flight = flight_step(def, &grid, origin, tip, vel);
+                let vel = flight.vel;
+                let at = flight.tip;
+                let mut took = flight.hit.map(|cell| (Anchor::Cell { cell, at }, None));
+                let steps = at.distance(tip).ceil() as i32;
+                for i in 1..=steps {
+                    let next = tip.lerp(at, i as f32 / steps as f32);
                     // A body in the way: the nearest of them.
                     let hit = things.iter().filter(|(t, _, _, creature, container)| *t != e && (*creature || *container)).find(|(_, k, ..)| {
                         let d = (next - k.body.pos).abs() - k.body.half;
@@ -499,9 +543,7 @@ pub fn rope(
                         took = Some((Anchor::Body { entity: t, off }, Some((leash, creature))));
                         break;
                     }
-                    at = next;
                 }
-                let paid = paid + go;
                 match took {
                     Some((anchor, body)) => {
                         let point = match anchor {
@@ -511,7 +553,12 @@ pub fn rope(
                         let leash = body.is_some_and(|(l, _)| l);
                         // (A rope hook doesn't reel you in: it holds, the
                         // rope as it lies, and you climb.)
-                        rope.line = Line::Held(Hold { anchor, pivots: Vec::new(), length: pos.distance(point), reeling: def.pull || leash, leash, blocked: 0.0, stalled: 0.0 });
+                        let lip = match anchor {
+                            Anchor::Cell { cell, .. } if tossed && vel.y < 0.0 => landing_lip(&grid, cell, point, pos),
+                            _ => None,
+                        };
+                        let length = lip.map_or_else(|| pos.distance(point), |p| point.distance(p.at) + p.at.distance(pos));
+                        rope.line = Line::Held(Hold { anchor, pivots: lip.into_iter().collect(), length, reeling: def.pull || leash, leash, blocked: 0.0, stalled: 0.0 });
                         rope.prev_tip = point;
                         sparks.emit(&CLINK, CLINK.count as usize, point, -vel.normalize_or(Vec2::Y), Vec2::ZERO);
                         sounds.write(crate::sound::PlaySound::at("hook_bite", point));
@@ -524,8 +571,8 @@ pub fn rope(
                             k.loco.refresh_air(&stats);
                         }
                     }
-                    None if paid >= def.thrown() || at == tip => rope.line = Line::Back { tip: at },
-                    None => rope.line = Line::Out { tip: at, vel, paid },
+                    None if flight.done => rope.line = Line::Back { tip: at },
+                    None => rope.line = Line::Out { origin, tip: at, vel },
                 }
             }
             Line::Back { tip } => {
@@ -720,7 +767,7 @@ pub fn rope(
                 // you hang from the lip, not the hook.)
                 let lip = match h.pivots.as_slice() {
                     [] => Some(point),
-                    [p] if p.at.distance(point) < LIP => Some(p.at),
+                    [p] if tossed || p.at.distance(point) < LIP => Some(p.at),
                     _ => None,
                 };
                 let side = lip.map_or(facing, |l| if (l.x - pos.x).abs() > 0.75 { (l.x - pos.x).signum() } else { facing });
@@ -877,3 +924,54 @@ static CLINK: std::sync::LazyLock<Emitter> = std::sync::LazyLock::new(|| Emitter
     jitter: 0.0,
     glow: true,
 });
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use platypus_sim::{Cell, Chunk, ChunkPos, MaterialTable, World};
+    use std::sync::Arc;
+
+    #[test]
+    fn a_high_toss_lands_behind_the_lip_and_leaves_a_clear_rope_on_either_side() {
+        let mats = Arc::new(MaterialTable::from_ron(include_str!("../../../../assets/data/materials.ron")).unwrap());
+        for side in [-1, 1] {
+            let mut world = World::new(1, mats.clone());
+            for x in 0..5 {
+                for y in 0..3 {
+                    world.insert_chunk(Chunk::filled(ChunkPos::new(x, y), Cell::AIR));
+                }
+            }
+            for n in 62..124 {
+                for y in 104..118 {
+                    world.set(CellPos::new(160 + side * n, y), Cell::new(mats.expect_id("stone"), 0));
+                }
+            }
+            let grid = WorldGrid(&world);
+            let def = HookDef { gravity: 1100.0, speed: 560.0, length: 450.0, throw: 170.0, pull: false, ..default() };
+            let origin = Vec2::new(160.5, 22.0);
+            let player = origin - Vec2::Y * 4.0;
+            let mut tip = origin;
+            let mut vel = Vec2::new(115.0 * side as f32, 548.0);
+            let mut path = 0.0;
+            let mut caught = false;
+            for _ in 0..90 {
+                let flight = flight_step(&def, &grid, origin, tip, vel);
+                path += tip.distance(flight.tip);
+                tip = flight.tip;
+                vel = flight.vel;
+                assert!(!flight.done, "retracted before the ledge");
+                if let Some(c) = flight.hit {
+                    assert_eq!(c.y, 117);
+                    assert!(path > def.thrown() && origin.distance(tip) < def.thrown());
+                    let lip = landing_lip(&grid, c, tip, player).unwrap();
+                    assert!(first_solid(&grid, tip, lip.at, 0.0).is_none());
+                    assert!(first_solid(&grid, lip.at, player, 0.0).is_none());
+                    assert!(mantle_spot(&grid, lip.at, side as f32, lip.at - Vec2::Y * 14.0, Vec2::new(5.0, 14.0)).is_some());
+                    caught = true;
+                    break;
+                }
+            }
+            assert!(caught);
+        }
+    }
+}
