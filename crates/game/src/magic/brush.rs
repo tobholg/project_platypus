@@ -204,8 +204,10 @@ pub struct Brush<'a> {
 }
 
 /// One tick of a brush held: `caster` painting from `from` toward its aim
-/// (`dir`, `aim` away), with `mana` to spend. Bodies' boxes it won't paint
-/// in. Whether it set anything (for its sound).
+/// (`dir`, `aim` away), with `mana` to spend. Solid brushes skip all bodies in
+/// `boxes`; fiery brushes only skip the caster and return every non-caster body
+/// touched by the stroke so TNT bundles, barrels, enemies, and corpses ignite
+/// reliably. Returns `(laid_any_cells, touched_entities)`.
 #[allow(clippy::too_many_arguments)]
 pub fn paint(
     world: &mut World,
@@ -219,12 +221,14 @@ pub fn paint(
     aim: f32,
     brush: &Brush,
     mana: &mut f32,
-    boxes: &[(Vec2, Vec2)],
-) -> bool {
+    boxes: &[(Entity, Vec2, Vec2)],
+) -> (bool, Vec<Entity>) {
     let mats = world.materials().clone();
-    let (Some(solid), Some(loose)) = (mats.id(brush.solid), mats.id(brush.loose)) else { return false };
-    // (Ice: set deeply cold, chilling round it, growing icicles.)
+    let (Some(solid), Some(loose)) = (mats.id(brush.solid), mats.id(brush.loose)) else { return (false, Vec::new()) };
+    // (Ice: set deeply cold, chilling round it, growing icicles. Fire: non-solid,
+    // paints right onto enemies/explosives/props and ignites them!)
     let icy = mats.phys(solid).above_at <= 5 && mats.phys(solid).kind == Kind::Static;
+    let fiery = mats.phys(solid).kind == Kind::Fire;
     let tick = world.tick();
     // (Forget what's melted or been dug, now and then.)
     if tick.is_multiple_of(TIDY_EVERY) {
@@ -260,20 +264,28 @@ pub fn paint(
     let open = |w: &World, p: CellPos| w.get(p).is_some_and(|c| c.is_air() || matches!(mats.phys(c.material).kind, Kind::Gas | Kind::Plant));
     let in_body = |p: CellPos| {
         let c = Vec2::new(p.x as f32 + 0.5, p.y as f32 + 0.5);
-        boxes.iter().any(|(pos, half)| ((c - *pos).abs() - *half).max_element() < 0.5)
+        boxes.iter().any(|&(e, pos, half)| (!fiery || e == caster) && ((c - pos).abs() - half).max_element() < 0.5)
     };
-    // Held up by what's round it: real ground, or a painted cell (a kept
-    // one all its time, flickering out or not: a wall of flame stands on the
-    // flames under it).
+    let on_target = |p: CellPos| {
+        if !fiery {
+            return false;
+        }
+        let c = Vec2::new(p.x as f32 + 0.5, p.y as f32 + 0.5);
+        boxes.iter().any(|&(e, pos, half)| e != caster && ((c - pos).abs() - half).max_element() < 0.5)
+    };
+    // Held up by what's round it: real ground, a painted cell (a kept one all
+    // its time, flickering out or not: a wall of flame stands on the flames
+    // under it), or for fiery brushes, a target body it's painting directly on.
     let held = |w: &World, painted: &Painted, kept: &Kept, p: CellPos| -> bool {
-        [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, 1), (1, -1), (-1, -1)].into_iter().any(|(dx, dy)| {
-            let q = p.offset(dx, dy);
-            if painted.0.contains(&q) {
-                w.get(q).is_some_and(|c| c.material == solid) || kept.0.contains_key(&q)
-            } else {
-                w.get(q).is_some_and(|c| !c.is_air() && matches!(mats.phys(c.material).kind, Kind::Static | Kind::Powder))
-            }
-        })
+        on_target(p)
+            || [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, 1), (1, -1), (-1, -1)].into_iter().any(|(dx, dy)| {
+                let q = p.offset(dx, dy);
+                if painted.0.contains(&q) {
+                    w.get(q).is_some_and(|c| c.material == solid) || kept.0.contains_key(&q)
+                } else {
+                    w.get(q).is_some_and(|c| !c.is_air() && matches!(mats.phys(c.material).kind, Kind::Static | Kind::Powder))
+                }
+            })
     };
     let mut rng = platypus_sim::rng::Rng::seeded(&[tick, caster.to_bits(), 0xB2A5]);
     let steps = (last.distance(tip) / STEP).ceil().max(1.0) as usize;
@@ -281,11 +293,25 @@ pub fn paint(
     let across = Vec2::new(-along.y, along.x);
     let r = brush.radius;
     let mut set = false;
+    let mut touched: Vec<Entity> = Vec::new();
     for s in 0..=steps {
         let mut at = last.lerp(tip, s as f32 / steps as f32);
         // (A wobble across the stroke, slow, by where along the world it is.)
         let sway = lumps(at.x + at.y, 0.0, SWAY, 0x5EA7) * 2.0 - 1.0;
         at += across * sway * WOBBLE;
+        if fiery {
+            let reach = r * (1.0 + LUMPS.0) + 0.5;
+            let reach2 = reach * reach;
+            for &(e, pos, half) in boxes {
+                if e == caster || touched.contains(&e) {
+                    continue;
+                }
+                let closest = Vec2::new(at.x.clamp(pos.x - half.x, pos.x + half.x), at.y.clamp(pos.y - half.y, pos.y + half.y));
+                if at.distance_squared(closest) <= reach2 {
+                    touched.push(e);
+                }
+            }
+        }
         let (cx, cy) = (at.x.floor() as i32, at.y.floor() as i32);
         let ri = (r * (1.0 + LUMPS.0)).ceil() as i32;
         let mut loose_here = false;
@@ -309,7 +335,7 @@ pub fn paint(
                 if let Some(c) = world.get(p).filter(|c| !c.is_air() && mats.phys(c.material).kind == Kind::Liquid && mats.phys(c.material).below_into == solid) {
                     let _ = c;
                     if *mana < brush.per_cell {
-                        return set;
+                        return (set, touched);
                     }
                     *mana -= brush.per_cell;
                     let mut ice: Cell = mats.spawn(solid, &mut rng);
@@ -322,9 +348,20 @@ pub fn paint(
                 if !open(world, p) {
                     continue;
                 }
+                // Fiery brush sweeping over flammable background walls (wood
+                // panels/beams) lights them cleanly, matching fire ray/jet.
+                if fiery
+                    && let Some(b) = world.get_bg(p)
+                    && !b.is_air()
+                    && mats.phys(b.material).flammability > 0
+                    && b.flags & platypus_sim::cell::flags::BURNING == 0
+                    && rng.chance(64)
+                {
+                    world.apply_edit(&platypus_sim::WorldEdit::Ignite { center: p, radius: 1 });
+                }
                 if held(world, painted, kept, p) {
                     if *mana < brush.per_cell {
-                        return set;
+                        return (set, touched);
                     }
                     *mana -= brush.per_cell;
                     let mut c: Cell = mats.spawn(solid, &mut rng);
@@ -380,7 +417,7 @@ pub fn paint(
             }
         }
     }
-    set
+    (set, touched)
 }
 
 /// A painted flame's flare: its hit (fire), how often while a creature's in
@@ -397,7 +434,14 @@ fn painted_fire(world: &World, kept: &Kept, p: CellPos) -> bool {
     kept.0.get(&p).is_some_and(|&(m, _)| world.materials().phys(m).kind == Kind::Fire)
 }
 
-type Flared<'a> = (Entity, &'a mut crate::creatures::Kinematics, &'a mut crate::creatures::Health, &'a crate::creatures::body::animation::Animator, Option<&'a crate::creatures::body::elements::Coated>);
+type Flared<'a> = (
+    Entity,
+    &'a mut crate::creatures::Kinematics,
+    &'a mut crate::creatures::Health,
+    &'a crate::creatures::body::animation::Animator,
+    Option<&'a crate::creatures::body::elements::Coated>,
+    Has<crate::creatures::custom::explosive::Explosive>,
+);
 
 /// What walks into a painted wall of fire (but the player): a flare.
 #[allow(clippy::too_many_arguments)]
@@ -421,7 +465,7 @@ pub fn flare(
         return;
     }
     let world = &sim.world;
-    for (e, mut k, mut h, anim, coated) in &mut q {
+    for (e, mut k, mut h, anim, coated, is_explosive) in &mut q {
         if h.hp <= 0.0 || since.get(&e).is_some_and(|t| *t < FLARE_EVERY) {
             continue;
         }
@@ -441,6 +485,14 @@ pub fn flare(
         }
         since.insert(e, 0.0);
         let at = sum / n as f32;
+        if is_explosive {
+            // Light its fuse cleanly so TNT bundles/barrels sizzle and blow up
+            // on their fuse instead of bypassing it with instant 15-HP shatter!
+            crate::creatures::body::elements::catch_fire(&mut commands, e, &h, coated, &coatings, 0.85);
+            sparks.emit(&FLARE, (FLARE.count as usize) / 2, at, Vec2::Y, Vec2::ZERO);
+            sounds.write(crate::sound::PlaySound::at("ignite", at).volume(0.85).pitch(0.95));
+            continue;
+        }
         h.harm_by(FLARE_HIT, crate::creatures::Harm::Fire, || crate::death::Cause::new("A wall of fire", "burned"));
         crate::creatures::body::elements::catch_fire(&mut commands, e, &h, coated, &coatings, 0.6);
         // Thrown back out the way it came in, as light as it is.
@@ -489,3 +541,60 @@ static FLARE: std::sync::LazyLock<Emitter> = std::sync::LazyLock::new(|| Emitter
     jitter: 0.0,
     glow: true,
 });
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use platypus_sim::{Chunk, ChunkPos, MaterialTable};
+    use std::sync::Arc;
+
+    #[test]
+    fn fire_brush_engulfs_and_touches_tnt_while_ice_brush_avoids_bodies() {
+        let mats = Arc::new(MaterialTable::from_ron(include_str!("../../../../assets/data/materials.ron")).unwrap());
+        let mut world = World::new(1, mats.clone());
+        world.insert_chunk(Chunk::filled(ChunkPos::new(0, 0), Cell::AIR));
+        let stone = mats.expect_id("stone");
+        let mut rng = platypus_sim::rng::Rng::seeded(&[1]);
+        for x in 0..64 {
+            for y in 0..10 {
+                world.set(CellPos::new(x, y), mats.spawn(stone, &mut rng));
+            }
+        }
+        let caster = Entity::from_bits(1);
+        let tnt = Entity::from_bits(2);
+        let tnt_pos = Vec2::new(32.0, 16.0);
+        let tnt_half = Vec2::new(4.5, 6.0);
+        let boxes = [(caster, Vec2::new(10.0, 18.0), Vec2::new(5.0, 8.0)), (tnt, tnt_pos, tnt_half)];
+
+        let fire_brush = Brush { solid: "fire", loose: "fire", radius: 2.8, range: 260.0, per_cell: 0.15, look: None, stream: None, through: false, lasts: 5.0 };
+        let (mut strokes, mut painted, mut kept, mut sparks) = (Strokes::default(), Painted::default(), Kept::default(), crate::vfx::Sparks::default());
+        let mut mana = 100.0;
+        let dir = (tnt_pos - Vec2::new(10.0, 16.0)).normalize();
+        let (laid, touched) = paint(&mut world, &mut strokes, &mut painted, &mut kept, &mut sparks, caster, Vec2::new(10.0, 16.0), dir, 22.0, &fire_brush, &mut mana, &boxes);
+        assert!(laid, "fire brush aimed directly at a TNT bundle must paint flames on it");
+        assert!(touched.contains(&tnt), "fire brush must report the TNT bundle as touched so it ignites immediately");
+        assert!(!touched.contains(&caster), "fire brush must never self-ignite its caster");
+        let e = world.exposure(CellPos::new(27, 10), CellPos::new(36, 22));
+        assert!(e.ignites && e.flames > 0.0, "TNT bundle cells must be exposed to the painted flames: {e:?}");
+
+        // Solid ice brush must still refuse to paint inside the TNT bundle's box.
+        let mut ice_world = World::new(1, mats.clone());
+        ice_world.insert_chunk(Chunk::filled(ChunkPos::new(0, 0), Cell::AIR));
+        for x in 0..64 {
+            for y in 0..10 {
+                ice_world.set(CellPos::new(x, y), mats.spawn(stone, &mut rng));
+            }
+        }
+        let ice_brush = Brush { solid: "ice", loose: "snow", radius: 3.4, range: 280.0, per_cell: 0.15, look: None, stream: None, through: false, lasts: 0.0 };
+        let (mut s2, mut p2, mut k2) = (Strokes::default(), Painted::default(), Kept::default());
+        let mut mana2 = 100.0;
+        let (_, ice_touched) = paint(&mut ice_world, &mut s2, &mut p2, &mut k2, &mut sparks, caster, Vec2::new(10.0, 16.0), dir, 22.0, &ice_brush, &mut mana2, &boxes);
+        assert!(ice_touched.is_empty(), "ice brush should not report fire-ignition targets");
+        let ice_id = mats.expect_id("ice");
+        for y in 11..21 {
+            for x in 28..36 {
+                assert!(ice_world.get(CellPos::new(x, y)).is_none_or(|c| c.material != ice_id), "ice brush must never entomb bodies");
+            }
+        }
+    }
+}

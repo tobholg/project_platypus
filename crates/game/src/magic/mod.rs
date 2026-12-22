@@ -596,17 +596,29 @@ fn fire(
                 }
             }
             Carrier::Brush { solid, loose, radius, range, per_cell, set, stream, through, lasts, sound } => {
-                let boxes: Vec<(Vec2, Vec2)> = bodies.iter().map(|(_, k, ..)| (k.body.pos, k.body.half)).collect();
+                let boxes: Vec<(Entity, Vec2, Vec2)> = bodies.iter().map(|(e, k, ..)| (e, k.body.pos, k.body.half)).collect();
                 let b = brush::Brush { solid, loose, radius: *radius, range: *range, per_cell: *per_cell, look: set.as_ref(), stream: stream.as_ref(), through: *through, lasts: *lasts };
                 // (What it paints with: the caster's mana, a cell at a time.)
                 let mut left = mana.get(f.caster).map_or(f32::MAX, |m| m.cur);
                 let before = left;
-                let laid = brush::paint(&mut sim.world, &mut strokes, &mut painted, &mut kept, &mut sparks, f.caster, f.from, f.dir, f.reach, &b, &mut left, &boxes);
+                let (laid, touched) = brush::paint(&mut sim.world, &mut strokes, &mut painted, &mut kept, &mut sparks, f.caster, f.from, f.dir, f.reach, &b, &mut left, &boxes);
                 if let Ok(mut m) = mana.get_mut(f.caster) {
                     m.cur = (m.cur - (before - left)).max(0.0);
                 }
+                let any_touched = !touched.is_empty();
+                if any_touched {
+                    let side = teams.get(f.caster).ok().copied();
+                    let ours = |e: Entity| teams.get(e).ok().zip(side).is_some_and(|(t, me)| t.allied(me));
+                    for e in touched {
+                        if !ours(e)
+                            && let Ok((_, _, h, coated)) = bodies.get(e)
+                        {
+                            catch_fire(&mut commands, e, &h, coated, &coatings, 0.8);
+                        }
+                    }
+                }
                 // (Setting, it tinkles: now and then, not every tick.)
-                if laid && sim.world.tick().is_multiple_of(brush::SOUND_TICKS)
+                if (laid || any_touched) && sim.world.tick().is_multiple_of(brush::SOUND_TICKS)
                     && let Some(name) = sound
                 {
                     sounds.write(crate::sound::PlaySound::at(name.clone(), f.from + f.dir * f.reach.min(*range)).volume(0.5));
