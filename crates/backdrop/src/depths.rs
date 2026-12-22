@@ -43,21 +43,51 @@ pub struct Band {
     pub glow: Rgb,
 }
 
+/// Tilted plates split by joints. Pixel coordinates run downwards. Only
+/// some joints open into cracks, so the surface reads as a mass of rock.
+/// Shared by the mineable wall and the more distant cavern silhouettes.
+pub fn fracture(x: i32, y: i32, size: f32, seed: u64) -> f32 {
+    let grit = hash(x as i64, y as i64, seed);
+    let chip = hash((x >> 2) as i64, (y >> 2) as i64, seed ^ 13) - 0.5;
+    let u = x as f32 - y as f32 * 0.25 + chip;
+    let v = y as f32 * 1.46 - x as f32 * 0.42 + chip * 1.6 + (grit - 0.5) * 0.75;
+    let (id, a, b, at) = crate::cells(u, v, size, 1.0, 1.0, seed);
+    let lift = ((at.1 - v) / size).clamp(-0.7, 0.7);
+    // A few plates sheared into a secondary, darker plane.
+    let fault = (u - at.0) * 0.65 + v - at.1;
+    let step = if fault > size * 0.24 && hash(id, 10, seed) > 0.46 { 0.13 } else { 0.0 };
+    let face = 0.61 + 0.46 * hash(id, 9, seed) + lift * 0.19 - step;
+    let gap = b - a;
+    let split = hash(id, 23, seed);
+    let bevel = if gap < 0.65 + split && split > 0.28 {
+        0.48 + grit * 0.24
+    } else if gap < 3.6 && lift > 0.12 && split > 0.45 {
+        1.12 + grit * 0.21
+    } else if gap < 5.0 && lift < -0.16 {
+        0.79
+    } else {
+        1.0
+    };
+    face * bevel
+}
+
 /// Layer `k` (0 far, 1 nearer) of `band`, `w`×`h` from (`x0`, `y0`) (rows
 /// down), as (colour RGBA, glow RGBA): rock where it's solid, clear where
 /// it opens; the glow, what shines in the dark.
 pub fn band_tile(band: &Band, k: usize, x0: i64, y0: i64, w: usize, h: usize, seed: u64) -> (Vec<u8>, Vec<u8>) {
     let s = seed.wrapping_add(0xde9 + k as u64 * 7919);
     let far = k == 0;
-    // Far: finer, more open, hazier; nearer: bigger, darker, fewer holes.
-    // Far: denser (the back of the caverns), finer, darker and hazier;
-    // nearer: bigger shapes, more open (it frames the caverns).
-    let (f, open) = if far { (1.0 / 60.0, band.open + 0.12) } else { (1.0 / 95.0, band.open - 0.1) };
+    // The far layer fills the gaps between nearer buttresses. Large
+    // vertical clefts, with short, broken shelves cut across their sides.
+    let (f, solid_share) = if far { (1.0 / 42.0, band.open + 0.13) } else { (1.0 / 67.0, band.open - 0.02) };
     let rock = |x: f32, y: f32| {
-        let wx = x + 36.0 * (fbm2(x * f * 0.5, y * f * 0.5, 2, s ^ 1) - 0.5);
-        let wy = y + 36.0 * (fbm2(x * f * 0.5 + 9.0, y * f * 0.5, 2, s ^ 2) - 0.5);
-        // (Caves wider than tall.)
-        fbm2(wx * f, wy * f * 1.6, 4, s) > 1.0 - open
+        let u = (x + y * 0.13) * f;
+        let v = y * f;
+        let cleft = fbm2(u, v * 0.53, 3, s);
+        let shelf = fbm2(u * 0.86, (v - u * 0.16) * 2.6, 3, s ^ 1);
+        let chips = fbm2(u * 6.0, v * 7.0, 2, s ^ 2);
+        let ridge = noise1(u * 4.0 + v * 0.18, s ^ 3);
+        0.53 * cleft + 0.23 * shelf + 0.09 * chips + 0.15 * ridge > 0.5 + (0.5 - solid_share) * 0.65
     };
     // The solid grid, padded (features reach across tiles).
     let pad = 28i64;
@@ -83,12 +113,18 @@ pub fn band_tile(band: &Band, k: usize, x0: i64, y0: i64, w: usize, h: usize, se
                 // Stones or strata or columns, lit from above; a lighter lip
                 // where the cave opens above, darker where it opens below.
                 let size = if far { 5.0 } else { 8.0 };
-                let shade = rock_shade(band.rock, xf, yf, size, s ^ 0x40c);
+                let shade = match band.rock {
+                    Rock::Strata | Rock::Cobble => fracture(xa as i32, ya as i32, size * 2.6, s ^ 0x40c),
+                    _ => rock_shade(band.rock, xf, yf, size, s ^ 0x40c),
+                };
                 let mut c = mix(band.dark, band.light, ((shade - 0.6) * 1.4).clamp(0.0, 1.0));
                 if !at(xa, ya - 1) || !at(xa, ya - 2) {
                     c = mix(c, band.light, 0.45);
-                } else if !at(xa, ya + 1) {
-                    c = scale(c, 0.75);
+                } else if !at(xa, ya + 1) || !at(xa, ya + 3) {
+                    c = scale(c, 0.63);
+                } else if !at(xa - 2, ya - 4) {
+                    // A second, dimmer facet just behind a broken lip.
+                    c = mix(c, band.light, 0.23);
                 }
                 let mut g = None;
                 // Lava in the cracks: thin lines through the rock, glowing.
@@ -105,7 +141,7 @@ pub fn band_tile(band: &Band, k: usize, x0: i64, y0: i64, w: usize, h: usize, se
             }
             let Some((mut c, g)) = px else { continue };
             if far {
-                c = scale(mix(c, band.haze, 0.45), 0.8);
+                c = scale(mix(c, band.haze, 0.36), 0.90);
             }
             write(&mut out, xi, yi, w, xa, c, 1.0);
             if let Some((gc, a)) = g {

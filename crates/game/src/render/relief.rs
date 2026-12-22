@@ -160,36 +160,17 @@ pub(super) fn ripple(x: i32, depth: i32, t: f32, light: f32) -> u8 {
     (light * (crest + 176.0 * wave.powi(4) / (1.0 + 0.75 * depth as f32))) as u8
 }
 
-fn grain(x: i32, y: i32) -> u8 {
+pub(super) fn grain(x: i32, y: i32) -> u8 {
     let h = (x as u32).wrapping_mul(0x9e37_79b1) ^ (y as u32).wrapping_mul(0x85eb_ca77);
     ((h ^ (h >> 16)).wrapping_mul(0xc2b2_ae35) >> 24) as u8
 }
 
-/// Sloping beds split along faults. Group the original noisy cell colours
-/// into larger planes with broken lips and dark fissures. Bake this into
-/// the background only, behind the walkable outline.
-pub(super) fn strata(rgb: &mut [u8; 4], x: i32, y: i32) {
-    let warp = |u: i32, period: i32, salt: i32| {
-        let i = u.div_euclid(period);
-        let t = u.rem_euclid(period);
-        (grain(i, salt) as i32 * (period - t) + grain(i + 1, salt) as i32 * t) / period
-    };
-    let v = y + x.div_euclid(5) + warp(x, 63, 21) / 9 + warp(x, 13, 39) / 36;
-    let bed = v.div_euclid(17);
-    let u = x + (y * 2).div_euclid(5) + warp(y, 15, 67) / 21 + grain(bed, 14) as i32;
-    let chip = grain(u.div_euclid(38), bed);
-    let (a, b) = (u.rem_euclid(38), v.rem_euclid(17));
-    let line = grain(x, y);
-    let face = 0.57 + 0.47 * chip as f32 / 255.0;
-    let relief = match (a, b) {
-        (0, _) if chip < 154 && line < 210 => 0.53,
-        (_, 0) if line < 224 => 0.46,
-        (_, 16) if chip > 55 && line > 38 => 1.38,
-        (_, 1..=3) => 0.76,
-        _ => 1.0,
-    };
-    for (c, tint) in rgb[..3].iter_mut().zip([0.84, 0.98, 1.14]) {
-        *c = (*c as f32 * face * relief * tint) as u8;
+/// A cool, recessed wall behind the playable terrain. Sample in world
+/// coordinates so exposing more wall never changes the joints.
+pub(super) fn rock_wall(rgb: &mut [u8; 4], x: i32, y: i32) {
+    let face = platypus_backdrop::depths::fracture(x, -y, 32.0, 0x37ac);
+    for (c, tint) in rgb[..3].iter_mut().zip([0.87, 0.98, 1.12]) {
+        *c = (*c as f32 * face * tint) as u8;
     }
 }
 

@@ -1050,7 +1050,7 @@ const UG_TILE_WORLD: f32 = 240.0; // 1.5x world cells per texel for monumental s
 const UG_PARALLAX_X: [f32; 2] = [0.04, 0.10];
 const UG_PARALLAX_Y: [f32; 2] = [0.015, 0.04];
 const UG_Z: [f32; 2] = [-2.86, -2.74];
-const UG_SHADE: [f32; 2] = [0.46, 0.72];
+const UG_SHADE: [f32; 2] = [0.58, 0.78];
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct UgKey {
@@ -1258,8 +1258,8 @@ fn void_setup(mut commands: Commands) {
 /// The void's tint by band (the world plan's names), then by zone (which
 /// wins where there is one): dark, a touch of colour.
 const VOID_TINTS: [(&str, [f32; 3]); 9] = [
-    ("underground", [0.235, 0.165, 0.118]),
-    ("caverns", [0.172, 0.18, 0.204]),
+    ("underground", [0.108, 0.092, 0.094]),
+    ("caverns", [0.072, 0.082, 0.11]),
     ("deep", [0.11, 0.125, 0.19]),
     ("underworld", [0.2, 0.07, 0.05]),
     ("fungal", [0.08, 0.17, 0.16]),

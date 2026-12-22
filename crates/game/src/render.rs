@@ -720,17 +720,15 @@ const BACKDROP_BELOW: i32 = 24;
 
 /// What shows through a hole in the background underground, until there is a
 /// real far background (DESIGN: parallax layers per band): dark rock, earthy
-/// near the top and colder with depth, in faint strata.
+/// near the top and colder with depth, with broken faces.
 fn backdrop(x: i32, y: i32, depth: i32) -> [u8; 4] {
     let (earth, rock, deep) = ([46.0, 33.0, 24.0], [40.0, 40.0, 46.0], [27.0, 27.0, 35.0]);
     let mix = |a: [f32; 3], b: [f32; 3], t: f32| [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t.clamp(0.0, 1.0));
     let base = if depth < 180 { mix(earth, rock, (depth - BACKDROP_BELOW) as f32 / 150.0) } else { mix(rock, deep, (depth - 180) as f32 / 2250.0) };
-    // Strata: bands a few cells thick that wander a little, plus grain.
-    let band = platypus_sim::rng::hash(&[((y + (x >> 5) % 3) >> 2) as u64]) % 9;
-    let grain = platypus_sim::rng::hash(&[x as u64, y as u64]) % 5;
-    let k = 0.9 + 0.025 * band as f32 + 0.02 * grain as f32;
-    let [r, g, b] = base.map(|c| (c * k).min(255.0) as u8);
-    [r, g, b, 255]
+    let [r, g, b] = base.map(|c| c as u8);
+    let mut wall = [r, g, b, 255];
+    relief::rock_wall(&mut wall, x, y);
+    wall
 }
 
 /// Rebuild a layer's base image and plant list from its cells. `ground`: the
@@ -808,7 +806,7 @@ fn rebuild(layer: &mut Layer, cells: &[Cell], mats: &MaterialTable, origin: Cell
             if back && matches!(def.name.as_str(), "stone" | "slate" | "basalt" | "sandstone")
                 && ground.is_some_and(|g| g[lx] - wy > BACKDROP_BELOW)
             {
-                relief::strata(&mut rgba, wx, wy);
+                relief::rock_wall(&mut rgba, wx, wy);
             }
             // Only animate exposed rock. Keep seam candidates because a
             // neighbouring chunk can be mined without rebuilding this one.
