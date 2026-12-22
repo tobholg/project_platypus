@@ -2098,6 +2098,52 @@ fn rain_stops_a_forest_fire_and_puddles() {
 }
 
 
+#[test]
+fn rain_checks_the_real_drop_position_even_at_a_thin_roof() {
+    let mut w = boxed_world(3, 2, 95);
+    w.set_weather(platypus_sim::Weather::new(95, 192, 600, 28));
+    // Drops enter at 127 with up to 24 cells of vertical scatter.
+    fill(&mut w, "stone", 1, 191, 116, 117);
+    for _ in 0..40 {
+        for x in (4..188).step_by(4) {
+            w.weather_mut().unwrap().feed(x, 0.4);
+        }
+        w.step();
+        assert!(!w.particles().iter().any(|p| matches!(p.landing, Landing::Rain | Landing::Snow) && p.pos[1] < 116.0));
+    }
+    assert!(w.weather().unwrap().rain_at(90) > 0.0);
+}
+
+#[test]
+fn high_roofs_shelter_creatures_and_still_work_when_unloaded() {
+    let mut w = boxed_world(3, 2, 95);
+    w.set_weather(platypus_sim::Weather::new(95, 192, 80, 28).rain_from(600));
+    let at = CellPos::new(90, 100);
+    let roof = ChunkPos::new(1, 5);
+    w.insert_chunk(Chunk::filled(roof, Cell::AIR));
+    fill(&mut w, "stone", 64, 128, 330, 331);
+    w.set_view(80, 0);
+    for _ in 0..40 {
+        w.weather_mut().unwrap().feed(at.x, 0.4);
+        w.step();
+    }
+    assert!(w.weather().unwrap().rain_at(at.x) > 0.0);
+    assert!(!w.rained_on(at), "the roof is above the cloud band");
+    let mut c = w.remove_chunk(roof).unwrap();
+    assert!(!w.rained_on(at), "the roof went off screen");
+    for _ in 0..40 {
+        w.weather_mut().unwrap().feed(at.x, 0.4);
+        w.step();
+        assert!(!w.particles().iter().any(|p| matches!(p.landing, Landing::Rain | Landing::Snow) && p.pos[1] > 110.0));
+    }
+    c.set(26, 10, Cell::AIR);
+    w.insert_chunk(*c);
+    assert!(w.rained_on(at), "mining an opening lets rain in");
+    assert!(!w.rained_on(at.offset(1, 0)), "the adjacent cell stays covered");
+    w.remove_chunk(roof);
+    assert!(w.rained_on(at), "the opening survives unloading");
+}
+
 /// Water fallen or falling in a cavern after 10 s of rain overhead: its
 /// clouds far over what's loaded, the world's ground at `ground` (or not
 /// known).

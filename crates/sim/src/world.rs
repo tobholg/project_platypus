@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -207,10 +208,10 @@ pub struct World {
     /// The top and bottom of what the players see (`set_view`): rain and
     /// snow come in just over it, and go once they've fallen out under it.
     view: Option<(i32, i32)>,
-    /// Per weather column (as stored): whether it's open to the sky from
-    /// where rain last came in there, that height, and the tick it was
-    /// looked at.
-    skies: FxHashMap<i32, (bool, i32, u64)>,
+    /// Sorted by chunk x then y, so a rain query skips miles of empty sky.
+    /// Loaded chunks are read live (zero here). For unloaded roofs one bit
+    /// per local x remembers which columns are covered.
+    roofs: BTreeMap<ChunkPos, u64>,
 }
 
 /// A chunk as stored in a world wrapping at `wrap` cells (if it does).
@@ -287,7 +288,7 @@ impl World {
             focus: 0,
             view: None,
             freed: Vec::new(),
-            skies: FxHashMap::default(),
+            roofs: BTreeMap::new(),
         }
     }
 
@@ -349,8 +350,43 @@ impl World {
         self.weather.as_mut()
     }
 
-    /// Is rain falling on `p` from an open sky (nothing solid between it and
-    /// the clouds)?
+    /// Prime shelter from the generator before distant roofs have streamed in.
+    pub fn seed_roofs(&mut self, roofs: impl IntoIterator<Item = (ChunkPos, u64)>) {
+        self.roofs.extend(roofs);
+    }
+
+    /// Remember foreground cover after unloading or reading a saved chunk.
+    /// Replacing the whole mask also remembers holes mined through a roof.
+    pub fn remember_roof(&mut self, chunk: &Chunk) {
+        const _: () = assert!(CHUNK == 64);
+        let pos = self.key(chunk.pos);
+        let Some(w) = &self.weather else { return };
+        let base = pos.origin();
+        let height = (w.ceiling() - base.y).clamp(0, CHUNK);
+        let mut mask = 0;
+        for lx in 0..CHUNK as usize {
+            if w.buried(base.x + lx as i32, base.y + CHUNK) {
+                continue;
+            }
+            if (0..height as usize).rev().any(|ly| self.blocks_rain(chunk.get(lx, ly))) {
+                mask |= 1u64 << lx;
+            }
+        }
+        if mask != 0 {
+            self.roofs.insert(pos, mask);
+        } else {
+            self.roofs.remove(&pos);
+        }
+    }
+
+    fn blocks_rain(&self, c: Cell) -> bool {
+        if c.is_air() {
+            return false;
+        }
+        let m = self.materials.phys(c.material);
+        matches!(m.kind, Kind::Static | Kind::Powder) || m.kind == Kind::Plant && m.opacity >= SHADE
+    }
+
     /// Nothing solid (rock, earth, sand) in the `up` cells over `p`, nor a
     /// canopy thick enough to shade it (leaves as dark as the deep forest's,
     /// `SHADE` opacity): open to the sky there (light leaves and water
@@ -358,7 +394,6 @@ impl World {
     /// ground the world was made with (`Weather::buried`): deep down, the
     /// rock overhead is past what's loaded.
     pub fn under_sky(&self, p: CellPos, up: i32) -> bool {
-        let mats = &self.materials;
         let mut y = p.y;
         let end = p.y + up;
         while y < end {
@@ -369,7 +404,7 @@ impl World {
                 let (lx, _) = at.local();
                 for yy in y..top {
                     let c = ch.get(lx, (yy - cp.y * CHUNK) as usize);
-                    if !c.is_air() && (matches!(mats.phys(c.material).kind, Kind::Static | Kind::Powder) || mats.phys(c.material).kind == Kind::Plant && mats.phys(c.material).opacity >= SHADE) {
+                    if self.blocks_rain(c) {
                         return false;
                     }
                 }
@@ -382,36 +417,39 @@ impl World {
         true
     }
 
-    pub fn rained_on(&self, p: CellPos) -> bool {
-        let Some(w) = &self.weather else { return false };
-        // (Over where rain comes from: up in space, it's all below.)
-        if w.rain_at(p.x) <= 0.0 || p.y >= w.ceiling() {
+    /// Test to the precipitation ceiling even when the cloud band is
+    /// below the player. Any missing chunk below ground still means rock.
+    fn open_to_rain(&self, p: CellPos, w: &Weather) -> bool {
+        let top = w.ceiling();
+        if p.y >= top {
             return false;
         }
-        // (A chunk at a time up the column, not a lookup a cell: every
-        // creature asks every tick while it rains, from the ground to the
-        // clouds.)
-        let mats = &self.materials;
-        let mut y = p.y;
-        while y < w.y0 {
-            let at = CellPos::new(p.x, y);
-            let cp = at.chunk();
-            let top = ((cp.y + 1) * CHUNK).min(w.y0);
-            if let Some(ch) = self.chunks.get(&self.key(cp)) {
-                let (lx, _) = at.local();
-                for yy in y..top {
-                    let c = ch.get(lx, (yy - cp.y * CHUNK) as usize);
-                    if !c.is_air() && matches!(mats.phys(c.material).kind, Kind::Static | Kind::Powder) {
-                        return false;
-                    }
-                }
-            } else if self.weather.as_ref().is_some_and(|w| w.buried(p.x, top)) {
-                // (Not loaded, and all of it under the ground: rock.)
+        let first = self.key(p.chunk());
+        let last = ChunkPos::new(first.x, (top - 1).div_euclid(CHUNK));
+        let lx = p.local().0;
+        let mut next = first.y;
+        let buried = |cy: i32| w.buried(p.x, ((cy + 1) * CHUNK).min(top));
+        for (&pos, &mask) in self.roofs.range(first..=last) {
+            if pos.y > next && buried(next) {
                 return false;
             }
-            y = top;
+            if let Some(ch) = self.chunks.get(&pos) {
+                let y = pos.origin().y;
+                let lo = (p.y - y).max(0) as usize;
+                let hi = (top - y).min(CHUNK) as usize;
+                if (lo..hi).any(|ly| self.blocks_rain(ch.get(lx, ly))) {
+                    return false;
+                }
+            } else if mask & (1u64 << lx) != 0 || buried(pos.y) {
+                return false;
+            }
+            next = pos.y + 1;
         }
-        true
+        next > last.y || !buried(next)
+    }
+
+    pub fn rained_on(&self, p: CellPos) -> bool {
+        self.weather.as_ref().is_some_and(|w| w.rain_at(p.x) > 0.0 && self.open_to_rain(p, w))
     }
 
     pub fn emit(&mut self, p: Particle) {
@@ -702,11 +740,16 @@ impl World {
                 }
             }
         }
+        self.roofs.insert(pos, 0);
         self.chunks.insert(pos, Box::new(chunk));
     }
 
     pub fn remove_chunk(&mut self, pos: ChunkPos) -> Option<Box<Chunk>> {
-        self.chunks.remove(&self.key(pos))
+        let pos = self.key(pos);
+        let chunk = self.chunks.remove(&pos)?;
+        self.roofs.remove(&pos);
+        self.remember_roof(&chunk);
+        Some(chunk)
     }
 
     /// Everything loose goes (particles, bodies in flight): a world reset.
@@ -2794,43 +2837,42 @@ impl World {
         // the players see (or the top of what's loaded under the sky's
         // ceiling, if that's lower), where their column's open to the sky
         // above (under a roof, or underground, none).
-        let start = self.view.map_or(top, |(v, _)| (v + RAIN_OVER_VIEW).min(top));
-        let tick = self.tick;
+        let start = self.view.map_or(top - 1, |(v, _)| (v + RAIN_OVER_VIEW).min(top - 1));
+        let weather = self.weather.as_ref().unwrap();
         let out: Vec<_> = out
             .into_iter()
             .filter_map(|mut p| {
                 p.x = self.near(p.x);
                 p.y = self.top_loaded_far(p.x, start)?;
-                let key = self.canon(p.x);
-                let open = match self.skies.get(&key) {
-                    Some(&(open, y, at)) if (y - p.y).abs() < SKY_SAME && tick < at + SKY_STALE => open,
-                    _ => {
-                        let open = self.under_sky(CellPos::new(p.x, p.y), top - p.y);
-                        self.skies.insert(key, (open, p.y, tick));
-                        open
-                    }
-                };
-                open.then_some(p)
+                // One weather sample spans six cells. A hole at its left
+                // edge must not open the whole span to precipitation.
+                let open: [bool; weather::TEXEL as usize] = std::array::from_fn(|dx| {
+                    self.open_to_rain(CellPos::new(p.x + dx as i32, p.y), weather)
+                });
+                open.contains(&true).then_some((p, open))
             })
             .collect();
         // Rain leaves room for everything else (and never makes the cap evict
         // drops already falling, which cut rain off mid-air); when it has to
         // hold back, it holds back evenly across the sky.
-        let wanted: f32 = out.iter().map(|p| p.amount * DROPS_PER_MOISTURE).sum();
+        let wanted: f32 = out.iter().map(|(p, _)| p.amount * DROPS_PER_MOISTURE).sum();
         let room = RAIN_BUDGET.saturating_sub(self.particles.len() as u32) as f32;
         let share = if wanted > room { room / wanted } else { 1.0 };
         let mut bolts = Vec::new();
-        for p in &out {
+        for (p, open) in &out {
             // Severe storms throw lightning now and then (rain, however
             // hard, short of that: none).
             if p.severe && rng.next_u32().is_multiple_of(LIGHTNING_ONE_IN) {
-                bolts.push((p.x + (rng.next_u8() % weather::TEXEL as u8) as i32, p.y));
+                let dx = rng.next_u8() % weather::TEXEL as u8;
+                if open[dx as usize] {
+                    bolts.push((p.x + dx as i32, p.y));
+                }
             }
         }
         for (x, y) in bolts {
             self.lightning(x, y);
         }
-        for p in out {
+        for (p, open) in out {
             // Snow or rain: whatever it would be when it lands. (The cloud
             // itself is nearly always below freezing.)
             let ground = match self.grounds.get(&self.canon(p.x)) {
@@ -2851,9 +2893,13 @@ impl World {
             for _ in 0..n {
                 let x = p.x as f32 + rng.next_u8() as f32 / 256.0 * weather::TEXEL as f32;
                 let y = p.y as f32 - rng.next_u8() as f32 / 256.0 * 24.0;
-                // (Not out of the rock: the top of what's loaded is under
-                // the ground when you're deep down.)
-                if self.get(CellPos::from_world(x, y)).is_none_or(|c| !c.is_air()) {
+                // The vertical jitter can cross a thin roof just above the
+                // screen. Check the entire strip down to the actual drop.
+                let at = CellPos::from_world(x, y);
+                if open.get((at.x - p.x) as usize) != Some(&true)
+                    || self.get(at).is_none_or(|c| !c.is_air())
+                    || !self.under_sky(at, p.y - at.y)
+                {
                     continue;
                 }
                 let cell = self.materials.spawn(id, &mut rng);
@@ -3139,15 +3185,11 @@ impl World {
     /// far down as it takes (rain and snow start there: the sky's band may
     /// be far above what's loaded).
     fn top_loaded_far(&self, x: i32, y: i32) -> Option<i32> {
-        let mut p = CellPos::new(x, y);
-        for _ in 0..FAR_DOWN {
-            if self.is_loaded(p.chunk()) {
-                return Some(p.y);
-            }
-            let origin = p.chunk().origin();
-            p = CellPos::new(x, origin.y - 1);
-        }
-        None
+        let end = self.key(CellPos::new(x, y).chunk());
+        let start = ChunkPos::new(end.x, i32::MIN);
+        self.roofs.range(start..=end).rev().find_map(|(pos, _)| {
+            self.chunks.contains_key(pos).then(|| y.min(pos.origin().y + CHUNK - 1))
+        })
     }
 
     /// The highest loaded cell at or below `y` in column `x` (searching a
@@ -3917,8 +3959,6 @@ impl World {
 const RAIN_GRAVITY: f32 = 0.12;
 /// Rain's slant in a still wind (cells a tick across, against 2.25 down).
 const RAIN_LEAN: f32 = 0.35;
-/// How far down (chunks) rain looks for what's loaded under the sky.
-const FAR_DOWN: usize = 400;
 /// A body faster than this (cells/tick) splashes liquid out instead of
 /// pushing it up.
 const SPLASH_SPEED: f32 = 3.75;
@@ -3969,10 +4009,6 @@ const GROUND_STALE: u64 = 600;
 /// far under its bottom (cells).
 const RAIN_OVER_VIEW: i32 = 40;
 const RAIN_UNDER_VIEW: i32 = 60;
-/// Whether a column's open to the sky is looked at again after this many
-/// ticks, or once rain comes in this much higher or lower there.
-const SKY_STALE: u64 = 120;
-const SKY_SAME: i32 = 32;
 /// Longest run down through a tree to the ground.
 const LIGHTNING_CHANNEL: i32 = 600;
 /// New drops stop above this many particles in flight (the cap is 67 500).

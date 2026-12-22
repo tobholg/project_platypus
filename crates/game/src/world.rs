@@ -92,6 +92,7 @@ impl Plugin for WorldPlugin {
             let (lo, hi) = generator.bounds();
             let width = (hi.x - lo.x + 1) * CHUNK;
             world.set_weather(Weather::new(self.seed, width, y0, height).rain_from(generator.rain_from().unwrap_or(y0 + height)).over_ground(|x| generator.surface_hint(x)));
+            world.seed_roofs(generator.rain_roofs());
         }
         app.insert_resource(Time::<Fixed>::from_hz(TICK_HZ))
             .insert_resource(SimWorld { world, generator, store: ChunkStore::default() })

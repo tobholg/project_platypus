@@ -617,6 +617,7 @@ fn load_world(
                         }
                     }
                 }
+                sim.world.remember_roof(&chunk);
                 sim.store.put(&chunk)
             }
             Err(e) => warn!("save: {e}"),

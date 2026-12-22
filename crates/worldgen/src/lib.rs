@@ -67,6 +67,12 @@ pub trait ChunkGenerator: Send + Sync {
         None
     }
 
+    /// Foreground cover in structures above ground, before streaming.
+    /// One bit per local x in each chunk. Live and stored edits supersede it.
+    fn rain_roofs(&self) -> Vec<(ChunkPos, u64)> {
+        Vec::new()
+    }
+
     /// How high the sea of clouds drawn in the backdrop lies, if the world
     /// has one.
     fn cloud_sea(&self) -> Option<i32> {
@@ -3022,6 +3028,39 @@ impl ChunkGenerator for TerrainGen {
         Some(self.plan.rain_from())
     }
 
+    fn rain_roofs(&self) -> Vec<(ChunkPos, u64)> {
+        // Read the finished blueprints, including collapsed sections. Keep
+        // each storey separate so mining a roof can expose the floor below.
+        let mut roofs = std::collections::BTreeMap::new();
+        let mut index = |(x0, y0, x1, y1): (i32, i32, i32, i32), solid: &dyn Fn(i32, i32) -> bool| {
+            for x in x0..x1 {
+                let bottom = y0.max(self.surface_at(x));
+                let top = y1.min(self.plan.rain_from());
+                let mut y = bottom;
+                while y < top {
+                    let p = CellPos::new(x, y);
+                    let end = (p.chunk().origin().y + CHUNK).min(top);
+                    if (y..end).rev().any(|yy| solid(x, yy)) {
+                        *roofs.entry(p.chunk()).or_insert(0) |= 1u64 << p.local().0;
+                    }
+                    y = end;
+                }
+            }
+        };
+        for site in &self.plan.sites.list {
+            index(site.bbox(), &|x, y| site.cell_at(x, y).is_some_and(|(fg, _)| fg.is_solid()));
+        }
+        for structure in &self.plan.structures.list {
+            for piece in &structure.pieces {
+                let (x0, y0, x1, y1) = piece.bbox();
+                index((x0, y0, x1 + 1, y1 + 1), &|x, y| {
+                    matches!(piece.glyph(x, y), Some(Glyph::Wall | Glyph::Weak | Glyph::Planks))
+                });
+            }
+        }
+        roofs.into_iter().collect()
+    }
+
     fn cloud_sea(&self) -> Option<i32> {
         Some(self.plan.cloud_sea)
     }
@@ -3209,6 +3248,43 @@ mod tests {
 
     fn mats() -> MaterialTable {
         MaterialTable::from_ron(include_str!("../../../assets/data/materials.ron")).unwrap()
+    }
+
+    #[test]
+    fn the_citadel_hall_stays_dry_as_its_ceiling_streams_in() {
+        let m = mats();
+        let g = TerrainGen::new(1, Preset::Medium, &m);
+        let hall = g.plan.sites.list.iter().find(|site| site.kind == sites::SiteKind::RuinedCitadel).unwrap();
+        let mut w = platypus_sim::World::new(1, Arc::new(m));
+        let (base, height) = g.cloud_band().unwrap();
+        let mut weather = platypus_sim::Weather::new(1, g.plan.width, base, height).rain_from(g.plan.rain_from());
+        weather.set_window(hall.x0 + 1300, hall.x0 + 2100);
+        for x in (hall.x0 + 1300..hall.x0 + 2100).step_by(4) {
+            weather.feed(x, 100.0);
+        }
+        for t in 0..platypus_sim::weather::STEP_EVERY {
+            weather.step(t, 0.0);
+        }
+        w.set_weather(weather);
+        w.seed_roofs(g.rain_roofs());
+        // Check all 664 columns across the choir, including both breaks
+        // in the outer slate above the continuous ashlar ceiling.
+        let check = |w: &platypus_sim::World| {
+            for x in 1372..2036 {
+                let at = CellPos::new(hall.x0 + x, hall.y0 + 1450);
+                assert!(w.rained_on(at.offset(0, 400)), "storm above the roof at {x}");
+                assert!(!w.rained_on(at), "rain inside the choir at {x}");
+            }
+        };
+        check(&w);
+        let lo = CellPos::new(hall.x0 + 1372, hall.y0 + 1450).chunk();
+        let hi = CellPos::new(hall.x0 + 2035, hall.y0 + 1730).chunk();
+        for cy in lo.y..=hi.y {
+            for cx in lo.x..=hi.x {
+                w.insert_chunk(g.generate(ChunkPos::new(cx, cy)));
+            }
+        }
+        check(&w);
     }
 
     #[test]
