@@ -1595,18 +1595,18 @@ impl TerrainGen {
                 caves::Shroom::Glow => (i.mushroom_glow, None),
             };
         }
-        // Huge deep cavern interiors: leave background open to the 2-layer
-        // parallax subterranean cavern depths (keeping an organic rocky wall
-        // rim framing cavern edges).
-        if depth > 200 {
-            let band = self.plan.rock_band(x, y);
-            if self.cavern_open_bg(x, y, depth, band) {
-                return (i.air, None);
-            }
-        }
         let wall = if depth > 24 {
             let band = self.plan.rock_band(x, y);
-            *cut = self.rear_fissure(x, y, depth, band);
+            let field = self.cavern_field(x, y, depth, band);
+            // Preserve the original no-shade-roll path for old cavern cores.
+            if field > 0.33 {
+                return (i.air, None);
+            }
+            // Follow the foreground contour (0.22), leaving just a narrow
+            // stone rim. The independent faults belong in tunnels and rock.
+            *cut = field > 0.242
+                || (depth > 200 && matches!(band, Band::Caverns | Band::Deep) && self.plan.caves.rear_opening(x, y))
+                || (field < 0.18 && self.rear_fissure(x, y, depth, band));
             self.rock(x, y, band)
         } else if depth > 9 { i.dirt } else { i.air };
         (wall, None)
@@ -2836,7 +2836,16 @@ impl TerrainGen {
         let (basin, crack) = match band {
             Band::Caverns => (0.86, 0.91),
             Band::Deep => (0.61, 0.72),
-            Band::Underworld => (0.40, 0.58),
+            // A single vast lava vault. Leave occasional vertical piers
+            // keyed to the column, instead of islands scattered in midair.
+            Band::Underworld => {
+                let y = y as f64;
+                let pier = self.seam(x as f64, |x| {
+                    let sway = self.fissures.get([x / 513.0, y / 307.0]) * 38.0;
+                    self.fissures.get([(x + sway) / 265.0, 76.3])
+                });
+                return pier < 0.45;
+            }
             _ => (0.65, 0.77),
         };
         let shallow = 0.38 * ((1040 - depth) as f64 / 860.0).clamp(0.0, 1.0);
@@ -2846,20 +2855,18 @@ impl TerrainGen {
             self.seam(x as f64, |x| self.fissures.get([(x + shear * y) / sx + salt, y / sy + salt * 0.5]))
         };
         let region = field(650.0, 530.0, 0.0, 5.5);
-        let hollow = field(224.0, 146.0, -0.14, 41.5) + 0.35 * region - basin;
-        let cleft = field(49.0, 212.0, 0.22, 87.5) + 0.45 * region - crack;
+        let hollow = field(315.0, 215.0, -0.14, 41.5) + 0.35 * region - basin;
+        let cleft = field(94.0, 337.0, 0.18, 87.5) + 0.45 * region - crack;
         let edge = hollow.max(cleft) - shallow - lip;
         if edge.abs() > 0.25 { return edge > 0.0; }
-        edge + 0.14 * field(32.0, 24.0, -0.2, 11.0) + 0.055 * field(7.0, 9.0, 0.0, 93.0) > 0.0
+        edge + 0.065 * field(54.0, 41.0, -0.2, 11.0) + 0.018 * field(11.0, 13.0, 0.0, 93.0) > 0.0
     }
 
-    /// Fast interior-contour check for huge deep caverns: true well inside a
-    /// natural cavern chamber (`base > 0.33`, vs `0.22` for foreground rock),
-    /// leaving an organic rocky wall rim around cavern edges while opening the
-    /// interior to the 2-layer parallax subterranean cavern backdrop.
-    fn cavern_open_bg(&self, x: i32, y: i32, depth: i32, band: Band) -> bool {
+    /// The same continuous mass that carves the foreground, before
+    /// stalactites. Higher values are farther inside the chamber.
+    fn cavern_field(&self, x: i32, y: i32, depth: i32, band: Band) -> f64 {
         if !matches!(band, Band::Caverns | Band::Deep) || depth <= 200 {
-            return false;
+            return 0.0;
         }
         let plan = &*self.plan;
         let (lo, top) = plan.band_span(Band::Caverns);
@@ -2872,7 +2879,7 @@ impl TerrainGen {
             (((floor - SEAL) as f64 - yf) / span).clamp(0.0, 1.0)
         };
         if fade <= 0.34 {
-            return false;
+            return 0.0;
         }
         let xf = x as f64;
         let plain = self.seam(xf, |xf| self.caverns.get([xf / 1.6, yf]));
@@ -2880,7 +2887,7 @@ impl TerrainGen {
         let great = GREAT_CHAMBER.0 * self.grand;
         let wet = if band == Band::Caverns { ((table + GREAT_CHAMBER.2 - yf) / (2.0 * GREAT_CHAMBER.2)).clamp(0.0, 1.0) } else { 0.0 };
         let big = if wet > 0.0 { (self.seam(xf, |xf| self.great.get([xf / (1.6 * great) + 5_000.0, yf / great + 7_000.0])) - GREAT_CHAMBER.1) * wet } else { -1.0 };
-        plain.max(big) * fade > 0.33
+        plain.max(big) * fade
     }
 
     fn cavern(&self, x: i32, y: i32, depth: i32, band: Band) -> Option<MaterialId> {
@@ -3388,7 +3395,7 @@ mod tests {
             (Band::Underground, 0.07, 0.20),
             (Band::Caverns, 0.005, 0.10),
             (Band::Deep, 0.08, 0.24),
-            (Band::Underworld, 0.18, 0.42),
+            (Band::Underworld, 0.70, 0.99),
         ] {
             // These are the additional faults, before the existing cavern cuts.
             let (mut open, mut neighbours) = (0, 0);
@@ -3404,6 +3411,40 @@ mod tests {
             let fraction = open as f32 / 12000.0;
             assert!((low..high).contains(&fraction), "{band:?} {fraction}");
             assert!(neighbours * 100 > open * 90, "{band:?} scattered holes");
+        }
+    }
+
+    #[test]
+    fn broad_chambers_keep_an_unbroken_view_across_chunks() {
+        let m = mats();
+        let g = TerrainGen::new(1, Preset::Large, &m);
+        // A chamber where the old faults fragmented the central view.
+        let x = g.plan.width / 2;
+        let y = g.surface_at(x) - 26646;
+        let (mut air, mut open, mut changes) = (0, 0, 0);
+        for dy in (0..155).step_by(4) {
+            let mut last = None;
+            for dx in (-200..200).step_by(4) {
+                let (front, back) = g.sample(x + dx, y + dy);
+                if front != MaterialId::AIR {
+                    last = None;
+                    continue;
+                }
+                air += 1;
+                let visible = back == MaterialId::AIR;
+                open += visible as usize;
+                changes += last.is_some_and(|v| v != visible) as usize;
+                last = Some(visible);
+            }
+        }
+        assert!(air > 3000 && open * 10 > air * 8, "opening {open} / {air}");
+        assert!(changes < 90, "{changes} wall transitions across 39 rows");
+        // A great hall or sea must not depend on incidental fissures.
+        for hall in &g.plan.caves.halls {
+            assert!(g.plan.caves.rear_opening(hall.x as i32, hall.y as i32));
+        }
+        for sea in &g.plan.caves.seas {
+            assert!(g.plan.caves.rear_opening(sea.x as i32, sea.y as i32));
         }
     }
 

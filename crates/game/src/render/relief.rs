@@ -43,7 +43,7 @@ impl Face {
     pub fn shade(&self, pixels: &mut [u8], origin: CellPos, light: &SurfaceLight, world: &World, chunk: &Chunk) {
         let p = origin.offset(self.x as i32, self.y as i32);
         let i = px(self.x as usize, self.y as usize);
-        let rgb = &mut pixels[i..i + 3];
+        let mut scatter = 0.0_f32;
         // Read the neighbouring cells across chunk seams too. A chipped
         // edge catches the light even if only the adjacent chunk changed.
         let local = |dx: i32, dy: i32| {
@@ -93,6 +93,7 @@ impl Face {
                     for (dx, dy) in [(0, 1), (-1, 0), (1, 0), (0, -1)] {
                         if back(dx, dy) == Some(platypus_sim::MaterialId::AIR) {
                             diffuse = 0.55;
+                            scatter = scatter.max(if dy < 0 { 0.045 } else { 0.13 });
                             catch = catch.max(sample(dx * 10, dy * 10) * if dy < 0 { 0.25 } else { 0.7 });
                         } else if back(dx * 2, dy * 2) == Some(platypus_sim::MaterialId::AIR) {
                             bevel = true;
@@ -100,6 +101,7 @@ impl Face {
                     }
                     if bevel && diffuse == 1.0 {
                         diffuse = 1.12;
+                        scatter = 0.036;
                         catch = sample(0, 6) * 0.40;
                     }
                 }
@@ -175,7 +177,12 @@ impl Face {
                 (1.0, 94.0 * key)
             }
         };
-        for c in rgb {
+        // Mix in a trace of the actual scenery on the outer two pixels
+        // only. The player, foreground and every other wall stay opaque.
+        if scatter > 0.0 {
+            pixels[i + 3] = (pixels[i + 3] as f32 * (1.0 - scatter * light.cave_rim(p.x, p.y))).round() as u8;
+        }
+        for c in &mut pixels[i..i + 3] {
             *c = (*c as f32 * diffuse + specular) as u8;
         }
     }

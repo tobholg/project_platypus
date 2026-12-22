@@ -327,6 +327,8 @@ struct Flashes(Vec<Flash>);
 
 #[derive(Resource)]
 struct Overlay {
+    cave: Entity,
+    cave_material: Handle<LightMultiply>,
     light: Entity,
     glow: Entity,
     light_material: Handle<LightMultiply>,
@@ -376,18 +378,29 @@ pub(crate) struct SurfaceLight<'a> {
 }
 
 impl SurfaceLight<'_> {
-    /// Peak channel in sqrt space (approximately perceptual brightness).
-    /// Colour comes from the normal lighting pass over the finished scene.
-    pub fn value(&self, x: i32, y: i32) -> f32 {
+    fn sample(&self, x: i32, y: i32) -> &[u8] {
         let g = self.grid;
         let x = (x - g.origin.x).div_euclid(g.texel);
         let y = (y - g.origin.y).div_euclid(g.texel);
         if x < 0 || y < 0 || x as usize >= g.w || y as usize >= g.h {
-            return 0.0;
+            return &[0; 4];
         }
         let i = 4 * ((g.h - 1 - y as usize) * g.w + x as usize);
-        let p = &self.pixels[i..i + 3];
+        &self.pixels[i..i + 4]
+    }
+
+    /// Peak channel in sqrt space (approximately perceptual brightness).
+    /// Colour comes from the normal lighting pass over the finished scene.
+    pub fn value(&self, x: i32, y: i32) -> f32 {
+        let p = self.sample(x, y);
         p[0].max(p[1]).max(p[2]) as f32 / 255.0
+    }
+
+    /// Let a little distant colour catch the lip of a visible rear wall.
+    /// A nearby light takes over from the faint reflected light.
+    pub fn cave_rim(&self, x: i32, y: i32) -> f32 {
+        let p = self.sample(x, y);
+        (p[3] as f32 - 2.0 * p[0].max(p[1]).max(p[2]) as f32).max(0.0) / 255.0
     }
 }
 
@@ -920,6 +933,10 @@ fn compute_light(
 ) {
     let started = Instant::now();
     shroud.enabled = toggles.enabled;
+    let cave = assets.backdrops.cave_exposure(cam.0.translation.y);
+    if let Ok((_, mut vis)) = sprites.get_mut(overlay.cave) {
+        *vis = if toggles.enabled && cave > 0.0 { Visibility::Inherited } else { Visibility::Hidden };
+    }
     for e in [overlay.light, overlay.glow] {
         if let Ok((_, mut vis)) = sprites.get_mut(e) {
             *vis = if toggles.enabled { Visibility::Inherited } else { Visibility::Hidden };
@@ -1278,6 +1295,9 @@ fn compute_light(
                     let v = g.vis[idx].max(blast_vis.as_ref().map_or(0.0, |bv| bv[idx]));
                     let ray = sun.as_ref().map_or([0.0; 3], |s| s[idx]);
                     let i = x * 4;
+                    // Alpha carries sight, independent of local illumination.
+                    // Keep the RGB channels identical for gameplay and relief.
+                    lrow[i + 3] = (255.0 * cave * v + 0.5) as u8;
                     // (Unseen enclosed interiors/basements are shrouded to true
                     // pitch black (`v == 0`), hiding both ambient light and
                     // enemy/candle glow until you have line of sight.)
@@ -1325,6 +1345,7 @@ fn compute_light(
 
 #[derive(bevy::ecs::system::SystemParam)]
 struct OverlayAssets<'w> {
+    backdrops: Res<'w, crate::backdrop::Backdrops>,
     images: ResMut<'w, Assets<Image>>,
     light_mats: ResMut<'w, Assets<LightMultiply>>,
     glow_mats: ResMut<'w, Assets<LightAdd>>,
@@ -1353,12 +1374,14 @@ fn show(
     }
     water_mask.center = s.center;
     water_mask.extent = s.extent;
-    let OverlayAssets { images, light_mats, glow_mats } = assets;
+    let OverlayAssets { images, light_mats, glow_mats, .. } = assets;
     let (light_img, glow_img) = if overlay.size != s.size {
         let l = images.add(light_image(s.size));
         let gi = images.add(light_image(s.size));
-        if let Some(mut m) = light_mats.get_mut(&overlay.light_material) {
-            m.texture = l.clone();
+        for material in [&overlay.light_material, &overlay.cave_material] {
+            if let Some(mut m) = light_mats.get_mut(material) {
+                m.texture = l.clone();
+            }
         }
         if let Some(mut m) = glow_mats.get_mut(&overlay.glow_material) {
             m.texture = gi.clone();
@@ -1377,7 +1400,7 @@ fn show(
         }
     }
     // Over the grid, snapped to its texels (world-anchored, no swimming).
-    for (e, z) in [(overlay.light, Z_LIGHT), (overlay.glow, Z_GLOW)] {
+    for (e, z) in [(overlay.cave, crate::render::Z_BACKGROUND - 0.1), (overlay.light, Z_LIGHT), (overlay.glow, Z_GLOW)] {
         if let Ok((mut tf, _)) = sprites.get_mut(e) {
             *tf = Transform::from_translation(s.center.extend(z)).with_scale(s.extent.extend(1.0));
         }
@@ -1405,7 +1428,13 @@ fn spawn_overlay(
     mut glow_mats: ResMut<Assets<LightAdd>>,
 ) {
     let quad = meshes.add(Rectangle::new(1.0, 1.0));
-    let light_material = light_mats.add(LightMultiply { texture: images.add(light_image(UVec2::ONE)) });
+    let texture = images.add(light_image(UVec2::ONE));
+    let cave_material = light_mats.add(LightMultiply { texture: texture.clone(), cave: true });
+    let light_material = light_mats.add(LightMultiply { texture, cave: false });
+    let cave = commands.spawn((
+        Name::new("Distant cavern exposure"), Mesh2d(quad.clone()), MeshMaterial2d(cave_material.clone()),
+        Transform::default(), Visibility::Hidden,
+    )).id();
     let glow_material = glow_mats.add(LightAdd { texture: images.add(light_image(UVec2::ONE)) });
     let light = commands
         .spawn((Name::new("Light"), Mesh2d(quad.clone()), MeshMaterial2d(light_material.clone()), Transform::from_xyz(0.0, 0.0, Z_LIGHT)))
@@ -1413,15 +1442,21 @@ fn spawn_overlay(
     let glow = commands
         .spawn((Name::new("Glow"), Mesh2d(quad), MeshMaterial2d(glow_material.clone()), Transform::from_xyz(0.0, 0.0, Z_GLOW)))
         .id();
-    commands.insert_resource(Overlay { light, glow, light_material, glow_material, size: UVec2::ONE });
+    commands.insert_resource(Overlay { cave, cave_material, light, glow, light_material, glow_material, size: UVec2::ONE });
 }
 
 /// Multiplies the scene by the light.
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
+#[bind_group_data(bool)]
 pub struct LightMultiply {
+    cave: bool,
     #[texture(0)]
     #[sampler(1)]
     texture: Handle<Image>,
+}
+
+impl From<&LightMultiply> for bool {
+    fn from(m: &LightMultiply) -> Self { m.cave }
 }
 
 /// Adds the glow haze.
@@ -1432,13 +1467,14 @@ pub struct LightAdd {
     texture: Handle<Image>,
 }
 
-fn set_blend(descriptor: &mut RenderPipelineDescriptor, color: BlendComponent) {
+fn set_blend(descriptor: &mut RenderPipelineDescriptor, src_factor: BlendFactor, dst_factor: BlendFactor) {
     if let Some(fragment) = descriptor.fragment.as_mut() {
         for target in fragment.targets.iter_mut().flatten() {
             target.blend = Some(BlendState {
-                color,
-                // Leave the scene's alpha as it is.
-                alpha: BlendComponent { src_factor: BlendFactor::Zero, dst_factor: BlendFactor::One, operation: BlendOperation::Add },
+                color: BlendComponent { src_factor, dst_factor, operation: BlendOperation::Add },
+                // Cave pass writes the mask. The main pass restores opaque
+                // alpha before glow, post-processing and UI.
+                alpha: BlendComponent::REPLACE,
             });
         }
     }
@@ -1456,10 +1492,18 @@ impl Material2d for LightMultiply {
     fn specialize(
         descriptor: &mut RenderPipelineDescriptor,
         _layout: &MeshVertexBufferLayoutRef,
-        _key: Material2dKey<Self>,
+        key: Material2dKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
-        // scene × light
-        set_blend(descriptor, BlendComponent { src_factor: BlendFactor::Dst, dst_factor: BlendFactor::Zero, operation: BlendOperation::Add });
+        if key.bind_group_data {
+            if let Some(fragment) = descriptor.fragment.as_mut() {
+                fragment.shader_defs.push("CAVE_EXPOSURE".into());
+            }
+            set_blend(descriptor, BlendFactor::Dst, BlendFactor::Zero);
+        } else {
+            // Every opaque sprite between these passes covers the cave
+            // mask with alpha 1, including walls, props, actors and terrain.
+            set_blend(descriptor, BlendFactor::Dst, BlendFactor::OneMinusDstAlpha);
+        }
         Ok(())
     }
 }
@@ -1479,7 +1523,7 @@ impl Material2d for LightAdd {
         _key: Material2dKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
         // scene + glow
-        set_blend(descriptor, BlendComponent { src_factor: BlendFactor::One, dst_factor: BlendFactor::One, operation: BlendOperation::Add });
+        set_blend(descriptor, BlendFactor::One, BlendFactor::One);
         Ok(())
     }
 }

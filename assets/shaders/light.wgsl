@@ -11,7 +11,7 @@
 
 // A cubic B-spline sample: four bilinear taps, each between two texels,
 // weighted so together they make the 4x4 B-spline.
-fn smooth_sample(uv: vec2<f32>) -> vec3<f32> {
+fn smooth_sample(uv: vec2<f32>) -> vec4<f32> {
     let size = vec2<f32>(textureDimensions(light_texture));
     let p = uv * size - 0.5;
     let i = floor(p);
@@ -30,15 +30,25 @@ fn smooth_sample(uv: vec2<f32>) -> vec3<f32> {
     let t1 = (i + vec2<f32>(h1.x, h0.y) + 0.5) / size;
     let t2 = (i + vec2<f32>(h0.x, h1.y) + 0.5) / size;
     let t3 = (i + vec2<f32>(h1.x, h1.y) + 0.5) / size;
-    let a = textureSample(light_texture, light_sampler, t0).rgb * g0.x + textureSample(light_texture, light_sampler, t1).rgb * g1.x;
-    let b = textureSample(light_texture, light_sampler, t2).rgb * g0.x + textureSample(light_texture, light_sampler, t3).rgb * g1.x;
+    let a = textureSample(light_texture, light_sampler, t0) * g0.x + textureSample(light_texture, light_sampler, t1) * g1.x;
+    let b = textureSample(light_texture, light_sampler, t2) * g0.x + textureSample(light_texture, light_sampler, t3) * g1.x;
     return a * g0.y + b * g1.y;
 }
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let s = smooth_sample(in.uv);
-    let l = s * s;
+    let l = s.rgb * s.rgb;
+#ifdef CAVE_EXPOSURE
+    // Only scenery has been drawn. Temporarily store its visible exposure
+    // in inverse destination alpha. The world pass multiplies by (l + extra).
+    // Compensate here so the torch cannot paint the distant cliffs orange.
+    // At full visibility the product is exactly exposure, even with l = 0.
+    let exposure = 0.22;
+    let extra = exposure * s.a;
+    let attenuation = mix(vec3<f32>(1.0), vec3<f32>(exposure) / (exposure + l), s.a);
+    return vec4<f32>(attenuation, 1.0 - extra);
+#else
     // Both passes must preserve zero. A constant dither gets clipped on
     // its negative half and reveals terrain through the darkness mask.
     // Taper per channel so even the brightest sample adds <10% in shadow.
@@ -46,4 +56,5 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let p = vec2<u32>(in.position.xy);
     let bayer = f32(((p.x ^ p.y) & 1u) * 2u + (p.y & 1u)) / 4.0 - 0.375;
     return vec4<f32>(l + bayer * amplitude, 1.0);
+#endif
 }

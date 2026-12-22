@@ -11,7 +11,8 @@
 //!   by night; behind, the sky darkening upward.
 //! - Underground: behind the editable walls, a pair of scrolling layers
 //!   of buttresses, hanging growth and distant shafts. The camera's band
-//!   and zone choose the palette. Both layers are under the light mask.
+//!   and zone choose the palette. Both layers have their own
+//!   exposure inside the player’s line of sight.
 //! - Tiles are made in the background as the camera goes (from absolute
 //!   coordinates: they join up) and dropped when far. The sun, moon,
 //!   stars and twinkles are drawn over the lighting, where it's open.
@@ -338,6 +339,12 @@ pub struct Backdrops {
 }
 
 impl Backdrops {
+    /// Wait for the sky to fade out before backlighting the far cavern.
+    /// Use the same smoothed horizon as the surface layers.
+    pub(crate) fn cave_exposure(&self, y: f32) -> f32 {
+        self.ground.map_or(0.0, |g| ((g - y - 180.0) / 65.0).clamp(0.0, 1.0))
+    }
+
     fn new() -> Self {
         // (The backdrops file as it is now; as shipped if it won't read.)
         let all = std::fs::read_to_string(crate::data::data_path("backdrops.ron")).map_err(|e| e.to_string()).and_then(|t| platypus_backdrop::peaks::parse(&t)).unwrap_or_else(|e| {

@@ -1,6 +1,6 @@
 //! Silhouettes on the far side of the shaft. A span can cross several
 //! texture tiles, so its piers, fog and lights all use absolute coordinates.
-//! All colours stay inside the game's normal light and visibility pass.
+//! The game exposes this scenery separately, inside the visibility shroud.
 use super::{Band, Rgb, hash, mix, noise1, rgb, scale};
 use crate::noise2;
 
@@ -9,11 +9,24 @@ use crate::noise2;
 pub(super) fn vault(b: &Band, x: i64, y: i64, s: u64) -> Rgb {
     let (u, v) = (x as f32, y as f32);
     let mist = noise2(u / 135.0, v / 54.0, s ^ 531);
-    let haze = mix(b.haze, b.light, 0.25 + 0.35 * mist);
+    // Backlight the silhouettes in broad pools. No camera-relative
+    // gradient: the light belongs to this part of the distant cavern.
+    let shaft = noise1((u + v * 0.31) / 53.0, s ^ 376);
+    let bloom = crate::smooth(((mist - 0.22) / 0.62).clamp(0.0, 1.0));
     let cold = match b.name {
-        "dirt" => mix(haze, rgb(83, 99, 106), 0.54),
-        "underworld" => mix(haze, rgb(158, 62, 33), 0.44),
-        _ => mix(haze, b.glow, 0.045),
+        "dirt" => mix(rgb(34, 30, 29), rgb(89, 106, 118), shaft.powi(4) * (0.4 + 0.6 * bloom)),
+        "stone" => mix(rgb(44, 54, 69), rgb(101, 129, 147), 0.69 * bloom + 0.31 * shaft),
+        "deep" => mix(rgb(36, 35, 51), rgb(88, 91, 122), 0.76 * bloom + 0.24 * shaft),
+        "underworld" => {
+            // Hot mist climbs from the low shelves and disperses upward.
+            let height = (v + 33.0 * noise1(u / 88.0, s ^ 33)).rem_euclid(238.0);
+            let heat = ((height / 208.0).min(1.0) * ((238.0 - height) / 30.0).min(1.0)).powi(2);
+            mix(rgb(72, 30, 30), rgb(189, 73, 32), 0.38 * bloom + 0.62 * heat)
+        }
+        "fungal" => mix(rgb(25, 53, 56), rgb(65, 152, 130), bloom * bloom),
+        "crystal" => mix(rgb(52, 46, 75), rgb(135, 145, 170), 0.52 * bloom + 0.48 * shaft.powi(3)),
+        "ice" => mix(rgb(48, 70, 93), rgb(143, 181, 194), bloom),
+        _ => mix(b.haze, b.light, 0.22 + 0.55 * bloom),
     };
     let rift = u
         + v * 0.06
@@ -27,7 +40,7 @@ pub(super) fn vault(b: &Band, x: i64, y: i64, s: u64) -> Rgb {
     } else {
         1.0
     };
-    let base = scale(cold, face * (0.98 + 0.12 * noise1(rift / 5.0, s)));
+    let base = scale(cold, face * (0.96 + 0.08 * noise1(rift / 5.0, s)));
     // Stagger the horizons. Fade the feet of every span into the haze
     // before the next one, and put stone abutments under its ends.
     let row = y.div_euclid(238);

@@ -122,8 +122,11 @@ checksums.
 
 - Natural rear walls use the local rock and a seeded field of faults and
   wider collapses (`TerrainGen::rear_fissure`). New openings start below
-  180 cells of cover and become more frequent with depth. The interiors
-  of large caverns retain their existing openings. Authored rear cells,
+  180 cells of cover. Large planned chambers, seas and lake halls cut
+  inset versions of their own outlines. Noise caverns cut the rear at
+  0.242 on the same field as the foreground (0.22), reserving the rim
+  for stone. The Underworld leaves tall piers across the lava vault.
+  Authored rear cells,
   trees, cave crystals and mushrooms take priority. The generator still
   rolls the original wall shade before cutting a breach to keep the rest
   of the chunk's random sequence stable.
@@ -131,6 +134,13 @@ checksums.
   The lighting pass reads adjacent rear cells for edge highlights, even
   across chunk boundaries. The two distant layers use world coordinates
   (`backdrop/src/depths.rs`) and confer no collision, support or light.
+  Below the surface transition, the light texture's alpha carries
+  visibility times the cave fade. A pass behind the editable wall
+  stores the visible share of the distant light in inverse target alpha.
+  Opaque sprites cover it. The world multiply uses the surviving share
+  to expose the distant scenery, restoring opaque alpha before glow.
+  The outer two pixels of a rear wall scatter a trace of that colour.
+  This leaves the simulation and the light grid's RGB unchanged.
   To compare an untouched cave with a mined one, run
   `PLATYPUS_SCENARIO=voidlook` with and without `PLATYPUS_INTACT=1`
   at the same `PLATYPUS_SEED` and `PLATYPUS_DEPTH`.
@@ -790,10 +800,9 @@ deaths (blood). Rendered as one dynamic mesh.
   plants and wooden walls but not stone or earth walls (those come off with a
   tool, so a blasted tunnel keeps its back wall); fire spreads between the
   layers (burning background puts flames into the air in front of it).
-- Where the background is empty more than 24 cells below the generated
-  surface, the renderer draws a dark rock backdrop (earthy near the top,
-  colder with depth, faint strata) instead of letting the sky show through.
-  A stopgap until the parallax far background.
+- Between 24 and 83 cells below the generated surface, empty background
+  cells show dark rock. Deeper openings reveal the two distant layers
+  as the sky fades out. Both remain subject to line of sight.
 - A background piece is held up where it rests against solid playfield (a
   trunk rooted in the ground, a wall behind rock). Only growths
   (`grows: true`: wood, mushroom stems) carry anything and come down;

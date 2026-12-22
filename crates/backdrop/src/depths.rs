@@ -1,6 +1,6 @@
 //! The underground's backdrop by depth band and zone: rock far off through
-//! the caves, two layers (far, nearer), in daylight colours (the game's
-//! lighting shows only what light reaches), plus what glows by itself
+//! the caves, two layers (far, nearer), with distant pools of backlight
+//! independent of nearby torches, plus what glows by itself
 //! (lava in cracks, mushroom caps, crystals), drawn over the dark. A band
 //! is its rock (colours, how it breaks: stones, strata, columns), how open
 //! it is, and its features (roots, stalactites, mushrooms, crystals,
