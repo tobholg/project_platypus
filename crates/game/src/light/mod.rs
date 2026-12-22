@@ -199,8 +199,8 @@ pub enum Carry {
     BigBeam,
     Torch,
     Lantern,
-    /// A miner's safety lamp: a lantern whose flame won't light firedamp,
-    /// and burns blue near it (`hazards::Firedamp`).
+    /// A miner's safety lamp: a shielded lantern that burns blue near
+    /// explosive methane (`hazards::Methane`).
     SafetyLamp,
 }
 

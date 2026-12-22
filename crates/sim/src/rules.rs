@@ -326,9 +326,9 @@ pub(crate) fn ignite(h: &mut Hood, x: i32, y: i32, p: &MatPhys) {
     }
     if matches!(p.kind, Kind::Gas | Kind::Fire) {
         if p.kind == Kind::Gas {
-            h.flashes.push(h.origin.offset(x, y));
+            h.flashes.push((h.origin.offset(x, y), c.material));
         }
-        let flame = spawn(h, h.mats.fire());
+        let flame = spawn(h, h.mats.flame_for(p));
         h.set(x, y, flame);
         return;
     }
@@ -848,9 +848,9 @@ fn interact(h: &mut Hood, x: i32, y: i32, c: Cell, p: &MatPhys) -> bool {
                 pending = true;
             }
         }
-        if p.hot && n.flags & flags::BURNING == 0 {
+        if (p.hot || p.ignites_gas) && n.flags & flags::BURNING == 0 {
             let np = *h.mats.phys(n.material);
-            if np.flammability > 0 {
+            if np.flammability > 0 && (p.hot || np.kind == Kind::Gas) {
                 if h.rng.chance(np.flammability) {
                     ignite(h, x + dx, y + dy, &np);
                 } else {

@@ -75,6 +75,7 @@ impl World {
         // (Cells of each coating, inside counting 1, touched `TOUCH_SHARE`.)
         let mut coating: Vec<(MaterialId, f32)> = Vec::new();
         let mut flames = 0.0;
+        let mut flash = 0;
         for y in min.y - 1..=max.y + 1 {
             for x in min.x - 1..=max.x + 1 {
                 let inside = x >= min.x && x <= max.x && y >= min.y && y <= max.y;
@@ -85,7 +86,10 @@ impl World {
                 }
                 let ph = mats.phys(c.material);
                 let burning = ph.kind == Kind::Fire || c.flags & flags::BURNING != 0;
-                if burning {
+                if ph.ignites_gas {
+                    // Blue flash fire only scorches what it actually envelops.
+                    flash += u32::from(inside);
+                } else if burning {
                     // Flames set it alight; that does the harm, not their heat.
                     e.ignites = true;
                     e.hot_cells += 1;
@@ -131,6 +135,15 @@ impl World {
         let area = ((max.x - min.x + 1) * (max.y - min.y + 1)).max(1);
         e.submerged = liquid as f32 / area as f32;
         e.flames = (flames / area as f32).min(1.0);
+        // A wick or a grazing fringe is safe. Past 1/8 coverage, feed the
+        // normal fire rules (wetness, oil, resistance), capped at a partial
+        // burn even if a rolling wave crosses the entire body.
+        let covered = flash as f32 / area as f32;
+        if covered > 0.125 {
+            e.hot_cells += flash;
+            e.ignites = true;
+            e.flames = e.flames.max(((covered - 0.125) * 0.35).min(0.08));
+        }
         e.coat = soaking.iter().max_by_key(|(_, n)| *n).map(|(m, _)| *m).or(touched);
         coating.sort_by(|a, b| b.1.total_cmp(&a.1));
         for (slot, (m, n)) in e.coats.iter_mut().zip(coating) {

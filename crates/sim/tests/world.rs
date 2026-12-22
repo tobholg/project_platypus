@@ -962,10 +962,31 @@ fn gas_flashing_into_flame_is_reported() {
     w.apply_edit(&WorldEdit::Ignite { center: CellPos::new(31, 60), radius: 2 });
     let mut flashed = 0;
     for _ in 0..600 {
-        flashed += w.step().flashed.len();
+        let step = w.step();
+        assert!(step.detonated.is_empty() && step.explosions.is_empty());
+        assert!(step.flashed.iter().all(|&(_, id)| id == m.expect_id("firedamp")));
+        let exposure = w.exposure(CellPos::new(31, 51), CellPos::new(159, 69));
+        assert!(exposure.flames <= 0.08 && exposure.heat == 0.0);
+        flashed += step.flashed.len();
     }
     assert!(count(&w, m.expect_id("firedamp")) < 50, "it burned through");
     assert!(flashed * 10 > gas * 7, "{flashed} of {gas} cells reported flashing");
+}
+
+#[test]
+fn a_blue_flash_can_relay_to_explosive_gas_but_not_through_rock() {
+    for sealed in [true, false] {
+        let mut w = boxed_world(3, 2, 26);
+        fill(&mut w, "stone", 1, 191, 1, 127);
+        fill(&mut w, "firedamp", 30, 80, 50, 70);
+        fill(&mut w, "methane", if sealed { 82 } else { 79 }, 130, 50, 70);
+        w.ignite_gas(CellPos::new(31, 60));
+        let mut blasts = 0;
+        for _ in 0..160 {
+            blasts += w.step().detonated.len();
+        }
+        assert_eq!(blasts > 0, !sealed);
+    }
 }
 
 /// Every non-loose solid cell must be held up (edge-connected to the floor

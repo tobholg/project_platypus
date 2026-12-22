@@ -68,7 +68,7 @@
         (id: "lantern",        name: "Lantern",        color: (255, 214, 140), light: Lantern,
             about: "A steady glow all round you. Wear it in the off hand."),
         (id: "safety_lamp",    name: "Safety lamp",    color: (214, 150, 96), light: SafetyLamp,
-            about: "A miner's lamp, its flame behind gauze: it won't set off firedamp, and burns blue when there's some near. Wear it in the off hand."),
+            about: "A miner's lamp, its flame behind gauze: it leaves cave gas undisturbed and burns blue near explosive methane. Wear it in the off hand."),
         (id: "bomb",           name: "Bomb",           stack: 30, color: (40, 40, 46), use: Throw(Bomb)),
         (id: "dynamite",       name: "Dynamite",       stack: 15, color: (200, 50, 40), use: Throw(Dynamite)),
         (id: "glowstick",      name: "Glow stick",     stack: 30, color: (90, 255, 150), use: Throw(Glowstick)),

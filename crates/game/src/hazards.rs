@@ -10,18 +10,11 @@
 //!   glinting in it) trickles grains on whoever's under it. Disturb it (dig
 //!   into it, blast near it, a quake) and it rumbles, and a moment later
 //!   all of it that's joined comes down (`CaveIns`).
-//! - **Firedamp**: gas gathered under some chambers' ceilings (coal seams
-//!   in the walls round them, a faint haze). A naked flame in it (a torch,
-//!   held or planted, a lantern, a candle) sets it off, the blast running
-//!   through all of it and lighting the coal. Flashlights are safe; a
-//!   safety lamp is safe, and its flame burns blue near it (`Firedamp`). A
-//!   torch or a lantern switched off (L) is out: carry it through dark.
-//! - **Whoomphs**: gas going up (firedamp, methane, swamp gas: the cells
-//!   the sim reports flashing into flame) is felt as a blast by what's in
-//!   and round the fireball, as big as the gas that went: a wisp's a pop, a
-//!   chamber's worth throws you and near kills you, sets barrels of TNT off,
-//!   sets alight whoever's in it. It digs nothing: the rock only feels the
-//!   gas's own (few, small) blasts.
+//! - Silvery firedamp burns on contact and can light other gas. Golden methane
+//!   warns the player via the safety lamp, hiss and torch sputter. Both
+//!   catch at a naked wick. Switch off with L or use a safety lamp.
+//! - Only explosive gases build damaging fireballs. The simulation separately
+//!   handles detonations in dense explosive gases.
 
 use std::collections::{HashMap, HashSet};
 
@@ -40,7 +33,7 @@ pub struct HazardsPlugin;
 impl Plugin for HazardsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<CaveIns>()
-            .init_resource::<Firedamp>()
+            .init_resource::<Methane>()
             .add_systems(FixedUpdate, (drips, trickles, cave_ins, firedamp).after(TickSet::Bodies).before(TickSet::Cells))
             .add_systems(FixedUpdate, whoomph.after(TickSet::Cells));
     }
@@ -348,38 +341,31 @@ fn cave_ins(
     }
 }
 
-/// Firedamp near the player, for the safety lamp: 0 none in reach, 1 thick
-/// round it.
+/// One wall-aware reading drives the lamp, open flames and positional hiss.
 #[derive(Resource, Default)]
-pub struct Firedamp {
+pub struct Methane {
     pub near: f32,
+    pub at: Vec2,
 }
 
-/// A naked flame lights firedamp this near it (cells).
 const FLAME_REACH: i32 = 5;
-/// The safety lamp: firedamp sniffed for this far round the player
-/// (cells), every this many cells, every this many ticks; this many cells'
-/// worth right by it is as thick as it reads.
-const SNIFF_REACH: i32 = 100;
+// About three quarters of a second at a run, well before the wick can touch.
+const SNIFF_REACH: i32 = 132;
 const SNIFF_STEP: i32 = 4;
-const SNIFF_EVERY: u64 = 5;
-const SNIFF_FULL: f32 = 6.0;
+const SNIFF_EVERY: u64 = 4;
 
 fn gas_in_reach(sim: &SimWorld, flame: Vec2, p: CellPos) -> bool {
     let gas = Vec2::new(p.x as f32 + 0.5, p.y as f32 + 0.5);
     flame.distance(gas) <= FLAME_REACH as f32 && crate::creatures::moves::unwalled(sim, flame, gas)
 }
 
-/// Naked flames in firedamp set it off; and how much of it's near the
-/// player.
+/// Ignite either gas on contact, but only sound the alarm for methane.
 fn firedamp(
     mut sim: ResMut<SimWorld>,
-    mut damp: ResMut<Firedamp>,
+    mut damp: ResMut<Methane>,
     (toggles, switched): (Res<crate::light::LightToggles>, Res<crate::light::switch::Switch>),
     player: Query<&Kinematics, With<LocalPlayer>>,
-    flames: Query<(Entity, &GlobalTransform, &crate::light::LightSource, Has<crate::light::torch::HeldFlame>, Option<&crate::combat::AuraGlow>, Option<&crate::light::torch::Flame>), Without<crate::creatures::body::signs::HurtGlow>>,
-    names: Query<&Name>,
-    mut quiet: Local<u64>,
+    flames: Query<(&GlobalTransform, &crate::light::LightSource, Has<crate::light::torch::HeldFlame>, Option<&crate::combat::AuraGlow>, Option<&crate::light::torch::Flame>), Without<crate::creatures::body::signs::HurtGlow>>,
 ) {
     let Some(gas) = sim.materials().id("firedamp") else { return };
     let methane = sim.materials().id("methane");
@@ -391,8 +377,7 @@ fn firedamp(
     // lit: `HurtGlow`. Searing heat lights nothing: a creature on fire does,
     // by its own flame.)
     let mut lit = Vec::new();
-    let mut by = None;
-    for (e, tf, light, held, aura, flame) in &flames {
+    for (tf, light, held, aura, flame) in &flames {
         if aura.is_some_and(|a| !a.flame) {
             continue;
         }
@@ -415,40 +400,38 @@ fn firedamp(
             .find(|&p| is_gas(&sim, p) && gas_in_reach(&sim, at, p))
         {
             lit.push(p);
-            by.get_or_insert((e, names.get(e).map_or(String::new(), |n| n.to_string()), light.flicker, held));
         }
     }
-    // (Once lit, it's the sim's to burn: a flame tries again only after a
-    // while.)
-    if let Some(p) = lit.first()
-        && tick >= *quiet
-    {
-        *quiet = tick + 30;
-        info!("hazards: firedamp lit at ({}, {}) by a naked flame {:?}", p.x, p.y, by);
-        for &p in &lit {
-            sim.queue(platypus_sim::WorldEdit::Ignite { center: p, radius: 0 });
-        }
+    for p in lit {
+        sim.world.ignite_gas(p);
     }
-    // Sniffed: each cell of it in reach counts the more the nearer.
+
     if !tick.is_multiple_of(SNIFF_EVERY) {
         return;
     }
     let Ok(k) = player.single() else { return };
     let c = CellPos::from_world(k.body.pos.x, k.body.pos.y);
-    let mut sum = 0.0;
-    'scan: for dy in (-SNIFF_REACH..=SNIFF_REACH).step_by(SNIFF_STEP as usize) {
+    // Use the nearest exposed edge. A huge distant pocket shouldn't peg
+    // the gauge, and a seam behind the player shouldn't mask a closer one.
+    let mut best = SNIFF_REACH * SNIFF_REACH;
+    for dy in (-SNIFF_REACH..=SNIFF_REACH).step_by(SNIFF_STEP as usize) {
         for dx in (-SNIFF_REACH..=SNIFF_REACH).step_by(SNIFF_STEP as usize) {
+            let d2 = dx * dx + dy * dy;
+            if d2 >= best {
+                continue;
+            }
             let p = c.offset(dx, dy);
-            if is_gas(&sim, p) && crate::creatures::moves::unwalled(&sim, k.body.pos, Vec2::new(p.x as f32 + 0.5, p.y as f32 + 0.5)) {
-                sum += (1.0 - ((dx * dx + dy * dy) as f32).sqrt() / SNIFF_REACH as f32).max(0.0);
-                if sum >= SNIFF_FULL {
-                    break 'scan;
+            if sim.world.get(p).is_some_and(|cell| Some(cell.material) == methane) {
+                let at = Vec2::new(p.x as f32 + 0.5, p.y as f32 + 0.5);
+                if crate::creatures::moves::unwalled(&sim, k.body.pos, at) {
+                    best = d2;
+                    damp.at = at;
                 }
             }
         }
     }
-    let now = (sum / SNIFF_FULL).min(1.0);
-    damp.near += (now - damp.near) * 0.5;
+    let now = (1.0 - (best as f32).sqrt() / SNIFF_REACH as f32).sqrt();
+    damp.near += (now - damp.near) * if now > damp.near { 0.85 } else { 0.45 };
 }
 
 /// A whoomph: gas flashing, gathered in `BIN`-cell squares, one fireball
@@ -489,6 +472,7 @@ fn whoomph(
     metrics: Res<crate::world::SimMetrics>,
     mut trauma: ResMut<crate::fx::Trauma>,
     mut fireballs: Local<Vec<Fireball>>,
+    mut last_wisp: Local<Option<u64>>,
     mut bodies: Query<(Entity, &mut Kinematics, &mut crate::creatures::Health, Has<LocalPlayer>, Option<&crate::combat::Sturdy>, Has<crate::creatures::body::elements::Burning>, Option<&mut crate::creatures::custom::explosive::Explosive>), Without<crate::creatures::Dormant>>,
     mut sparks: ResMut<crate::vfx::Sparks>,
     mut flares: MessageWriter<crate::fx::Flare>,
@@ -499,11 +483,22 @@ fn whoomph(
     if metrics.last.flashed.is_empty() {
         return;
     }
-    // Electric-blue volatile flash wave racing through the igniting gas pocket!
-    let blue_flash = crate::magic::runes::Emitter {
+    let firedamp = sim.materials().id("firedamp");
+    let flashes = &metrics.last.flashed;
+    // The blue wave lights itself in the sim. One rushing sound per wave,
+    // even when thousands of cells ignite in successive ticks.
+    if let Some(&(p, _)) = flashes.iter().find(|(_, m)| Some(*m) == firedamp) {
+        if last_wisp.is_none_or(|last| tick.saturating_sub(last) > 12) {
+            sounds.write(PlaySound::at("wisp_fire", Vec2::new(p.x as f32, p.y as f32)));
+        }
+        *last_wisp = Some(tick);
+    }
+    let hot = flashes.iter().filter_map(|&(p, m)| (Some(m) != firedamp).then_some(p));
+    let Some(first) = hot.clone().next() else { return };
+    let hot_flash = crate::magic::runes::Emitter {
         count: 2.0,
         life: (0.08, 0.22),
-        colors: vec![(170, 232, 255), (92, 182, 255), (245, 250, 255)],
+        colors: vec![(255, 192, 85), (253, 117, 42), (255, 242, 199)],
         speed: 48.0,
         spread: std::f32::consts::PI,
         gravity: -20.0,
@@ -512,20 +507,18 @@ fn whoomph(
         jitter: 4.0,
         glow: true,
     };
-    for p in metrics.last.flashed.iter().step_by(3).take(12) {
+    for p in hot.clone().step_by(3).take(12) {
         let wp = Vec2::new(p.x as f32 + 0.5, p.y as f32 + 0.5);
-        sparks.emit(&blue_flash, 2, wp, Vec2::Y, Vec2::ZERO);
+        sparks.emit(&hot_flash, 2, wp, Vec2::Y, Vec2::ZERO);
     }
-    if let Some(first) = metrics.last.flashed.first() {
-        flares.write(crate::fx::Flare {
-            at: Vec2::new(first.x as f32 + 0.5, first.y as f32 + 0.5),
-            color: [0.35, 0.78, 1.65],
-            life: 0.12,
-        });
-    }
+    flares.write(crate::fx::Flare {
+        at: Vec2::new(first.x as f32 + 0.5, first.y as f32 + 0.5),
+        color: [1.65, 0.72, 0.21],
+        life: 0.12,
+    });
     // Each flash to the fireball it's by (or a new one).
     let mut grown = HashSet::new();
-    for p in &metrics.last.flashed {
+    for p in hot {
         let bin = (p.x.div_euclid(BIN), p.y.div_euclid(BIN));
         let near = |f: &Fireball| (-JOINS..=JOINS).any(|dy| (-JOINS..=JOINS).any(|dx| f.bins.contains_key(&(bin.0 + dx, bin.1 + dy))));
         let i = match fireballs.iter().position(near) {
@@ -629,13 +622,30 @@ mod tests {
         app.insert_resource(SimWorld { world, generator, store: Default::default() })
             .insert_resource(LightToggles { enabled: true, carry: Carry::Torch, headlamp: false, dive_lamp: false })
             .init_resource::<Switch>()
-            .init_resource::<Firedamp>()
+            .init_resource::<Methane>()
             .add_systems(Update, firedamp);
+        let at = Vec2::new(10.5, 10.5);
+        let body = platypus_physics::Body::new(at, Vec2::ONE);
+        app.world_mut().spawn((LocalPlayer { standing_half: 1.0 }, Kinematics { body, loco: Default::default(), prev_pos: at }));
+        // The safety warning shares the wick's wall check, but ignores
+        // exposed firedamp. Hold tick zero while testing the sensor alone.
+        app.update();
+        assert_eq!(app.world().resource::<Methane>().near, 0.0);
+        for (name, warns) in [("firedamp", false), ("methane", true)] {
+            {
+                let mut sim = app.world_mut().resource_mut::<SimWorld>();
+                sim.world.set(wall, Cell::AIR);
+                sim.world.set(gas, Cell::new(mats.expect_id(name), 0));
+            }
+            app.update();
+            assert_eq!(app.world().resource::<Methane>().near > 0.5, warns);
+        }
+        app.world_mut().resource_mut::<SimWorld>().world.set(wall, Cell::new(stone, 0));
         app.world_mut().spawn((LightSource { color: [1.0; 3], flicker: 1.0 }, GlobalTransform::from_xyz(10.5, 10.5, 0.0)));
         for closed in [true, false] {
             app.update();
             let mut sim = app.world_mut().resource_mut::<SimWorld>();
-            assert_eq!(sim.world.step().flashed.contains(&gas), !closed);
+            assert_eq!(sim.world.step().flashed.iter().any(|&(p, _)| p == gas), !closed);
             sim.world.set(wall, Cell::AIR);
             sim.world.set(gas, Cell::new(mats.expect_id("methane"), 0));
         }

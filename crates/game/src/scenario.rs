@@ -12855,8 +12855,8 @@ fn cavein_script(
 /// outside the cup, at 1262 (`PLATYPUS_NOBARREL=1`: none); `PLATYPUS_DARK=1`:
 /// the light switched off (L) before the torch comes out, on again at 6 s,
 /// a jump at 6.5 s.
-/// Every half second:
-/// the firedamp left, burning coal, the lamp's reading, the player's health.
+/// PLATYPUS_METHANE=1 tests the explosive variant. PLATYPUS_IMMERSE=1
+/// fills the room down to the floor for a full-body contact burn.
 /// In a generated world (`PLATYPUS_TP=x,y` in a chamber with firedamp):
 /// the safety lamp, then at 3.5 s a torch, lifted at 4 s to just under the
 /// gas and held there half a second.
@@ -12867,7 +12867,7 @@ fn firedamp_script(
     barrels: Query<&Kinematics, (With<crate::creatures::custom::explosive::Explosive>, Without<LocalPlayer>)>,
     mut menu: ResMut<crate::devmenu::DevMenu>,
     mut toggles: ResMut<crate::light::LightToggles>,
-    damp: Res<crate::hazards::Firedamp>,
+    damp: Res<crate::hazards::Methane>,
     switched: Res<crate::light::switch::Switch>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut player: Query<(&mut Kinematics, &crate::creatures::Health), With<LocalPlayer>>,
@@ -12882,7 +12882,8 @@ fn firedamp_script(
     let Ok((mut pk, hp)) = player.single_mut() else { return };
     let (step, next, held) = &mut *st;
     let mats = sim.materials().clone();
-    let (gas, coal) = (mats.expect_id("firedamp"), mats.expect_id("coal_seam"));
+    let gas_name = if std::env::var_os("PLATYPUS_METHANE").is_some() { "methane" } else { "firedamp" };
+    let (gas, coal) = (mats.expect_id(gas_name), mats.expect_id("coal_seam"));
     if std::env::var("PLATYPUS_WORLD").is_err() {
         // A generated world (`PLATYPUS_TP=x,y` in a chamber with firedamp):
         // the safety lamp, then a torch, lifted to just under the gas (as if
@@ -12919,20 +12920,22 @@ fn firedamp_script(
         }
         if t >= *next {
             *next = t + 0.5;
-            info!("firedamp: t {t:.1} firedamp within 60: {}, coal {}; the lamp reads {:.2}; the player's health {:.0} at {:.0}", near(&sim, c, gas, 60), near(&sim, c, coal, 60), damp.near, hp.hp, pk.body.pos);
+            info!("firedamp: t {t:.1} {gas_name} within 60: {}, coal {}; the lamp reads {:.2}; the player's health {:.0} at {:.0}", near(&sim, c, gas, 60), near(&sim, c, coal, 60), damp.near, hp.hp, pk.body.pos);
         }
         return;
     }
     let roof = fl + 56;
+    let immersed = std::env::var_os("PLATYPUS_IMMERSE").is_some();
+    let bottom = if immersed { fl } else { fl + 26 };
     if *step == 0 && t > 0.5 {
         *step = 1;
         let stone = mats.expect_id("stone");
         let mut rng = platypus_sim::rng::Rng::seeded(&[8]);
         for x in 992..1248 {
-            for y in fl + 26..roof + 10 {
+            for y in bottom..roof + 10 {
                 let wall = !(1000..1240).contains(&x);
-                let m = if y >= roof || wall && y >= fl + 30 {
-                    if y < roof + 6 && (y - roof).rem_euclid(3) == 0 { coal } else { stone }
+                let m = if y >= roof || wall && (immersed || y >= fl + 30) {
+                    if y == roof || y == roof + 3 { coal } else { stone }
                 } else if wall {
                     continue;
                 } else {
@@ -12946,7 +12949,7 @@ fn firedamp_script(
         if std::env::var("PLATYPUS_NOBARREL").is_err() {
             crate::creatures::def::spawn_creature(&mut commands, "tnt_barrel", Vec2::new(1262.0, fl as f32), |_| {});
         }
-        info!("firedamp: a cup of firedamp over 1000..1240 from {} to {roof}; the player at {:.0} with a safety lamp", fl + 26, pk.body.pos.x);
+        info!("firedamp: a cup of {gas_name} over 1000..1240 from {bottom} to {roof}; the player at {:.0} with a safety lamp", pk.body.pos.x);
         return;
     }
     if *step == 0 {
@@ -12979,7 +12982,8 @@ fn firedamp_script(
         *next = t + 0.5;
         let count = |m: platypus_sim::MaterialId| (990..1250).flat_map(|x| (fl..roof + 10).map(move |y| CellPos::new(x, y))).filter(|&p| sim.world.get(p).is_some_and(|c| c.material == m)).count();
         let burning = (990..1250).flat_map(|x| (fl..roof + 10).map(move |y| CellPos::new(x, y))).filter(|&p| sim.world.get(p).is_some_and(|c| c.material == coal && c.flags & platypus_sim::cell::flags::BURNING != 0)).count();
-        info!("firedamp: t {t:.1} firedamp {} cells, coal {} ({burning} burning); the lamp reads {:.2}; the player's health {:.0} at {:.0}; TNT barrels {}; the hand's light {} ({:.2})", count(gas), count(coal), damp.near, hp.hp, pk.body.pos, barrels.iter().count(), if switched.hand.on { "on" } else { "off" }, switched.hand_level(toggles.carry));
+        let crack = hp.hearts.as_ref().map_or(0.0, |h| h.crack);
+        info!("firedamp: t {t:.1} {gas_name} {} cells, coal {} ({burning} burning); the lamp reads {:.2}; the player's health {:.0} at {:.0}, heart crack {crack:.3}; TNT barrels {}; the hand's light {} ({:.2})", count(gas), count(coal), damp.near, hp.hp, pk.body.pos, barrels.iter().count(), if switched.hand.on { "on" } else { "off" }, switched.hand_level(toggles.carry));
     }
 }
 

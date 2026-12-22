@@ -858,6 +858,25 @@ mod tests {
     const OUT: Vec2 = Vec2::new(40.0, 15.0);
 
     #[test]
+    fn blue_flash_needs_body_contact_and_can_only_start_a_partial_burn() {
+        for (width, catches) in [(1, false), (5, true)] {
+            let mut app = app_region("wisp_fire", 9..9 + width, 7..23);
+            let e = creature(&mut app, IN, Nature::default());
+            app.world_mut().get_mut::<Kinematics>(e).unwrap().body.half = Vec2::new(4.0, 8.0);
+            app.world_mut().get_mut::<Health>(e).unwrap().hearts = Some(Default::default());
+            tick(&mut app, 7);
+            let share = app.world().get::<Burning>(e).map_or(0.0, |b| b.share);
+            assert_eq!(share > 0.0, catches);
+            assert!(share <= 0.41);
+            app.world_mut().get_mut::<Kinematics>(e).unwrap().body.pos = OUT;
+            tick(&mut app, 90);
+            let h = app.world().get::<Health>(e).unwrap();
+            assert_eq!(h.hearts.as_ref().unwrap().crack > 0.0 || h.hp < h.max, catches);
+            assert!(app.world().get::<Burning>(e).is_none());
+        }
+    }
+
+    #[test]
     fn a_hot_drop_warns_a_stream_burns_and_lava_has_no_grace() {
         for material in ["steam", "fire", "lava"] {
             let mut app = app_region(material, 12..13, 16..17);

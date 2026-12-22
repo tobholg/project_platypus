@@ -80,7 +80,7 @@ const LANTERN_SWAY_MOST: f32 = 18.0;
 /// the chest.
 const TORCH_REACH: (f32, f32) = (1.2, 1.2);
 
-/// A safety lamp's flame in firedamp.
+/// A safety lamp's flame near methane.
 const SAFETY_BLUE: (u8, u8, u8) = (110, 160, 255);
 
 /// The held torch's fire (a child at its head, wherever it points).
@@ -237,7 +237,7 @@ pub fn hold(
     player: Query<(Entity, &crate::creatures::Kinematics, Option<&HandPos>), With<LocalPlayer>>,
     mut held: Query<(Entity, &mut Transform, &mut Sprite), HeldOnly>,
     mut flames: Query<(&mut Transform, &mut LightSource, Option<&mut Flame>), (With<HeldFlame>, Without<HeldTorch>)>,
-    firedamp: Option<Res<crate::hazards::Firedamp>>,
+    methane: Option<Res<crate::hazards::Methane>>,
     (switched, mut sparks, mut flipped, time, mut sway, mut warn_t, mut sounds): (Res<super::switch::Switch>, ResMut<Sparks>, Local<u32>, Res<Time>, Local<f32>, Local<f32>, MessageWriter<crate::sound::PlaySound>),
 ) {
     off.lens = None;
@@ -307,7 +307,7 @@ pub fn hold(
     let tip_at = Vec2::new(r.x * facing, r.y);
     if matches!(carry, Carry::Torch | Carry::Lantern | Carry::SafetyLamp) {
         let lamp = if carry == Carry::Torch { settings.torch } else { settings.lamp };
-        let damp = firedamp.map_or(0.0, |f| f.near);
+        let damp = methane.map_or(0.0, |f| f.near);
         // - Safety lamp: burns steady bright blue & taller near volatile gas.
         // - Naked torch/lantern: crackles & flickers with nervous blue-white tips
         //   as an early diegetic warning before walking into ignition range!
@@ -318,34 +318,39 @@ pub fn hold(
         } else {
             0.0
         };
-        let near = if carry == Carry::SafetyLamp { damp } else { (0.18 * damp + sputter).min(0.9) };
+        let near = if carry == Carry::SafetyLamp { damp } else { (0.3 * damp + sputter).min(0.94) };
+        // The lamp holds a steady blue column. An open wick skips and dims.
+        let strength = lamp.strength * on * (1.0 + 0.35 * near - 0.85 * sputter);
         for (mut ftf, mut light, flame) in &mut flames {
             ftf.translation = tip_at.extend(0.0);
-            let warm = rgb(lamp.color, lamp.strength * (1.0 + 0.6 * near) * on);
-            let blue = rgb(SAFETY_BLUE, lamp.strength * (1.0 + 0.6 * near) * on);
+            let warm = rgb(lamp.color, strength);
+            let blue = rgb(SAFETY_BLUE, strength);
             light.color = std::array::from_fn(|i| warm[i] + (blue[i] - warm[i]) * near);
             if let Some(mut f) = flame {
-                f.share = Some(on);
+                f.share = Some(on * (1.0 - sputter));
             }
         }
-        // Diegetic early-warning sparks & soft crackle on a naked flame nearing gas!
-        if carry != Carry::SafetyLamp && damp > 0.14 && on > 0.1 && now - *warn_t >= (0.65 - 0.35 * damp).max(0.22) {
+        let safe = carry == Carry::SafetyLamp;
+        let interval = if safe { 0.045 } else { 0.53 - 0.33 * damp };
+        if damp > 0.14 && on > 0.1 && now - *warn_t >= interval {
             *warn_t = now;
             let at = k.body.pos + hand_at.truncate() + tip_at;
             let blue_sparks = crate::magic::runes::Emitter {
                 count: 3.0,
                 life: (0.14, 0.32),
                 colors: vec![(145, 220, 255), (85, 175, 255), (240, 248, 255)],
-                speed: 28.0,
-                spread: 1.2,
+                speed: if safe { 9.0 + 33.0 * damp } else { 34.0 },
+                spread: if safe { 0.13 } else { 0.76 },
                 gravity: -40.0,
                 drag: 3.5,
                 size: 1.25,
                 jitter: 2.0,
                 glow: true,
             };
-            sparks.emit(&blue_sparks, 3, at, Vec2::Y, Vec2::ZERO);
-            sounds.write(crate::sound::PlaySound::at("glance", at).pitch(1.85).volume(0.18 + 0.18 * damp));
+            sparks.emit(&blue_sparks, if safe { 2 } else { 6 }, at, Vec2::Y, Vec2::ZERO);
+            if !safe {
+                sounds.write(crate::sound::PlaySound::at("gas_snap", at).volume(0.36 + 0.46 * damp));
+            }
         }
         // A torch snuffed puffs smoke; lit again, a spark.
         if *flipped != switched.hand.flips() {

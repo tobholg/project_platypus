@@ -19,7 +19,7 @@ use crate::cell::{Cell, flags};
 use crate::chunk::{AtomicRect, Chunk};
 use crate::climate::Climate;
 use crate::coords::{CHUNK, CHUNK_BITS, CellPos, ChunkPos, MAX_REACH, Rect};
-use crate::material::{ExplosionDef, MaterialTable};
+use crate::material::{ExplosionDef, MaterialId, MaterialTable};
 use crate::particles::Particle;
 use crate::rng::Rng;
 use crate::rules;
@@ -84,7 +84,7 @@ pub(crate) struct Hood<'a> {
     /// Explosions requested by igniting cells; the world applies them next tick.
     pub explosions: Vec<(CellPos, ExplosionDef)>,
     /// Gas cells that caught fire (flashed into flame) this tick.
-    pub flashes: Vec<CellPos>,
+    pub flashes: Vec<(CellPos, MaterialId)>,
     /// Where solid cells were destroyed (burned, melted, dissolved); the world
     /// checks those spots for pieces left hanging.
     pub broken: Vec<CellPos>,
@@ -354,8 +354,8 @@ pub struct StepStats {
     /// Explosions requested this tick (burning explosive materials).
     pub explosions: Vec<(CellPos, ExplosionDef)>,
     /// Gas cells that caught fire since the last tick, here and by edits
-    /// (firedamp, methane going up: for what bodies feel of the whoomph).
-    pub flashed: Vec<CellPos>,
+    /// with the original material, even after the flame moves or expires.
+    pub flashed: Vec<(CellPos, MaterialId)>,
     /// Solid cells destroyed by the simulation this tick.
     pub broken: Vec<CellPos>,
     /// Particles the simulation emitted this tick (the world takes them).
@@ -415,7 +415,7 @@ pub struct Strike {
 #[derive(Default)]
 struct JobOutput {
     explosions: Vec<(CellPos, ExplosionDef)>,
-    flashes: Vec<CellPos>,
+    flashes: Vec<(CellPos, MaterialId)>,
     broken: Vec<CellPos>,
     broken_bg: Vec<CellPos>,
     scorched_bg: Vec<CellPos>,

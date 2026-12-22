@@ -74,8 +74,54 @@ struct GasPx {
     depth: u8,
     /// Extra density from material opacity (smoke/thick fumes stay fuller).
     dense: u8,
-    volatile: bool,
+    look: GasLook,
     lower_edge: bool,
+}
+
+#[derive(Clone, Copy)]
+enum GasLook {
+    Other,
+    Firedamp,
+    Methane,
+    FlashFire(u8),
+}
+
+impl GasPx {
+    fn colour(&self, x: i32, y: i32, t: f32, swirl: f32, fog: f32) -> [u8; 4] {
+        let [r, g, b] = self.rgb;
+        let (u, v) = (x as f32, y as f32);
+        match self.look {
+            GasLook::Firedamp => {
+                // Long, thin silver streamers with spaces between them.
+                let strand = (v * 0.57 + 3.1 * swirl + (u * 0.085 + t * 1.1).sin() - t * 0.65).sin();
+                let lace = (0.5 + 0.5 * strand).powi(4) * (0.32 + swirl);
+                let alpha = fog * 0.38 + 12.0 + 91.0 * lace;
+                [r.saturating_sub(20), g.saturating_add((lace * 34.0) as u8), b.saturating_add(34), alpha as u8]
+            }
+            GasLook::Methane => {
+                // Dense oily folds. A breathing amber edge remains visible
+                // on small pockets even when the core is too thin to show.
+                let pulse = 0.5 + 0.5 * (t * 3.4 + u * 0.06).sin();
+                let rim = if self.lower_edge { 0.70 + pulse * 0.30 } else if self.depth == 1 { 0.36 } else { 0.0 };
+                let fleck = relief::grain(x, y - (t * 3.0) as i32) < 4;
+                if fleck && swirl > 0.56 {
+                    return [255, 218, 109, 235];
+                }
+                let k = 0.66 + 0.44 * swirl;
+                [(r as f32 * k + 130.0 * rim) as u8, (g as f32 * k + 68.0 * rim) as u8,
+                 (b as f32 * k + 18.0 * rim) as u8, (fog + 60.0 + rim * 90.0).min(227.0) as u8]
+            }
+            GasLook::FlashFire(life) => {
+                let front = (life as f32 / 6.0).min(1.0);
+                [(r as f32 * front) as u8, (g as f32 * (0.5 + 0.5 * front)) as u8, 255, (40.0 + front * 193.0) as u8]
+            }
+            GasLook::Other => {
+                let glint = swirl > 0.84 && ((x.wrapping_mul(31) ^ y.wrapping_mul(17) ^ (t * 4.0) as i32) & 7) == 0;
+                let boost = if glint { 42 } else { (swirl * 18.0) as u8 };
+                [r.saturating_add(boost), g.saturating_add(boost), b.saturating_add(boost / 2), fog.clamp(14.0, 215.0) as u8]
+            }
+        }
+    }
 }
 
 struct Layer {
@@ -874,7 +920,13 @@ fn rebuild(layer: &mut Layer, cells: &[Cell], mats: &MaterialTable, origin: Cell
                 let near_air3 = !near_air1 && !near_air2 && (air_at(x, y - 3) || air_at(x + 3, y) || air_at(x - 3, y));
                 let depth = if near_air1 { 1 } else if near_air2 { 2 } else if near_air3 { 3 } else { 4 };
                 layer.gas.push(GasPx { x: lx as u8, y: ly as u8, rgb: [rgba[0], rgba[1], rgba[2]], depth, dense: ph.opacity,
-                    volatile: matches!(def.name.as_str(), "methane" | "firedamp"), lower_edge: air_at(x, y - 1) });
+                    look: match def.name.as_str() {
+                        "methane" => GasLook::Methane,
+                        "firedamp" => GasLook::Firedamp,
+                        "wisp_fire" => GasLook::FlashFire(c.life),
+                        _ => GasLook::Other,
+                    },
+                    lower_edge: air_at(x, y - 1) });
                 continue;
             }
             // Flames lick upward: a tongue of a pixel or two above a flame
@@ -972,20 +1024,8 @@ fn compose(layer: &Layer, data: &mut [u8], origin: (i32, i32), sway: &Sway, spri
             _ => (94.0, 148.0),
         };
         let extra = (g.dense as f32 * 2.4).min(78.0);
-        // Give the underside of an ignitable cloud a rolling, lit lip.
-        // Smoke, steam and nonflammable haze keep their soft edges.
-        let crest = if g.volatile && g.lower_edge { 0.35 + 0.65 * swirl } else { 0.0 };
-        let veil = if g.volatile { 24.0 + 52.0 * crest } else { 0.0 };
-        let alpha = (lo_a + (hi_a - lo_a) * swirl + extra * (g.depth as f32 / 4.0) + veil).clamp(14.0, 215.0) as u8;
-        // Bright shimmering Tyndall crest & occasional drifting vapor glint (lit by world light!).
-        let glint = swirl > 0.84 && ((wx.wrapping_mul(31) ^ wy.wrapping_mul(17) ^ (t * 4.0) as i32) & 7) == 0;
-        let boost: u8 = (crest * 28.0) as u8 + if glint { 42 } else { (swirl * 18.0) as u8 };
-        let c = [
-            g.rgb[0].saturating_add(boost),
-            g.rgb[1].saturating_add(boost),
-            g.rgb[2].saturating_add(boost / 2),
-            alpha,
-        ];
+        let fog = lo_a + (hi_a - lo_a) * swirl + extra * (g.depth as f32 / 4.0);
+        let c = g.colour(wx, wy, t, swirl, fog);
         let i = px(g.x as usize, g.y as usize);
         if data[i + 3] == 0 {
             data[i..i + 4].copy_from_slice(&c);

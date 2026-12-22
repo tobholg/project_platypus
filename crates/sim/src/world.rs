@@ -120,7 +120,7 @@ pub struct World {
     /// (bombs, edits, chains, lightning): reported in `StepStats::detonated`.
     blasts: Vec<(CellPos, i32, u8)>,
     /// Gas set alight by edits since the last tick (`StepStats::flashed`).
-    flashes: Vec<CellPos>,
+    flashes: Vec<(CellPos, MaterialId)>,
     /// Wand lightning since the last step: `StepStats::zaps`.
     zaps: Vec<Zap>,
     /// Tiles where the simulation destroyed solids, awaiting a fragment check.
@@ -1581,6 +1581,16 @@ impl World {
         }
     }
 
+    /// A wick touches gas in the foreground. Never light a wall behind
+    /// it or leave ordinary fire in a cell vacated by the gas.
+    pub fn ignite_gas(&mut self, p: CellPos) {
+        let Some(c) = self.get(p) else { return };
+        let ph = *self.materials.phys(c.material);
+        if ph.kind == Kind::Gas && ph.flammability > 0 {
+            self.ignite_cell(p, &ph, &mut self.rng_for(0xF14E, p));
+        }
+    }
+
     /// Edit-side ignition, same rules as the stepper's: gases flash into
     /// flame, everything else starts burning in place; explosives may go off.
     fn ignite_cell(&mut self, p: CellPos, ph: &MatPhys, rng: &mut Rng) {
@@ -1593,9 +1603,9 @@ impl World {
         }
         if matches!(ph.kind, Kind::Gas | Kind::Fire) {
             if ph.kind == Kind::Gas {
-                self.flashes.push(p);
+                self.flashes.push((p, c.material));
             }
-            let flame = self.materials.spawn(self.materials.fire(), rng);
+            let flame = self.materials.spawn(self.materials.flame_for(ph), rng);
             self.set(p, flame);
         } else if c.flags & flags::BURNING == 0 {
             c.flags |= flags::BURNING;
@@ -2771,7 +2781,8 @@ impl World {
         if self.wrap.is_some() {
             let near = |p: &mut CellPos| p.x = self.near(p.x);
             stats.explosions.iter_mut().for_each(|(p, _)| near(p));
-            stats.flashed.iter_mut().chain(&mut stats.broken).chain(&mut stats.broken_bg).for_each(near);
+            stats.flashed.iter_mut().for_each(|(p, _)| near(p));
+            stats.broken.iter_mut().chain(&mut stats.broken_bg).for_each(near);
             stats.gone_bg.iter_mut().for_each(|(p, _)| near(p));
             stats.particles.iter_mut().for_each(|p| p.pos[0] = self.near_f(p.pos[0]));
         }

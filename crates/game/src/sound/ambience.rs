@@ -87,7 +87,7 @@ pub struct Heard {
     pub manor_wood: f32,
     /// Nearby outdoor foliage/plants (woodland birds & crickets).
     pub foliage: f32,
-    /// Proximity to underground flammable firedamp gas pockets (functional hiss!).
+    /// Methane warning, from the same exposed edge the lamp detects.
     pub gas: f32,
     pub gas_at: Vec2,
     /// Proximity to glowing underground crystal formations.
@@ -136,7 +136,7 @@ fn start(mut commands: Commands, bank: Res<SoundBank>, mut seen: Local<u32>, bed
 }
 
 /// Sample the world around the camera.
-fn listen(time: Res<Time<Real>>, sim: Res<SimWorld>, day: Option<Res<crate::light::Daylight>>, cam: Query<&GlobalTransform, With<MainCamera>>, mut heard: ResMut<Heard>) {
+fn listen(time: Res<Time<Real>>, sim: Res<SimWorld>, methane: Res<crate::hazards::Methane>, day: Option<Res<crate::light::Daylight>>, cam: Query<&GlobalTransform, With<MainCamera>>, mut heard: ResMut<Heard>) {
     heard.since += time.delta_secs();
     if heard.since < EVERY {
         return;
@@ -147,7 +147,7 @@ fn listen(time: Res<Time<Real>>, sim: Res<SimWorld>, day: Option<Res<crate::ligh
     let mats = world.materials();
     let tick = world.tick() as u8;
     let (mut fire, mut fire_at, mut lava, mut water) = (0.0f32, Vec2::ZERO, 0.0f32, 0.0f32);
-    let (mut gas, mut gas_at, mut crystal, mut crystal_at) = (0.0f32, Vec2::ZERO, 0.0f32, Vec2::ZERO);
+    let (mut crystal, mut crystal_at) = (0.0f32, Vec2::ZERO);
     let (mut wood, mut foliage) = (0.0f32, 0.0f32);
     // (Every other cell each way: a quarter of them, counted four times.)
     let (rx, ry) = (REACH as i32, (REACH * 0.7) as i32);
@@ -172,9 +172,6 @@ fn listen(time: Res<Time<Real>>, sim: Res<SimWorld>, day: Option<Res<crate::ligh
                 lava += w;
             } else if ph.kind == Kind::Liquid && tick.wrapping_sub(cell.clock) < 4 {
                 water += w;
-            } else if ph.kind == Kind::Gas && (matches!(mname, "firedamp" | "methane") || mname.contains("gas")) {
-                gas += w;
-                gas_at += Vec2::new(x as f32, y as f32) * w;
             } else if mname.contains("crystal") {
                 crystal += w;
                 crystal_at += Vec2::new(x as f32, y as f32) * w;
@@ -243,8 +240,8 @@ fn listen(time: Res<Time<Real>>, sim: Res<SimWorld>, day: Option<Res<crate::ligh
     heard.site = in_site;
     heard.manor_wood = sat(wood, 260.0);
     heard.foliage = sat(foliage, 220.0);
-    heard.gas = sat(gas, 65.0);
-    heard.gas_at = if gas > 0.0 { gas_at / gas } else { Vec2::ZERO };
+    heard.gas = methane.near;
+    heard.gas_at = methane.at - c;
     heard.crystal = sat(crystal, 85.0).max(crystal_zone * covered);
     heard.crystal_at = if crystal > 0.0 { crystal_at / crystal } else { Vec2::ZERO };
     heard.day = day.map_or(1.0, |d| {

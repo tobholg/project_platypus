@@ -281,9 +281,11 @@
         "lava_bed": (make: Lava(glops: 1.2), loops: 14, volume: 0.8),
         // Rocket boots firing (faded in while they fire, out when they stop).
         "rocket_bed": (make: Thrust(roar: 0.8, hiss: 1.2, flutter: 28), loops: 6, volume: 0.6),
-        // Immersion beds: nocturnal grass crickets, underground firedamp gas hiss,
+        // Immersion beds: nocturnal grass crickets, underground methane hiss,
         // and delicate underground crystal resonance.
         "crickets_bed": (make: Nature(kind: "crickets_bed"), loops: 16, reverb: 0.22, room: 2.0, volume: 0.24),
+        "gas_snap": (make: Fizz(pop: 0.9, hiss: 0.32, length: 0.11, bubbles: 3), variants: 4, pitch: 0.12, volume: 0.55),
+        "wisp_fire": (make: Whoosh(from: 260, to: 1450, length: 0.62, q: 0.85), variants: 3, pitch: 0.09, reverb: 0.28, room: 2.4, volume: 0.65),
         "gas_hiss_bed": (make: Nature(kind: "gas_hiss_bed"), loops: 12, reverb: 0.30, room: 2.8, volume: 0.42),
         "crystal_hum_bed": (make: Nature(kind: "crystal_hum_bed"), loops: 16, reverb: 0.48, room: 3.6, volume: 0.30),
 

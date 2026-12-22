@@ -144,7 +144,10 @@ pub struct MaterialDef {
     /// always condensed would drip back onto hot rock and cycle forever.
     #[serde(default = "always")]
     pub decays_into_chance: u8,
-    /// What is left when it has burned out (default: nothing).
+    /// Flash fire. Passes ignition to flammable gases only.
+    #[serde(default)]
+    pub ignites_gas: bool,
+    /// Residue of a solid, or the flame a gas becomes on ignition (default fire).
     #[serde(default)]
     pub burns_into: Option<String>,
     /// Chance /256 that `burns_into` is left rather than nothing (ash from wood).
@@ -477,7 +480,8 @@ pub struct MatPhys {
     pub soaks: u8,
     /// (`MaterialDef::bouncy`.)
     pub bouncy: u8,
-    /// Left behind after burning out (`AIR` = nothing).
+    pub ignites_gas: bool,
+    /// Residue or custom gas flame. AIR selects the default.
     pub burns_into: MaterialId,
     pub burns_into_chance: u8,
     /// Burn duration in steps of 4 ticks.
@@ -786,7 +790,8 @@ impl MaterialTable {
                 ignites_at: d.ignites_at.unwrap_or(i16::MAX),
                 explodes: d.explodes,
                 climate_sensitive,
-                interacts: d.hot || eats.is_some(),
+                ignites_gas: d.ignites_gas,
+                interacts: d.hot || d.ignites_gas || eats.is_some(),
                 eats,
                 inert: d.inert,
                 fortified: d.fortified,
@@ -896,7 +901,12 @@ impl MaterialTable {
         &self.phys[id.0 as usize]
     }
 
-    /// The flame material: what gases turn into when lit, and what burning
+    /// Both edit-side and simulated ignition must produce the same flame.
+    pub(crate) fn flame_for(&self, p: &MatPhys) -> MaterialId {
+        if p.kind == Kind::Gas && p.burns_into != MaterialId::AIR { p.burns_into } else { self.fire }
+    }
+
+    /// The default flame material: what gases turn into when lit, and what burning
     /// things put out into the air around them.
     #[inline]
     pub fn fire(&self) -> MaterialId {
