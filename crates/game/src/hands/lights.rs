@@ -108,7 +108,7 @@ impl Plugin for LightsPlugin {
         app.add_message::<LightOut>()
             .init_resource::<PendingLights>()
             .add_systems(Update, (toss, out, pick_up, put_back).chain())
-            .add_systems(FixedUpdate, fly.after(crate::world::TickSet::Bodies).before(crate::world::TickSet::Cells));
+            .add_systems(FixedUpdate, (fly, landing::fall).after(crate::world::TickSet::Bodies).before(crate::world::TickSet::Cells));
     }
 }
 
@@ -149,6 +149,7 @@ fn place(commands: &mut Commands, settings: &LightSettings, art: &crate::light::
             let (sprite, tip) = art.look(Carry::Torch, dir.to_angle().to_degrees()).expect("torch atlas");
             commands.spawn((
                 Name::new("Fallen torch"),
+                landing::Loose::new(&art.torch, dir),
                 placed,
                 crate::light::PlantedTorch,
                 crate::light::torch::torch_fire(settings),

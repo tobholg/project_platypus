@@ -106,6 +106,65 @@ pub fn fit(grid: &impl Grid, art: &Turned, feet: Vec2, start: f32) -> Landing {
     rest
 }
 
+/// A thrown torch stays loose after settling. Cache its lower edge so a
+/// mined floor or a blast can drop it without waking every torch every tick.
+#[derive(Component)]
+pub struct Loose {
+    underside: Vec<IVec2>,
+    speed: f32,
+}
+
+impl Loose {
+    pub fn new(art: &Turned, dir: Vec2) -> Self {
+        let mut underside: Vec<IVec2> = Vec::new();
+        for cell in art.cells(dir.to_angle().to_degrees() - 90.0, 1.0) {
+            let p = cell.as_ivec2();
+            if let Some(bottom) = underside.iter_mut().find(|b| b.x == p.x) {
+                bottom.y = bottom.y.min(p.y);
+            } else {
+                underside.push(p);
+            }
+        }
+        Self { underside, speed: 0.0 }
+    }
+
+    /// Sweep every row as the grip descends. Stop on the first contact,
+    /// including a one-way platform. Keep the existing flame or snuffed state.
+    fn descend(&mut self, grid: &impl Grid, grip: Vec2, gravity: f32) -> f32 {
+        let x = grip.x.floor() as i32;
+        let speed = (self.speed + gravity * super::DT).min(600.0);
+        let dy = speed * super::DT;
+        let bottom = (grip.y - dy).floor() as i32;
+        let top = grip.y.floor() as i32;
+        for y in (bottom.min(top - 1)..top).rev() {
+            if self.underside.iter().any(|p| matches!(grid.occupancy(x + p.x, y + p.y), Occupancy::Solid | Occupancy::Platform)) {
+                self.speed = 0.0;
+                return (grip.y - (y as f32 + 1.5)).max(0.0);
+            }
+        }
+        self.speed = speed;
+        dy
+    }
+}
+
+pub fn fall(sim: Res<crate::world::SimWorld>, mut loose: Query<(Entity, &mut Loose, &mut super::PlacedLight, &mut Transform)>) {
+    let grid = crate::creatures::WorldGrid(&sim.world);
+    for (e, mut torch, mut placed, mut tf) in &mut loose {
+        if torch.speed == 0.0 && !(sim.world.tick().wrapping_add(e.to_bits())).is_multiple_of(6) {
+            continue;
+        }
+        let at = placed.at;
+        if !sim.world.is_loaded(platypus_sim::CellPos::from_world(at.x, at.y).chunk()) {
+            continue;
+        }
+        let dy = torch.descend(&grid, at, crate::props::GRAVITY * sim.world.gravity(at.y));
+        if dy > 0.0 {
+            placed.at.y -= dy;
+            tf.translation.y -= dy;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -130,6 +189,19 @@ mod tests {
                 Occupancy::Empty
             }
         }
+    }
+
+    #[test]
+    fn losing_support_drops_the_torch_without_skipping_a_thin_platform() {
+        let grid = Terrain { slope: 0, wall: 100, platform: true };
+        let mut torch = Loose { underside: vec![IVec2::new(-4, -1), IVec2::new(5, -3)], speed: 0.0 };
+        let mut grip = Vec2::new(0.5, 83.5);
+        for _ in 0..60 {
+            grip.y -= torch.descend(&grid, grip, crate::props::GRAVITY);
+        }
+        assert_eq!(grip.y.floor(), 3.0);
+        assert_eq!(torch.speed, 0.0);
+        assert_eq!(torch.descend(&grid, grip, crate::props::GRAVITY), 0.0);
     }
 
     #[test]
