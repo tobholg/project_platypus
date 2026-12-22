@@ -714,7 +714,14 @@ fn fire(
                 let held = beams.held(f.caster, tip, tick, players.contains(f.caster));
                 let (age, focus) = held;
                 let lands = length(&path) < range - 1.0 || hit.is_some();
+                let beam_sfx = match cast.harm {
+                    crate::creatures::Harm::Fire => "beam_fire",
+                    crate::creatures::Harm::Frost => "beam_frost",
+                    _ => "beam_radiant",
+                };
                 if age < beam::WINDUP {
+                    let k = (age / beam::WINDUP).clamp(0.0, 1.0);
+                    sounds.write(crate::sound::PlaySound::at(beam_sfx, f.from).volume(0.32 + 0.3 * k).pitch(0.76 + 0.16 * k));
                     beams.add(&cast, f.caster, path, width, tick, held, false);
                     for _ in 0..3 {
                         let out = Vec2::from_angle(unit() * std::f32::consts::TAU) * (7.0 + 9.0 * unit());
@@ -722,6 +729,7 @@ fn fire(
                     }
                     continue;
                 }
+                sounds.write(crate::sound::PlaySound::at(beam_sfx, f.from.lerp(tip, 0.35)).volume(0.62 + 0.35 * focus).pitch(0.94 + 0.28 * focus));
                 let strong = (focus > 0.0).then(|| beam::focused(&cast, focus));
                 let carried = strong.as_ref().unwrap_or(&cast);
                 // A fire ray lights the trees it passes in front of.

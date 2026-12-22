@@ -2311,6 +2311,70 @@ fn spell_cast(element: &str, length: f32, sr: f32, rng: &mut Rng) -> Buf {
                 }
             }
         }
+        "beam_radiant" => {
+            // Seamless crossfading Hann-windowed grain for the Radiant Staff's
+            // Vaporiser cutting beam: warm saturated plasma-light hum + sizzling
+            // incandescent white-heat sear.
+            let mut f_sizzle = Filter::new(Pass::Band, 1.5, sr);
+            let mut f_body = Filter::new(Pass::Low, 1.1, sr);
+            let f0 = rng.range(112.0, 120.0);
+            let mut ph1 = rng.unit() * TAU;
+            let mut ph2 = rng.unit() * TAU;
+            let mut ph3 = rng.unit() * TAU;
+            let mut ph_flut = rng.unit() * TAU;
+            for i in 0..n {
+                let t = i as f32 / sr;
+                let u = (t / length).clamp(0.0, 1.0);
+                let win = (PI * u).sin().powf(1.2);
+                let x = rng.noise();
+                ph_flut += TAU * 26.0 / sr;
+                let flut = 1.0 + 0.08 * ph_flut.sin();
+                ph1 += TAU * f0 / sr;
+                ph2 += TAU * (f0 * 2.0) / sr;
+                ph3 += TAU * (f0 * 3.005) / sr;
+                let hum = f_body.tick(((ph1.sin() * 0.55 + ph2.sin() * 0.35 + ph3.sin() * 0.22) * 1.6).tanh(), 1400.0) * 0.55 * flut;
+                let sizzle = f_sizzle.tick(x, 3400.0 + 900.0 * ph_flut.sin()) * 0.85;
+                let crack = if rng.unit() < 0.015 { rng.noise() * 0.65 } else { 0.0 };
+                let out = ((hum + sizzle * 0.55 + crack * 0.35) * 1.1).tanh() * win * 0.72;
+                b.add(i, out, ph_flut.cos() * 0.14);
+            }
+        }
+        "beam_fire" => {
+            // Seamless crossfading grain for Blaze Staff's Fire Ray: focused
+            // roaring solar-torch jet + warm thermal rumble + ember crackles.
+            let mut f_jet = Filter::new(Pass::Band, 0.95, sr);
+            let mut f_low = Filter::new(Pass::Low, 0.85, sr);
+            let mut f_sp = Filter::new(Pass::Band, 2.6, sr);
+            for i in 0..n {
+                let t = i as f32 / sr;
+                let u = (t / length).clamp(0.0, 1.0);
+                let win = (PI * u).sin().powf(1.2);
+                let x = rng.noise();
+                let jet = f_jet.tick(x, 780.0 + 420.0 * (TAU * 7.0 * t).sin()) * 1.2;
+                let rumble = f_low.tick(x, 180.0) * 0.9;
+                let sp = if rng.unit() < 0.022 { f_sp.tick(rng.noise(), rng.range(2600.0, 5200.0)) * 1.1 } else { 0.0 };
+                b.add(i, ((jet + rumble + sp) * 0.85).tanh() * win * 0.76, rng.noise() * 0.12);
+            }
+        }
+        "beam_frost" => {
+            // Seamless crossfading grain for Frost Staff's Frost Ray: biting
+            // sub-zero crystalline wind + singing ice-prism shimmer.
+            let mut f_wind = Filter::new(Pass::Band, 1.6, sr);
+            let f1 = rng.range(1620.0, 1740.0);
+            let mut ph1 = rng.unit() * TAU;
+            let mut ph2 = rng.unit() * TAU;
+            for i in 0..n {
+                let t = i as f32 / sr;
+                let u = (t / length).clamp(0.0, 1.0);
+                let win = (PI * u).sin().powf(1.2);
+                let x = rng.noise();
+                let wind = f_wind.tick(x, 2200.0 + 650.0 * (TAU * 5.0 * t).sin()) * 1.05;
+                ph1 += TAU * f1 / sr;
+                ph2 += TAU * (f1 * 1.498) / sr;
+                let chime = (ph1.sin() * 0.35 + ph2.sin() * 0.22) * 0.42;
+                b.add(i, (wind * 0.65 + chime) * win * 0.72, (TAU * 3.0 * t).sin() * 0.22);
+            }
+        }
         "radiant" => {
             // Punchy dark-fantasy light-lance discharge (Elden Ring Glintstone /
             // Hollow Knight Soul Spirit feel): tight sub-kinetic kick + saturated
