@@ -44,7 +44,7 @@ impl Plugin for BackdropPlugin {
             .insert_resource(Backdrops::new())
             .insert_resource(UndergroundBackdrop::new())
             .add_systems(Startup, (sky_setup, gradient_setup, void_setup, picture_setup))
-            .add_systems(PostUpdate, (tiles, place, underground_backdrop, gradient, void, sky, picture).chain().after(crate::camera::follow).before(bevy::transform::TransformSystems::Propagate));
+            .add_systems(PostUpdate, (tiles, place, underground_backdrop, gradient, void, sky.after(crate::light::LightUpdated), picture).chain().after(crate::camera::follow).before(bevy::transform::TransformSystems::Propagate));
     }
 }
 
@@ -1562,18 +1562,21 @@ fn sky(
     let (tf, loader) = *cam;
     let c = tf.translation.truncate();
     let half = loader.half_extent;
-    if let Ok((mut stf, mut s)) = sprites.get_mut(sky.sprite) {
-        stf.translation = Vec3::new(c.x, c.y, Z_SKY);
-        s.custom_size = Some(half * 2.0);
-    }
-    // (Redrawn 20 times a second: twinkling doesn't need more.)
+    let size = sky.size;
+    let extent = half * 2.0;
+    let pixel = extent / size.as_vec2();
+    let Ok((mut stf, mut sprite)) = sprites.get_mut(sky.sprite) else { return };
+    // Keep cached cutouts fixed to the masonry. Refresh after a sky pixel
+    // of camera motion or a zoom change, otherwise twinkle at 20 Hz.
     sky.since += time.delta_secs();
-    if sky.since < 0.05 {
+    let movement = (stf.translation.truncate() - c).abs();
+    if sky.since < 0.05 && sprite.custom_size == Some(extent) && movement.cmplt(pixel).all() {
         return;
     }
+    stf.translation = c.extend(Z_SKY);
+    sprite.custom_size = Some(extent);
     sky.since = 0.0;
     let t = time.elapsed_secs();
-    let size = sky.size;
     let Some(mut image) = images.get_mut(&sky.image) else { return };
     let Some(data) = image.data.as_mut() else { return };
     data.fill(0);
@@ -1593,8 +1596,15 @@ fn sky(
         if ix < 0 || iy < 0 || ix >= size.x as i64 || iy >= size.y as i64 || a <= 0.0 {
             return;
         }
+        // This sprite draws above the light pass. Even a wall-free opening
+        // can be out of sight. Mask each destination pixel, including all
+        // four samples of a coarse halo block, before dithering the alpha.
+        let at = origin + Vec2::new(ix as f32 + 0.5, size.y as f32 - iy as f32 - 0.5) * pixel;
+        let a = a.min(1.0) * shroud.sky_visibility(at);
+        if a <= 0.0 || !open(at) {
+            return;
+        }
         let i = ((iy as u32 * size.x + ix as u32) * 4) as usize;
-        let a = a.min(1.0);
         let under = data[i + 3] as f32 / 255.0;
         let out = a + under * (1.0 - a);
         for (k, v) in rgb.iter().enumerate() {
@@ -1620,7 +1630,6 @@ fn sky(
         let over = 1.0 - crate::sky::space_at(&sim, c.y);
         let cloud = |x: f32| world.weather().map_or(0.0, |w| ((w.overcast(x as i32 - 4, x as i32 + 4) - 0.2) / 0.4).clamp(0.0, 1.0)) * over;
         let cover = bd.cover(c);
-        let sky_open = |p: Vec2| open(p) && !cover.covers(p);
         // A disc crossing the sky, the sun by day, the moon by night.
         let (at, is_sun) = disc_at(d.time, half);
         let (dx, dy) = (at.x, at.y);
@@ -1628,7 +1637,7 @@ fn sky(
         let arc = (std::f32::consts::PI * phase).sin();
         // (An image pixel's size on each axis: not square unless the window
         // is 16:9.)
-        let (pw, ph) = (vw / size.x as f32, vh / size.y as f32);
+        let (pw, ph) = (pixel.x, pixel.y);
         let low = 1.0 - arc;
         // The moon's disc (stars behind it hidden) and how lit it is.
         let mp = d.moon_phase();
@@ -1645,7 +1654,7 @@ fn sky(
                 }
                 let washed = if is_sun { 1.0 } else { 1.0 - 0.8 * lit_share * (-(r / 30.0).powi(2)).exp() };
                 let p = origin + Vec2::new(sx, sy);
-                if !sky_open(p) {
+                if cover.covers(p) {
                     continue;
                 }
                 let twinkle = 0.65 + 0.35 * (t * s.rate + s.phase).sin() * (t * s.rate * 0.37 + s.phase * 2.0).sin();
@@ -1656,21 +1665,21 @@ fn sky(
         // Over the image's pixels, each shaded by where its centre is from
         // the disc's (not snapped to a pixel: it glides, its edges
         // anti-aliased); a wide glow in blocks of 2 × 2 (on even pixels),
-        // the openness and the cloud looked up once a block but each pixel
+        // the distant cover and clouds looked up once a block but each pixel
         // its own shade.
         let (ci, cj) = ((dx / pw).floor() as i32, (dy / ph).floor() as i32);
         let each = |reach: f32, coarse: bool, f: &dyn Fn(f32, f32, f32) -> Option<([f32; 3], f32)>, put: &mut dyn FnMut(f32, f32, [f32; 3], f32)| {
             let (nx, ny) = ((reach / pw) as i32 + 2, (reach / ph) as i32 + 2);
             let by = if coarse { 2 } else { 1 };
             let even = |v: i32| if coarse { v.div_euclid(2) * 2 } else { v };
-            for j in (even(cj - ny)..=cj + ny).step_by(by) {
-                for i in (even(ci - nx)..=ci + nx).step_by(by) {
+            for j in (even(cj - ny).max(0)..=(cj + ny).min(size.y as i32 - 1)).step_by(by) {
+                for i in (even(ci - nx).max(0)..=(ci + nx).min(size.x as i32 - 1)).step_by(by) {
                     let (x, y) = ((i as f32 + 0.5) * pw, (j as f32 + 0.5) * ph);
                     if Vec2::new(x - dx, y - dy).length() > reach + 2.0 * pw.max(ph) {
                         continue;
                     }
                     let p = origin + Vec2::new(x, y);
-                    if !sky_open(p) {
+                    if cover.covers(p) {
                         continue;
                     }
                     let dim = fade * (1.0 - 0.8 * cloud(p.x));
@@ -1736,8 +1745,7 @@ fn sky(
             }
         }
     }
-    // This sprite is above the light pass. Mask airborne spores and
-    // glints ourselves. All volcanic light lives in the scenery below it.
+    // Airborne spores and glints. Volcanic light lives in the scenery below.
     let deep = 1.0 - surface;
     if deep > 0.01 {
         // Use the actual scenery mix. A lake can overlap a fungal zone,
@@ -1759,11 +1767,8 @@ fn sky(
                     }
                     let r = |k: u64| ((h >> (k * 10)) % 1024) as f32 / 1024.0;
                     let at = Vec2::new((bx as f32 + r(1)) * TWINKLE_CELL, (by as f32 + r(2)) * TWINKLE_CELL) + shift;
-                    if !open(at) {
-                        continue;
-                    }
                     let beat = (t * (0.15 + 0.35 * r(3)) + r(4) * std::f32::consts::TAU).sin();
-                    let a = (0.2 + 0.8 * (beat * 0.5 + 0.5).powi(2)) * (0.12 + 0.24 * r(5).powi(2)) * deep * weight * shroud.at(at);
+                    let a = (0.2 + 0.8 * (beat * 0.5 + 0.5).powi(2)) * (0.12 + 0.24 * r(5).powi(2)) * deep * weight;
                     put(at.x - origin.x, at.y - origin.y, tint.map(|v| v * 0.65 + 0.1), a);
                 }
             }

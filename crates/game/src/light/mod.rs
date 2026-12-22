@@ -46,6 +46,10 @@ use grid::{LightGrid, Params, Rgb};
 
 pub struct LightPlugin;
 
+/// Overlays that mask their own light should read the shroud shown this frame.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct LightUpdated;
+
 /// Over everything in the world (creatures included); under the HUD.
 const Z_LIGHT: f32 = 15.0;
 const Z_GLOW: f32 = 15.5;
@@ -414,13 +418,26 @@ impl VisibilityShroud {
     }
 
     pub fn at(&self, pos: Vec2) -> f32 {
-        if !self.enabled || self.texel <= 0 || self.w == 0 || self.h == 0 {
+        self.sample(pos, 1.0)
+    }
+
+    /// A sky pixel above the lighting pass needs positive visibility, even
+    /// while the light grid catches up after a teleport or zoom change.
+    pub(crate) fn sky_visibility(&self, pos: Vec2) -> f32 {
+        self.sample(pos, 0.0)
+    }
+
+    fn sample(&self, pos: Vec2, outside: f32) -> f32 {
+        if !self.enabled {
             return 1.0;
+        }
+        if self.texel <= 0 {
+            return outside;
         }
         let tx = ((pos.x - self.origin.x as f32) / self.texel as f32).floor() as i32;
         let ty = ((pos.y - self.origin.y as f32) / self.texel as f32).floor() as i32;
         if tx < 0 || ty < 0 || tx as usize >= self.w || ty as usize >= self.h {
-            return 1.0;
+            return outside;
         }
         self.vis[ty as usize * self.w + tx as usize]
     }
@@ -486,7 +503,7 @@ impl Plugin for LightPlugin {
             .add_systems(Startup, torch::load_off_hand)
             .add_systems(
                 PostUpdate,
-                (update_daylight, compute_light).chain().after(crate::camera::follow).before(TransformSystems::Propagate),
+                (update_daylight, compute_light.in_set(LightUpdated)).chain().after(crate::camera::follow).before(TransformSystems::Propagate),
             );
     }
 }
@@ -1528,7 +1545,26 @@ impl Material2d for LightAdd {
 
 #[cfg(test)]
 mod tests {
-    use super::sky_at;
+    use super::{VisibilityShroud, Vec2, sky_at};
+
+    #[test]
+    fn sky_needs_visible_cells_even_when_the_light_grid_moves() {
+        let mut shroud = VisibilityShroud { enabled: true, ..Default::default() };
+        assert_eq!(shroud.sky_visibility(Vec2::ZERO), 0.0);
+        shroud.texel = 2;
+        shroud.w = 2;
+        shroud.h = 2;
+        shroud.vis = vec![0.0, 0.25, 1.0, 0.0];
+        assert_eq!(shroud.sky_visibility(Vec2::new(1.5, 0.5)), 0.0);
+        assert_eq!(shroud.sky_visibility(Vec2::new(2.5, 0.5)), 0.25);
+        assert_eq!(shroud.sky_visibility(Vec2::new(0.5, 2.5)), 1.0);
+        for p in [Vec2::new(-0.1, 1.0), Vec2::new(1.0, 4.0)] {
+            assert_eq!(shroud.sky_visibility(p), 0.0);
+            assert_eq!(shroud.at(p), 1.0);
+        }
+        shroud.enabled = false;
+        assert_eq!(shroud.sky_visibility(Vec2::ZERO), 1.0);
+    }
 
     #[test]
     fn day_is_bright_night_is_dark_blue_dusk_is_golden() {
