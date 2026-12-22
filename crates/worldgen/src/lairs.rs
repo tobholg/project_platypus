@@ -120,7 +120,10 @@ pub fn place(plan: &WorldPlan, caves: &Caves, defs: &[LairDef]) -> Vec<Option<u1
             // (Not in a pool's chamber, nor one the caverns' water floods to
             // its middle: no nest or roost under water.)
             // (Nor in one a ruin's built through: its halls, its cistern.)
-            let built = [-0.5, 0.0, 0.5].iter().any(|f| plan.structures.glyph_at((c.x + c.rx * f) as i32, c.y as i32).is_some());
+            let built = [-0.5, 0.0, 0.5].iter().any(|f| {
+                let (x, y) = ((c.x + c.rx * f) as i32, c.y as i32);
+                plan.structures.glyph_at(x, y).is_some() || plan.sites.cell_at(x, y).is_some()
+            });
             if c.pool.is_some() || built || plan.flooded(c.x as i32, c.y as i32) {
                 return None;
             }

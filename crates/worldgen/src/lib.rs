@@ -3201,7 +3201,8 @@ mod tests {
         // A tree's trunk continues into the ground behind the surface.
         let t = g.plan.forest.near(12_000, 18_000)[0];
         let root = g.background_at(t.x, t.base - 2, &g.plan.forest.near(t.x, t.x)).0;
-        assert_eq!(root, m.expect_id("wood"));
+        let trunk = if t.species == flora::Species::Birch { "birch_wood" } else { "wood" };
+        assert_eq!(root, m.expect_id(trunk));
         assert_ne!(g.material_at(t.x, t.base - 2), MaterialId::AIR, "the root is behind solid ground");
     }
 
