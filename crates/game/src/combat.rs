@@ -263,6 +263,13 @@ fn one() -> f32 {
     1.0
 }
 
+/// Enemy melee telegraph tuning: ensures every non-player weapon strike has a
+/// readable raise + poised apex (~380 ms opening, ~300 ms combo follow-up)
+/// with a steel glint right before release so parrying & dodging feel skill-based.
+const ENEMY_WINDUP_SCALE: f32 = 1.45;
+const ENEMY_WINDUP_MIN_FIRST: f32 = 0.38;
+const ENEMY_WINDUP_MIN_COMBO: f32 = 0.30;
+
 impl MoveDef {
     fn length(&self) -> f32 {
         self.windup + self.active + self.recovery
@@ -283,10 +290,49 @@ impl MoveDef {
         }
     }
 
+    /// Enemy melee anticipation curve: raises briskly past `from` into an
+    /// over-cocked poise (first 62% of windup), holds poised with a subtle
+    /// tension quiver (final 38% — parry/dodge tell), then snaps through `active`.
+    fn pose_enemy(&self, t: f32, start: f32) -> (f32, f32) {
+        let ease = |x: f32| x * x * (3.0 - 2.0 * x);
+        let dir_sign = if (self.from - self.to).abs() > 2.0 { (self.from - self.to).signum() } else { 0.0 };
+        let cock = self.from + dir_sign * 18.0;
+        if t < self.windup {
+            let u = (t / self.windup.max(1e-3)).clamp(0.0, 1.0);
+            if u < 0.62 {
+                let k = ease(u / 0.62);
+                (start + (cock - start) * k, -2.8 * k)
+            } else {
+                let hold = (u - 0.62) / 0.38;
+                let quiver = (t * 54.0).sin() * 1.4;
+                (cock + quiver, -2.8 - 0.7 * hold)
+            }
+        } else if t < self.windup + self.active {
+            let k = (t - self.windup) / self.active.max(1e-3);
+            (cock + (self.to - cock) * ease(k), self.thrust * (k * std::f32::consts::PI).sin())
+        } else {
+            (self.to, 0.0)
+        }
+    }
+
     fn active_at(&self, t: f32) -> bool {
         t >= self.windup && t < self.windup + self.active
     }
 }
+
+/// Crisp steel-edge glint flashed on an enemy's cocked weapon right before strike.
+static MELEE_GLINT: std::sync::LazyLock<crate::magic::runes::Emitter> = std::sync::LazyLock::new(|| crate::magic::runes::Emitter {
+    count: 6.0,
+    life: (0.10, 0.22),
+    colors: vec![(255, 250, 224), (255, 220, 140)],
+    speed: 48.0,
+    spread: 3.14,
+    gravity: 0.0,
+    drag: 4.5,
+    size: 1.15,
+    jitter: 0.0,
+    glow: true,
+});
 
 /// A weapon's picture at every angle (squares with the grip in the middle
 /// pixel), and the atlas they're drawn from.
@@ -928,6 +974,10 @@ pub struct Swing {
     lunged: bool,
     /// Its whoosh heard (as the blade starts to move).
     whooshed: bool,
+    /// Enemy telegraph glint fired at the poised apex of windup.
+    glinted: bool,
+    /// 0..1 progress through windup (1.0 once active/recovery).
+    windup_frac: f32,
     /// A down-strike (struck downward in the air): what it hits (a
     /// creature, a hostile spell, a hazard: lava, fire, acid, web) bounces
     /// the swinger up, once a strike (a plunge: again after `rebound`).
@@ -1176,6 +1226,8 @@ fn start_swings(
             splashed: false,
             lunged: false,
             whooshed: false,
+            glinted: false,
+            windup_frac: 0.0,
             down,
             up,
             bounced: false,
@@ -1357,6 +1409,11 @@ fn swing(
             mv.recovery = mv.recovery.min(DOWN_BACK);
             mv.thrust += DOWN_REACH;
         }
+        let is_enemy = team != Some(&Team::Player);
+        if is_enemy {
+            let floor = if s.mv == 0 { ENEMY_WINDUP_MIN_FIRST } else { ENEMY_WINDUP_MIN_COMBO };
+            mv.windup = (mv.windup * ENEMY_WINDUP_SCALE).max(floor);
+        }
         s.t += DT * stats.mult(crate::gear::Stat::AttackSpeed) * crate::magic::field::share(slowed);
         s.rebound -= DT;
         let grounded = k.loco.grounded();
@@ -1412,6 +1469,8 @@ fn swing(
                 s.clanged = false;
                 s.lunged = false;
                 s.whooshed = false;
+                s.glinted = false;
+                s.windup_frac = 0.0;
                 s.bounced = false;
                 s.dived = 0.0;
                 s.from_y = None;
@@ -1433,7 +1492,8 @@ fn swing(
                 sounds.write(crate::sound::PlaySound::at("slam", k.body.pos - Vec2::Y * k.body.half.y));
             }
         }
-        let (rel, thrust) = mv.pose(s.t, s.start);
+        let (rel, thrust) = if is_enemy { mv.pose_enemy(s.t, s.start) } else { mv.pose(s.t, s.start) };
+        s.windup_frac = if mv.windup > 1e-4 { (s.t / mv.windup).clamp(0.0, 1.0) } else { 1.0 };
         // (A plunge holds its thrust all the way down.)
         let thrust = if plunge && s.t >= mv.windup { mv.thrust } else { thrust };
         // (An up strike's blade raised clear over the head.)
@@ -1446,6 +1506,18 @@ fn swing(
         // The arm follows the blade.
         let hand_at = hand.and_then(|h| h.at).unwrap_or(k.body.pos);
         commands.entity(me).insert(Aiming { at: hand_at + dir(angle) * 45.0, left: 0.1 });
+        // Enemy melee poise glint right as the weapon reaches its raised apex (~145 ms before strike).
+        if is_enemy && !s.glinted && s.windup_frac >= 0.62 && s.t < mv.windup {
+            s.glinted = true;
+            let glint_at = hand_at + dir(angle) * 14.0;
+            sparks.emit(&MELEE_GLINT, MELEE_GLINT.count as usize, glint_at, dir(angle), Vec2::ZERO);
+            let is_blade = matches!(mv.harm.unwrap_or(def.harm), crate::creatures::Harm::Slash | crate::creatures::Harm::Pierce)
+                && !def.id.contains("claw")
+                && !def.id.contains("bite");
+            if is_blade {
+                sounds.write(crate::sound::PlaySound::at("glance", glint_at).pitch(1.42).volume(0.24));
+            }
+        }
         if !mv.active_at(s.t) {
             s.prev = None;
             s.live = false;
@@ -2166,13 +2238,13 @@ fn draw(
             atlas.index = Turned::index(angle);
         }
         sp.flip_x = facing < 0.0;
-        // Subtle bright glint during active timed parry, riposte-ready, or enemy
-        // archer's final pre-release telegraph (so incoming arrows are easy to read!).
+        // Subtle bright glint during active timed parry, riposte-ready, enemy
+        // archer's pre-release telegraph, or enemy melee weapon poised apex!
         if is_player && guard.is_some_and(|g| g.parry > 0.0) {
             sp.color = Color::srgb(1.45, 1.35, 1.05);
         } else if is_player && guard.is_some_and(|g| g.riposte > 0.0) {
             sp.color = Color::srgb(1.3, 1.15, 0.85);
-        } else if !is_player && nocked.is_some_and(|n| n.drawn(&weapons) >= 0.78) {
+        } else if !is_player && (nocked.is_some_and(|n| n.drawn(&weapons) >= 0.78) || swing.is_some_and(|s| !s.live && s.windup_frac >= 0.60)) {
             sp.color = Color::srgb(1.55, 1.38, 0.95);
         } else {
             sp.color = Color::WHITE;
