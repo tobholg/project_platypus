@@ -444,11 +444,10 @@ impl LightGrid {
         });
     }
 
-    /// A point light at `at` (cells).
     /// Daylight (`sky`: the sky's light now) coming in through windows from
     /// behind, in their colours: a seed where each is (spreading into the
     /// room as any light).
-    pub fn seed_windows(&mut self, sky: Rgb) {
+    pub fn seed_windows(&mut self, sky: Rgb, sky_x: f32) {
         if sky.iter().all(|&c| c <= 0.0) {
             return;
         }
@@ -465,51 +464,57 @@ impl LightGrid {
         if !any {
             return;
         }
-        // Two soft fans of dust-lit air below each pane. Carry just one
-        // scanline per direction. Interpolation spreads the rays as they
-        // descend. The diffuse component reaches the surfaces, while the
-        // streaks in the air only enter the visibility-masked overlay.
-        let scatter = light.map(|v| 1.0 - 0.65 * v.min(1.0));
-        let decay = 0.990_f32.powi(self.texel);
-        // Dust picks out narrow bands parallel to the shafts. Project to
-        // a world-space intercept so they stand still when the view pans.
-        let bands: [f32; 88] = std::array::from_fn(|i| {
-            let wave = (i as f32 * std::f32::consts::TAU / 88.0).cos();
-            0.20 + 2.8 * (0.5 + 0.5 * wave).powi(6)
-        });
-        let mut row = vec![[0.0f32; 3]; self.w];
-        for left in [true, false] {
+        // Project the aperture over a range of angles. The disc of the sun
+        // or moon biases the spread. The shape and colour of the glass break
+        // it up, with no repeated pattern superimposed on the room.
+        let scatter = light.map(|v| 1.0 - 0.72 * v.min(1.0));
+        let decay = 0.991_f32.powi(self.texel);
+        // Slightly cloudy and clearer parts of the pane, fixed to the
+        // world. Vary transmission at the source only. The light fans
+        // out from these patches and loses definition as it travels.
+        let glass: Vec<f32> = (0..self.w).map(|x| {
+            let u = self.origin.x + x as i32 * self.texel;
+            let patch = u.div_euclid(13);
+            let t = u.rem_euclid(13) as f32 / 13.0;
+            let value = |i: i32| (platypus_sim::rng::hash(&[0x51A7, i as u64]) & 255) as f32 / 255.0;
+            let a = value(patch);
+            let clarity = a + (value(patch + 1) - a) * t * t * (3.0 - 2.0 * t);
+            0.42 + 0.85 * clarity
+        }).collect();
+        let mut row = vec![[0.0f32; 3]; self.w + 2];
+        for (slope, weight) in [(-0.46, 0.26), (0.0, 0.48), (0.46, 0.26)] {
+            let drift = slope + sky_x * 0.32;
+            // A little scatter to either side of the central ray softens
+            // the penumbra as it travels. Never diffuse across a solid row.
+            let west = drift.max(0.0) + 0.08;
+            let east = (-drift).max(0.0) + 0.08;
+            let centre = 1.0 - west - east;
             row.fill([0.0; 3]);
             for y in (0..self.h).rev() {
-                let mut adjacent = [0.0; 3];
-                for k in 0..self.w {
-                    let x = if left { self.w - 1 - k } else { k };
+                let mut prev = [0.0; 3];
+                for x in 0..self.w {
                     let i = y * self.w + x;
-                    let above = row[x];
-                    if above == [0.0; 3] && adjacent == [0.0; 3] && self.window[i] == [0.0; 3] {
+                    let above = row[x + 1];
+                    let next = row[x + 2];
+                    if prev == [0.0; 3] && above == [0.0; 3] && next == [0.0; 3] && self.window[i] == [0.0; 3] {
                         continue;
                     }
-                    let wx = self.origin.x + x as i32 * self.texel;
-                    let wy = self.origin.y + y as i32 * self.texel;
-                    let intercept = 4 * wx + if left { -wy * 3 / 2 } else { wy * 3 / 2 };
-                    let band = bands[intercept.rem_euclid(88) as usize];
                     let pass = if self.opacity[i] >= 0.9 { 0.0 } else { (1.0 - self.opacity[i]).powi(self.texel) * decay };
                     for ch in 0..3 {
-                        let incoming = (above[ch] * 0.625 + adjacent[ch] * 0.375) * pass;
+                        let incoming = (prev[ch] * west + above[ch] * centre + next[ch] * east) * pass;
                         let pane = self.window[i][ch] * light[ch];
-                        row[x][ch] = incoming.max(pane);
-                        // The light on the surface is diffuse. In the air only
-                        // show the shaft outside the glass, leaving the lead dark.
+                        row[x + 1][ch] = incoming.max(pane * glass[x]);
                         let shaft = (incoming - pane).max(0.0);
-                        self.caustic[i][ch] += (shaft * 0.080 * band + pane * 0.014) * scatter[ch];
-                        self.seed[i][ch] = self.seed[i][ch].max(incoming * (1.25 + 0.48 * band));
+                        self.caustic[i][ch] += weight * (shaft * 0.197 + pane * 0.028) * scatter[ch];
+                        self.seed[i][ch] = self.seed[i][ch].max(incoming * (0.90 + 1.20 * weight));
                     }
-                    adjacent = above;
+                    prev = above;
                 }
             }
         }
     }
 
+    /// A point light at `at` (cells).
     pub fn seed_point(&mut self, at: [f32; 2], color: Rgb) {
         if let Some(i) = self.index_of(CellPos::from_world(at[0], at[1])) {
             max_into(&mut self.seed[i], color);
@@ -1594,13 +1599,51 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_same_glass_casts_the_same_light_when_panning() {
+        let project = |offset: i32| {
+            let mut g = LightGrid::new(CellPos::new(offset, 0), 80, 48, 1);
+            for x in 30..40 {
+                g.window[40 * g.w + (x - offset) as usize] = [0.8; 3];
+            }
+            g.seed_windows([0.4; 3], 0.6);
+            g
+        };
+        let (a, b) = (project(0), project(7));
+        for x in 18..55 {
+            assert_eq!(a.caustic[26 * a.w + x], b.caustic[26 * b.w + x - 7]);
+        }
+    }
+
+    #[test]
+    fn a_pane_casts_a_widening_pool_that_follows_the_sky() {
+        let cast = |sky_x| {
+            let mut g = grid(&[]);
+            g.window[32 * g.w + 30] = [0.8; 3];
+            g.seed_windows([0.3; 3], sky_x);
+            g
+        };
+        let width = |g: &LightGrid, y: usize| {
+            let row = &g.caustic[y * g.w..(y + 1) * g.w];
+            let peak = row.iter().map(|c| c[0]).fold(0.0_f32, f32::max);
+            row.iter().filter(|c| c[0] > peak * 0.25).count()
+        };
+        let centre = cast(0.0);
+        assert!(width(&centre, 12) > 2 * width(&centre, 28));
+        let west = cast(-0.8);
+        let east = cast(0.8);
+        let at = |g: &LightGrid, x: usize| g.caustic[12 * g.w + x][0];
+        assert!(at(&west, 24) > at(&west, 36));
+        assert!(at(&east, 24) < at(&east, 36));
+    }
+
+    #[test]
     fn window_light_tracks_the_pane_and_stops_at_a_floor() {
         let mut g = grid(&[(0, 15, 60, 16)]);
         let pane = 30 * g.w + 30;
         g.window[pane] = [0.6, 0.7, 0.9];
-        g.seed_windows([0.0; 3]);
+        g.seed_windows([0.0; 3], 0.0);
         assert_eq!(g.seed[pane], [0.0; 3]);
-        g.seed_windows([0.04, 0.06, 0.12]);
+        g.seed_windows([0.04, 0.06, 0.12], 0.0);
         assert!(g.seed[pane][2] > g.seed[pane][0]);
         for x in [26, 34] {
             assert!(g.caustic[20 * g.w + x][2] > 0.0);
@@ -1609,7 +1652,7 @@ mod tests {
         g.window[pane] = [0.0; 3];
         g.caustic.fill([0.0; 3]);
         g.seed.fill([0.0; 3]);
-        g.seed_windows([1.0; 3]);
+        g.seed_windows([1.0; 3], 0.0);
         assert!(g.caustic.iter().chain(&g.seed).all(|c| *c == [0.0; 3]));
     }
 

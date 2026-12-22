@@ -64,23 +64,16 @@ impl Face {
             }
             Profile::Column => {
                 let here = back(0, 0);
-                let left = sample(-22, 8).max(sample(-64, 18));
-                let right = sample(22, 8).max(sample(64, 18));
-                let facing = if back(-1, 0) != here {
-                    (left, right, 1.0)
-                } else if back(1, 0) != here {
-                    (right, left, 1.0)
-                } else if back(-2, 0) != here || back(2, 0) != here {
-                    (0.0, 0.0, 0.0)
-                } else {
-                    // Alternate sides of a recessed vertical flute.
-                    match p.x.rem_euclid(4) {
-                        1 => (left, right, 0.45),
-                        2 => (right, left, 0.28),
-                        _ => (0.0, 0.0, 0.0),
-                    }
-                };
-                (0.85, ridge(facing.0, facing.1) * facing.2)
+                // Estimate the curve from the actual width of the shaft.
+                // Stop at 12 cells on each side so a wide panel flattens out.
+                let extent = |dx| (1..=12).take_while(|d| back(dx * d, 0) == here).count() as f32;
+                let l = extent(-1);
+                let r = extent(1);
+                let normal = (l - r) / (l + r + 1.0);
+                // A distant window can fill the shoulder, but a light right
+                // beside the stone should dominate its reflected colour.
+                let incoming = |side| 0.75 * sample(18 * side, 7) + 0.25 * sample(46 * side, 14);
+                column(normal, p.x, incoming(-1), incoming(1))
             }
             Profile::Glass => {
                 // Lead casts a narrow shadow into each pane. A wider soft
@@ -113,16 +106,31 @@ impl Face {
     }
 }
 
-fn ridge(facing: f32, away: f32) -> f32 {
-    (facing * 140.0 + (facing - away).max(0.0) * 230.0).min(210.0)
+/// A rounded shaft with shallow grooves. Roll the reflection off before
+/// the silhouette so the last pixel never turns into a bright outline.
+fn column(normal: f32, x: i32, left: f32, right: f32) -> (f32, f32) {
+    let face = (1.0 - normal * normal).max(0.0).sqrt();
+    let flute = [-0.13, -0.24, 0.20, 0.13][x.rem_euclid(4) as usize];
+    let side = normal + flute * face;
+    let catch = |direction: f32| (0.58 * face + 0.72 * direction).clamp(0.0, 1.0);
+    let incident = left * catch(-side) + right * catch(side);
+    let polish = [0.55, 1.0, 0.86, 0.65][x.rem_euclid(4) as usize];
+    (0.76 + 0.16 * face, 75.0 * incident * polish * (0.48 + 0.52 * face))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
-    fn a_light_crossing_the_column_flips_the_highlight() {
-        assert_eq!(ridge(0.0, 0.0), 0.0);
-        assert!(ridge(0.68, 0.25) > 4.0 * ridge(0.25, 0.68));
+    fn reflection_follows_the_source_and_rolls_off_at_the_edge() {
+        for x in 0..4 {
+            let shine = |n, l, r| column(n, x, l, r).1;
+            assert_eq!(shine(0.0, 0.0, 0.0), 0.0);
+            assert!(shine(-0.6, 0.9, 0.1) > shine(0.6, 0.9, 0.1));
+            assert!(shine(0.6, 0.1, 0.9) > shine(-0.6, 0.1, 0.9));
+            assert!(shine(0.95, 0.1, 0.9) < shine(0.6, 0.1, 0.9));
+            assert!(shine(-0.95, 0.9, 0.1) < shine(-0.6, 0.9, 0.1));
+        }
     }
 }

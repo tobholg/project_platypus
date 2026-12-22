@@ -502,7 +502,9 @@ impl Canvas {
                 put(self, cx + dx, y_base + dy, SiteMat::CarvedStone);
             }
         }
-        // Tapered fluted shaft.
+        // Background shafts use the same carved wall as a player build.
+        // Structural columns still need solid foreground stone.
+        let shaft = if bg_only { SiteMat::FlutedWall } else { SiteMat::FlutedColumn };
         let shaft_top = y_base + if intact { h - 9 } else { h };
         for ly in (y_base + 5)..shaft_top {
             let t = (ly - y_base) as f32 / full_h.max(1) as f32;
@@ -517,7 +519,7 @@ impl Canvas {
                         continue;
                     }
                 }
-                put(self, cx + dx, ly, SiteMat::FlutedColumn);
+                put(self, cx + dx, ly, shaft);
             }
         }
         // Carved Doric echinus + abacus capital if unbroken.
@@ -4507,6 +4509,17 @@ mod tests {
             by += 1;
         }
         assert!(door_count > 0, "{label}: expected at least one door");
+    }
+
+    #[test]
+    fn background_shafts_share_the_buildable_wall_without_changing_solid_columns() {
+        let mut c = Canvas::new(0, 0, 96, 96);
+        c.classical_column(24, 0, 84, 9, None, true, 1);
+        c.classical_column(72, 0, 84, 9, None, false, 1);
+        assert_eq!(c.get_bg(24, 42), SiteMat::FlutedWall);
+        assert_eq!(c.get_fg(24, 42), SiteMat::Keep);
+        assert_eq!(c.get_fg(72, 42), SiteMat::FlutedColumn);
+        assert!(c.get_fg(72, 42).is_solid());
     }
 
     #[test]

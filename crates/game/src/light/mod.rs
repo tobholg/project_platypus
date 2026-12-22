@@ -1237,7 +1237,7 @@ fn compute_light(
         let tp = Instant::now();
         // Daylight through windows (glass in the walls behind), coloured.
         let daylight = sky_now.iter().fold([0.0f32; 3], |a, (_, c)| [a[0] + c[0], a[1] + c[1], a[2] + c[2]]);
-        g.seed_windows(daylight);
+        g.seed_windows(daylight, sky_now[0].0[0]);
         g.charge_phosphor(previous.as_ref(), dt);
         g.shine(previous.as_ref());
         phase("task: windows+shine", tp);

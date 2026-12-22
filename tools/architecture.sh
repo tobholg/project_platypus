@@ -25,7 +25,7 @@ while read -r name x y zoom hour seed; do
     echo "$name"
     # Capture combat rooms before knockback carries the camera away.
     duration=$PLATYPUS_SCENARIO_SECS
-    case "$name" in Manor|Manor-night|Supper-2|Throne|Apothecary) duration=1.75 ;; esac
+    case "$name" in Manor|Manor-night|Supper-2|Throne|Apothecary|Crypt|Mine) duration=1.75 ;; esac
     PLATYPUS_SCENARIO_SECS="$duration" PLATYPUS_SEED="$seed" PLATYPUS_HOUR="$hour" PLATYPUS_TP="$x,$y" PLATYPUS_ZOOM="$zoom" \
         PLATYPUS_SCREENSHOT="$out/$name.png" "$game" >"$out/$name.log" 2>&1
     test -s "$out/$name.png"
@@ -44,4 +44,7 @@ Supper-2 118175 38280 3 16 2
 Council-3 119696 38794 3 16 3
 Library-2 118194 38442 3 21 2
 Chapel 172145 38248 2 18 1
+Crypt 169212 37420 3 23 1
+Mine 169144 37268 3 23 1
+Tomb 172534 37320 3 16 1
 ROOMS
