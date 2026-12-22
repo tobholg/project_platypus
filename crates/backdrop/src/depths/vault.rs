@@ -14,125 +14,337 @@ pub(super) fn vault(b: &Band, x: i64, y: i64, s: u64) -> Rgb {
     let shaft = noise1((u + v * 0.31) / 53.0, s ^ 376);
     let bloom = crate::smooth(((mist - 0.22) / 0.62).clamp(0.0, 1.0));
     let cold = match b.name {
-        "dirt" => mix(rgb(34, 30, 29), rgb(89, 106, 118), shaft.powi(4) * (0.4 + 0.6 * bloom)),
-        "stone" => mix(rgb(44, 54, 69), rgb(101, 129, 147), 0.69 * bloom + 0.31 * shaft),
-        "deep" => mix(rgb(36, 35, 51), rgb(88, 91, 122), 0.76 * bloom + 0.24 * shaft),
+        "dirt" => mix(
+            rgb(34, 30, 29),
+            rgb(89, 106, 118),
+            shaft.powi(4) * (0.4 + 0.6 * bloom),
+        ),
+        "stone" => mix(
+            rgb(44, 54, 69),
+            rgb(101, 129, 147),
+            0.69 * bloom + 0.31 * shaft,
+        ),
+        "deep" => mix(
+            rgb(36, 35, 51),
+            rgb(88, 91, 122),
+            0.76 * bloom + 0.24 * shaft,
+        ),
         "underworld" => {
             // Hot mist climbs from the low shelves and disperses upward.
             let height = (v + 33.0 * noise1(u / 88.0, s ^ 33)).rem_euclid(238.0);
             let heat = ((height / 208.0).min(1.0) * ((238.0 - height) / 30.0).min(1.0)).powi(2);
-            mix(rgb(72, 30, 30), rgb(189, 73, 32), 0.38 * bloom + 0.62 * heat)
+            mix(
+                rgb(72, 30, 30),
+                rgb(189, 73, 32),
+                0.38 * bloom + 0.62 * heat,
+            )
         }
         "fungal" => mix(rgb(25, 53, 56), rgb(65, 152, 130), bloom * bloom),
-        "crystal" => mix(rgb(52, 46, 75), rgb(135, 145, 170), 0.52 * bloom + 0.48 * shaft.powi(3)),
+        "crystal" => mix(
+            rgb(52, 46, 75),
+            rgb(135, 145, 170),
+            0.52 * bloom + 0.48 * shaft.powi(3),
+        ),
         "ice" => mix(rgb(48, 70, 93), rgb(143, 181, 194), bloom),
         _ => mix(b.haze, b.light, 0.22 + 0.55 * bloom),
     };
-    let rift = u
-        + v * 0.06
-        + 17.0 * noise2(u / 77.0, v / 93.0, s ^ 89)
-        + 4.0 * noise2(u / 24.0, v / 32.0, s ^ 18);
-    let ridge = noise1(rift / 44.0, s ^ 8) + 0.27 * noise1(rift / 11.0, s ^ 9);
-    let face = if ridge < 0.42 {
-        0.58
-    } else if ridge < 0.73 {
-        0.78
-    } else {
-        1.0
+    // A succession of flooded horizons. Stagger the shelves, and lose
+    // their bases and the roots of the hanging spires in horizontal fog.
+    let tier = y + match b.name {
+        "deep" => 174,
+        "stone" => 119,
+        "dirt" => 98,
+        "underworld" => 113,
+        _ => 152,
     };
-    let base = scale(cold, face * (0.96 + 0.08 * noise1(rift / 5.0, s)));
-    // Stagger the horizons. Fade the feet of every span into the haze
-    // before the next one, and put stone abutments under its ends.
-    let row = y.div_euclid(238);
-    let across = x + (hash(row, 2, s) * 334.0) as i64;
+    let row = tier.div_euclid(181);
+    let level = tier.rem_euclid(181) as f32 - 82.0;
+    let depth = level + 21.0 * (noise1(u / 118.0, s ^ 12) - 0.5);
+    let beams = noise1((u + v * 0.31) / 13.0, s ^ 51);
+    let veil = noise2(u / 91.0, v / 12.0, s ^ 71);
+    let ray = (shaft * 0.79 + beams * 0.21).powi(4);
+    let haze = scale(cold, 1.12 + 0.68 * ray + 0.22 * veil);
+    let mut base = haze;
+    let bank = s ^ (row as u64).wrapping_mul(887);
+    for (i, reach, pitch, dark) in [
+        (0, depth, 13.0, 0.29),
+        (1, -depth - 24.0, 18.0, 0.55),
+        (2, depth - 29.0, 26.0, 0.66),
+    ] {
+        let key = bank ^ (i * 353);
+        let lean = if i == 1 { -0.045 } else { 0.07 };
+        let q = u
+            + lean * reach
+            + 2.6 * noise1(reach / 15.0, key ^ 47)
+            + (noise1(reach.floor() / 2.0, key) * 1.75).floor();
+        let id = (q / pitch).floor() as i64;
+        let tip = pitch * (0.25 + 0.5 * hash(id, 2, key));
+        let dist = q.rem_euclid(pitch) - tip;
+        let side = if dist < 0.0 { tip } else { pitch - tip };
+        let tooth = (1.0 - (dist.abs() / side).sqrt()).powi(2);
+        let bluff = noise1(q / 56.0, key);
+        let lip = 32.0 - 41.0 * bluff + 8.0 * noise1(q / 3.0, key ^ 27)
+            - 16.0 * noise1((q / 6.0).floor(), key ^ 53)
+            + 3.0 * noise1(q, key ^ 55);
+        let edge = lip - tooth * (13.0 + hash(id, 5, key) * 64.0) * (0.37 + bluff);
+        if reach < edge {
+            continue;
+        }
+        let fade = ((87.0 - level.abs()) / 30.0).clamp(0.0, 1.0);
+        let fog = ((reach - edge + veil * 20.0) / 105.0).clamp(0.0, 0.84);
+        let facet = if dist < 0.0 { 0.8 } else { 1.0 };
+        base = mix(base, scale(cold, 0.24), fade * dark * facet * (1.0 - fog));
+    }
+    let shift = match b.name {
+        "deep" => 150,
+        "underworld" => 134,
+        "stone" => 123,
+        _ => 91,
+    };
+    let across = x + shift + (hash(row, 2, s) * 334.0) as i64;
     let bay = across.div_euclid(334);
     let roll = |k| hash(bay, row, s ^ k);
     let local = (across.rem_euclid(334) - 167) as f32;
     let dx = if roll(23) < 0.5 { local } else { -local };
-    let dy = y.rem_euclid(238) as f32 - 95.0 - (roll(29) * 48.0).floor();
-    let width = 99.0 + (roll(21) * 48.0).floor();
-    let fade =
-        ((width + 20.0 - dx.abs()) / 19.0).clamp(0.0, 1.0) * ((92.0 - dy) / 52.0).clamp(0.0, 1.0);
-    if fade == 0.0 || dy < -78.0 {
+    let dy = level + 6.0 - (roll(29) * 20.0).floor();
+    let width = 112.0 + (roll(21) * 33.0).floor();
+    let fade = ((width + 20.0 - dx.abs()) / 19.0).clamp(0.0, 1.0)
+        * ((95.0 - level) / (42.0 + veil * 23.0)).clamp(0.0, 1.0)
+        * ((level + 82.0) / 18.0).clamp(0.0, 1.0);
+    if fade == 0.0 {
         return base;
     }
 
-    let stone = scale(mix(b.haze, b.dark, 0.45), 0.70);
+    let stone = mix(scale(b.dark, 0.46), cold, 0.17);
     let edge = mix(stone, cold, 0.37);
     let chipped = noise1(u / 7.0, s ^ 50);
     let heel = width - dx.abs();
     let mut result = base;
     let choice = roll(11);
     // A thin waterfall drops from a broken ledge, vanishing into spray.
-    if choice < 0.36 {
-        let cut = dx + 14.0 + 0.5 * noise1(v / 9.0, s);
-        let lip = -28.0 + (8.0 * chipped).floor();
-        if cut < 3.0 && dy >= lip && dy < 20.0 - cut * 0.48 {
-            result = if dy == lip { edge } else { stone };
+    if b.name == "crystal" {
+        // A fan of translucent prisms rising out of a fault. Their
+        // diamond tips and bevels catch the light on one side only.
+        for j in -3_i64..=3 {
+            let h = 52.0 + 40.0 * roll(130 + (j + 3) as u64) + 15.0 * (1.0 - j.abs() as f32 / 3.0);
+            let z = 51.0 - dy;
+            let a = dx - j as f32 * (15.0 + 0.18 * z) + 0.24 * z * (hash(j, row, s) - 0.5);
+            let r = 5.0 + 7.0 * hash(j, bay, s ^ 781);
+            let point = h - z - 1.9 * a.abs();
+            if a.abs() < r && point >= 0.0 {
+                let gleam = if point < 1.4 || (0.0..1.0).contains(&a) {
+                    0.78
+                } else if point < 2.0 * r {
+                    0.47
+                } else if a < 0.0 {
+                    0.16
+                } else {
+                    0.04
+                };
+                result = mix(stone, rgb(168, 166, 207), gleam * z.max(0.0) / h);
+            }
         }
-        if dy >= lip && cut.abs() < 6.0 + 0.04 * dy {
-            let gleam = if b.name == "underworld" {
+        if dy > 45.0 + noise1(u / 6.5, bank) * 17.0 {
+            result = stone;
+        }
+    } else if b.name == "underworld"
+        || b.name == "ice"
+        || (b.name == "stone" && choice < 0.31)
+        || (0.34..0.61).contains(&choice) && b.name != "fungal"
+    {
+        let cut = dx + 14.0 + 0.5 * noise1(v / 9.0, s);
+        let lava = b.name == "underworld";
+        if lava {
+            let q = dx + 0.11 * dy;
+            let pillars = (q / 6.0).floor() as i64;
+            let facet = q.rem_euclid(6.0);
+            let top = 56.0 - 69.0 * noise1(q / 42.0, bank) - 26.0 * hash(pillars, row, s ^ 614)
+                + facet * 0.4;
+            if dy > top {
+                let hot = if facet < 1.0 { 0.34 } else { 0.05 };
+                result = if dy < top + 1.0 {
+                    edge
+                } else {
+                    mix(stone, rgb(193, 61, 29), hot * ((dy - top) / 33.0).min(1.0))
+                };
+            }
+        }
+        let lip = -28.0 + (8.0 * chipped).floor();
+        let cliff =
+            4.0 - noise1(v / 14.0, s) * 18.0 - 0.17 * (dy - lip) - noise1(v / 2.0, s ^ 7) * 3.0;
+        let shelf = lip + (cut.min(0.0) * 0.22).max(-24.0) + 4.0 * noise1(u / 3.0, bank);
+        if (cut < cliff || (cut < 4.0 && dy <= lip + 4.0)) && dy >= shelf.floor() {
+            let flute = noise1((u / 6.0).floor(), s ^ 562);
+            result = if dy == shelf.floor() || cut > cliff - 2.0 {
+                edge
+            } else {
+                mix(stone, edge, 0.38 * flute)
+            };
+        }
+        if dy >= lip && cut.abs() < 9.0 + 0.04 * dy {
+            let gleam = if lava {
                 rgb(222, 107, 42)
             } else {
                 rgb(137, 168, 180)
             };
             let streak = noise1((u + v * 0.018) / 1.8, s);
-            result = mix(result, gleam, 0.20 + 0.45 * streak);
+            let mist = ((dy - 24.0) / 42.0).clamp(0.0, 1.0);
+            let flow = (1.0 - (cut / 10.0).abs()).max(0.0);
+            result = mix(result, gleam, (0.13 + streak * 0.49) * flow * (1.0 - mist));
+            if (cut - 0.5).abs() < 0.65 && dy < 29.0 {
+                result = mix(result, gleam, 0.46);
+            }
+        }
+        if dy >= lip.min(shelf.floor()) {
+            for (at, width, drop) in [(-5.0, 2.5, 0.0), (-12.0, 1.0, 8.0), (-24.0, 1.8, 2.0)] {
+                let flow = cut - at - 0.6 * noise1(v / 19.0, s ^ 37);
+                let bright = if lava {
+                    rgb(255, 114, 27)
+                } else {
+                    rgb(131, 160, 186)
+                };
+                let intensity = ((68.0 - dy - drop) / 43.0).clamp(0.0, 1.0);
+                let core = (width + 0.5 - flow.abs()).clamp(0.0, 1.0);
+                let halo = (1.0 - flow.abs() / (width * 4.0)).max(0.0).powi(2);
+                let ripple = noise2(u / 1.8, v / 13.0, s);
+                result = mix(
+                    result,
+                    bright,
+                    intensity * (0.18 * halo + core * (0.23 + ripple * 0.36)),
+                );
+            }
         }
     } else if b.name == "fungal" {
         // A grove seen across the hollow, caps silhouetted against mist.
         let i = dx.div_euclid(46.0) as i64;
-        let h = 18.0 + hash(i, row, s) * 54.0;
-        let z = dy + h;
+        let h = 15.0 + hash(i ^ bay, row, s ^ 68) * 63.0;
         let a = dx.rem_euclid(46.0) - 23.0;
-        if z >= 0.0 && z < 9.0 && a * a < z * 54.0 {
-            result = if z > 7.0 {
-                mix(edge, b.glow, 0.33)
+        let z = dy + h - 16.0 + a * (hash(i, 99, s) - 0.5) * 0.44;
+        let cap = 11.0 - 0.013 * a * a;
+        let under = z - cap;
+        let glimmer = (1.0 - (a.abs() * 0.033 + under.abs() * 0.063)).max(0.0);
+        result = mix(result, b.glow, glimmer * 0.24);
+        if z > a * a * 0.019 && under <= 3.0 {
+            result = if under >= 0.0 {
+                mix(edge, b.glow, 0.17 + 0.3 * noise1((a * 0.55).floor(), s))
+            } else if hash(x, y, s) < 0.055 {
+                edge
             } else {
                 stone
             };
-        } else if z >= 8.0 && (a - (z * 0.06).sin() * 3.0).abs() < 2.0 + z * 0.02 {
+        } else if under >= 0.0 && (a - ((z - 12.0) * 0.06).sin() * 3.0).abs() < 2.1 + z * 0.028 {
             result = stone;
         }
-    } else if choice < 0.68 {
-        // A vaulted crossing, sometimes broken away at its centre. Thin
-        // lancets in a bell tower are the only signs of habitation.
-        let a = (dx + 23.0).rem_euclid(46.0) - 23.0;
-        let rise = (1.0 - (a.abs() / 20.0).min(1.0).powi(2)).sqrt();
-        let broken = roll(41) < 0.54 && dx.abs() < 21.0 + 5.0 * chipped;
-        if !broken && dy >= -3.0 && (a.abs() >= 20.0 || dy < 31.0 - 26.0 * rise) {
-            result = if dy == -3.0 || dy == 1.0 || dy == 30.0 {
-                edge
-            } else {
-                stone
-            };
+    } else if (choice < 0.34 || choice > 0.90) && !matches!(b.name, "dirt" | "toxic") {
+        // The hollow causeway. The smaller upper arcade and cutwaters
+        // share the same piers. Remove a whole bay in a ruined stretch.
+        let a = (dx + 25.0).rem_euclid(50.0) - 25.0;
+        let pier = 25.0 - a.abs();
+        let rise = (1.0 - (a.abs() / 21.0).min(1.0).powi(2)).sqrt();
+        let broken = roll(41) < 0.47 && dx.abs() < 18.0 + 7.0 * chipped;
+        if !broken {
+            let arch = 39.0 - 32.0 * rise;
+            let slot = (a.abs() - 14.0).abs();
+            let cutout = dy >= slot * 1.6 + 1.0 && dy < arch - 3.0 && slot < 2.8;
+            if dy >= -4.0 && (pier <= 4.0 || dy < arch) && !cutout {
+                result = if dy == -4.0 || dy == -1.0 || dy >= arch - 1.3 && pier > 4.0 {
+                    edge
+                } else if pier == 4.0 {
+                    mix(stone, edge, 0.63)
+                } else {
+                    stone
+                };
+            }
+            if (pier <= 5.0 && (dy == 0.0 || dy == 38.0))
+                || (dy >= 26.0 && pier < 1.0 + (dy - 26.0) * 0.06)
+            {
+                result = edge;
+            }
+            if (-7.0..-4.0).contains(&dy)
+                && (pier <= 1.0 || dy == -6.0 && chipped > 0.49 || a.rem_euclid(5.0) == 0.0)
+            {
+                result = stone;
+            }
+            // Lanterns on the piers and a pair of lancets in the belfry.
+            if pier == 0.0 && dy == -8.0 && hash(dx as i64, bay, s) > 0.43 {
+                result = rgb(215, 158, 84);
+            }
         }
-        let tower = (dx + 69.0).abs();
-        if dy < -3.0 && tower <= 10.0 && (dy >= -39.0 || tower * 2.4 <= dy + 63.0) {
-            result = if tower == 10.0 || dy == -39.0 {
-                edge
-            } else {
-                stone
-            };
-            if (tower == 3.0 || tower == 4.0) && (-32.0..=-26.0).contains(&dy) && roll(19) > 0.45 {
-                result = rgb(184, 140, 82);
+        let tower = (dx + 75.0).abs();
+        if (-68.0..-4.0).contains(&dy) {
+            let roof = -59.0 + 2.5 * tower;
+            let spire = tower == 0.0 || (tower == 8.0 && dy >= -47.0);
+            let buttress = tower <= 9.0 && dy >= -35.0 || tower <= 11.0 && dy >= -14.0;
+            if spire || buttress || dy >= roof && tower <= 11.0 {
+                result = if tower == 9.0 || dy == -35.0 || dy == -18.0 {
+                    edge
+                } else {
+                    stone
+                };
+                let slit = (tower - 3.0).abs();
+                if slit <= 1.0 && dy >= -31.0 + slit * 2.0 && dy <= -23.0 {
+                    result = if roll(19) < 0.82 {
+                        rgb(194, 142, 82)
+                    } else {
+                        haze
+                    };
+                }
+            }
+            // Twin pinnacles, weathered string courses and the gate.
+            let pinnacle = (tower - 11.0).abs();
+            if pinnacle * 4.0 <= dy + 49.0 && pinnacle <= 1.0
+                || tower <= 14.0 && (dy == -18.0 || dy == -34.0)
+                || tower <= 14.0 && dy >= -12.0 && pinnacle <= 2.0
+            {
+                result = if pinnacle == 1.0 { edge } else { stone };
+            }
+            if tower < 3.0 && dy > -14.0 + tower * 1.4 {
+                result = mix(base, edge, 0.38);
+            }
+            if tower == 1.0 && dy == -64.0 {
+                result = edge;
+            }
+            let window = ((tower - 3.0).powi(2) + (dy + 27.0).powi(2)).sqrt();
+            if roll(19) < 0.82 {
+                result = mix(
+                    result,
+                    rgb(225, 144, 67),
+                    0.33 * (1.0 - window / 12.0).max(0.0).powi(2),
+                );
             }
         }
     } else if choice < 0.85 {
-        // Old timber gantry, diagonal braces and the broken end of a rope.
-        let span = dx.rem_euclid(31.0);
-        let brace = (span - dy * 0.8).abs().min((31.0 - span - dy * 0.8).abs());
-        if (-2.0..=0.0).contains(&dy) || dy > 0.0 && (span < 2.0 || (dy < 19.0 && brace < 1.1)) {
+        // The mine's old trestle. Splayed timbers, cross-bracing and a
+        // slack rail rope. A cage hangs below the hoist.
+        let a = (dx + 25.0).rem_euclid(50.0) - 25.0;
+        let post = 3.0 + dy * 0.075;
+        let brace = (a.abs() - (17.0 - dy * 0.82)).abs();
+        let cross = (a.abs() - post * (dy.rem_euclid(18.0) / 9.0 - 1.0).abs()).abs();
+        if (-2.0..=0.0).contains(&dy)
+            || dy > 0.0
+                && ((a.abs() - post).abs() < 1.2
+                    || dy < 16.0 && brace < 1.1
+                    || cross < 0.74
+                    || dy.rem_euclid(18.0) < 2.0 && a.abs() < post + 2.0)
+        {
+            result = if dy == -2.0 { edge } else { stone };
+        }
+        let rope = (a.abs() * (50.0 - a.abs()) * 0.009).round() - 12.0;
+        if (-12.0..-2.0).contains(&dy) && (a == 0.0 || dy == rope) {
             result = stone;
         }
-        if dx == 13.0 && (0.0..39.0).contains(&dy) {
+        let cage = (dx - 19.0).abs();
+        if (-19.0..-2.0).contains(&dy)
+            && (cage < 1.0 || (dx + dy - 2.0).abs() <= 1.0 && dy >= -17.0)
+            || cage < 1.0 && (0.0..35.0).contains(&dy)
+            || cage <= 4.0
+                && (35.0..=44.0).contains(&dy)
+                && (dy < 37.0 || dy > 42.0 || cage.rem_euclid(2.0) == 0.0)
+        {
             result = stone;
         }
-        if (dx - 13.0).abs() <= 2.0 && (38.0..42.0).contains(&dy) {
-            result = edge;
-        }
-        if dy == -4.0 && (dx == -30.0 || dx == -29.0) {
-            result = rgb(192, 145, 87);
+        if (dx == 2.0 || dx == 3.0) && (-10.0..=-8.0).contains(&dy) {
+            result = rgb(206, 143, 72);
         }
     } else {
         // The tips of giant ribs emerging from a buried spine.
@@ -144,8 +356,16 @@ pub(super) fn vault(b: &Band, x: i64, y: i64, s: u64) -> Rgb {
             result = if rib > 0.0 && dy < 26.0 { edge } else { stone };
         }
     }
-    if heel < 14.0 + chipped * 5.0 + 0.22 * dy && dy > -9.0 + 5.0 * chipped {
-        result = stone;
+    // The spans die into fractured cliffs. Shelves extend down into
+    // the mist, avoiding a flat rectangular end to the bridge.
+    let ledge = -8.0 - 23.0 * chipped - noise1(u / 2.0, bank) * 6.0;
+    let face = 9.0 + 9.0 * noise1((v / 6.0).floor(), s ^ 277) + 0.15 * dy;
+    if heel < face && dy >= ledge {
+        result = if heel > face - 2.0 {
+            edge
+        } else {
+            mix(stone, edge, 0.36 * chipped)
+        };
     }
     mix(base, result, fade)
 }

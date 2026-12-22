@@ -364,6 +364,8 @@ const SEAL_FADE: f64 = 0.08;
 /// threshold (rarer), fading out over this far either side of the water
 /// table (cells).
 const GREAT_CHAMBER: (f64, f64, f64) = (1.2, 0.12, 300.0);
+/// The foreground contour of the great noise-carved chambers.
+const CAVERN_EDGE: f64 = 0.22;
 /// Flooded caves keep this much rock (cells) between them and a chasm.
 const CHASM_LINING: i32 = 8;
 
@@ -611,6 +613,8 @@ pub struct TerrainGen {
     pockets: Perlin,
     strata: Perlin,
     fissures: Perlin,
+    /// Planned rooms that open onto the far cavern, by chamber index.
+    open_rooms: Vec<bool>,
     /// Starting heat per material id (lava is born hot).
     heat: Vec<i16>,
     /// Ragged edges of tree crowns; tall grass height.
@@ -766,9 +770,10 @@ impl TerrainGen {
         };
 
         let (ores, gems) = minerals::rules(&plan, mats);
-        TerrainGen {
+        let mut terrain = TerrainGen {
             plan,
             ids,
+            open_rooms: Vec::new(),
             ores,
             gems,
             minerals: Perlin::new(s(18)),
@@ -798,7 +803,26 @@ impl TerrainGen {
             lairs: Vec::new(),
             lair_of: Vec::new(),
             spawn: OnceLock::new(),
-        }
+        };
+        // Decide once per room. Smaller chambers intersecting a great
+        // cavern belong to the same space. A wall across the junction
+        // looks like a floating shelf even when the main floor is clear.
+        terrain.open_rooms = terrain.plan.caves.chambers.iter().map(|room| {
+            if room.start { return false; }
+            if room.rx * room.ry >= 94.0 * 94.0 { return true; }
+            // Probe the centre and eight points just inside the rim.
+            const REACH: [(f32, f32); 9] = [
+                (0.0, 0.0), (-0.86, 0.0), (0.86, 0.0), (0.0, -0.86), (0.0, 0.86),
+                (-0.61, -0.61), (-0.61, 0.61), (0.61, -0.61), (0.61, 0.61),
+            ];
+            REACH.iter().any(|&(dx, dy)| {
+                let x = (room.x + room.rx * dx) as i32;
+                let y = (room.y + room.ry * dy) as i32;
+                let band = terrain.plan.rock_band(x, y);
+                terrain.cavern_field(x, y, terrain.surface_at(x) - y, band) > CAVERN_EDGE
+            })
+        }).collect();
+        terrain
     }
 
     /// Lairs in its caves (`lairs.rs`): which chambers they take is from the
@@ -1602,10 +1626,10 @@ impl TerrainGen {
             if field > 0.33 {
                 return (i.air, None);
             }
-            // Follow the foreground contour (0.22), leaving just a narrow
-            // stone rim. The independent faults belong in tunnels and rock.
-            *cut = field > 0.242
-                || (depth > 200 && matches!(band, Band::Caverns | Band::Deep) && self.plan.caves.rear_opening(x, y))
+            // Take the cut a little behind the foreground silhouette. A
+            // smaller opening leaves a stripe above the floor of the vault.
+            *cut = field > CAVERN_EDGE - 0.018
+                || (depth > 200 && matches!(band, Band::Caverns | Band::Deep) && self.plan.caves.rear_opening(x, y, &self.open_rooms))
                 || (field < 0.18 && self.rear_fissure(x, y, depth, band));
             self.rock(x, y, band)
         } else if depth > 9 { i.dirt } else { i.air };
@@ -2836,16 +2860,9 @@ impl TerrainGen {
         let (basin, crack) = match band {
             Band::Caverns => (0.86, 0.91),
             Band::Deep => (0.61, 0.72),
-            // A single vast lava vault. Leave occasional vertical piers
-            // keyed to the column, instead of islands scattered in midair.
-            Band::Underworld => {
-                let y = y as f64;
-                let pier = self.seam(x as f64, |x| {
-                    let sway = self.fissures.get([x / 513.0, y / 307.0]) * 38.0;
-                    self.fissures.get([(x + sway) / 265.0, 76.3])
-                });
-                return pier < 0.45;
-            }
+            // The entire lava vault is one room. Its pillars live in
+            // the distant scenery, behind the islands of playable basalt.
+            Band::Underworld => return true,
             _ => (0.65, 0.77),
         };
         let shallow = 0.38 * ((1040 - depth) as f64 / 860.0).clamp(0.0, 1.0);
@@ -2878,7 +2895,7 @@ impl TerrainGen {
         } else {
             (((floor - SEAL) as f64 - yf) / span).clamp(0.0, 1.0)
         };
-        if fade <= 0.34 {
+        if fade <= 0.0 {
             return 0.0;
         }
         let xf = x as f64;
@@ -2933,7 +2950,7 @@ impl TerrainGen {
             let big = if wet > 0.0 { (self.seam(xf, |xf| self.great.get([xf / (1.6 * great) + 5_000.0, y / great + 7_000.0])) - GREAT_CHAMBER.1) * wet } else { -1.0 };
             plain.max(big) * fade(y)
         };
-        if base(yf) <= 0.22 {
+        if base(yf) <= CAVERN_EDGE {
             return None;
         }
         let long = ((self.seam(xf, |xf| self.drips.get([xf / 9.0, 0.3, 7.7])).abs() - 0.35) * 165.0).max(0.0);
@@ -2942,13 +2959,13 @@ impl TerrainGen {
         let chamber = long < 1.0 || {
             let open = base(yf);
             let closing = (open - base(yf + 6.0)) / 6.0;
-            let up = if closing > 1e-5 { (open - 0.22) / closing } else { f64::MAX };
+            let up = if closing > 1e-5 { (open - CAVERN_EDGE) / closing } else { f64::MAX };
             // (And nothing else carved between here and that ceiling: a
             // tunnel through it would leave the rest hanging.)
             // (And the ceiling really is there: the estimate's short where
             // the ceiling domes up, which would leave a stalactite hanging
             // under the dome.)
-            up >= long || base(yf + up + 3.0) > 0.22 || (1..=(up as i32 + 4) / 4).any(|k| plan.caves.at(x, y + k * 4).is_some())
+            up >= long || base(yf + up + 3.0) > CAVERN_EDGE || (1..=(up as i32 + 4) / 4).any(|k| plan.caves.at(x, y + k * 4).is_some())
         };
         chamber.then(|| if y < plan.water_table(x) && band == Band::Caverns { i.water } else { i.air })
     }
@@ -3395,7 +3412,6 @@ mod tests {
             (Band::Underground, 0.07, 0.20),
             (Band::Caverns, 0.005, 0.10),
             (Band::Deep, 0.08, 0.24),
-            (Band::Underworld, 0.70, 0.99),
         ] {
             // These are the additional faults, before the existing cavern cuts.
             let (mut open, mut neighbours) = (0, 0);
@@ -3439,12 +3455,22 @@ mod tests {
         }
         assert!(air > 3000 && open * 10 > air * 8, "opening {open} / {air}");
         assert!(changes < 90, "{changes} wall transitions across 39 rows");
+        // The ledge at the next site used to have a 15-cell stripe
+        // rising above the floor. Check the actual sampled rear material.
+        for (cx, cy) in [(98270, 6232), (98367, 6181), (98293, 11506), (98300, 695)] {
+            for dy in 0..40 {
+                let (front, back) = g.sample(cx, cy + dy);
+                if front == MaterialId::AIR {
+                    assert_eq!(back, MaterialId::AIR, "wall at {cx},{}", cy + dy);
+                }
+            }
+        }
         // A great hall or sea must not depend on incidental fissures.
         for hall in &g.plan.caves.halls {
-            assert!(g.plan.caves.rear_opening(hall.x as i32, hall.y as i32));
+            assert!(g.plan.caves.rear_opening(hall.x as i32, hall.y as i32, &g.open_rooms));
         }
         for sea in &g.plan.caves.seas {
-            assert!(g.plan.caves.rear_opening(sea.x as i32, sea.y as i32));
+            assert!(g.plan.caves.rear_opening(sea.x as i32, sea.y as i32, &g.open_rooms));
         }
     }
 

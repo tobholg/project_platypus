@@ -122,14 +122,16 @@ checksums.
 
 - Natural rear walls use the local rock and a seeded field of faults and
   wider collapses (`TerrainGen::rear_fissure`). New openings start below
-  180 cells of cover. Large planned chambers, seas and lake halls cut
-  inset versions of their own outlines. Noise caverns cut the rear at
-  0.242 on the same field as the foreground (0.22), reserving the rim
-  for stone. The Underworld leaves tall piers across the lava vault.
-  Authored rear cells,
-  trees, cave crystals and mushrooms take priority. The generator still
-  rolls the original wall shade before cutting a breach to keep the rest
-  of the chunk's random sequence stable.
+  180 cells of cover. Large planned chambers extend the cut behind
+  their rim. Smaller rooms inherit an opening if a centre or perimeter
+  probe meets a great cavern. Seas and lake halls share the full
+  foreground outline.
+  Noise caverns cut the rear slightly beyond the foreground contour
+  (0.202 versus 0.22) to keep rear stone below the floor and behind
+  the walls. The lava vault is open throughout the Underworld.
+  Authored rear cells, trees, cave crystals and mushrooms take priority.
+  The generator still rolls the original wall shade before cutting a
+  breach to keep the rest of the chunk's random sequence stable.
 - The wall surface is drawn at chunk rebuild time (`render/geology.rs`).
   The lighting pass reads adjacent rear cells for edge highlights, even
   across chunk boundaries. The two distant layers use world coordinates

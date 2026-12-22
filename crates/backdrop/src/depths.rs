@@ -77,30 +77,40 @@ pub fn fracture(x: i32, y: i32, size: f32, seed: u64) -> f32 {
 /// down), as (colour RGBA, glow RGBA): rock where it's solid, clear where
 /// it opens; the glow, what shines in the dark.
 pub fn band_tile(band: &Band, k: usize, x0: i64, y0: i64, w: usize, h: usize, seed: u64) -> (Vec<u8>, Vec<u8>) {
-    let s = seed.wrapping_add(0xde9 + k as u64 * 7919);
+    // The small parallax rates keep a shaft in sight for thousands
+    // of cells. Change its stone formations as the camera enters a new
+    // region, even when the world X hardly changes.
+    let salt = match band.name {
+        "deep" => 0, "dirt" => 37, "stone" => 9, "ice" => 103,
+        "fungal" => 59, "crystal" => 11, "underworld" => 85, _ => 31,
+    };
+    let s = seed.wrapping_add(0xde9 + k as u64 * 7919 + salt);
     let far = k == 0;
     // Large vertical silhouettes leave room to see the crossing behind.
     // Small shelves break the outlines, not the faces of the stone.
     // Each buttress has a continuous spine. Grow ledges out from the
     // spine rather than thresholding a 2D field into floating islands.
-    let span = if far { 135.0 } else { 209.0 };
+    // Narrow the nearer layer. Let fractured shelves and fluted
+    // shafts frame long, uninterrupted views between pillars.
+    let span = if far { 154.0 } else { 242.0 };
     let rock = |x: f32, y: f32| {
-        let lean = if far { 0.09 } else { -0.05 };
-        let u = (x + y * lean) / span;
+        let u = (x + y * if far { 0.026 } else { -0.034 }) / span;
         let id = u.floor() as i64;
         let seed = s ^ (id as u64).wrapping_mul(731_987);
-        if hash(id, 26, s) < 0.16 { return false; }
-        let heart = 0.29 + hash(id, 9, s) * 0.42;
-        let warp = (noise1(y / 117.0, seed) - 0.5) * 0.24;
+        if hash(id, 26, s) < 0.21 { return false; }
+        let heart = 0.28 + hash(id, 9, s) * 0.44;
+        let warp = (noise1(y / 128.0, seed) - 0.5) * 0.11;
         let dx = (u - u.floor() - heart - warp) * span;
         let side = if dx < 0.0 { seed ^ 417 } else { seed ^ 351 };
-        let mass = noise1(y / 90.0, side) * 0.72 + hash(id, 3, s) * 0.28;
-        let base = (mass - if far { 0.43 } else { 0.30 }).max(0.0) * span * 0.49;
-        let shelf = noise1((y + x * 0.055) / (35.0 + hash(id, 57, side) * 39.0), side ^ 28);
-        let apron = ((shelf - 0.62) * 5.0).clamp(0.0, 1.0);
-        let chips = noise1(y / 7.0, side ^ 38) * 5.0 + noise1(y / 2.0, side ^ 37) * 2.0;
-        let reach = (base + apron * span * 0.16 + chips) * (1.46 - band.open);
-        dx.abs() < reach.max(3.0)
+        let mass = noise1(y / 125.0, side) * 0.6 + hash(id, 3, s) * 0.4;
+        let plate = y + x * if band.rock == Rock::Strata { 0.16 } else { -0.08 };
+        let shelf = (plate / 14.0).floor();
+        let slab = noise1(shelf / 4.0, side ^ 28);
+        let bench = ((slab - 0.56) * 2.3).clamp(0.0, 1.0) * span * 0.10;
+        let steps = (noise1(shelf, side ^ 38) * 4.0).floor() * 1.7;
+        let chips = noise1(plate / 4.0, side ^ 37) * 2.6 + noise1(y, side) * 1.4;
+        let reach = (span * (mass - 0.30).max(0.0) * 0.22 + bench + steps + chips) * (1.46 - band.open);
+        dx.abs() < reach.max(2.0)
     };
     // The solid grid, padded (features reach across tiles).
     let pad = 28i64;
@@ -111,7 +121,6 @@ pub fn band_tile(band: &Band, k: usize, x0: i64, y0: i64, w: usize, h: usize, se
         if i < 0 || j < 0 || i >= cw || j >= ch { rock(x as f32, y as f32) } else { solid[(j * cw + i) as usize] }
     };
     let has = |ft: Feature| band.features.contains(&ft);
-    let glow = band.glow;
     let mut out = vec![0u8; w * h * 4];
     let mut lit = vec![0u8; w * h * 4];
     for yi in 0..h {
@@ -135,22 +144,30 @@ pub fn band_tile(band: &Band, k: usize, x0: i64, y0: i64, w: usize, h: usize, se
                         noise2((u + slip) / 18.0, yf / 93.0, s ^ 32)
                     }
                 };
-                let k = if plane < 0.38 { 0.06 } else if plane < 0.68 { 0.19 } else { 0.32 };
-                let mut c = mix(scale(band.dark, 0.53), band.light, k);
-                if !at(xa, ya - 1) || !at(xa, ya - 2) {
-                    c = mix(c, band.light, 0.32);
+                let joint = (xf + yf * 0.04 + noise1(yf / 13.0, s) * 1.8) / 6.0;
+                let flute = noise1(joint.floor(), s ^ 91);
+                let k = if plane < 0.38 { 0.01 } else if plane < 0.68 { 0.12 } else { 0.23 };
+                let mut c = mix(scale(band.dark, 0.44), band.light, k + flute * 0.12);
+                if !at(xa, ya - 1) {
+                    c = mix(c, band.light, 0.48);
                 } else if !at(xa, ya + 2) {
-                    c = scale(c, 0.61);
-                } else if !at(xa - 2, ya - 4) {
-                    c = mix(c, band.light, 0.13);
+                    c = scale(c, 0.50);
+                } else if !at(xa - 1, ya) || !at(xa + 1, ya) {
+                    c = mix(c, band.light, 0.31);
+                } else if !at(xa - 5, ya - 4) {
+                    c = mix(c, band.light, 0.16);
                 }
                 let mut g = None;
-                // Lava in the cracks: thin lines through the rock, glowing.
+                // Broken, tapering seams of lava down the sides of basalt
+                // prisms. Keep the light in the fissure instead of outlining
+                // every rock with a continuous bright line.
                 if has(Feature::Cracks) {
-                    let n = fbm2(xf * 0.035, yf * 0.035, 3, s ^ 0xc4);
-                    if (n - 0.5).abs() < 0.012 {
-                        c = rgb(255, 150, 60);
-                        g = Some((glow, 1.0));
+                    let seam = joint + 0.22 * noise1(yf / 4.0, s ^ 23);
+                    let heat = noise2(seam.floor() * 2.0, yf / 31.0, s ^ 61);
+                    if heat > 0.60 && seam.rem_euclid(1.0) < 0.20 {
+                        let ember = ((heat - 0.60) * 2.2).min(0.8);
+                        c = mix(c, rgb(212, 57, 17), ember);
+                        g = Some((rgb(131, 28, 7), ember));
                     }
                 }
                 px = Some((c, g));
@@ -163,7 +180,7 @@ pub fn band_tile(band: &Band, k: usize, x0: i64, y0: i64, w: usize, h: usize, se
             }
             let Some((mut c, g)) = px else { continue };
             if far {
-                c = scale(mix(c, band.haze, 0.36), 0.90);
+                c = mix(c, band.haze, 0.47);
             }
             write(&mut out, xi, yi, w, xa, ya, c, 1.0);
             if let Some((gc, a)) = g {

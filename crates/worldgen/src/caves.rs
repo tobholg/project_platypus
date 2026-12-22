@@ -385,7 +385,7 @@ pub struct Sea {
 
 impl Sea {
     /// Inside it?
-    fn holds(&self, x: f32, y: f32, rim: &Perlin, inset: f32) -> bool {
+    fn holds(&self, x: f32, y: f32, rim: &Perlin) -> bool {
         let (xf, yf) = (x as f64, y as f64);
         // (Swaying: its middle leans this way and that going up.)
         let sway = self.rx * 0.12 * rim.get([yf / 1_400.0, self.x as f64 / 977.0]) as f32;
@@ -399,7 +399,7 @@ impl Sea {
         let ragged = 0.1 * rim.get([xf / 800.0, yf / 800.0 + 300.0]) as f32 + 0.05 * rim.get([xf / 180.0, yf / 180.0 + 310.0]) as f32 + 0.02 * rim.get([xf / 45.0, yf / 45.0 + 320.0]) as f32;
         // (Ribs of rock off its floor.)
         let ribs = if dy < 0.0 { 0.16 * (rim.get([xf / 520.0, 330.0]) as f32).max(0.0) * -dy } else { 0.0 };
-        r < 1.0 + ragged - ribs - inset
+        r < 1.0 + ragged - ribs
     }
 }
 
@@ -439,7 +439,7 @@ const SEA_EDGE: f32 = 160.0;
 
 impl Hall {
     /// Inside it?
-    fn holds(&self, x: f32, y: f32, rim: &Perlin, inset: f32) -> bool {
+    fn holds(&self, x: f32, y: f32, rim: &Perlin) -> bool {
         let (dx, dy) = ((x - self.x) / self.rx, (y - self.y) / self.ry);
         if dx.abs() > 1.25 || dy.abs() > 1.25 {
             return false;
@@ -447,7 +447,7 @@ impl Hall {
         // A flatter bed (rounder going down), a dome over; ragged walls.
         let r = if dy < 0.0 { (dx.abs().powi(3) + dy.abs().powi(3)).cbrt() } else { (dx * dx + dy * dy).sqrt() };
         let ragged = 1.0 + 0.07 * rim.get([x as f64 / 95.0, y as f64 / 95.0]) as f32 + 0.03 * rim.get([x as f64 / 23.0, y as f64 / 23.0 + 50.0]) as f32;
-        r < ragged - inset
+        r < ragged
     }
 }
 
@@ -1277,7 +1277,7 @@ impl Caves {
     pub fn at(&self, x: i32, y: i32) -> Option<Open> {
         // (A great hall's or a sea's open space, whatever else is planned
         // there.)
-        if self.lake_at(x as f32, y as f32, 0.0) {
+        if self.lake_at(x as f32, y as f32) {
             return Some(Open::Air);
         }
         let (cx, cy) = (x.div_euclid(CHUNK), y.div_euclid(CHUNK));
@@ -1405,28 +1405,26 @@ impl Caves {
         None
     }
 
-    fn lake_at(&self, x: f32, y: f32, inset: f32) -> bool {
-        self.halls.iter().any(|h| h.holds(x, y, &self.rim, inset))
-            || self.seas.iter().any(|s| (s.x - x).abs() < 1.6 * s.rx && s.holds(x, y, &self.rim, inset))
+    fn lake_at(&self, x: f32, y: f32) -> bool {
+        self.halls.iter().any(|h| h.holds(x, y, &self.rim))
+            || self.seas.iter().any(|s| (s.x - x).abs() < 1.6 * s.rx && s.holds(x, y, &self.rim))
     }
 
-    /// One continuous view per large room. Use its actual contour so the
-    /// remaining wall grows from the perimeter, even across chunk edges.
-    pub(crate) fn rear_opening(&self, x: i32, y: i32) -> bool {
+    /// Share the outline with the playable room. The small overlap
+    /// carries the cut through the irregular silhouette at tunnel mouths.
+    pub(crate) fn rear_opening(&self, x: i32, y: i32, open_rooms: &[bool]) -> bool {
         let (u, v) = (x as f32, y as f32);
-        if self.lake_at(u, v, 0.045) {
+        if self.lake_at(u, v) {
             return true;
         }
         self.chambers_in(x.div_euclid(CHUNK), y.div_euclid(CHUNK)).iter().any(|&i| {
-            let c = &self.chambers[i as usize];
-            let size = (c.rx * c.ry).sqrt();
-            if size < 94.0 || c.start {
+            if !open_rooms[i as usize] {
                 return false;
             }
+            let c = &self.chambers[i as usize];
             let (dx, dy) = ((u - c.x) / c.rx, (v - c.y) / c.ry);
             let r2 = dx * dx + dy * dy;
-            let span = 0.52 + 0.40 * ((size - 94.0) / 72.0).min(1.0);
-            r2 < (1.35 * span).powi(2) && r2 < (self.rim_at(i as usize, dx, dy) * span).powi(2)
+            r2 < 1.35 * 1.35 && r2 < (self.rim_at(i as usize, dx, dy) + 0.035).powi(2)
         })
     }
 
