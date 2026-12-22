@@ -52,6 +52,10 @@ const GOO_OFF: usize = 3;
 const GOO_FLUNG: f32 = 2.8;
 /// Too slow to fly on: it drops.
 const SPENT: f32 = 38.0;
+/// Enemy archers draw slower than the player (smooth readable raise, pull-back,
+/// and pre-release glint telegraph) and loose slightly slower, parryable arrows.
+pub const ENEMY_DRAW_SCALE: f32 = 1.65;
+pub const ENEMY_ARROW_SPEED: f32 = 0.72;
 
 /// Draw (or keep drawing) the bow, aimed at `at`. Stop asking to loose.
 #[derive(Message, Clone, Copy, Debug)]
@@ -67,6 +71,11 @@ pub struct Nocked {
     pub t: f32,
     pub at: Vec2,
     asked: bool,
+    /// Full draw duration (s) for this archer (longer for enemy archers so
+    /// players can read the draw animation and glint telegraph).
+    pub full_draw: f32,
+    /// Visual glint fired for enemy archers just before release.
+    glinted: bool,
 }
 
 impl Arrow {
@@ -102,7 +111,8 @@ impl Arrow {
 impl Nocked {
     /// How far it's drawn, 0..1.
     pub fn drawn(&self, weapons: &Weapons) -> f32 {
-        (self.t / weapons.bow(self.bow).draw.max(0.01)).min(1.0)
+        let dur = if self.full_draw > 0.01 { self.full_draw } else { weapons.bow(self.bow).draw.max(0.01) };
+        (self.t / dur).min(1.0)
     }
 }
 
@@ -180,22 +190,32 @@ fn nock(
             Some(mut n) => {
                 let was = n.drawn(&weapons);
                 n.t += DT * speed;
-                // Fully drawn: a ping and a glint at the hand (the player's
-                // bow: a shot loosed now flies fastest and crits more).
-                if inv.is_some() && was < 1.0 && n.drawn(&weapons) >= 1.0 {
-                    let at = hand.and_then(|h| h.at).unwrap_or(k.body.pos);
-                    sounds.write(crate::sound::PlaySound::at("bow_ready", at).volume(0.5));
-                    sparks.emit(&READY, READY.count as usize, at, Vec2::Y, Vec2::ZERO);
+                let now_d = n.drawn(&weapons);
+                let at = hand.and_then(|h| h.at).unwrap_or(k.body.pos);
+                if inv.is_some() {
+                    // Player fully drawn: a tactile tick and glint at the hand.
+                    if was < 1.0 && now_d >= 1.0 {
+                        sounds.write(crate::sound::PlaySound::at("bow_ready", at).volume(0.5));
+                        sparks.emit(&READY, READY.count as usize, at, Vec2::Y, Vec2::ZERO);
+                    }
+                } else if !n.glinted && now_d >= 0.80 {
+                    // Enemy archer telegraph: bright arrow-tip glint + crisp nock
+                    // tick ~0.18s before loose so the player can dash, parry, or swing!
+                    n.glinted = true;
+                    let dir = (n.at - at).normalize_or(Vec2::X * k.loco.facing);
+                    let tip = at + dir * 9.0;
+                    sounds.write(crate::sound::PlaySound::at("bow_ready", tip).pitch(1.18).volume(0.62));
+                    sparks.emit(&READY, (READY.count as usize) + 4, tip, dir, Vec2::ZERO);
                 }
                 n.at = ask.at;
                 n.asked = true;
             }
             None => {
-                commands.entity(ask.archer).insert(Nocked { bow, t: 0.0, at: ask.at, asked: true });
-                if inv.is_some() {
-                    let at = hand.and_then(|h| h.at).unwrap_or(k.body.pos);
-                    sounds.write(crate::sound::PlaySound::at("bow_draw", at));
-                }
+                let base_draw = weapons.bow(bow).draw.max(0.01);
+                let full_draw = if inv.is_some() { base_draw } else { base_draw * ENEMY_DRAW_SCALE };
+                commands.entity(ask.archer).insert(Nocked { bow, t: 0.0, at: ask.at, asked: true, full_draw, glinted: false });
+                let at = hand.and_then(|h| h.at).unwrap_or(k.body.pos);
+                sounds.write(crate::sound::PlaySound::at("bow_draw", at).volume(if inv.is_some() { 1.0 } else { 0.85 }));
             }
         }
     }
@@ -211,6 +231,7 @@ fn nock(
         // don't run out).
         commands.entity(e).remove::<Nocked>();
         // (An arrow: from the ammo slots first, then the pack.)
+        let is_player = inv.is_some();
         if let (Some(inv), Some(items)) = (inv, items.as_ref()) {
             let took = match eq {
                 Some(mut eq) => eq.take_ammo(Some(inv.into_inner()), items, "arrow"),
@@ -235,7 +256,8 @@ fn nock(
         let roll = (platypus_sim::rng::hash(&[tick, crate::creatures::stable(&ids, e), n.t.to_bits() as u64]) % 10_000) as f32 / 10_000.0;
         let keen = def.crit.0 + if d >= 0.99 { def.crit.1 } else { 0.0 };
         let (damage, knock, crit) = stats.cloned().unwrap_or_default().strike(lerp(def.damage), lerp(def.knock), roll, keen);
-        spawn_arrow(&mut commands, &weapons, from + dir * 4.5, dir * lerp(def.speed), e, team.copied(), (damage, crit), knock, def.stun);
+        let arrow_speed = lerp(def.speed) * if is_player { 1.0 } else { ENEMY_ARROW_SPEED };
+        spawn_arrow(&mut commands, &weapons, from + dir * 4.5, dir * arrow_speed, e, team.copied(), (damage, crit), knock, def.stun);
         // (Standing on a drifter, it kicks it the other way.)
         recoils.write(crate::drift::Recoil { who: e, from, push: -dir * crate::drift::KICK_ARROW * d, turns: true });
         sounds.write(crate::sound::PlaySound::at("bow", from).volume(0.5 + 0.5 * d));

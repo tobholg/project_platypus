@@ -2125,8 +2125,24 @@ fn draw(
             }
             Held::Bow(b) => match nocked {
                 Some(n) => {
-                    let pose = if n.drawn(&weapons) > 0.35 { 1 } else { 0 };
-                    (&weapons.bows[b][pose], k.loco.facing, aimed(n.at), 0.0)
+                    let d = n.drawn(&weapons);
+                    let target_ang = aimed(n.at);
+                    // Smooth bow-raise & draw-back anticipation:
+                    // 0..0.32 smoothly lifts the bow up from lowered rest into the aim line;
+                    // 0.32..1.0 pulls steadily back along the bow axis with subtle full-draw tension.
+                    let (ang, pull) = if !is_player {
+                        let lift = (d / 0.34).clamp(0.0, 1.0);
+                        let ease = lift * lift * (3.0 - 2.0 * lift);
+                        let ang = -36.0 + (target_ang + 36.0) * ease;
+                        let draw_k = ((d - 0.25) / 0.75).clamp(0.0, 1.0);
+                        let quiver = if d > 0.76 { (n.t * 48.0).sin() * 0.45 } else { 0.0 };
+                        (ang, -3.5 * draw_k + quiver)
+                    } else {
+                        let draw_k = ((d - 0.2) / 0.8).clamp(0.0, 1.0);
+                        (target_ang, -2.5 * draw_k)
+                    };
+                    let pose = if d > 0.38 { 1 } else { 0 };
+                    (&weapons.bows[b][pose], k.loco.facing, ang, pull)
                 }
                 None => {
                     *vis = Visibility::Hidden;
@@ -2150,11 +2166,14 @@ fn draw(
             atlas.index = Turned::index(angle);
         }
         sp.flip_x = facing < 0.0;
-        // Subtle bright glint during active timed parry or riposte-ready state.
+        // Subtle bright glint during active timed parry, riposte-ready, or enemy
+        // archer's final pre-release telegraph (so incoming arrows are easy to read!).
         if is_player && guard.is_some_and(|g| g.parry > 0.0) {
             sp.color = Color::srgb(1.45, 1.35, 1.05);
         } else if is_player && guard.is_some_and(|g| g.riposte > 0.0) {
             sp.color = Color::srgb(1.3, 1.15, 0.85);
+        } else if !is_player && nocked.is_some_and(|n| n.drawn(&weapons) >= 0.78) {
+            sp.color = Color::srgb(1.55, 1.38, 0.95);
         } else {
             sp.color = Color::WHITE;
         }

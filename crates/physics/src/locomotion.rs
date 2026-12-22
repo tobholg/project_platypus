@@ -161,9 +161,9 @@ const ROCKET_WATER: (f32, f32) = (0.75, 0.72);
 /// Rocket boots steer sideways this many times as hard as air control.
 const ROCKET_STEER: f32 = 1.5;
 /// Extra braking thrust multiplier while rocket boots fire during a fall
-/// (`vel.y < 0`), giving instant fall-arrest and crisp precision hovering
-/// without raising top climb speed.
-const ROCKET_BRAKE: f32 = 2.15;
+/// (`vel.y < 0`), giving weighty yet responsive fall-arrest and crisp hover
+/// precision without raising top climb speed.
+const ROCKET_BRAKE: f32 = 1.55;
 /// Seconds after rocket boots stop firing before they start to refill.
 const ROCKET_RECHARGE_DELAY: f32 = 0.25;
 /// On the ground they refill this many times as fast as in the air.
@@ -2318,7 +2318,7 @@ mod tests {
             }
         }
         assert!(fired_first, "rocket boots ignite on the first mid-air press tick");
-        assert!(arrested_at.is_some_and(|t| t <= 8), "full terminal fall arrested in <= 8 ticks ({arrested_at:?}, vel={})", b.vel.y);
+        assert!(arrested_at.is_some_and(|t| (6..=11).contains(&t)), "full terminal fall arrested with weighty precision in 6..=11 ticks ({arrested_at:?}, vel={})", b.vel.y);
         assert!(b.vel.y <= s.rocket_speed + 1.0, "climb top speed remains bounded ({})", b.vel.y);
     }
 }

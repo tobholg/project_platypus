@@ -46,6 +46,6 @@
     poise: 12,
     brain: (
         kind: "hunter",
-        params: (aggro: 360, close: Range(near: 80, far: 200), attack: Shoot(draw: 0.9, every: 2.0, wobble: 6), wander: (speed: 0.3, every: 3.0), senses: (dark: 0.7)),
+        params: (aggro: 360, close: Range(near: 80, far: 200), attack: Shoot(draw: 0.95, every: 2.3, wobble: 7), wander: (speed: 0.3, every: 3.0), senses: (dark: 0.7)),
     ),
 )

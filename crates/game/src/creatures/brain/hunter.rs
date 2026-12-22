@@ -176,8 +176,8 @@ pub struct HunterMind {
     /// A swing under way: moves still to ask for, whether one's on.
     swings_left: u8,
     attacking: bool,
-    /// Drawing its bow since.
-    drawing: Option<u64>,
+    /// Drawing its bow since, and locked aim point during the final pre-release window.
+    drawing: Option<(u64, Option<Vec2>)>,
     /// Hopping: its jump held till.
     hop_until: u64,
     /// Scurrying: frozen till, the next freeze from.
@@ -575,27 +575,38 @@ fn hunt(
                 };
                 match (h.attack.clone(), bow, &weapons) {
                     (Attack::Shoot { draw, every, wobble }, Some(bow), Some(w)) => {
-                        if let Some(since) = m.drawing {
-                            // Drawing: keep at it, then let go.
+                        if let Some((since, locked)) = m.drawing {
+                            // Longer, smoother enemy draw (ENEMY_DRAW_SCALE) with an aim-lock
+                            // window in the last ~18% so dodging/jumping on the glint works!
                             let held = (tick - since) as f32 / TICKS;
-                            if stunned || held >= bow.draw * draw {
+                            let target_dur = bow.draw * crate::archery::ENEMY_DRAW_SCALE * draw;
+                            if stunned || held >= target_dur {
                                 m.drawing = None;
-                                m.next = tick + ticks(every * (0.7 + 0.6 * unit(&sim, id, 0xB0E)));
+                                m.next = tick + ticks(every * (0.75 + 0.55 * unit(&sim, id, 0xB0E)));
                             } else {
-                                // Where it'll be when the arrow gets there, and the drop.
-                                let speed = bow.speed.0 + (bow.speed.1 - bow.speed.0) * draw.min(1.0);
-                                let flight = d.length() / speed.max(1.0);
-                                let g = w.arrow_def().map_or(0.0, |a| a.gravity);
-                                let aim = t + tv * flight + Vec2::new(0.0, 0.5 * g * flight * flight);
-                                // (A wobble per shot, not per tick.)
-                                let mut rng = Rng::seeded(&[sim.world.seed(), since, id, 0xA1A]);
-                                let off = ((rng.next_u32() % 2001) as f32 / 1000.0 - 1.0) * wobble.to_radians();
-                                let aim = pos + Vec2::from_angle(off).rotate(aim - pos);
+                                let frac = (held / target_dur.max(0.01)).clamp(0.0, 1.0);
+                                let aim = if let Some(fixed) = locked {
+                                    fixed
+                                } else {
+                                    // Lead using the actual enemy arrow speed so shots stay fair & accurate.
+                                    let speed = (bow.speed.0 + (bow.speed.1 - bow.speed.0) * draw.min(1.0)) * crate::archery::ENEMY_ARROW_SPEED;
+                                    let flight = d.length() / speed.max(1.0);
+                                    let g = w.arrow_def().map_or(0.0, |a| a.gravity);
+                                    let lead = t + tv * (flight * 0.85) + Vec2::new(0.0, 0.5 * g * flight * flight);
+                                    // (A wobble per shot, not per tick.)
+                                    let mut rng = Rng::seeded(&[sim.world.seed(), since, id, 0xA1A]);
+                                    let off = ((rng.next_u32() % 2001) as f32 / 1000.0 - 1.0) * wobble.to_radians();
+                                    let a = pos + Vec2::from_angle(off).rotate(lead - pos);
+                                    if frac >= 0.80 {
+                                        m.drawing = Some((since, Some(a)));
+                                    }
+                                    a
+                                };
                                 draws.write(crate::archery::DrawBow { archer: e, at: aim });
                             }
                             0.0
                         } else if !stunned && tick >= m.next && d.x.abs() <= far * 1.2 && grounded {
-                            m.drawing = Some(tick);
+                            m.drawing = Some((tick, None));
                             draws.write(crate::archery::DrawBow { archer: e, at: t });
                             0.0
                         } else {
