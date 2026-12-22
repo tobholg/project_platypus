@@ -1772,7 +1772,7 @@ fn auto_doors(
     player: Query<(&Kinematics, Option<&Controls>), With<LocalPlayer>>,
     monsters: Query<(Entity, &Kinematics, Option<&Controls>, Option<&crate::creatures::body::animation::Animator>, Option<&crate::creatures::brain::senses::Alert>), (With<Creature>, Without<LocalPlayer>)>,
     mut visuals: Query<(Entity, &mut DoorVisual)>,
-    mut pushes: Local<std::collections::HashMap<Entity, (CellPos, f32)>>,
+    mut pushes: Local<std::collections::HashMap<Entity, (IVec2, f32)>>,
     mut active: ResMut<ActiveDoors>,
     mut sparks: ResMut<crate::vfx::Sparks>,
     mut sounds: MessageWriter<crate::sound::PlaySound>,
@@ -1796,40 +1796,57 @@ fn auto_doors(
             sounds.write(crate::sound::PlaySound::at("door_open", (min + max) * 0.5));
         }
     }
-    // 2. Actively hunting humanoid monsters pushing open unlocked dungeon
-    //    (non-player-built) doors! Idle/wandering creatures never randomly open
-    //    or pile up against closed manor doors before you engage them.
+    // 2. Actively hunting or searching humanoid/undead monsters pushing open
+    //    unlocked dungeon (non-player-built) doors! Idle/wandering creatures
+    //    never randomly open closed manor/citadel doors before you engage them.
     let mut active_pushers = std::collections::HashSet::new();
     for (me, mk, mctrl, anim, alert) in &monsters {
-        if !alert.is_some_and(|a| a.wary == crate::creatures::brain::senses::Wary::Hunting) {
+        let Some(alert) = alert.filter(|a| matches!(a.wary, crate::creatures::brain::senses::Wary::Hunting | crate::creatures::brain::senses::Wary::Searching)) else {
             continue;
-        }
+        };
         let humanoid = anim.is_some_and(|a| {
             let kind = a.def.kind.as_deref().unwrap_or("");
-            (kind == "humanoid" || kind == "undead") && (a.def.rig.is_some() || a.def.legs.is_some())
+            (kind == "humanoid" || kind == "undead" || kind == "rotting") && (a.def.rig.is_some() || a.def.legs.is_some())
         });
         if !humanoid {
             continue;
         }
-        let Some(want) = mctrl.map(|c| c.0.move_x).filter(|w| w.abs() > 0.2) else { continue };
-        let dir = want.signum();
-        let ahead = mk.body.pos + Vec2::new(dir * (mk.body.half.x + DOOR_NEAR + 2.0), 0.0);
-        let cell = CellPos::from_world(ahead.x, ahead.y);
-        let Some((min, max, true)) = span(&sim.world, cell) else { continue };
+        // Probe in the direction the monster is moving OR toward its quarry's
+        // last known position (so hesitating/jumping at a shut door never drops it).
+        let goal_dx = alert.last.x - mk.body.pos.x;
+        let goal_dy = (alert.last.y - mk.body.pos.y).abs();
+        let dir = if let Some(w) = mctrl.map(|c| c.0.move_x).filter(|w| w.abs() > 0.1) {
+            w.signum()
+        } else if goal_dx.abs() > 4.0 && goal_dy < 64.0 {
+            goal_dx.signum()
+        } else {
+            continue;
+        };
+        let reach = mk.body.half.x + DOOR_NEAR + 5.0;
+        let found = [0.0f32, -6.0, 6.0].into_iter().find_map(|dy| {
+            let ahead = mk.body.pos + Vec2::new(dir * reach, dy);
+            let cell = CellPos::from_world(ahead.x, ahead.y);
+            let (min, max, true) = span(&sim.world, cell)? else { return None };
+            Some((cell, min, max))
+        });
+        let Some((cell, min, max)) = found else { continue };
         if sim.world.door_player_built(cell) {
             continue;
         }
+        // Key by canonical door origin (not raw pixel cell!) so 1-pixel body
+        // bobs/hops against the door never reset the rattle timer.
+        let door_key = IVec2::new(min.x as i32, min.y as i32);
         active_pushers.insert(me);
-        let entry = pushes.entry(me).or_insert((cell, 0.0));
-        if entry.0 != cell {
-            *entry = (cell, 0.0);
+        let entry = pushes.entry(me).or_insert((door_key, 0.0));
+        if entry.0 != door_key {
+            *entry = (door_key, 0.0);
         }
         let before = entry.1;
         entry.1 += dt;
         if before == 0.0 {
             sounds.write(crate::sound::PlaySound::at("door_rattle", (min + max) * 0.5));
         }
-        if entry.1 >= 0.38 {
+        if entry.1 >= 0.32 {
             sim.world.apply_edit(&WorldEdit::ToggleDoor { cell });
             open_door_visual(&mut commands, &mut images, &mut art, &mut active, &mut sparks, &sim.world, &mut visuals, cell, min, max, mk.body.pos.x, true, false);
             sounds.write(crate::sound::PlaySound::at("door_open", (min + max) * 0.5).pitch(0.92));
