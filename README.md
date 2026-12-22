@@ -59,7 +59,7 @@ islands with their positions, to point `--region` at.
 
 The toolchain is pinned in `rust-toolchain.toml`; rustup fetches it on first build.
 
-**Play:** A/D move (you always face the cursor; moving away from it you backpedal) · in water, hold Space to swim toward W/A/S/D · Space jump (hold for height, tap for a hop, again in the air
+**Play:** A/D move (you always face the cursor; moving away from it you backpedal) · hold Ctrl to crouch and creep through three-block gaps. Release it under a low roof and you stand as soon as there's room · in water, hold Space to swim toward W/A/S/D · Space jump (hold for height, tap for a hop, again in the air
 for up to three air jumps (each resets a fall), against a wall to wall-jump) · S (or ↓) drops through a wooden
 platform · Shift dash (the dodge: a moment untouchable, costs stamina) · + and − zoom (the keys that type them, on any layout; the
 keypad's too)

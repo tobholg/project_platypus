@@ -164,6 +164,11 @@ fn wanted(k: &Kinematics, anim: &mut Animator, dt: f32) -> &'static [&'static st
     anim.air = if k.loco.state == MoveState::Air { anim.air + dt } else { 0.0 };
     let airborne = anim.air > AIR_GRACE || v.y > 90.0;
     anim.running = if anim.running { v.x.abs() > RUN_OFF } else { v.x.abs() > RUN_ON };
+    // If a low ceiling prevents standing up, keep the low silhouette even
+    // when briefly off the ground or dashing under it.
+    if k.loco.crouching {
+        return if anim.running { &["crouch_walk", "crouch", "run", "idle"] } else { &["crouch", "idle"] };
+    }
     // Rocket boots firing: flying (or braking, pushing against the way
     // it's going); weightless, touching nothing: adrift.
     let busy = matches!(k.loco.state, MoveState::Dash | MoveState::Stunned);
@@ -187,8 +192,6 @@ fn wanted(k: &Kinematics, anim: &mut Animator, dt: f32) -> &'static [&'static st
         MoveState::Stunned => &["hurt", "fall", "idle"],
         MoveState::Air if airborne && v.y > 0.0 => &["jump", "fall", "idle"],
         MoveState::Air if airborne => &["fall", "jump", "idle"],
-        _ if k.loco.crouching && anim.running => &["crouch_walk", "crouch", "run", "idle"],
-        _ if k.loco.crouching => &["crouch", "idle"],
         _ if k.loco.sprinting && anim.running => &["sprint", "run", "idle"],
         _ if anim.running => &["run", "idle"],
         _ => &["idle"],

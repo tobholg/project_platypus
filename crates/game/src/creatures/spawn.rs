@@ -120,7 +120,8 @@ fn process_queue(mut commands: Commands, sim: Res<SimWorld>, saved: Option<Res<c
         if p.local_player {
             // Each player keeps the world around it simulated (co-op: every player).
             spawn_creature(&mut commands, &p.kind, feet, |e| {
-                e.insert((LocalPlayer, CameraTarget, ChunkLoader { half_extent: Vec2::new(630.0, 390.0) }, crate::gold::Gold::default()));
+                let standing_half = e.get::<Kinematics>().expect("player body").body.half.y;
+                e.insert((LocalPlayer { standing_half }, CameraTarget, ChunkLoader { half_extent: Vec2::new(630.0, 390.0) }, crate::gold::Gold::default()));
                 if let Some(mut h) = e.get_mut::<crate::creatures::Health>() {
                     h.hearts = Some(crate::creatures::HeartPool::default());
                 }

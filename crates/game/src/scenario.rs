@@ -385,6 +385,7 @@ impl Plugin for ScenarioPlugin {
             .add_systems(PreUpdate, switch_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(PreUpdate, hold_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(PreUpdate, lightthrow_script.after(InputSystems).before(crate::camera::track_cursor))
+            .add_systems(PreUpdate, crouch_script.after(InputSystems).before(crate::creatures::player::sample_keys))
             .add_systems(PreUpdate, groundbuild_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(PreUpdate, ladder::ladder_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(Update, chaos_script)
@@ -13134,6 +13135,40 @@ fn switch_script(
         *next = t + 0.05;
         let (on, warm, flare) = switched.hand.electric();
         info!("switch: t {t:.2} the hand {} ({:.2} of it; electric {on:.2}, filament {warm:.1}, flare {flare:.2}); the head {:.2}", if switched.hand.on { "on" } else { "off" }, switched.hand_level(toggles.carry), switched.head.electric().0);
+    }
+}
+
+/// `crouch` (flat arena): walk into a three-block roof, duck, release
+/// Ctrl inside it, and walk clear. Run for 5 s to see the whole crossing.
+fn crouch_script(
+    s: Res<Scenario>,
+    mut sim: ResMut<SimWorld>,
+    player: Query<&Kinematics, With<LocalPlayer>>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut origin: Local<Option<f32>>,
+    mut next: Local<f32>,
+) {
+    if s.name != "crouch" || s.elapsed < 0.4 {
+        return;
+    }
+    let Ok(k) = player.single() else { return };
+    let start = *origin.get_or_insert_with(|| {
+        let x = k.body.pos.x as i32;
+        let roof = platypus_worldgen::arena::FLOOR + 3 * platypus_sim::BLOCK;
+        let stone = sim.materials().expect_id("stone");
+        for dx in 32..112 {
+            for y in roof..roof + 12 {
+                sim.world.set(CellPos::new(x + dx, y), platypus_sim::Cell::new(stone, 128));
+            }
+        }
+        k.body.pos.x
+    });
+    let dx = k.body.pos.x - start;
+    if dx < 152.0 { keys.press(KeyCode::KeyD) } else { keys.release(KeyCode::KeyD) }
+    if s.elapsed > 1.2 && dx < 60.0 { keys.press(KeyCode::ControlLeft) } else { keys.release(KeyCode::ControlLeft) }
+    if s.elapsed >= *next {
+        *next = s.elapsed + 0.25;
+        info!("crouch: t {:.2}, x {dx:.1}, feet {:.1}, height {}, Ctrl {}, crouched {}", s.elapsed, k.body.bottom(), k.body.half.y * 2.0, keys.pressed(KeyCode::ControlLeft), k.loco.crouching);
     }
 }
 

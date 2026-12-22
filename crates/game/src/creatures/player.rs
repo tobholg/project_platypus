@@ -14,7 +14,36 @@ pub struct PlayerPlugin;
 
 /// The player controlled on this machine (camera follows, chunks load around it).
 #[derive(Component)]
-pub struct LocalPlayer;
+pub struct LocalPlayer {
+    pub standing_half: f32,
+}
+
+/// Leave a cell of clearance under a three-block roof (standing takes four).
+const CROUCH_HEIGHT: f32 = (3 * platypus_sim::BLOCK - 1) as f32;
+
+impl LocalPlayer {
+    /// Resize about the soles. Keep a low profile after Ctrl is released until
+    /// the entire standing box clears the roof, even on a step or in mid-jump.
+    pub fn stance(&self, grid: &impl platypus_physics::Grid, k: &mut super::Kinematics, intent: &mut Intent) {
+        let mut low = intent.crouch && k.loco.grounded() && !k.loco.is_dashing();
+        if !low && k.body.half.y < self.standing_half {
+            let mut upright = k.body;
+            upright.pos.y += self.standing_half - upright.half.y;
+            upright.half.y = self.standing_half;
+            let (min, max) = upright.cells_at(upright.pos);
+            low = platypus_physics::body::overlaps_solid(grid, min, max);
+        }
+        intent.crouch = low;
+        self.resize(k, low);
+    }
+
+    pub fn resize(&self, k: &mut super::Kinematics, low: bool) {
+        let half = if low { self.standing_half.min(CROUCH_HEIGHT * 0.5) } else { self.standing_half };
+        k.body.pos.y += half - k.body.half.y;
+        k.body.half.y = half;
+        k.loco.crouching = low;
+    }
+}
 
 /// Reads the local keyboard. A/D or ←/→ move (Ctrl held: crouch and creep), Space jump, Shift dash, E
 /// the grappling hook.
@@ -103,5 +132,52 @@ fn keyboard_brain(mut held: ResMut<HeldKeys>, free: Res<FreeCamera>, mut q: Quer
         if guard.is_some_and(|g| g.raised) {
             c.0.move_x *= crate::gear::shield::GUARD_PACE;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::creatures::Kinematics;
+    use platypus_physics::{Body, Grid, Occupancy, move_and_collide};
+
+    struct Tunnel(i32);
+
+    impl Grid for Tunnel {
+        fn occupancy(&self, x: i32, y: i32) -> Occupancy {
+            if y < 0 || ((10..50).contains(&x) && y >= self.0) { Occupancy::Solid } else { Occupancy::Empty }
+        }
+    }
+
+    #[test]
+    fn crouch_crosses_three_blocks_and_waits_for_the_back_of_the_head_to_clear() {
+        let player = LocalPlayer { standing_half: 14.5 };
+        let pos = Vec2::new(0.0, player.standing_half);
+        let mut k = Kinematics { body: Body::new(pos, Vec2::new(11.0, 29.0)), loco: default(), prev_pos: pos };
+        k.body.step_height = 9;
+        k.loco.contacts.ground = true;
+        let tunnel = Tunnel(24);
+        let walk = |k: &mut Kinematics, grid: &Tunnel, distance: f32| {
+            k.body.vel = Vec2::new(distance, 0.0);
+            move_and_collide(grid, &mut k.body, 1.0)
+        };
+        assert!(walk(&mut k, &tunnel, 20.0).wall_right);
+        player.stance(&tunnel, &mut k, &mut Intent { crouch: true, ..default() });
+        assert_eq!(k.body.bottom(), 0.0);
+        assert_eq!(k.body.half, Vec2::new(5.5, 11.5));
+        assert!(walk(&mut k, &Tunnel(16), 20.0).wall_right);
+        assert!(!walk(&mut k, &tunnel, 20.0).wall_right);
+        let mut released = Intent::default();
+        player.stance(&tunnel, &mut k, &mut released);
+        assert!(released.crouch && k.loco.crouching);
+        k.body.pos.x = 55.0;
+        k.loco.contacts.ground = false;
+        player.stance(&tunnel, &mut k, &mut Intent::default());
+        assert!(k.loco.crouching);
+        k.body.pos.x = 55.5;
+        player.stance(&tunnel, &mut k, &mut Intent::default());
+        assert!(!k.loco.crouching);
+        assert_eq!(k.body.half.y, player.standing_half);
+        assert_eq!(k.body.bottom(), 0.0);
     }
 }

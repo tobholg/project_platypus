@@ -185,7 +185,7 @@ fn wake(
     let lamps: Vec<Vec2> = lamps.iter().filter(|(_, l)| l.color.iter().copied().fold(0.0f32, f32::max) >= LAMP.1).map(|(t, _)| t.translation().truncate()).collect();
     // (Who a bat might wake to, found once: not every creature in the
     // world gone through again for every bat.)
-    let hunted: Vec<(Vec2, bool)> = hunted.iter().filter(|(_, t, _)| t.hunted()).map(|(hk, _, c)| (hk.body.pos, c.is_some_and(|c| c.0.crouch))).collect();
+    let hunted: Vec<(Vec2, bool)> = hunted.iter().filter(|(_, t, _)| t.hunted()).map(|(hk, _, c)| (hk.body.pos, hk.loco.crouching || c.is_some_and(|c| c.0.crouch))).collect();
     for (e, mut o, mut k) in &mut q {
         if !o.started {
             continue;

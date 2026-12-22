@@ -1261,7 +1261,7 @@ fn separate_creatures(
 }
 
 /// One movement code path for every creature.
-type Movers<'a> = (Entity, &'a mut Kinematics, &'a MoveStats, &'a Controls, (Option<&'a body::elements::Chilled>, Option<&'a body::elements::Coated>, Has<body::goo::Goo>, Has<Phasing>, Option<&'a mut Tugged>, Option<&'a crate::magic::field::Slowed>), Option<&'a mut FallTrack>, Has<WebWalker>, Option<&'a crate::gear::hook::Rope>, Has<player::LocalPlayer>, Option<&'a mut StepEase>, Has<body::hurt::Faltering>);
+type Movers<'a> = (Entity, &'a mut Kinematics, &'a MoveStats, &'a Controls, (Option<&'a body::elements::Chilled>, Option<&'a body::elements::Coated>, Has<body::goo::Goo>, Has<Phasing>, Option<&'a mut Tugged>, Option<&'a crate::magic::field::Slowed>), Option<&'a mut FallTrack>, Has<WebWalker>, Option<&'a crate::gear::hook::Rope>, Option<&'a player::LocalPlayer>, Option<&'a mut StepEase>, Has<body::hurt::Faltering>);
 
 pub(crate) fn move_creatures(
     sim: Res<SimWorld>,
@@ -1275,12 +1275,18 @@ pub(crate) fn move_creatures(
 ) {
     let grid = WorldGrid(&sim.world);
     let top = sim.generator.sky_layers().map(|s| s.top as f32);
-    for (entity, mut k, stats, controls, (chilled, coated, gooey, phasing, tug, slowed), track, web_walker, rope, player, ease, faltering) in &mut q {
+    for (entity, mut k, stats, controls, (chilled, coated, gooey, phasing, tug, slowed), track, web_walker, rope, local, ease, faltering) in &mut q {
         // Frozen until the ground under it is loaded.
         if !sim.world.is_loaded(CellPos::from_world(k.body.pos.x, k.body.pos.y).chunk()) {
             continue;
         }
         let k = &mut *k;
+        let player = local.is_some();
+        let mut intent = controls.0;
+        if let Some(local) = local {
+            local.stance(&grid, k, &mut intent);
+        }
+        // Interpolate motion from the resized centre, keeping the feet still.
         k.prev_pos = k.body.pos;
         // (In a slow field, its time runs slow: `magic::field`.)
         let dt = DT * crate::magic::field::share(slowed);
@@ -1341,7 +1347,11 @@ pub(crate) fn move_creatures(
         // along.)
         let jet = if k.loco.contacts.ground { 0.0 } else { crate::sky::wind_at(&sim, k.body.pos, k.body.half.y) };
         k.body.vel.x -= jet;
-        let ev = k.loco.steer(stats, &controls.0, &mut k.body, dt);
+        let ev = k.loco.steer(stats, &intent, &mut k.body, dt);
+        if player {
+            // Steering normally clears crouch off the ground, even under a roof.
+            k.loco.crouching = intent.crouch;
+        }
         k.body.vel.x += jet;
         if let Some((at, len)) = tether {
             platypus_physics::tether(&mut k.body, at, len, dt);
@@ -1982,7 +1992,7 @@ mod tests {
         let player = app.world_mut().spawn((
             Kinematics { body: Body::new(pos, Vec2::new(4.0, 8.0)), loco: Locomotion::default(), prev_pos: pos },
             Health { hearts: Some(HeartPool::default()), ..Health::new(100.0) },
-            player::LocalPlayer,
+            player::LocalPlayer { standing_half: 4.0 },
         )).id();
         (app, player)
     }

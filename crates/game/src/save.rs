@@ -226,6 +226,8 @@ pub struct PlayerFile {
     /// Where its feet are: its box can change (canon42), the ground can't.
     #[serde(default)]
     feet: Option<(f32, f32)>,
+    #[serde(default)]
+    crouching: bool,
     hp: f32,
     #[serde(default)]
     mana: Option<f32>,
@@ -462,6 +464,7 @@ fn save(
     let me = PlayerFile {
         pos: (stored(k.body.pos.x), k.body.pos.y),
         feet: Some((stored(k.body.pos.x), k.body.pos.y - k.body.half.y)),
+        crouching: k.loco.crouching,
         hp: health.hp,
         mana: mana.map(|m| m.cur),
         bar: hand.bar,
@@ -687,14 +690,15 @@ fn load_world(
 }
 
 /// Put the saved player back, once it's there with its pack and mana.
-type Restored<'a> = (Entity, &'a mut Kinematics, Option<&'a mut Mana>, Option<&'a mut Inventory>, &'a mut Equipment);
+type Restored<'a> = (Entity, &'a LocalPlayer, &'a mut Kinematics, Option<&'a mut Mana>, Option<&'a mut Inventory>, &'a mut Equipment);
 
 fn apply_player(mut commands: Commands, pending: Option<Res<PendingPlayer>>, items: Option<Res<Items>>, (mut hand, mut held): (ResMut<Hand>, ResMut<crate::hands::ui::Held>), mut player: Query<Restored, With<LocalPlayer>>) {
     let (Some(pending), Some(items)) = (pending, items) else { return };
-    let Ok((e, mut k, mana, pack, mut eq)) = player.single_mut() else { return };
+    let Ok((e, local, mut k, mana, pack, mut eq)) = player.single_mut() else { return };
     let (Some(mut mana), Some(mut pack)) = (mana, pack) else { return };
     let p = &pending.0;
     let (x, feet) = p.feet.unwrap_or((p.pos.0, p.pos.1 - MIDDLE_ONLY_HALF));
+    local.resize(&mut k, p.crouching);
     k.body.pos = Vec2::new(x, feet + k.body.half.y);
     k.body.vel = Vec2::ZERO;
     k.prev_pos = k.body.pos;
