@@ -34,7 +34,7 @@ impl Plugin for ArcheryPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<DrawBow>()
             .add_systems(FixedUpdate, nock.after(TickSet::Intent).before(TickSet::Bodies))
-            .add_systems(FixedUpdate, fly.after(TickSet::Bodies).before(TickSet::Cells))
+            .add_systems(FixedUpdate, fly.after(crate::combat::Hits).before(TickSet::Cells))
             .add_systems(Update, (take_back, show).after(crate::creatures::body::animation::animate))
             // (Where the body's drawn this frame, not last: fast, they trailed.)
             .add_systems(PostUpdate, lodged.after(crate::creatures::interpolate).before(bevy::transform::TransformSystems::Propagate));
@@ -270,6 +270,7 @@ fn fly(
     items: Option<Res<Items>>,
     mut sparks: ResMut<crate::vfx::Sparks>,
     mut sounds: MessageWriter<crate::sound::PlaySound>,
+    (blades, mut stop): (Res<crate::combat::LiveBlades>, ResMut<crate::combat::HitStop>),
     (mut murks, mut caves): (ResMut<crate::murk::Murks>, ResMut<crate::cave_murk::CaveMurks>),
 ) {
     let Some(def) = weapons.as_ref().and_then(|w| w.arrow_def().cloned()) else { return };
@@ -306,8 +307,48 @@ fn fly(
         let dir = a.vel.normalize_or(Vec2::X);
         a.angle = dir.y.atan2(dir.x).to_degrees();
         'flight: for _ in 0..n {
+            let prev_tip = pos + dir * 6.0;
             pos += step / n as f32;
             let tip = pos + dir * 6.0;
+            // Active melee weapon swing (`LiveBlades`): bats incoming arrows
+            // harmlessly out of the air with sparks, a crisp clink, and a micro hitstop!
+            if a.damage > 0.0
+                && let Some((hit_at, bdir)) = blades.0.iter().filter(|bl| bl.who != a.shooter || a.back).find_map(|bl| {
+                    let ab = tip - prev_tip;
+                    let ab_sq = ab.length_squared();
+                    bl.cells.iter().find_map(|&c| {
+                        let k = if ab_sq > 1e-6 { ((c - prev_tip).dot(ab) / ab_sq).clamp(0.0, 1.0) } else { 0.0 };
+                        (c.distance(prev_tip + ab * k) <= 5.5).then_some((c, bl.dir))
+                    })
+                })
+            {
+                let nv = Vec2::new(-dir.x * 78.0 + bdir.x * 52.0, 96.0 + bdir.y * 42.0);
+                a.vel = nv;
+                a.damage = 0.0;
+                a.angle = nv.y.atan2(nv.x).to_degrees();
+                pos = hit_at + nv.normalize_or(Vec2::Y) * 3.0;
+                stop.hit(0.022);
+                sounds.write(crate::sound::PlaySound::at("clink", hit_at).pitch(1.25).volume(0.82));
+                sparks.emit(
+                    &crate::magic::runes::Emitter {
+                        count: 10.0,
+                        life: (0.10, 0.22),
+                        colors: vec![(255, 248, 215), (255, 212, 125)],
+                        speed: 135.0,
+                        spread: 1.1,
+                        gravity: 190.0,
+                        drag: 1.8,
+                        size: 1.3,
+                        jitter: 0.0,
+                        glow: true,
+                    },
+                    10,
+                    hit_at,
+                    nv.normalize_or(Vec2::Y),
+                    Vec2::ZERO,
+                );
+                break 'flight;
+            }
             let p = CellPos::from_world(tip.x, tip.y);
             if let Some(c) = sim.world.get(p) {
                 let ph = *sim.world.materials().phys(c.material);

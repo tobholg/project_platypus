@@ -160,6 +160,10 @@ const ROCKET_WATER: (f32, f32) = (0.75, 0.72);
 
 /// Rocket boots steer sideways this many times as hard as air control.
 const ROCKET_STEER: f32 = 1.5;
+/// Extra braking thrust multiplier while rocket boots fire during a fall
+/// (`vel.y < 0`), giving instant fall-arrest and crisp precision hovering
+/// without raising top climb speed.
+const ROCKET_BRAKE: f32 = 2.15;
 /// Seconds after rocket boots stop firing before they start to refill.
 const ROCKET_RECHARGE_DELAY: f32 = 0.25;
 /// On the ground they refill this many times as fast as in the air.
@@ -1062,7 +1066,8 @@ impl Locomotion {
         // jump's own press: they never fire off the ground; any air jumps
         // are spent first, a press uses those); under water too, held after
         // a stroke, pushing through the water at about half the thrust and
-        // speed.
+        // speed. In the air, fire immediately on the press tick and boost
+        // retro-braking while falling so catching a fall / hovering is crisp.
         self.rocket_left = self.rocket_left.min(s.rocket_time);
         let (thrust, top) = if swimming { (s.rocket_thrust * ROCKET_WATER.0, s.rocket_speed * ROCKET_WATER.1) } else { (s.rocket_thrust, s.rocket_speed) };
         // (Under water they push the way it steers, as weightless: up if
@@ -1070,14 +1075,9 @@ impl Locomotion {
         // it when they stop.)
         let steer = Vec2::new(intent.move_x.clamp(-1.0, 1.0), intent.move_y.clamp(-1.0, 1.0));
         let dir = if swimming && steer != Vec2::ZERO { steer.normalize() } else { Vec2::Y };
-        if s.rocket_time > 0.0
-            && self.rocket_left > 0.0
-            && intent.jump
-            && !jump_pressed
-            && (!grounded || (swimming && dir.y > -0.5))
-            && (swimming || (self.state == MoveState::Air && self.rocket_hold && (self.air_jumps_left == 0 || self.rocketing)))
-            && (swimming || body.vel.y < top)
-        {
+        let air_fire = !swimming && !grounded && self.state == MoveState::Air && self.rocket_hold && (self.air_jumps_left == 0 || self.rocketing) && body.vel.y < top;
+        let water_fire = swimming && !jump_pressed && (!grounded || dir.y > -0.5);
+        if s.rocket_time > 0.0 && self.rocket_left > 0.0 && intent.jump && (air_fire || water_fire) {
             self.rocket_left -= dt;
             self.rocket_rest = 0.0;
             self.rocketing = true;
@@ -1088,6 +1088,16 @@ impl Locomotion {
                 // (Against the water's own pull down too: it sinks less.)
                 if body.vel.dot(dir) < top {
                     body.vel += dir * thrust * dt;
+                }
+            } else if body.vel.y < 0.0 {
+                // Strong retro-braking while arresting a fall, smoothly clamping
+                // at hover zero so feathering never slingshots upward.
+                let brake = thrust * ROCKET_BRAKE;
+                let to_zero = -body.vel.y / brake.max(1.0);
+                if to_zero >= dt {
+                    body.vel.y += brake * dt;
+                } else {
+                    body.vel.y = (thrust * (dt - to_zero)).min(top);
                 }
             } else {
                 body.vel.y = (body.vel.y + thrust * dt).min(top);
@@ -1114,9 +1124,9 @@ impl Locomotion {
         // Gravity (none while a jump's rise is held).
         let holding = self.hold_left > 0.0 && intent.jump && body.vel.y > 0.0 && self.rising_from_jump;
         self.hold_left = if holding { self.hold_left - dt } else { 0.0 };
-        // (On a rope, the same up as down: a heavier fall would pump the
-        // swing higher every time.)
-        let g = s.gravity * if body.vel.y < 0.0 && !self.swinging { s.fall_gravity } else { 1.0 } * gravity_scale;
+        // (On a rope or while rocket boots are firing: 1.0× gravity so fall
+        // arrest and hover feathering stay smooth and predictable.)
+        let g = s.gravity * if body.vel.y < 0.0 && !self.swinging && !self.rocketing { s.fall_gravity } else { 1.0 } * gravity_scale;
         if !holding {
             body.vel.y -= g * dt;
         }
@@ -2278,5 +2288,37 @@ mod tests {
             tick(&g, &s, &mut l, &mut b, Intent { jump: i > 0, ..left });
         }
         assert!(b.vel.x < -100.0 && b.vel.y.abs() < 0.01, "thrust to the left ({:?})", b.vel);
+    }
+
+    #[test]
+    fn rocket_boots_arrest_fast_fall_crisply() {
+        let g = room();
+        let mut s = MovementStats::default();
+        s.gravity = 1300.0;
+        s.fall_gravity = 1.45;
+        s.max_fall = 560.0;
+        s.rocket_time = 1.6;
+        s.rocket_thrust = 3900.0 * 0.88;
+        s.rocket_speed = 345.0 * 0.88;
+        s.air_jumps = 0;
+        let mut l = Locomotion::default();
+        l.rocket_left = s.rocket_time;
+        let mut b = Body::new(Vec2::new(20.0, 65.0), Vec2::new(3.0, 5.0));
+        b.vel.y = -560.0;
+        // Mid-air press: fires immediately on tick 0 and arrests full fall within ~8 ticks (0.13 s)!
+        let mut fired_first = false;
+        let mut arrested_at = None;
+        for i in 0..15 {
+            let ev = tick(&g, &s, &mut l, &mut b, Intent { jump: true, ..Default::default() });
+            if i == 0 {
+                fired_first = ev.rocketed;
+            }
+            if b.vel.y >= 0.0 && arrested_at.is_none() {
+                arrested_at = Some(i);
+            }
+        }
+        assert!(fired_first, "rocket boots ignite on the first mid-air press tick");
+        assert!(arrested_at.is_some_and(|t| t <= 8), "full terminal fall arrested in <= 8 ticks ({arrested_at:?}, vel={})", b.vel.y);
+        assert!(b.vel.y <= s.rocket_speed + 1.0, "climb top speed remains bounded ({})", b.vel.y);
     }
 }
