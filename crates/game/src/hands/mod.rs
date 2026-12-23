@@ -37,6 +37,14 @@ pub use ui::InventoryOpen;
 
 pub struct HandsPlugin;
 
+/// A tool actually bit into terrain. Vibration heard at the miner as well
+/// as the (possibly buried) impact sound. Empty swings don't emit it.
+#[derive(Message)]
+pub struct PickStrike {
+    pub from: Vec2,
+    pub hard: bool,
+}
+
 const DT: f32 = (1.0 / TICK_HZ) as f32;
 /// Slots in a player's pack: `BARS` hotbars, then five rows of pack.
 pub const PACK: usize = HOTBAR * (BARS + PACK_ROWS);
@@ -141,7 +149,7 @@ impl Plugin for HandsPlugin {
         let mut file: ItemsFile = load_ron(&data_path("items.ron")).unwrap_or_else(|e| panic!("{e}"));
         // (Armour and trinkets: gear.ron.)
         file.items.extend(crate::gear::load().items);
-        app.add_plugins(lights::LightsPlugin);
+        app.add_plugins(lights::LightsPlugin).add_message::<PickStrike>();
         app.insert_resource(PendingItems(Some(file)))
             .init_resource::<DevTools>()
             .init_resource::<Hand>()
@@ -585,7 +593,7 @@ fn use_hands(
     (crafting, mut stations): (Res<crate::craft::Crafting>, Query<StationHit, (Without<LocalPlayer>, Without<chests::Chest>)>),
     (book, weapons): (Res<crate::magic::Spellbook>, Option<Res<crate::combat::Weapons>>),
     (mut casts, mut swings, mut draws, mut sounds, mut drinks, mut dug, mut outs, mut recoils): (MessageWriter<crate::magic::CastRequest>, MessageWriter<crate::combat::MeleeRequest>, MessageWriter<crate::archery::DrawBow>, MessageWriter<crate::sound::PlaySound>, MessageWriter<crate::potion::Drink>, MessageWriter<crate::gold::Dug>, MessageWriter<lights::LightOut>, MessageWriter<crate::drift::Recoil>),
-    (mut toasts, mut shots): (MessageWriter<crate::progress::Toast>, MessageWriter<crate::guns::Shoot>),
+    (mut toasts, mut shots, mut picks): (MessageWriter<crate::progress::Toast>, MessageWriter<crate::guns::Shoot>, MessageWriter<PickStrike>),
 ) {
     let clicked = std::mem::take(&mut input.clicked);
     hand.cooldown = (hand.cooldown - DT).max(0.0);
@@ -691,6 +699,7 @@ fn use_hands(
                     _ => "mine_dirt",
                 };
                 sounds.write(crate::sound::PlaySound::at(hit, at));
+                picks.write(PickStrike { from, hard: matches!(hit, "mine_stone" | "mine_wood") });
                 if !report.removed.is_empty() {
                     sounds.write(crate::sound::PlaySound::at("break", at).volume(0.8));
                 }
@@ -726,6 +735,7 @@ fn use_hands(
                 _ => "mine_dirt",
             };
             sounds.write(crate::sound::PlaySound::at(hit, centre));
+            picks.write(PickStrike { from, hard: matches!(hit, "mine_stone" | "mine_wood") });
             if !report.removed.is_empty() {
                 sounds.write(crate::sound::PlaySound::at("break", centre).volume(0.8));
             }

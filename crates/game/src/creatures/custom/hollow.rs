@@ -19,6 +19,11 @@ const DT: f32 = 1.0 / crate::world::TICK_HZ as f32;
 enum Phase {
     #[default]
     Rest,
+    Roam,
+    Sniff,
+    Creep,
+    Rake,
+    Retreat,
     Listen,
     Follow,
     Coil,
@@ -35,6 +40,7 @@ pub struct Hollow {
     reach: f32,
     windup: f32,
     damage: f32,
+    scent: f32,
     #[serde(skip)]
     mind: Mind,
 }
@@ -50,21 +56,97 @@ struct Mind {
     flight: f32,
     launch_x: f32,
     tall: bool,
+    patrol: f32,
+    trips: u32,
+    samples: u8,
+    landed: bool,
+    agitated: f32,
+    direction: Vec2,
+    retreat_cd: f32,
+    confidence: f32,
+    swing: bool,
+    last_pick: f32,
+    rake_end: f32,
 }
 
 impl Default for Hollow {
     fn default() -> Self {
-        Self {
-            hearing: 1.0,
-            reach: 98.0,
-            windup: 0.43,
-            damage: 13.0,
-            mind: Mind::default(),
-        }
+        Self { hearing: 1.0, reach: 108.0, windup: 0.35, damage: 23.0, scent: 56.0, mind: Mind::default() }
     }
 }
 
+/// Drives the articulated body at render rate. Timed actions are sampled
+/// from the simulation, so breathing, sniffing and striking stay in sync.
+#[derive(Default)]
+pub(crate) struct Posture {
+    pub rise: f32,
+    pub ears: f32,
+    pub sniff: f32,
+    pub reach: f32,
+    pub knock: f32,
+    pub coil: f32,
+    pub leap: f32,
+    pub sweep: f32,
+    pub far: bool,
+    pub direction: Vec2,
+}
+
 impl Hollow {
+    pub(crate) fn posture(&self) -> Posture {
+        use Phase::*;
+        let m = &self.mind;
+        let t = m.time;
+        let pulse = |center: f32, width: f32| {
+            let u = ((t - center) / width).abs().min(1.0);
+            1.0 - u * u * (3.0 - 2.0 * u)
+        };
+        let listening = matches!(m.phase, Listen | Search);
+        let ears = if listening {
+            1.0
+        } else if matches!(m.phase, Sniff | Creep) {
+            0.42
+        } else {
+            0.0
+        };
+        // Fold before knocking, poised to lift one wrist twice.
+        let answer = m.phase == Listen && m.answer;
+        let rise = if listening && m.tall {
+            if answer {
+                ((0.75 - t) / 0.3).clamp(0.0, 1.0)
+            } else if m.phase == Search {
+                ((1.40 - t) / 0.53).clamp(0.0, 1.0) * 0.68
+            } else {
+                0.9
+            }
+        } else {
+            0.0
+        };
+        Posture {
+            rise,
+            ears,
+            sniff: if m.phase == Sniff { pulse(0.21, 0.16) + pulse(0.53, 0.17) } else { 0.0 },
+            reach: if matches!(m.phase, Sniff | Creep) { 1.0 } else { 0.0 },
+            knock: if answer { pulse(0.68, 0.12) + pulse(0.94, 0.12) } else { 0.0 },
+            coil: if m.phase == Coil {
+                1.0
+            } else if m.phase == Rake {
+                pulse(0.12, 0.14)
+            } else {
+                0.0
+            },
+            leap: if m.phase == Leap { 1.0 } else { 0.0 },
+            sweep: if m.phase == Rake {
+                pulse(0.205, 0.126)
+            } else if m.phase == Recover && m.rake_end > 0.0 {
+                pulse(0.205 - m.rake_end, 0.126)
+            } else {
+                0.0
+            },
+            far: m.swing,
+            direction: m.direction,
+        }
+    }
+
     pub(crate) fn activity(&self) -> (&'static str, Vec2) {
         (self.mind.clip(), self.mind.point)
     }
@@ -99,11 +181,7 @@ impl Noise {
             "torch_land" | "arrow_stone" => (290.0, false),
             _ => return None,
         };
-        Some(Self {
-            at: s.at?,
-            range: range * s.volume,
-            pick,
-        })
+        Some(Self { at: s.at?, range: range * s.volume, pick })
     }
 
     fn feet(k: &Kinematics) -> Option<Self> {
@@ -127,21 +205,42 @@ impl Mind {
 
     fn hear(&mut self, noise: Noise) {
         match self.phase {
-            Phase::Coil | Phase::Leap | Phase::Recover => return,
-            Phase::Rest | Phase::Search => {
-                self.enter(Phase::Listen);
+            Phase::Rake | Phase::Coil | Phase::Leap | Phase::Recover | Phase::Retreat => return,
+            Phase::Rest | Phase::Roam | Phase::Sniff | Phase::Creep | Phase::Search => {
+                self.enter(if self.agitated > 0.0 { Phase::Follow } else { Phase::Listen });
+                self.samples = 0;
                 self.answer = noise.pick;
                 self.knocks = 0;
             }
             Phase::Listen | Phase::Follow => {}
         }
+        if noise.pick && self.last_pick <= 0.0 {
+            self.confidence = (self.confidence + 0.34).min(1.0);
+            self.last_pick = 0.14;
+        }
         self.point = noise.at;
         self.age = 0.0;
+    }
+
+    // Smell is sampled, never homing. One inhalation buys a short step
+    // in a rough direction. It needs a fresh sample to take another.
+    fn sniff(&mut self, pos: Vec2, at: Vec2) {
+        let d = at - pos;
+        let step = (d.length() - 19.0).clamp(0.0, 21.0);
+        let angle = (d.to_angle() * 3.0).round() / 3.0;
+        self.point = pos + Vec2::from_angle(angle) * step;
+        self.samples = 0;
+        self.enter(Phase::Sniff);
     }
 
     fn clip(&self) -> &'static str {
         match self.phase {
             Phase::Rest => "idle",
+            Phase::Roam => "roam",
+            Phase::Sniff => "sniff",
+            Phase::Creep => "creep",
+            Phase::Rake => "rake",
+            Phase::Retreat => "retreat",
             Phase::Listen if self.answer && self.knocks > 0 => "knock",
             Phase::Listen | Phase::Search if self.tall => "listen",
             Phase::Listen | Phase::Search => "low",
@@ -161,11 +260,18 @@ fn spring(delta: Vec2, gravity: f32, grounded: bool) -> (Vec2, f32, f32) {
     let vy = (delta.y / duration + gravity * 0.5 * (duration + DT)).clamp(-320.0, 390.0);
     // Collision solves x before y. Lift the feet clear of small lips
     // before applying the locked horizontal impulse on the second tick.
-    if grounded && vy > 0.0 {
-        (Vec2::Y * vy, delta.x / (duration - DT), duration)
-    } else {
-        (Vec2::new(delta.x / duration, vy), 0.0, duration)
-    }
+    if grounded && vy > 0.0 { (Vec2::Y * vy, delta.x / (duration - DT), duration) } else { (Vec2::new(delta.x / duration, vy), 0.0, duration) }
+}
+
+// Release the ceiling downwards before driving sideways. The ground
+// trajectory would first arc into the roof and catch on the next lip.
+fn drop_from_roof(delta: Vec2, gravity: f32) -> (Vec2, f32, f32) {
+    let away = 175.0;
+    let g = gravity.max(1.);
+    let fall = ((away * away + 2. * g * (-delta.y).max(0.)).sqrt() - away) / g;
+    let duration = (fall.max(delta.x.abs() / 540. + DT).clamp(0.12, 0.34) / DT).ceil() * DT;
+    let vy = (delta.y / duration + g * 0.5 * (duration + DT)).clamp(-320., -away);
+    (Vec2::Y * vy, delta.x / (duration - DT), duration)
 }
 
 // The extended forearm runs from the jaw to the longest fingertip,
@@ -180,17 +286,7 @@ type Prey<'a> = (Entity, &'a Kinematics, &'a Team, &'a Health);
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn think(
     mut hunters: Query<
-        (
-            Entity,
-            &mut Hollow,
-            &mut Kinematics,
-            &mut Controls,
-            &mut Animator,
-            &MoveStats,
-            &Creature,
-            &mut Way,
-            &Health,
-        ),
+        (Entity, &mut Hollow, &mut Kinematics, &mut Controls, &mut Animator, &MoveStats, &Creature, &mut Way, &Health),
         Without<Dormant>,
     >,
     prey: Query<Prey, (Without<Hollow>, Without<Dormant>, Without<crate::creatures::brain::villager::Hiding>)>,
@@ -203,6 +299,7 @@ fn think(
     mut blows: MessageReader<Felt>,
     mut blasts: MessageReader<crate::fx::Explosion>,
     mut alerts: MessageReader<SoundAlert>,
+    mut picks: MessageReader<crate::hands::PickStrike>,
     mut hits: MessageWriter<Hit>,
 ) {
     if hunters.is_empty() {
@@ -211,16 +308,18 @@ fn think(
         blows.clear();
         blasts.clear();
         alerts.clear();
+        picks.clear();
         return;
     }
     let mut noises: Vec<_> = audio.p0().read().filter_map(Noise::sound).collect();
+    noises.extend(picks.read().map(|p| Noise { at: p.from, range: if p.hard { 365.0 } else { 230.0 }, pick: true }));
     noises.extend(blasts.read().map(|b| Noise::impact(b.at, 270.0 + b.radius * 12.0)));
     noises.extend(alerts.read().map(|a| Noise::impact(a.at, a.reach)));
     let mut hurt = Vec::new();
     for f in blows.read().filter(|f| f.dealt > 0.0) {
         noises.push(Noise::impact(f.at, 254.0));
         if hunters.contains(f.target) {
-            hurt.push((f.target, f.at - f.dir * 18.0));
+            hurt.push((f.target, f.at - f.dir * 18.0, f.dealt));
         }
     }
     for l in landings.read() {
@@ -239,25 +338,37 @@ fn think(
         if hp.hp <= 0.0 {
             continue;
         }
-        let Hollow {
-            hearing,
-            reach,
-            windup,
-            damage,
-            mind: m,
-        } = &mut *hollow;
+        let Hollow { hearing, reach, windup, damage, scent, mind: m } = &mut *hollow;
         let k = &mut *k;
         let pos = k.body.pos;
-        let before = m.phase;
+        use Phase::*;
         c.0 = default();
         m.time += DT;
         m.age += DT;
-        if let Some((_, from)) = hurt.iter().find(|(e, _)| *e == entity) {
-            // Hitting it can interrupt a windup. The impact supplies only
-            // a direction, even when the shooter is far away.
-            m.enter(Phase::Search);
-            m.hear(Noise::impact(*from, 0.0));
-        } else if matches!(m.phase, Phase::Rest | Phase::Listen | Phase::Follow | Phase::Search) {
+        m.agitated -= DT;
+        m.retreat_cd -= DT;
+        m.last_pick -= DT;
+        m.confidence = (m.confidence - DT * 0.11).max(0.0);
+        let frantic = hp.hp < hp.max * 0.32;
+        let cling = k.loco.clinging();
+        let held = k.loco.grounded() || cling.is_some();
+        let stunned = k.loco.state == platypus_physics::MoveState::Stunned;
+        let receptive = matches!(m.phase, Rest | Roam | Listen | Follow | Search | Sniff | Creep);
+
+        if let Some((_, from, dealt)) = hurt.iter().filter(|(e, _, _)| *e == entity).max_by(|a, b| a.2.total_cmp(&b.2)) {
+            // A light tap no longer sends the animal back to listening.
+            // Its own ballistic launch also uses the stunned move state.
+            m.agitated = 2.9;
+            if (stunned && m.phase != Leap || *dealt >= 32.0) && m.retreat_cd <= 0.0 && !frantic {
+                m.point = *from;
+                m.retreat_cd = 3.6;
+                m.enter(Retreat);
+            } else if receptive {
+                m.point = *from;
+                m.age = 0.0;
+                m.enter(Follow);
+            }
+        } else if receptive {
             let loudest = noises
                 .iter()
                 .filter_map(|n| {
@@ -265,115 +376,249 @@ fn think(
                     if d > n.range * *hearing {
                         return None;
                     }
-                    let strength = n.strength(d, wall_thickness(&sim, pos, n.at), *hearing);
+                    // A shallow ledge can block the straight ray along the floor.
+                    // A second path above the stones still respects thick walls.
+                    let mut walls = wall_thickness(&sim, pos, n.at);
+                    if walls > 1 && n.pick {
+                        let mid = pos.lerp(n.at, 0.5) + Vec2::Y * 13.0;
+                        walls = walls.min(wall_thickness(&sim, pos, mid) + wall_thickness(&sim, mid, n.at));
+                    }
+                    let strength = n.strength(d, walls, *hearing);
                     (strength > 0.0).then_some((*n, strength))
                 })
                 .max_by(|a, b| a.1.total_cmp(&b.1));
             if let Some((n, _)) = loudest {
                 m.hear(n);
-            } else if let Some((_, body, ..)) = living.iter().find(|(_, b, _, health)| {
-                let gap = ((b.body.pos - pos).abs() - b.body.half - k.body.half).max(Vec2::ZERO).length();
-                (gap <= 0.5 || (health.hp < health.max * 0.65 && gap < 25.0)) && unwalled(&sim, pos, b.body.pos)
-            }) {
-                m.hear(Noise::impact(body.body.pos, 0.0));
+            } else if !matches!(m.phase, Listen | Follow | Creep | Sniff) {
+                let closest = living
+                    .iter()
+                    .filter_map(|(_, b, _, health)| {
+                        let at = b.body.pos;
+                        let d = at.distance(pos);
+                        let radius = *scent * if health.hp < health.max * 0.65 { 1.4 } else { 1.0 };
+                        (d < radius && unwalled(&sim, pos, at)).then_some((d, at))
+                    })
+                    .min_by(|a, b| a.0.total_cmp(&b.0));
+                if let Some((d, at)) = closest {
+                    // Player separation stops a planted animal around 34
+                    // cells away. It can reach with a forearm at that gap.
+                    let sampled = m.phase == Search && m.samples == 2;
+                    let overhead = cling == Some(Vec2::Y) && (at.x - pos.x).abs() < 19. && at.y < pos.y;
+                    if d < 23.0 || (sampled || m.agitated > 0.0) && (d < 36.0 || overhead) {
+                        m.samples = 0;
+                        m.point = at;
+                        m.age = 0.0;
+                        m.enter(Follow);
+                    } else {
+                        m.sniff(pos, at);
+                    }
+                }
             }
         }
 
         let to = m.point - pos;
-        if !matches!(m.phase, Phase::Rest | Phase::Leap | Phase::Recover) {
+        if !matches!(m.phase, Rest | Roam | Leap | Recover | Retreat) {
             c.0.aim = m.point;
             if to.x.abs() > 1.0 {
                 k.loco.facing = to.x.signum();
             }
         }
-        if matches!(m.phase, Phase::Listen | Phase::Search) && (before != m.phase || m.time <= DT) {
+        if matches!(m.phase, Listen | Search) {
             m.tall = k.loco.grounded()
                 && [-9.0, 0.0, 9.0].into_iter().all(|x| {
                     let at = pos + Vec2::X * x;
-                    unwalled(&sim, at, at + Vec2::Y * 45.0)
+                    unwalled(&sim, at, at + Vec2::Y * 46.0)
                 });
         }
+        let mut walk = None;
         match m.phase {
-            Phase::Rest => {}
-            Phase::Listen => {
-                if m.answer && m.knocks < 2 && m.time >= 0.55 + 0.22 * m.knocks as f32 {
-                    sound.write(PlaySound::at("hollow_knock", pos).pitch(if m.knocks == 0 { 0.9 } else { 1.05 }));
-                    m.knocks += 1;
+            Rest if m.time > 2.1 + 0.36 * (m.trips % 4) as f32 => {
+                // Vary its route between excursions, independent of prey.
+                m.trips += 1;
+                if m.patrol == 0.0 {
+                    m.patrol = k.loco.facing;
                 }
-                if m.time > if m.answer { 1.06 } else { 0.48 } {
-                    m.enter(Phase::Follow);
+                if m.trips.is_multiple_of(3) {
+                    m.patrol = -m.patrol;
+                }
+                m.enter(Roam);
+            }
+            Roam | Retreat => {
+                let fleeing = m.phase == Retreat;
+                if fleeing {
+                    m.patrol = if to.x > 0.0 { -1.0 } else { 1.0 };
+                }
+                let contact = k.loco.contacts;
+                let speed = if fleeing {
+                    1.0
+                } else if m.time < 0.69 {
+                    0.28
+                } else if m.time < 0.91 {
+                    0.0
+                } else {
+                    0.89
+                };
+                if !fleeing && m.time >= 0.91 && m.time < 0.91 + DT {
+                    sound.write(PlaySound::at("hollow_scrape", pos));
+                }
+                // Follow a vertical face up and round its inside corner.
+                if contact.ceiling || cling == Some(Vec2::Y) {
+                    if contact.wall_left {
+                        m.patrol = 1.0;
+                    }
+                    if contact.wall_right {
+                        m.patrol = -1.0;
+                    }
+                    c.0.move_x = m.patrol * speed;
+                } else {
+                    c.0.move_x = m.patrol * speed;
+                    if contact.wall_left && m.patrol < 0.0 || contact.wall_right && m.patrol > 0.0 || cling.is_some() {
+                        c.0.move_y = speed;
+                    }
+                }
+                if m.time > if fleeing { 0.64 } else { 2.02 } {
+                    m.enter(if fleeing { Search } else { Rest });
                 }
             }
-            Phase::Follow => {
-                let held = k.loco.grounded() || k.loco.clinging().is_some();
-                // A pick can land just inside solid stone. Approach the
-                // open side of that surface, never strike through it.
-                let aim = m.point - to.normalize_or_zero() * 6.0;
-                if m.age > 4.5 {
-                    m.enter(Phase::Search);
-                } else if held && to.length() <= *reach && unwalled(&sim, pos, aim) {
-                    m.enter(Phase::Coil);
-                    sound.write(PlaySound::at("hollow_breath", pos));
+            Sniff => {
+                if m.samples < 2 && m.time >= 0.10 + 0.32 * m.samples as f32 {
+                    sound.write(PlaySound::at("hollow_sniff", pos).pitch(if m.samples == 0 { 0.88 } else { 1.16 }));
+                    m.samples += 1;
+                }
+                if m.time > 0.74 {
+                    m.enter(Creep);
+                }
+            }
+            Creep => {
+                if to.length() < 3.0 || m.time > 0.88 {
+                    m.enter(Search);
                 } else {
-                    let goal = m.point - Vec2::Y * k.body.half.y;
-                    let steer = ways.steer(&sim.world, &defs, &tempo, creature, k, &mut way, goal, sim.world.tick());
-                    if let Some(s) = steer {
-                        c.0.move_x = s.move_x;
-                        c.0.move_y = s.move_y;
-                        c.0.jump = s.jump;
-                    } else {
-                        c.0.move_x = (to.x / 12.0).clamp(-1.0, 1.0);
-                        c.0.move_y = if to.y.abs() > 16.0 { to.y.signum() } else { 0.0 };
+                    // Short scent steps need finer control than a path node.
+                    c.0.move_x = (to.x / 6.0).clamp(-1., 1.) * 0.19;
+                    if cling.is_some() {
+                        c.0.move_y = (to.y / 6.0).clamp(-1., 1.) * 0.19;
                     }
                 }
             }
-            Phase::Coil => {
-                if m.time >= *windup && k.loco.state != platypus_physics::MoveState::Stunned {
+            Listen => {
+                if m.answer && m.knocks < 2 && m.time >= 0.80 + 0.26 * m.knocks as f32 {
+                    sound.write(PlaySound::at("hollow_knock", pos).pitch(if m.knocks == 0 { 0.9 } else { 1.05 }));
+                    m.knocks += 1;
+                }
+                if m.time > if m.answer { 1.32 - m.confidence * 0.21 } else { 0.52 } {
+                    m.enter(Follow);
+                }
+            }
+            Follow => {
+                let aim = m.point - to.normalize_or_zero() * 6.0;
+                if m.age > 4.5 {
+                    m.enter(Search);
+                } else if held && to.length() <= *reach && unwalled(&sim, pos, aim) {
+                    m.direction = to.normalize_or(Vec2::X * k.loco.facing);
+                    if to.length() < 38.0 && k.loco.grounded() {
+                        m.swing = !m.swing;
+                        m.enter(Rake);
+                        sound.write(PlaySound::at("hollow_rake", pos));
+                    } else {
+                        m.enter(Coil);
+                        sound.write(PlaySound::at("hollow_breath", pos));
+                    }
+                } else {
+                    walk = Some(if frantic { 1.17 } else { 1.0 });
+                }
+            }
+            Coil => {
+                let delay = *windup
+                    * if frantic {
+                        0.65
+                    } else if m.agitated > 0.0 {
+                        0.81
+                    } else {
+                        1.0
+                    };
+                if m.time >= delay && !stunned {
                     let phys = tempo.apply(&stats.0, false);
-                    let (start, launch_x, t) = spring(to, phys.gravity * phys.fall_gravity, k.loco.grounded());
+                    let gravity = phys.gravity * phys.fall_gravity;
+                    let (start, launch_x, t) =
+                        if cling == Some(Vec2::Y) { drop_from_roof(to, gravity) } else { spring(to, gravity, k.loco.grounded()) };
                     m.launch_x = launch_x;
                     k.loco.knock(&mut k.body, start, t);
                     m.flight = t;
-                    m.enter(Phase::Leap);
+                    m.enter(Leap);
                     sound.write(PlaySound::at("hollow_cry", pos));
                 }
             }
-            Phase::Leap => {
-                if m.launch_x != 0.0 {
+            Leap | Rake => {
+                let rake = m.phase == Rake;
+                if !rake && m.launch_x != 0.0 {
                     k.body.vel.x = std::mem::take(&mut m.launch_x);
                 }
-                let dir = Vec2::new(k.loco.facing, 0.0);
-                let paw = pos + dir * 24.0;
-                let struck = living
-                    .iter()
-                    .find(|(_, b, ..)| claw(paw, b.body.pos, b.body.half) && unwalled(&sim, pos, b.body.pos));
+                let dir = m.direction;
+                let paw = pos + dir * if rake { 19.0 } else { 24.0 };
+                let struck = living.iter().find(|(_, b, ..)| {
+                    (!rake || (0.175..0.30).contains(&m.time)) && claw(paw, b.body.pos, b.body.half) && unwalled(&sim, pos, b.body.pos)
+                });
                 if let Some((target, b, ..)) = struck {
                     hits.write(Hit {
                         by: Some(entity),
                         target: *target,
-                        damage: *damage,
+                        damage: if rake { 13.0 } else { *damage },
                         harm: Harm::Slash,
-                        knock: dir * 185.0 + Vec2::Y * 68.0,
+                        knock: dir * if rake { 110.0 } else { 185.0 } + Vec2::Y * 68.0,
                         stun: 0.12,
                         at: paw.lerp(b.body.pos, 0.35),
                         dir,
                         weight: 0.89,
                         crit: false,
                     });
+                    m.point = b.body.pos;
+                    m.age = 0.0;
+                    m.agitated = 2.1;
                 }
-                if struck.is_some() || m.time >= m.flight || (m.time > 0.04 && k.body.vel.x.abs() < 2.0 && to.x.abs() > 9.0) {
-                    // Plant the claws on landing. Otherwise the impulse
-                    // carries the body a further half-leap along the floor.
+                let ended = if rake {
+                    m.time >= 0.34
+                } else {
+                    m.time >= m.flight || (m.time > 0.05 && k.body.vel.x.abs() < 2.0 && to.x.abs() > 9.0 && dir.x.abs() > 0.35)
+                };
+                if struck.is_some() || ended {
                     k.body.vel.x *= 0.24;
-                    m.enter(Phase::Recover);
+                    m.rake_end = if rake { m.time } else { 0.0 };
+                    m.landed = struck.is_some();
+                    m.enter(Recover);
                 }
             }
-            Phase::Recover if m.time > 0.91 => m.enter(Phase::Search),
-            Phase::Search if m.time > 1.35 => m.enter(Phase::Rest),
+            Recover => {
+                let delay = if m.landed { 0.30 } else { 0.79 };
+                if m.time > delay * if frantic { 0.72 } else { 1.0 } {
+                    // One follow-up at the point of contact. No player lock.
+                    m.enter(if m.landed { Follow } else { Search });
+                }
+            }
+            Search if m.time > 1.4 => {
+                m.samples = 0;
+                m.enter(Rest);
+            }
             _ => {}
         }
-        if anim.force.as_deref() != Some(m.clip()) {
-            anim.play(m.clip());
+        if let Some(pace) = walk {
+            let goal = m.point - Vec2::Y * k.body.half.y;
+            if let Some(s) = ways.steer(&sim.world, &defs, &tempo, creature, k, &mut way, goal, sim.world.tick()) {
+                c.0.move_x = s.move_x * pace;
+                c.0.move_y = s.move_y * pace;
+                c.0.jump = s.jump && pace > 0.5;
+            } else {
+                c.0.move_x = (to.x / 9.0).clamp(-1.0, 1.0) * pace;
+                c.0.move_y = if to.y.abs() > 12.0 { to.y.signum() * pace } else { 0.0 };
+            }
+        }
+        let clip = match m.clip() {
+            "roam" | "creep" | "retreat" => "crawl",
+            "sniff" => "low",
+            "rake" => "leap",
+            clip => clip,
+        };
+        if anim.force.as_deref() != Some(clip) {
+            anim.play(clip);
         }
     }
 }
@@ -400,6 +645,44 @@ mod tests {
         m.enter(Phase::Search);
         m.hear(rock);
         assert_eq!(m.point, rock.at);
+    }
+
+    #[test]
+    fn nose_gives_one_short_step_and_noise_takes_priority() {
+        let mut m = Mind::default();
+        let pos = Vec2::new(92., 13.);
+        m.sniff(pos, pos + Vec2::new(-48., 6.));
+        assert_eq!(m.phase, Phase::Sniff);
+        assert!(m.point.x < pos.x && (pos.distance(m.point) - 21.).abs() < 0.01);
+        let decoy = Noise::impact(pos + Vec2::X * 80., 290.);
+        m.enter(Phase::Creep);
+        m.hear(decoy);
+        assert_eq!(m.phase, Phase::Listen);
+        assert_eq!(m.point, decoy.at);
+    }
+
+    #[test]
+    fn sniff_has_two_distinct_inhales_and_no_upright_listening() {
+        let mut h = Hollow::default();
+        h.mind.sniff(Vec2::ZERO, Vec2::X * 40.);
+        for (t, expected) in [(0., 0.), (0.21, 1.), (0.37, 0.), (0.53, 1.), (0.74, 0.)] {
+            h.mind.time = t;
+            let pose = h.posture();
+            assert!((pose.sniff - expected).abs() < 0.025);
+            assert_eq!(pose.rise, 0.);
+        }
+    }
+
+    #[test]
+    fn vibrations_and_impact_count_as_one_stroke() {
+        let mut m = Mind::default();
+        let pick = Noise::sound(&PlaySound::at("mine_stone", Vec2::X * 45.)).unwrap();
+        m.hear(pick);
+        m.hear(pick);
+        assert_eq!(m.confidence, 0.34);
+        m.last_pick = 0.;
+        m.hear(pick);
+        assert!(m.confidence > 0.6);
     }
 
     #[test]
@@ -434,6 +717,27 @@ mod tests {
             }
             assert!((pos.x - x).abs() < 0.01);
             assert!(pos.y.abs() < 0.01);
+        }
+    }
+
+    #[test]
+    fn roof_release_clears_a_lip_before_claws_reach_the_miner() {
+        let gravity = 2640.;
+        for x in [-67., 0., 67.] {
+            let target = Vec2::new(x, -32.);
+            let (mut v, vx, flight) = drop_from_roof(target, gravity);
+            let mut pos = Vec2::ZERO;
+            let mut hit = false;
+            for i in 0..(flight / DT).round() as usize {
+                v.y -= gravity * DT;
+                pos += v * DT;
+                if i == 0 {
+                    assert!(pos.y < -3.5 && pos.x == 0.);
+                }
+                v.x = vx;
+                hit |= claw(pos + target.normalize() * 24., target, Vec2::new(5.5, 14.5));
+            }
+            assert!(hit);
         }
     }
 

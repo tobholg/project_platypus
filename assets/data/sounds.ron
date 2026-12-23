@@ -137,6 +137,9 @@
         // The Hollow's imitation has its own name so it cannot call itself.
         "hollow_knock": (make: Clang(pitch: 767, ring: 0.042, length: 0.12, grit: 0.63, muffle: 2350), variants: 4, pitch: 0.04, volume: 0.68, reverb: 0.48),
         "hollow_breath": (make: Whoosh(from: 360, to: 2100, length: 0.41, q: 1.45), variants: 3, pitch: 0.07, volume: 0.78, reverb: 0.3),
+        "hollow_sniff": (make: Whoosh(from: 880, to: 3560, length: 0.145, q: 1.22), variants: 4, pitch: 0.06, volume: 0.55, reverb: 0.23),
+        "hollow_scrape": (make: Whoosh(from: 2450, to: 440, length: 0.22, q: 2.1), variants: 3, pitch: 0.13, volume: 0.38, reverb: 0.38),
+        "hollow_rake": (make: Groan(pitch: 148, length: 0.23, sag: 0.39, rasp: 0.9), variants: 4, pitch: 0.13, volume: 0.6, reverb: 0.37),
         "hollow_cry": (make: Groan(pitch: 203, length: 0.36, sag: 0.57, rasp: 0.96), variants: 4, pitch: 0.13, volume: 0.69, reverb: 0.42),
         "mine_stone": (make: Clang(pitch: 1000, ring: 0.03, length: 0.1, grit: 0.9, muffle: 3000), variants: 5, pitch: 0.08, volume: 0.3),
         // Ore or a gem in what the pick struck: a bright ringing tink over

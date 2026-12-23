@@ -49,6 +49,8 @@ use crate::creatures::Kinematics;
 use crate::world::SimWorld;
 
 mod scuttle;
+mod hollow;
+use crate::creatures::custom::hollow::Hollow;
 
 pub struct LegsPlugin;
 
@@ -58,7 +60,7 @@ impl Plugin for LegsPlugin {
             // (The bestiary's stage view: canvases may draw for it.)
             .init_resource::<crate::canvas::StageView>()
             .init_resource::<BodyArt>()
-            .add_systems(Update, (turn_over, grow_legs, aims, walk, turrets, parts, footfalls, draw).chain().after(crate::creatures::body::animation::animate).after(super::elements::tint).after(TransformSystems::Propagate));
+            .add_systems(Update, (turn_over, grow_legs, aims, walk, hollow::draw, turrets, parts, footfalls, draw).chain().after(crate::creatures::body::animation::animate).after(super::elements::tint).after(TransformSystems::Propagate));
     }
 }
 
@@ -943,6 +945,7 @@ impl Legs {
 
     /// Each leg as it's drawn (the world): its hip, knee and foot, and
     /// whether the foot's down and holds (`PLATYPUS_GAITLOG`'s).
+    #[allow(dead_code)]
     pub fn limbs(&self, sim: &SimWorld) -> Vec<(Vec2, Vec2, Vec2, bool)> {
         let held: Vec<Vec2> = self.feet.iter().filter(|f| f.grips).map(|f| f.shown).collect();
         let side = self.def.view == View::Side;
@@ -1421,6 +1424,9 @@ fn walk(
             legs.facing
         } else if legs.surface.abs() < 0.3 {
             if k.loco.facing < 0.0 { -1.0 } else { 1.0 }
+        } else if legs.def.rig && legs.def.scuttle && along.x < -0.85 && going.abs() < TURN_GOING {
+            // Hanging upside down at rest, turn towards the sound.
+            -k.loco.facing
         } else if going.abs() > TURN_GOING {
             going.signum()
         } else {
@@ -1443,7 +1449,7 @@ fn walk(
         // the feet planted afresh, but drawn swinging over.)
         let put = jumped;
         let jumped = jumped || turned && !legs.def.scuttle;
-        let (c, up) = if legs.def.rig {
+        let (c, up) = if legs.def.rig && !legs.def.scuttle {
             // (Its own art's body: where its box is, upright.)
             legs.facing = facing;
             legs.tilt = 0.0;
@@ -2506,7 +2512,7 @@ fn turrets(
 /// Its parts' hit areas as they are now (`parts.rs`): each leg hip to
 /// knee to foot, each arm, each segment, each chain's links, each weak
 /// spot; a share of a blow to its body each (its `parts`).
-fn parts(mut commands: Commands, art: Res<BodyArt>, mut q: Query<(Entity, &Legs, Option<&mut super::parts::Parts>, Option<&super::parts::Severed>)>) {
+fn parts(mut commands: Commands, art: Res<BodyArt>, mut q: Query<(Entity, &Legs, Option<&mut super::parts::Parts>, Option<&super::parts::Severed>), Without<Hollow>>) {
     use super::parts::{BodyShape, Limb, Part, PartKind};
     for (e, legs, mine, severed) in &mut q {
         let gone = |l: Limb| severed.is_some_and(|s| s.has(l));
@@ -2847,7 +2853,7 @@ fn draw(
     mut commands: Commands,
     sim: Res<SimWorld>,
     mut images: ResMut<Assets<Image>>,
-    mut q: Query<Drawn, Without<crate::creatures::Dormant>>,
+    mut q: Query<Drawn, (Without<crate::creatures::Dormant>, Without<Hollow>)>,
     mut layers: LayerSprites,
 ) {
     // (Behind, in front.)

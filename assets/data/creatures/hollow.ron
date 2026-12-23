@@ -3,18 +3,30 @@
 (
     name: "The Hollow",
     size: (25, 21),
-    health: 62,
+    health: 112,
     team: Enemy,
     kind: "beast",
     blood: "blood",
     art: "hollow",
     touchless: true,
-    heft: 1.2,
-    poise: 15,
+    heft: 2.35,
+    poise: 46,
+    // The first pair are hands, the second pair feet. The opposite hand
+    // leads each knee. The body follows these grips around corners.
+    legs: (view: Side, rig: true, body: "hollow", scuttle: true,
+           reach: 29, upper: 0.48, step: 0.12, ride: 11, stride: 13,
+           run: Some((23, 8, 0.92)), lift: 5, pitch: 2, tilt: 19,
+           color: (184, 165, 163), thick: 4,
+           each: [
+               (hip: (4, 5), lean: 10, turn: 0.12, out: 9),
+               (hip: (4, 5), lean: 14, turn: 0.62, out: 8, far: true),
+               (hip: (-9, 0), lean: -6, turn: 0.55, out: 7),
+               (hip: (-9, 0), lean: -2, turn: 0.05, out: 8, far: true),
+           ]),
     movement: (
-        run_speed: 147, ground_accel: 1200, ground_decel: 1900,
+        run_speed: 181, ground_accel: 1670, ground_decel: 2100,
         air_accel: 750, jump_height: 31, step_height: 6,
         air_jumps: 0, dash_speed: 0, cling: true,
     ),
-    custom: (name: "hollow", params: (hearing: 1.0, reach: 98, windup: 0.43, damage: 13)),
+    custom: (name: "hollow", params: (hearing: 1.0, reach: 108, windup: 0.35, damage: 23, scent: 56)),
 )

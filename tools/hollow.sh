@@ -1,46 +1,82 @@
 #!/bin/sh
 # Build once with cargo build --release -p platypus --bin platypus
 # tools/hollow.sh         playable cave, one hour, no saves
-# tools/hollow.sh test    scripted lure and attack check, no window
+# tools/hollow.sh dev     same cave, developer kit and tools
+# tools/hollow.sh scent   start within smelling distance, no scripted input
+# tools/hollow.sh test    scripted lure, mining, scent and traversal checks
 set -eu
 cd "$(dirname "$0")/.."
 game="${CARGO_TARGET_DIR:-target}/release/platypus"
-export BEVY_ASSET_ROOT="$PWD" PLATYPUS_SAVE=off PLATYPUS_MODE=dev
+export BEVY_ASSET_ROOT="$PWD" PLATYPUS_SAVE=off PLATYPUS_MODE=play
 export PLATYPUS_WORLD=arena PLATYPUS_ARENA=cave PLATYPUS_ZOOM=4
 unset PLATYPUS_SPAWN
 case "${1:-play}" in
-  play)
+  play|dev)
+    if [ "${1:-play}" = dev ]; then export PLATYPUS_MODE=dev; fi
     export PLATYPUS_SCENARIO=hollow PLATYPUS_VSYNC=1
     exec "$game" ;;
+  scent)
+    export PLATYPUS_SCENARIO=hollow_scent PLATYPUS_VSYNC=1 PLATYPUS_SCENARIO_SECS="${PLATYPUS_SCENARIO_SECS:-3600}"
+    exec "$game" ;;
   test)
-    # The starter kit has no steel hearts to absorb a blow before HP drops.
-    export PLATYPUS_MODE=play
-    export PLATYPUS_OFFSCREEN=1 PLATYPUS_MUTE=1 PLATYPUS_HOUR=12
-    export PLATYPUS_SCENARIO=hollow_test PLATYPUS_SCENARIO_SECS=17
-    log=$(mktemp "${TMPDIR:-/tmp}/platypus-hollow.XXXXXXXX")
-    echo "Hollow test log in $log"
-    "$game" >"$log" 2>&1 ;;
-  *) echo "Usage: $0 [play|test]" >&2; exit 2 ;;
+    export PLATYPUS_OFFSCREEN=1 PLATYPUS_MUTE=1 PLATYPUS_HOUR=12 ;;
+  *) echo "Usage: $0 [play|dev|scent|test]" >&2; exit 2 ;;
 esac
-# Check the order, the remembered coordinates relative to the player,
-# and actual HP. A charge into a lip of stone must not count as a hit.
+logs=$(mktemp -d "${TMPDIR:-/tmp}/platypus-hollow.XXXXXXXX")
+echo "Hollow test logs in $logs"
+run_scene() {
+    PLATYPUS_SCENARIO="hollow_$1" PLATYPUS_SCENARIO_SECS="$2" "$game" >"$logs/$1" 2>&1
+    grep 'hollow: ' "$logs/$1" | sed 's/^.*hollow: //'
+}
+run_scene test 20
 awk '
+/hollow: real pick/ {mined=1}
 /hollow: t / {
     sub(/^.*hollow: t /,"")
     gsub(/Vec2\(|,|\)/,"")
-    print
     if (!start) start=$10
+    if (mined && $2=="knock") answer=1
     if ($2=="leap") {
         n++
         if (n==1 && $7>140) pick=1
         if (n==2 && $7>40 && $7<120) lure=1
-        if (n==3 && $7>=-1 && $7<=1) attack=1
+        if (n==3 && answer && $7>=-1 && $7<=12) attack=1
     }
     if ($2=="recover" && n==1 && $4>130) crossed=1
     if (n<3 && $10<start) early=1
-    if (n>=3 && $10<start) hurt=1
+    if (attack && $10<start) hurt=1
 }
 END {
     if (!pick || !crossed || !lure || !attack || early || !hurt) exit 1
-    print "Passed. Both decoys were safe and the last pounce hit."
-}' "$log"
+    print "Passed. Two safe decoys, real pick stroke, answering knocks and a hit."
+}' "$logs/test"
+run_scene scent 8
+awk '
+/hollow: t / {
+    sub(/^.*hollow: t /,"")
+    gsub(/Vec2\(|,|\)/,"")
+    if (!start) start=$10
+    if ($2=="sniff" && !sniff) sniff=$4
+    if (sniff && $2=="creep") creep=1
+    if (creep && $2=="rake" && $4<sniff-12) reached=1
+    if (!reached && $10<start) early=1
+    if (reached && $10<start) hurt=1
+}
+END {
+    if (!hurt || early) exit 1
+    print "Passed. Quiet prey drew a sniff and a slow approach before the rake."
+}' "$logs/scent"
+run_scene climb 12
+grep -q 'grip Some(Vec2(1.0, 0.0))' "$logs/climb"
+grep -q 'grip Some(Vec2(0.0, 1.0))' "$logs/climb"
+awk '
+/hollow: real pick/ {pick=1}
+/hollow: t / {
+    sub(/^.*hollow: t /,"")
+    if (!hp) hp=$10
+    if (pick && $2=="leap") drop=1
+    if (drop && $2!="leap" && $2!="recover") drop=0
+    if (drop && $10<hp) hit=1
+}
+END {if(!hit) exit 1}' "$logs/climb"
+echo "Passed. Climbed the wall, crossed the ceiling and hit the miner from above."

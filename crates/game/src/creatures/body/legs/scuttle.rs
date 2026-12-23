@@ -95,7 +95,7 @@ pub(super) struct Carried {
 
 /// `x` toward `to` on a critically damped spring, about `lag` s behind; it
 /// keeps its speed, so a blow or a landing carries it past.
-fn damp(x: f32, to: f32, speed: &mut f32, lag: f32, dt: f32) -> f32 {
+pub(super) fn damp(x: f32, to: f32, speed: &mut f32, lag: f32, dt: f32) -> f32 {
     let omega = 2.0 / lag;
     let decay = (-omega * dt).exp();
     let (d, k) = (x - to, (*speed + omega * (x - to)) * dt);
