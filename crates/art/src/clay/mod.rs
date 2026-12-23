@@ -10,6 +10,7 @@
 use std::ops::{Add, Mul, Neg, Sub};
 
 pub mod bat;
+pub mod bride;
 pub mod centipede;
 pub mod rat;
 
@@ -87,6 +88,8 @@ pub struct Clay {
     mid: (f32, f32),
     /// Modelled bigger (or smaller) than it's given, about a point.
     big: (f32, V),
+    /// Only every other pixel drawn (gauze: what's behind it shows).
+    sieve: bool,
     near: Vec<f32>,
     ink: Vec<char>,
 }
@@ -94,12 +97,17 @@ pub struct Clay {
 impl Clay {
     pub fn new(size: (u32, u32), mid: (f32, f32)) -> Self {
         let n = (size.0 * size.1) as usize;
-        Clay { w: size.0 as usize, h: size.1 as usize, mid, big: (1.0, V(0.0, 0.0, 0.0)), near: vec![f32::MIN; n], ink: vec!['.'; n] }
+        Clay { w: size.0 as usize, h: size.1 as usize, mid, big: (1.0, V(0.0, 0.0, 0.0)), sieve: false, near: vec![f32::MIN; n], ink: vec!['.'; n] }
     }
 
     /// Everything `k` times the size from here on, about `at`.
     pub fn grow(&mut self, k: f32, at: V) {
         self.big = (k, at);
+    }
+
+    /// Gauze from here on, or not.
+    pub fn sieve(&mut self, on: bool) {
+        self.sieve = on;
     }
 
     fn sized(&self, p: V) -> V {
@@ -112,7 +120,7 @@ impl Clay {
     }
 
     fn put(&mut self, x: i32, y: i32, z: f32, c: char) {
-        if x < 0 || y < 0 || x as usize >= self.w || y as usize >= self.h {
+        if x < 0 || y < 0 || x as usize >= self.w || y as usize >= self.h || (self.sieve && (x + y) % 2 != 0) {
             return;
         }
         let i = y as usize * self.w + x as usize;
@@ -206,6 +214,7 @@ impl Clay {
 /// What's modelled, not drawn in its file: its frames made and put in it.
 pub fn prepare(name: &str, file: &mut crate::ArtFile) {
     bat::prepare(name, file);
+    bride::prepare(name, file);
     centipede::prepare(name, file);
     rat::prepare(name, file);
 }
@@ -262,7 +271,7 @@ mod tests {
     /// and its clips sampled finely enough to move, not flick.
     #[test]
     fn modelled_creatures_fit_their_frames() {
-        for name in ["cave_bat", "vampire_bat", "ember_bat", "rat", "rat_lithe", "plague_rat", "centipede_head", "venom_centipede_head"] {
+        for name in ["cave_bat", "vampire_bat", "ember_bat", "rat", "rat_lithe", "plague_rat", "centipede_head", "venom_centipede_head", "ghost_bride"] {
             let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../assets/art/{name}.ron"));
             let mut file = crate::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
             super::prepare(name, &mut file);
@@ -271,7 +280,10 @@ mod tests {
                 let edge = rows[0].chars().chain(rows[rows.len() - 1].chars()).chain(rows.iter().flat_map(|r| [r.chars().next().unwrap(), r.chars().last().unwrap()]));
                 assert!(edge.into_iter().all(|c| c == '.'), "{name}/{frame}: cut off at its frame's edge\n{}", rows.join("\n"));
                 let eye = if name.ends_with("head") { 'e' } else { 'k' };
-                assert!(frame.starts_with("hang") || rows.iter().any(|r| r.contains(eye)), "{name}/{frame}: no eyes");
+                // (The bride's: behind her veil, dimmer; spinning, bent
+                // double or at someone's neck, not to be seen.)
+                let bride = name == "ghost_bride" && (["whirl", "reel", "clasp", "coil", "rake"].iter().any(|c| frame.starts_with(c)) || rows.iter().any(|r| r.contains('K')));
+                assert!(bride || frame.starts_with("hang") || rows.iter().any(|r| r.contains(eye)), "{name}/{frame}: no eyes");
             }
             for (clip, c) in &file.clips {
                 assert!(name.ends_with("head") || c.frames.len() >= 8, "{name}/{clip}: {} frames", c.frames.len());

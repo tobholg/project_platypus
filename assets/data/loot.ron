@@ -282,6 +282,15 @@
             (item: "storm_ring", weight: 3, count: (1, 1)),
             (item: "block:ruby", weight: 5, count: (2, 4)),
         ]),
+        (name: "ghost_bride", rolls: (3, 4), gold: (140, 240), entries: [
+            (item: "silver_longsword", weight: 5, count: (1, 1)),
+            (item: "gold_longsword", weight: 3, count: (1, 1)),
+            (item: "frost_staff", weight: 4, count: (1, 1)),
+            (item: "void_wand", weight: 3, count: (1, 1)),
+            (item: "ring_of_vigour", weight: 4, count: (1, 1)),
+            (item: "block:amethyst", weight: 5, count: (3, 6)),
+            (item: "small_health_potion", weight: 5, count: (2, 4)),
+        ]),
         (name: "leviathan", rolls: (3, 5), gold: (140, 280), entries: [
             (item: "storm_staff", weight: 5, count: (1, 1)),
             (item: "frost_staff", weight: 4, count: (1, 1)),

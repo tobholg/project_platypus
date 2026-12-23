@@ -84,12 +84,14 @@ pub struct Drape {
     tears: Vec<usize>,
     /// Facing when last hung (it swings across as it turns).
     facing: f32,
+    /// How much of it shows (a ghost's: less than all).
+    pub alpha: f32,
 }
 
 impl Drape {
     pub fn new(def: Arc<ClothDef>, seed: u64) -> Drape {
         let tears = (0..def.cols).map(|i| ((hash(&[seed, i as u64, 0xC107]) % 1000) as f32 / 1000.0 * def.torn * (def.rows - 1) as f32) as usize).collect();
-        Drape { def, worn: false, pts: Vec::new(), prev: Vec::new(), tears, facing: 1.0 }
+        Drape { def, worn: false, pts: Vec::new(), prev: Vec::new(), tears, facing: 1.0, alpha: 1.0 }
     }
 
 }
@@ -381,9 +383,10 @@ fn draw(
 fn draw_drape(px: &mut crate::canvas::Pixels, d: &Drape) {
     let def = &d.def;
     let (cols, rows) = (def.cols, def.rows);
-    if d.pts.len() != cols * rows {
+    if d.pts.len() != cols * rows || d.alpha <= 0.01 {
         return;
     }
+    let thin = |c: [u8; 4]| [c[0], c[1], c[2], (c[3] as f32 * d.alpha.min(1.0)) as u8];
     let p = |i: usize, j: usize| d.pts[j * cols + i];
     let kept = |i: usize, j: usize| j + 1 < rows - d.tears[i].min(rows - 2);
     for j in 0..rows - 1 {
@@ -398,13 +401,13 @@ fn draw_drape(px: &mut crate::canvas::Pixels, d: &Drape) {
             let fold = 0.55 + 0.45 * wide.clamp(0.0, 1.0);
             let down = 1.0 - 0.18 * j as f32 / rows as f32;
             let inside = (b - a).perp_dot(e - a) * d.facing > 0.0;
-            let col = shade(if inside { def.lining } else { def.color }, fold * down);
+            let col = thin(shade(if inside { def.lining } else { def.color }, fold * down));
             tri(px, a, b, c, col);
             tri(px, a, c, e, col);
         }
     }
     // Its edges: the sides, and the hem (each column's own).
-    let edge = shade(def.color, 0.45);
+    let edge = thin(shade(def.color, 0.45));
     let line = |px: &mut crate::canvas::Pixels, a: Vec2, b: Vec2| {
         let steps = (a.distance(b) * 1.5).ceil().max(1.0) as i32;
         for s in 0..=steps {

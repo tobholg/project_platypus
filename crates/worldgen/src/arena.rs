@@ -11,7 +11,8 @@
 //! arena panel), each in the same walls with the same stage: `Flat` (one
 //! long floor), `Cave` (a low tunnel, its roof and floor uneven, pillars),
 //! `Slopes` (rolling hills), `Stairs` (flights up and down, ledges), and
-//! `Real` (the real world's terrain, copied whole from a seed and a place:
+//! `Chapel` (a hall with a roof, broken columns in it: the ghost bride
+//! waiting at its far end, her portraits on its walls), and `Real` (the real world's terrain, copied whole from a seed and a place:
 //! "fight it here").
 
 use platypus_sim::{CHUNK, CellPos, Cell, Chunk, ChunkPos, MaterialId, MaterialTable};
@@ -31,6 +32,8 @@ pub enum Layout {
     /// a tower whose face can't be climbed, a passage through its foot, its
     /// stairs on the far side.
     Course,
+    /// A chapel (`CHAPEL`): the ghost bride's, to fight her in.
+    Chapel,
     /// The real world (`seed`, the medium preset) around (x, y): its
     /// chunks, copied whole, that place at the arena's start.
     Real { seed: u64, x: i32, y: i32 },
@@ -47,6 +50,7 @@ impl Layout {
             "slopes" => Layout::Slopes,
             "stairs" => Layout::Stairs,
             "course" => Layout::Course,
+            "chapel" => Layout::Chapel,
             "real" => {
                 let n: Vec<i64> = parts.filter_map(|p| p.parse().ok()).collect();
                 match n[..] {
@@ -67,6 +71,7 @@ impl Layout {
             Layout::Slopes => "slopes",
             Layout::Stairs => "stairs",
             Layout::Course => "course",
+            Layout::Chapel => "chapel",
             Layout::Real { .. } => "real",
         }
     }
@@ -96,6 +101,40 @@ const COURSE_TOWER: i32 = 120;
 const COURSE_STEPS: i32 = 10;
 const COURSE_STEP_W: i32 = 24;
 
+/// The chapel's inside (its left wall, its right, how high its roof is);
+/// its broken columns (their middles; this wide, this high: over a man's
+/// head, under a jump); the ledges to its higher portraits (x, over the
+/// floor); and what's in it.
+const CHAPEL: (i32, i32, i32) = (520, 1400, 210);
+pub const COLUMNS: [i32; 2] = [800, 1130];
+const COLUMN: (i32, i32) = (14, 37);
+const LEDGES: [(i32, i32, i32); 2] = [(560, 660, 62), (1260, 1360, 62)];
+const CHAPEL_START: i32 = 640;
+const IN_CHAPEL: [(i32, i32, Spawn); 13] = [
+    (1070, 0, Spawn::Creature("ghost_bride")),
+    (890, 60, Spawn::Station("lady_portrait")),
+    (1030, 60, Spawn::Station("lady_portrait")),
+    (620, 84, Spawn::Station("lady_portrait")),
+    (1300, 84, Spawn::Station("lady_portrait")),
+    (700, 0, Spawn::Station("brazier")),
+    (740, 0, Spawn::Station("vigil_table")),
+    (850, 0, Spawn::Station("brazier")),
+    (960, 0, Spawn::Station("vigil_table")),
+    (1080, 0, Spawn::Station("brazier")),
+    (1220, 0, Spawn::Station("brazier")),
+    (580, 65, Spawn::Station("candelabra")),
+    (1340, 65, Spawn::Station("candelabra")),
+];
+
+/// A cell's shade, in the chapel: blocks of stone, each its own, grained.
+fn grain(x: i32, y: i32) -> u8 {
+    let row = y.div_euclid(9);
+    let block = (x + (row & 1) * 11).div_euclid(22);
+    let h = |a: i32, b: i32| (platypus_sim::rng::hash(&[a as u64, b as u64, 0xB71D]) & 255) as i32;
+    let joint = y.rem_euclid(9) == 0 || (x + (row & 1) * 11).rem_euclid(22) == 0;
+    if joint { 8 } else { (60 + h(block, row) * 2 / 5 + h(x, y) / 4).min(255) as u8 }
+}
+
 /// The stage's inside (x0, floor, x1, ceiling), its bedrock this thick
 /// round it; a step up this high at its right end, from `STEP_AT`.
 pub const STAGE: (i32, i32, i32, i32) = (1530, 744, 1860, 900);
@@ -113,6 +152,10 @@ pub struct ArenaGen {
     sand: MaterialId,
     planks: MaterialId,
     platform: MaterialId,
+    /// The chapel's: its stone, its walls' plaster, the pillars in them.
+    crypt: MaterialId,
+    plaster: MaterialId,
+    stone_wall: MaterialId,
 }
 
 impl ArenaGen {
@@ -144,6 +187,9 @@ impl ArenaGen {
             sand: m.expect_id("sand"),
             planks: m.expect_id("planks"),
             platform: m.expect_id("platform"),
+            crypt: m.expect_id("crypt_stone"),
+            plaster: m.expect_id("dusk_plaster"),
+            stone_wall: m.expect_id("stone_wall"),
         }
     }
 
@@ -239,6 +285,19 @@ impl ArenaGen {
                 };
                 solid.then_some(self.stone)
             }
+            Layout::Chapel => {
+                let (x0, x1, high) = CHAPEL;
+                let (f, inside) = (FLOOR, (x0..x1).contains(&x));
+                // (Its roof a pointed vault, bay by bay.)
+                let bay = ((x - x0).rem_euclid(110) - 55).abs();
+                if LEDGES.iter().any(|&(a, b, up)| (a..b).contains(&x) && (f + up..f + up + 3).contains(&y)) {
+                    return Some(self.platform);
+                }
+                let broken = |c: i32| COLUMN.1 - ((x - c + 40) * 7 % 5);
+                let column = COLUMNS.iter().any(|&c| (x - c).abs() <= COLUMN.0 / 2 && (f..f + broken(c)).contains(&y));
+                let shell = y < f + high + 260 && (!inside || y >= f + high - bay * bay / 60);
+                (y < f || column || shell).then_some(self.crypt)
+            }
             Layout::Cave => {
                 // A tunnel: its roof 70 up and wavering, rock above to the
                 // walls' top; a few pillars, roof to floor.
@@ -248,6 +307,17 @@ impl ArenaGen {
                 (y < self.ground(x) || (y >= roof && y < FLOOR + 480) || (pillar && y < FLOOR + 480)).then_some(self.stone)
             }
         }
+    }
+
+    /// What's behind (x, y): the chapel's walls (plaster, pillars up them
+    /// every bay); nothing, elsewhere.
+    fn behind(&self, x: i32, y: i32) -> Option<MaterialId> {
+        let (x0, x1, high) = CHAPEL;
+        if self.layout != Layout::Chapel || !(x0..x1).contains(&x) || !(FLOOR..FLOOR + high).contains(&y) {
+            return None;
+        }
+        let bay = (x - x0).rem_euclid(110);
+        Some(if !(7..103).contains(&bay) || y < FLOOR + 14 { self.stone_wall } else { self.plaster })
     }
 
     /// The sandbox: a bit of everything along one floor.
@@ -303,6 +373,7 @@ impl ChunkGenerator for ArenaGen {
             None if self.layout == Layout::Sandbox => CellPos::new(START, FLOOR),
             // (The course: the player on the tower.)
             None if self.layout == Layout::Course => CellPos::new(COURSE.0 + 60, FLOOR + COURSE.1),
+            None if self.layout == Layout::Chapel => CellPos::new(CHAPEL_START, FLOOR),
             None => CellPos::new(START, self.ground(START)),
         }
     }
@@ -318,7 +389,7 @@ impl ChunkGenerator for ArenaGen {
     fn surface_hint(&self, x: i32) -> Option<i32> {
         match &self.real {
             Some(r) => Some(r.terrain.surface_at(x + r.shift.origin().x) - r.shift.origin().y),
-            None if matches!(self.layout, Layout::Sandbox | Layout::Cave | Layout::Course) => Some(FLOOR),
+            None if matches!(self.layout, Layout::Sandbox | Layout::Cave | Layout::Course | Layout::Chapel) => Some(FLOOR),
             None => Some(self.ground(x)),
         }
     }
@@ -341,15 +412,27 @@ impl ChunkGenerator for ArenaGen {
             .flat_map(|ly| (0..CHUNK).map(move |lx| (lx, ly)))
             .map(|(lx, ly)| {
                 let (x, y) = (o.x + lx, o.y + ly);
-                self.at(x, y).map_or(Cell::AIR, |m| Cell::new(m, ((x * 7 + y * 13) & 255) as u8))
+                let shade = if self.layout == Layout::Chapel { grain(x, y) } else { ((x * 7 + y * 13) & 255) as u8 };
+                self.at(x, y).map_or(Cell::AIR, |m| Cell::new(m, shade))
             })
             .collect();
+        if self.layout == Layout::Chapel {
+            let back = (0..CHUNK)
+                .flat_map(|ly| (0..CHUNK).map(move |lx| (o.x + lx, o.y + ly)))
+                .map(|(x, y)| self.behind(x, y).map_or(Cell::AIR, |m| Cell::new(m, grain(x, y))))
+                .collect();
+            return Chunk::with_background(pos, cells, back);
+        }
         Chunk::new(pos, cells)
     }
 
     fn generate_with_spawns(&self, pos: ChunkPos) -> (Chunk, Vec<(CellPos, Spawn)>) {
         // (The dummies on the ground where they stand; none in the real
         // world's.)
+        if self.layout == Layout::Chapel {
+            let things = IN_CHAPEL.iter().map(|&(x, up, what)| (CellPos::new(x, FLOOR + up), what)).filter(|(at, _)| at.chunk() == pos).collect();
+            return (self.generate(pos), things);
+        }
         let ground = |x: i32| self.surface_hint(x).unwrap_or(FLOOR);
         let spawns = DUMMIES
             .iter()
@@ -396,7 +479,7 @@ mod tests {
     #[test]
     fn every_layout_has_its_walls_its_stage_and_a_start_to_stand_on() {
         let m = MaterialTable::from_ron(include_str!("../../../assets/data/materials.ron")).unwrap();
-        for l in ["flat", "cave", "slopes", "stairs", "course", "real:1"] {
+        for l in ["flat", "cave", "slopes", "stairs", "course", "chapel", "real:1"] {
             let g = ArenaGen::with_layout(&m, Layout::parse(l));
             assert_eq!(g.layout.name(), l.split(':').next().unwrap());
             let s = g.spawn_point();

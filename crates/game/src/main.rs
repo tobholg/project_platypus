@@ -20,6 +20,7 @@ mod archery;
 mod arena;
 mod backdrop;
 mod bestiary;
+mod boss;
 mod camera;
 mod clock;
 mod cloth;
@@ -207,6 +208,7 @@ fn main() {
             debug::DebugPlugin,
             fx::FxPlugin,
             hud::HudPlugin,
+            boss::BossPlugin,
             light::LightPlugin,
             scenario::ScenarioPlugin,
         ))

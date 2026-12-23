@@ -28,6 +28,8 @@
 //! - `caverun`    hunters let loose in the generated caves, a route at a time to the player
 //!   (held still, healed): `PLATYPUS_KIND` (a spider), `PLATYPUS_RUN_FROM` (the first
 //!   route), `PLATYPUS_RUN_SECS` (15 each); logs each: there or not, how long, stuck at what
+//! - `bride`      (`PLATYPUS_WORLD=arena PLATYPUS_ARENA=chapel`) the ghost bride,
+//!   fought (`scenario/bride.rs`).
 //! - `spar`       (`PLATYPUS_WORLD=arena PLATYPUS_ARENA=flat`) how a hunter fights up close:
 //!   `PLATYPUS_KIND` (a spider) at the player on open floor, under its feet, off its leash, on
 //!   a shelf, running (`PLATYPUS_SPAR`: only these); logs each blow, how long it stood idle
@@ -311,6 +313,7 @@ use crate::tools::{Toolbelt, ToolsConfig};
 use crate::debug::FrameStats;
 use crate::world::{SimMetrics, SimWorld};
 
+mod bride;
 mod caverun;
 mod gait;
 mod hollow;
@@ -466,6 +469,7 @@ impl Plugin for ScenarioPlugin {
             .add_systems(PreUpdate, necro_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(PreUpdate, strikes_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(Update, pierced_script)
+            .add_systems(PreUpdate, bride::bride_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(PreUpdate, watcher_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(Update, (silk_script, gnasher_script, bats_script, headshot_script, keepsake_script, rats_script, worldmap_script, ropehook_script, loadouts_script, jumps_script, stormboots_script, layers_script, crimson_script, lineup_script, sprint_script, phase_script, build_script))
             .add_systems(PreUpdate, templar_script.after(InputSystems).before(crate::camera::track_cursor))

@@ -31,6 +31,7 @@
 //! Registered in `CustomPlugin` (one line each). A file naming a module
 //! (or a brain) that doesn't exist is reported at start, loudly.
 
+pub mod bride;
 pub mod cave_bat;
 pub mod dread;
 pub mod dummy;
@@ -90,6 +91,7 @@ impl Plugin for CustomPlugin {
             .register_custom::<gnasher::Gnasher>()
             .register_custom::<leviathan::Leviathan>()
             .register_custom::<cave_bat::CaveBat>()
+            .register_custom::<bride::Bride>()
             .register_custom::<rat::Rat>()
             .register_custom::<phase::Phase>();
     }

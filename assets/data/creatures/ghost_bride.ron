@@ -1,0 +1,28 @@
+// The ghost bride: the lady of the manor's portraits. The first boss
+// (boss.rs: her name on a bar). What she does and how each of it is
+// answered: custom/bride.rs. While her portraits hang near, a blow does her
+// less (`ward` each, up to `most` of them); slashed or burnt, each takes
+// `torn` of her health with it and leaves her reeling. She can be beaten
+// with all of them up.
+(
+    name: "Ghost bride",
+    boss: Some((title: "Lady Elspeth, the Unwed", felled: "THE BRIDE IS LAID TO REST", reach: 210)),
+    haunt: Some((reach: 330, chill: (40, -20))),
+    size: (15, 52),
+    health: 2400,
+    team: Enemy,
+    kind: "spirit",
+    // (A spirit takes blades badly: hers is her portraits' doing instead.)
+    profile: {slash: 1.0, pierce: 1.0, blunt: 1.0, frost: 0.2},
+    blood: "",
+    corpse: false,
+    heft: 40,
+    poise: 100000,
+    art: "ghost_bride",
+    light: (color: (120, 160, 205), strength: 1.2),
+    movement: (run_speed: 90, jump_height: 0, air_jumps: 0, step_height: 0, dash_speed: 0, fly_speed: 90),
+    touchless: true,
+    loot: "ghost_bride",
+    custom: (name: "bride", params: (ward: 0.13, most: 4, torn: 0.08)),
+    z: 10.98,
+)

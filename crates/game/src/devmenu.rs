@@ -723,7 +723,7 @@ fn spawn_panel(
                     if arena {
                         heading(p, "The arena's floor (the world reset, you kept)");
                         row(p, |r| {
-                            for l in ["sandbox", "flat", "cave", "slopes", "stairs", "real"] {
+                            for l in ["sandbox", "flat", "cave", "slopes", "stairs", "chapel", "real"] {
                                 button(r, l, Act::Arena(ArenaAction::Layout(l.into())));
                             }
                         });

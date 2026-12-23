@@ -289,6 +289,9 @@ pub struct CreatureDef {
     /// A ghost: the cold and the failing lights round it (`haunt.rs`).
     #[serde(default)]
     pub haunt: Option<super::haunt::HauntDef>,
+    /// A boss: its name on a long bar while it's fought (`boss.rs`).
+    #[serde(default)]
+    pub boss: Option<crate::boss::BossDef>,
     /// Its body is goo, cells of the world held round it (a slime:
     /// `body/goo.rs`).
     #[serde(default)]
