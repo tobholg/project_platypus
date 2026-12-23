@@ -2258,8 +2258,10 @@ DESIGN §13 item 6.
   first, the skull last (0.6 s), its eyes catching light last. A heap isn't
   a kill and isn't anyone's quarry. Skeletons also have 70 health (were
   55), fall from 180 cells unhurt (were 105, then 0.3 a cell), and their
-  bones neither burn nor take extra from fire (fire 0.75; the undead's
-  weakness to fire is dead flesh's). The `rise` scenario: killed (a heap,
+  bones don't burn, and fire, cold and lightning do little to them (fire
+  0.35, frost 0.6, storm 0.7; the undead's weakness to fire is dead
+  flesh's; an armoured one's iron carries lightning: storm 1). Blunt blows
+  and light are what undo them. The `rise` scenario: killed (a heap,
   up at 7.5 s), killed again, its sword taken from the heap, the heap
   chipped by a sword (up again without a sword), killed a third time, a
   hammer on the heap (dead, a body); with `PLATYPUS_RISE_MELEE=1` the

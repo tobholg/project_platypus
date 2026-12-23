@@ -13,9 +13,10 @@
     // Its kind (kinds.ron): how it takes each kind of hurt.
     strike: ArmoredBone,
     kind: "undead",
-    // (Bones don't burn; iron armour already cuts physical blows, so slash/pierce
-    // resist stays moderate while blunt hits dramatically harder.)
-    profile: {fire: 0.75, slash: 0.72, pierce: 0.72, blunt: 1.6},
+    // (Bones, as the skeleton's, but its iron carries lightning. Iron armour
+    // already cuts physical blows, so slash/pierce resist stays moderate
+    // while blunt hits dramatically harder.)
+    profile: {fire: 0.35, frost: 0.6, slash: 0.72, pierce: 0.72, blunt: 1.6},
     cant: [burn],
     rises: Some((after: 8.5, waking: 4.0, health: 0.5, breaks: [blunt], anchor: true, remains: Rubble, glow: (90, 255, 190))),
     // (Its head off, it fights on blind: it hears.)

@@ -12,8 +12,9 @@
     faction: "undead",
     // Its kind (kinds.ron): how it takes each kind of hurt.
     kind: "undead",
-    // (Bones don't burn: the undead's weakness to fire is dead flesh's.)
-    profile: {fire: 0.75},
+    // (Dry bones: the undead's weakness to fire is dead flesh's; no water
+    // in them for cold to freeze, little for lightning to run in.)
+    profile: {fire: 0.35, frost: 0.6, storm: 0.7},
     cant: [burn],
     rises: Some((after: 10.0, waking: 4.0, health: 0.5, breaks: [blunt], anchor: true, remains: Rubble, glow: (90, 255, 190))),
     // (Its head off, it fights on blind: it hears.)
