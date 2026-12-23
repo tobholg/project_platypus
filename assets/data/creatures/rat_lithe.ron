@@ -13,7 +13,7 @@
 // rest circling a little way off, swapping in. (custom/rat.rs)
 (
     name: "Rat (lithe)",
-    size: (14, 11),
+    size: (17, 13),
     health: 16,
     // (Chunky: a blow shoves it back a step and staggers it, a pounce
     // parried, but it's no leaf.)
@@ -26,10 +26,10 @@
     blood: "blood",
     bleeds: 0.8,
     art: "rat_lithe",
-    // Its body: the art's columns 7 (its rump) to 24 (where its head
-    // begins) cut in eight slices about row 9; its tail from the rump.
-    spine: (from: 6, head: 24, slices: 9, row: 14,
-            tail: (root: (10, 16), length: 22, links: 8, width: (2.2, 0.8), color: (178, 136, 128), shade: (146, 108, 104))),
+    // Its body: the art's columns 7 (its rump) to 28 (where its head
+    // begins) cut in slices about row 17; its tail from the rump.
+    spine: (from: 7, head: 28, slices: 10, row: 17,
+            tail: (root: (12, 20), length: 27, links: 9, width: (2.6, 0.9), color: (178, 136, 128), shade: (146, 108, 104))),
     // A red glint of an eye in the dark.
     eyes: (230, 40, 40),
     // (It lies along the ground under it, tilted with its slopes.)

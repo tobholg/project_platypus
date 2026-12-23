@@ -4,7 +4,7 @@
 // (custom/rat.rs)
 (
     name: "Plague rat",
-    size: (24, 12),
+    size: (28, 14),
     health: 22,
     heft: 0.7,
     team: Enemy,

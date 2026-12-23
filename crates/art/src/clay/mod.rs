@@ -85,6 +85,8 @@ pub struct Clay {
     w: usize,
     h: usize,
     mid: (f32, f32),
+    /// Modelled bigger (or smaller) than it's given, about a point.
+    big: (f32, V),
     near: Vec<f32>,
     ink: Vec<char>,
 }
@@ -92,7 +94,16 @@ pub struct Clay {
 impl Clay {
     pub fn new(size: (u32, u32), mid: (f32, f32)) -> Self {
         let n = (size.0 * size.1) as usize;
-        Clay { w: size.0 as usize, h: size.1 as usize, mid, near: vec![f32::MIN; n], ink: vec!['.'; n] }
+        Clay { w: size.0 as usize, h: size.1 as usize, mid, big: (1.0, V(0.0, 0.0, 0.0)), near: vec![f32::MIN; n], ink: vec!['.'; n] }
+    }
+
+    /// Everything `k` times the size from here on, about `at`.
+    pub fn grow(&mut self, k: f32, at: V) {
+        self.big = (k, at);
+    }
+
+    fn sized(&self, p: V) -> V {
+        self.big.1 + (p - self.big.1) * self.big.0
     }
 
     /// Where a point falls (a pixel).
@@ -118,12 +129,14 @@ impl Clay {
 
     /// One pixel, a little nearer than what's there.
     pub fn dot(&mut self, p: V, c: char) {
+        let p = self.sized(p);
         let (x, y) = self.at(p);
         self.put(x, y, p.2 + 0.8, c);
     }
 
     /// A line of pixels (a bone under skin, a claw), `lift` nearer.
     pub fn line(&mut self, a: V, b: V, lift: f32, c: char) {
+        let (a, b) = (self.sized(a), self.sized(b));
         let n = ((a.0 - b.0).abs().max((a.1 - b.1).abs())).ceil().max(1.0) as i32;
         for i in 0..=n {
             let p = a.to(b, i as f32 / n as f32);
@@ -134,6 +147,7 @@ impl Clay {
 
     /// A limb or a trunk: thick `ra` at `a`, `rb` at `b`, round ends.
     pub fn limb(&mut self, a: V, b: V, ra: f32, rb: f32, ramp: Ramp) {
+        let (a, b, ra, rb) = (self.sized(a), self.sized(b), ra * self.big.0, rb * self.big.0);
         let pad = ra.max(rb) + 1.0;
         let (x0, x1) = (self.mid.0 + a.0.min(b.0) - pad, self.mid.0 + a.0.max(b.0) + pad);
         let (y0, y1) = (self.mid.1 - a.1.max(b.1) - pad, self.mid.1 - a.1.min(b.1) + pad);
@@ -158,6 +172,7 @@ impl Clay {
 
     /// A skin: a triangle, lit from either side.
     pub fn skin(&mut self, a: V, b: V, c: V, ramp: Ramp) {
+        let (a, b, c) = (self.sized(a), self.sized(b), self.sized(c));
         let area = (b.0 - a.0) * (c.1 - a.1) - (c.0 - a.0) * (b.1 - a.1);
         if area.abs() < 0.05 {
             return;

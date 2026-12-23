@@ -37,8 +37,12 @@ struct Pose {
     tail: f32,
 }
 
+/// How big it's drawn: its measures here are a smaller rat's.
+const BIG: f32 = 1.2;
+
 fn rat(clay: &mut Clay, feet: (f32, f32), tail: bool, sick: bool, p: Pose) {
     let mid = clay.mid;
+    clay.grow(BIG, V(feet.0 - mid.0, mid.1 - feet.1, 0.0));
     // (Its box's middle is its body's, or its head's: x is counted from
     // where that puts it.)
     let shift = feet.0 - if tail { 22.0 } else { 32.0 };

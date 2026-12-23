@@ -8,7 +8,7 @@
 // rest circling a little way off, swapping in. (custom/rat.rs)
 (
     name: "Rat",
-    size: (24, 12),
+    size: (28, 14),
     health: 16,
     // (Chunky: a blow shoves it back a step and staggers it, a pounce
     // parried, but it's no leaf.)
