@@ -105,6 +105,15 @@ Walk up to one and it talks; right-click it for what it does for gold: click
 a row to buy one (Shift: ten), the healer heals, and the merchant buys what
 you drop on its $ slot.
 
+Some have more to say than that: a conversation (`assets/data/talk/`, one
+file each) runs down a column at the right of the screen, beside a painting
+of whoever's speaking (`assets/portraits/`, made from any painting by
+`tools/portrait.py`). Space, Enter or a click goes on; a number, or a click
+on it, says that; the wheel looks back; Esc leaves. Lines and replies can
+wait on what's so (`when:`), and parts can give things and note them of you
+(`does:`). A file's checked by the tests: everyone and everywhere it names,
+and that it can be got to the end of whatever's said.
+
 The game saves (to `saves/<world>-<seed>/`, every minute, on quitting and with
 Ctrl+S) and loads that save at start: what you changed in the world, where you
 are, what you carry and wear, chests, stations, creatures. `PLATYPUS_SAVE=name`

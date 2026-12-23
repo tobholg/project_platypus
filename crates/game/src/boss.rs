@@ -37,6 +37,8 @@ fn met_at() -> f32 {
 #[derive(Component, Default, Debug)]
 pub struct Boss {
     pub fighting: bool,
+    /// It's done with fighting (set free): not met again.
+    pub laid: bool,
     /// How long you've been away from it.
     away: f32,
 }
@@ -45,7 +47,7 @@ pub struct BossPlugin;
 
 impl Plugin for BossPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(FixedUpdate, (crown, meet).chain().in_set(TickSet::Intent).before(crate::creatures::custom::CustomSet::Think))
+        app.add_message::<Banner>().add_systems(FixedUpdate, (crown, meet).chain().in_set(TickSet::Intent).before(crate::creatures::custom::CustomSet::Think))
             .add_systems(Update, (bars, felled, fade));
     }
 }
@@ -73,6 +75,10 @@ fn meet(sim: Res<SimWorld>, dying: Res<crate::death::Dying>, player: Query<&Kine
     let me = player.single().ok().map(|k| k.body.pos).filter(|_| dying.0.is_none());
     for (mut b, anim, k, mut h) in &mut bosses {
         let Some(def) = anim.def.boss.as_ref() else { continue };
+        if b.laid {
+            b.fighting = false;
+            continue;
+        }
         let dist = me.map_or(f32::INFINITY, |p| p.distance(k.body.pos));
         b.away = if dist > def.reach * LEFT.0 { b.away + DT } else { 0.0 };
         if me.is_none() {
@@ -259,6 +265,10 @@ fn fade(rows: Query<(Entity, &Bar)>, kids: Query<&Children>, mut q: Query<(&Fade
     }
 }
 
+/// Something said across the screen, large, as when a boss is dead.
+#[derive(Message, Clone, Debug)]
+pub struct Banner(pub String);
+
 /// What's said when one's dead, across the screen.
 #[derive(Component)]
 struct Felled(f32);
@@ -266,14 +276,14 @@ struct Felled(f32);
 /// Said this long after, for this long (s).
 const SAID: (f32, f32) = (0.9, 4.6);
 
-fn felled(mut commands: Commands, time: Res<Time>, assets: Res<AssetServer>, mut died: MessageReader<Died>, mut sounds: MessageWriter<crate::sound::PlaySound>, mut said: Query<(Entity, &mut Felled, &mut TextColor, &mut TextShadow)>) {
-    for d in died.read() {
-        let Some(def) = d.def.boss.as_ref() else { continue };
-        info!("boss: {} dead", def.title);
+fn felled(mut commands: Commands, time: Res<Time>, assets: Res<AssetServer>, mut died: MessageReader<Died>, mut banners: MessageReader<Banner>, mut sounds: MessageWriter<crate::sound::PlaySound>, mut said: Query<(Entity, &mut Felled, &mut TextColor, &mut TextShadow)>) {
+    let dead = died.read().filter_map(|d| d.def.boss.as_ref()).map(|def| def.felled.clone());
+    for says in dead.chain(banners.read().map(|b| b.0.clone())) {
+        info!("boss: {says}");
         commands.spawn((
             Felled(0.0),
             GlobalZIndex(30),
-            Text::new(def.felled.clone()),
+            Text::new(says),
             TextFont { font: assets.load::<Font>("fonts/EBGaramond.ttf").into(), font_size: FontSize::Px(54.0), ..default() },
             TextColor(Color::NONE),
             TextShadow { offset: Vec2::new(1.0, 2.0), color: Color::NONE },

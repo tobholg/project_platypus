@@ -1,7 +1,8 @@
-//! The ghost bride: left waiting, still in her gown. The first boss (`boss.rs`: her name on a bar). She waits
-//! with her back to things until she's met, then hunts you, through walls
-//! if she must, never hurrying, and stops to strike; every blow shows
-//! itself first, and leaves her open after:
+//! The ghost bride: left waiting, still in her gown. The first boss
+//! (`boss.rs`: her name on a bar). She waits with her back to things until
+//! she's met, then hunts you, through walls if she must, never hurrying,
+//! and stops to strike; every blow shows itself first, and leaves her open
+//! after:
 //!
 //! - **Her nails**: she draws back, one hand high, and rushes through
 //!   where you stood (dash through her, or jump). One pass, then two, then
@@ -28,8 +29,13 @@
 //! round her as round any ghost (`haunt.rs`), and go out as she screams, as
 //! she vanishes, as her verse turns.
 //!
+//! The other way to be done with her is to find where she lies and burn
+//! what's there (`bride/tomb.rs`): then she's free, and says so.
+//!
 //! Struck enough, she reels. (Her figure:
 //! crates/art/src/clay/bride.rs. Her train and her long veil are cloth.)
+
+mod tomb;
 
 use std::sync::Arc;
 
@@ -110,6 +116,9 @@ pub struct Bride {
     /// last tick.
     #[serde(skip)]
     fought: (u32, bool),
+    /// Her bones are burning, or burnt: how she goes.
+    #[serde(skip)]
+    freed: Option<tomb::Freed>,
 }
 
 impl Default for Bride {
@@ -135,6 +144,7 @@ impl Default for Bride {
             rings: Vec::new(),
             fan: Vec::new(),
             fought: (0, false),
+            freed: None,
         }
     }
 }
@@ -442,6 +452,10 @@ impl Bride {
     pub fn doing(&self) -> &'static str {
         self.doing.name()
     }
+    /// Set free (`tomb.rs`).
+    pub fn freed(&self) -> bool {
+        self.freed.is_some()
+    }
     pub fn verse(&self) -> u8 {
         self.verse
     }
@@ -493,8 +507,9 @@ impl CustomCreature for Bride {
             .init_resource::<Before>()
             .init_resource::<Ice>()
             .add_observer(on_spawn)
-            .add_systems(FixedUpdate, (think, flying).chain().in_set(CustomSet::Think))
+            .add_systems(FixedUpdate, (tomb::burn, think, tomb::laid, flying).chain().in_set(CustomSet::Think))
             .add_systems(FixedUpdate, (struck.after(crate::combat::Hits), freeze, on_death.in_set(TickSet::Bodies)))
+            .add_systems(Update, tomb::tombs)
             .add_systems(Update, (fade_in, draw).after(crate::creatures::body::elements::tint));
     }
 }
@@ -561,6 +576,10 @@ fn think(
     let tick = sim.world.tick();
     for (e, mut b, mut anim, mut health, boss, mut drapes, mut haunting) in &mut brides {
         let b = &mut *b;
+        // (Free: `tomb::laid` has her.)
+        if b.freed.is_some() {
+            continue;
+        }
         let Ok((_, k, ..)) = bodies.get(e) else { continue };
         let (mut pos, half, facing) = (k.body.pos, k.body.half, if k.loco.facing < 0.0 { -1.0 } else { 1.0 });
         let home = *b.home.get_or_insert(pos);
@@ -1173,7 +1192,7 @@ fn freeze(mut sim: ResMut<SimWorld>, mut brides: Query<(Entity, &mut Bride, &Kin
             s.age += DT;
             s.age < SPIKE
         });
-        let gone = matches!(b.doing, Doing::Gone(..));
+        let gone = matches!(b.doing, Doing::Gone(..)) || b.freed.is_some();
         let bursting = b.spread > 30.0;
         if gone || (tick + e.to_bits()) % if bursting { 2 } else { ICE.1 } != 0 {
             continue;
@@ -1218,6 +1237,10 @@ fn fade_in(brides: Query<(&Bride, &Children)>, mut sprites: Query<&mut Sprite, W
     for (b, children) in &brides {
         for c in children.iter() {
             if let Ok(mut s) = sprites.get_mut(c) {
+                // (Free, she's in the light of the fire, not of the grave.)
+                if b.freed.is_some_and(|f| !matches!(f.how, tomb::Free::Off(_))) {
+                    s.color = Color::srgb(1.0, 0.9, 0.78);
+                }
                 s.color.set_alpha(b.alpha);
             }
         }

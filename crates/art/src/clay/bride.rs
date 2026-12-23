@@ -293,6 +293,11 @@ pub fn prepare(name: &str, file: &mut crate::ArtFile) {
         let w = swing(p).sin();
         bride(c, Pose { lean: -8.0, head: 26.0 + 2.0 * w, near: V(-4.0, 24.0 + 0.7 * w, 10.0), far: V(9.0, 24.0 - 0.7 * w, -8.0), point: V(0.2, 1.0, 0.0), claw: 0.7, veil: 1.0, gape: 0.55, flare: 1.08, sway: swing(p), ..Pose::default() })
     });
+    // Free: her veil back, her face bare, her hands easy; looking at you.
+    bake(file, "freed", 18, 3.4, true, |p, c| {
+        let w = swing(p).sin();
+        bride(c, Pose { lean: 0.0, head: 2.0 + 1.5 * w, turn: 12.0, near: V(4.0, 2.2 + 0.3 * w, 5.0), far: V(6.0, 3.0 - 0.3 * w, -4.0), point: V(0.4, -0.8, 0.2), veil: 1.0, stream: 1.0, sway: swing(p), rise: 0.4 * w, ..Pose::default() })
+    });
     for (name, of) in [("idle", "float"), ("run", "glide"), ("jump", "float"), ("fall", "float"), ("hurt", "reel"), ("dash", "rake")] {
         let of = file.clips[of].clone();
         file.clips.insert(name.into(), of);

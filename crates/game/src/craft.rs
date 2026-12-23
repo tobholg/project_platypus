@@ -77,6 +77,10 @@ pub struct StationDef {
     /// barrels, pots), scattering tumbling wood/clay debris and occasional loot.
     #[serde(default)]
     pub breakable: bool,
+    /// Part of the place: no pickaxe knocks it back into an item (it has
+    /// none). What does something to it is its own code (the bride's tomb).
+    #[serde(default)]
+    pub fixed: bool,
 }
 
 /// Marks a station placed by the player (so smashing a player-placed decorative
@@ -178,6 +182,8 @@ pub struct Station {
     /// Drawn mirrored (it was set down facing left: the pictures face right).
     pub flip: bool,
     hp: f32,
+    /// Struck with a pickaxe, and `fixed`: for whoever's it is to see to.
+    pub struck: bool,
 }
 
 impl Station {
@@ -212,7 +218,7 @@ impl Crafting {
         let centre = feet + Vec2::new(0.0, size.y / 2.0);
         let mut e = commands.spawn((
             Name::new(def.name.clone()),
-            Station { kind, flip, hp: TOUGHNESS },
+            Station { kind, flip, hp: TOUGHNESS, struck: false },
             Kinematics { body: Body::new(centre, size), loco: Locomotion::default(), prev_pos: centre },
             Sprite { flip_x: flip, ..Sprite::from_image(self.art[kind].clone()) },
             Transform::from_translation(centre.extend(if def.mount == Mount::Wall { Z - 0.4 } else { Z })),
@@ -735,6 +741,10 @@ mod tests {
         let (items, file) = setup();
         for s in &file.stations {
             picture(s).unwrap();
+            if s.fixed {
+                assert!(items.id(&s.id).is_none(), "`{}` is part of the place, and an item", s.id);
+                continue;
+            }
             let item = items.id(&s.id).unwrap_or_else(|| panic!("no item for station `{}`", s.id));
             assert!(matches!(&items.def(item).use_, crate::hands::items::Use::Station(id) if *id == s.id), "`{}` places itself", s.id);
         }

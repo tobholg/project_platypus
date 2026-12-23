@@ -1,0 +1,158 @@
+// Lady Elspeth, set free: her bones are burning. (custom/bride.rs begins
+// it. `fought`: she'd been fought, before.)
+//
+// She was to be married. He didn't come; her father barred the doors so
+// nobody could go home and tell it; and it snowed. The stone over her says
+// "beloved wife", and she never could lie down under it.
+(
+    who: {
+        "bride": (name: "Lady Elspeth", color: (164, 196, 222), portrait: "bride"),
+        // What's in you.
+        "fear": (name: "The old fear", color: (148, 124, 196)),
+        "hands": (name: "Your hands", color: (196, 150, 84)),
+        "heart": (name: "Your heart", color: (206, 92, 96)),
+    },
+    start: "warm",
+    leaves: [Give("heart_vessel", 1), Note("bride_freed")],
+    parts: {
+        "warm": (
+            says: [
+                (who: "fear", says: "The cold goes out of the room like a held breath. You hadn't noticed it was a breath."),
+                (who: "bride", says: "Oh."),
+                (who: "bride", says: "It's warm."),
+                (who: "heart", says: "She is looking at her own hands as if somebody has just given them back to her."),
+                (who: "bride", says: "I could see you, all that while. The way you see somebody on the road from a carriage window. I could see what I was doing to you, and I couldn't make it stop.", when: Is("fought")),
+                (who: "bride", says: "You aren't one of the guests. Nobody asked you here. And you came down in the dark, and you brought a fire.", when: Not(Is("fought"))),
+            ],
+            asks: [
+                (say: "I burned your bones.", to: "bones"),
+                (say: "You tried to kill me.", to: "sorry", when: Is("fought")),
+                (say: "Who are you?", to: "who"),
+                (say: "[Say nothing. Hold your hands to the fire.]", to: "nothing"),
+            ],
+        ),
+        "bones": (
+            says: [
+                (who: "bride", says: "I know. I felt the lace go first."),
+                (who: "bride", says: "Two hundred years of being cold in a dress, and it went up like paper. You can't think how good it was."),
+                (who: "hands", says: "Dry linen, dry bones, a good draught. It was a clean job. You did it properly."),
+            ],
+            then: "hub",
+        ),
+        "nothing": (
+            says: [
+                (who: "heart", says: "You stand one either side of it, the two of you, as if it were the stove in somebody's kitchen. It is the most ordinary thing that has happened in this room for two hundred years."),
+                (who: "bride", says: "Yes. That's right. Come in close."),
+            ],
+            then: "hub",
+        ),
+        "sorry": (
+            says: [
+                (who: "bride", says: "Yes."),
+                (who: "bride", says: "I'd like to tell you it wasn't me. But it was my dress, and they were my hands."),
+                (who: "fear", says: "You remember the hands."),
+                (who: "bride", says: "Everyone else who came either ran or drew a sword. I don't blame them. You're the only one who ever thought to look at what I was lying on."),
+            ],
+            asks: [
+                (say: "It's done now.", to: "done"),
+                (say: "It hurt.", to: "hurt"),
+            ],
+        ),
+        "done": (
+            says: [
+                (who: "bride", says: "It is, isn't it? I keep listening for the rest of it."),
+            ],
+            then: "hub",
+        ),
+        "hurt": (
+            says: [
+                (who: "bride", says: "Good. No, I don't mean that. I mean, you can say so, and somebody hears you, and says they're sorry. I'm sorry."),
+                (who: "heart", says: "She means it. She has had a long time to find out what it's worth."),
+            ],
+            then: "hub",
+        ),
+        "hub": (
+            asks: [
+                (say: "Who are you?", to: "who", when: Not(Heard("who"))),
+                (say: "What kept him?", to: "him", when: Heard("who")),
+                (say: "The stone says \"beloved wife\".", to: "stone"),
+                (say: "What happened to the guests?", to: "guests", when: Any([Heard("who"), Is("fought")])),
+                (say: "Where will you go?", to: "go"),
+                (say: "Rest now, Elspeth.", to: "bye", when: Heard("who")),
+                (say: "Rest now.", to: "bye", when: Not(Heard("who"))),
+            ],
+        ),
+        "who": (
+            says: [
+                (who: "bride", says: "Elspeth. The youngest. The one with the cough."),
+                (who: "bride", says: "It was to be at four o'clock, in the chapel, with all the candles lit. He liked them lit."),
+                (who: "bride", says: "He didn't come."),
+                (who: "heart", says: "She says it lightly. It has been said so many times that it has no edges left."),
+            ],
+            then: "hub",
+        ),
+        "him": (
+            says: [
+                (who: "bride", says: "I used to have a hundred answers. A river. A fever. A girl in the town. I kept the hall ready for every one of them."),
+                (who: "bride", says: "And now I find I don't mind which it was. Isn't that strange? I think that must be what you burned."),
+            ],
+            then: "hub",
+        ),
+        "stone": (
+            says: [
+                (who: "bride", says: "My father had it cut the same week. He'd told everyone there had been a wedding, you see. So there had to have been a wife."),
+                (who: "hands", says: "Good letters. Deep, even, paid for by the word. The best mason in the valley, telling a lie."),
+                (who: "bride", says: "You can't lie down under a thing like that. I did try."),
+            ],
+            then: "hub",
+        ),
+        "guests": (
+            says: [
+                (who: "bride", says: "They stayed. That's all they ever did wrong. Father had the doors barred so nobody could go home and tell it, and then it snowed, and the doors stayed barred."),
+                (who: "fear", says: "The ones that crawled. You saw what the doors had done to their fingers.", when: Is("fought")),
+                (who: "bride", says: "When I called, they had to come. They always had to come. I should like to be the one who opens the doors."),
+            ],
+            then: "hub",
+        ),
+        "go": (
+            says: [
+                (who: "bride", says: "Out. By the front, like a guest."),
+                (who: "bride", says: "There's a hill above the house where the snow used to go first. You could see grass there in March when it was still white to the sills everywhere else. I thought I'd start with that."),
+            ],
+            then: "hub",
+        ),
+        "bye": (
+            says: [
+                (who: "bride", says: "Wait. Here."),
+                (who: "heart", says: "A ring. It was in the ashes; it isn't even warm. She has worn it for two hundred years for somebody who never saw it."),
+                (who: "bride", says: "It was never his, so it's mine to give."),
+            ],
+            asks: [
+                (say: "[Take the ring.]", to: "ring"),
+                (say: "Keep it. Go out wearing it.", to: "keep"),
+            ],
+        ),
+        "ring": (
+            does: [Give("ring_of_vigour", 1), Note("bride_ring_taken")],
+            says: [
+                (who: "bride", says: "There. How light that is."),
+            ],
+            then: "last",
+        ),
+        "keep": (
+            does: [Note("bride_ring_kept")],
+            says: [
+                (who: "bride", says: "For whom?"),
+                (who: "bride", says: "Oh. For me. Yes. I could, couldn't I?"),
+                (who: "heart", says: "She puts it on the other hand. It fits. Of course it does: it's hers."),
+            ],
+            then: "last",
+        ),
+        "last": (
+            says: [
+                (who: "bride", says: "If anyone asks you, say there was a wedding after all. Say it was very small."),
+                (who: "bride", says: "Say somebody brought a light."),
+            ],
+        ),
+    },
+)

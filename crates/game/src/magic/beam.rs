@@ -201,6 +201,8 @@ impl Look {
 /// plays on something, and whose it is.
 #[derive(Clone)]
 pub struct Line {
+    /// It carries fire (`Cast::fiery`).
+    pub fiery: bool,
     pub to: Vec2,
     pub width: f32,
     pub color: (u8, u8, u8),
@@ -211,7 +213,7 @@ pub struct Line {
     hit: bool,
     caster: Entity,
     /// Its corners, from the staff to its tip (light turns; the rest: two).
-    path: Vec<Vec2>,
+    pub(super) path: Vec<Vec2>,
 }
 
 /// A caster's beam as it's held: since when, when last, how focused, and
@@ -272,7 +274,7 @@ impl Beams {
     #[allow(clippy::too_many_arguments)]
     pub fn add(&mut self, cast: &Cast, caster: Entity, path: Vec<Vec2>, width: f32, tick: u64, (age, focus): (f32, f32), hit: bool) {
         let Some(&to) = path.last() else { return };
-        self.lines.push(Line { to, width, color: cast.color, tick, look: Look::of(cast), age, focus, hit, caster, path });
+        self.lines.push(Line { fiery: cast.fiery(), to, width, color: cast.color, tick, look: Look::of(cast), age, focus, hit, caster, path });
     }
 }
 

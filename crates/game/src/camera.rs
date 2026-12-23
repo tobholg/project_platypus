@@ -33,6 +33,11 @@ pub struct CursorOverride(pub Option<Vec2>);
 #[derive(Resource, Default)]
 pub struct FreeCamera(pub bool);
 
+/// How far the view's drawn off what it follows (cells), to make room for
+/// something over it (a conversation's column).
+#[derive(Resource, Default)]
+pub struct Aside(pub Vec2);
+
 /// Screen pixels per cell. Whole numbers so cells stay crisp, but for one
 /// step between the furthest out two (1.5: a cell's one or two pixels, by
 /// turns).
@@ -53,6 +58,7 @@ impl Plugin for CameraPlugin {
             .init_resource::<CursorWorld>()
             .init_resource::<CursorOverride>()
             .init_resource::<FreeCamera>()
+            .init_resource::<Aside>()
             .insert_resource(StartAt(self.start))
             .add_systems(Startup, spawn_camera)
             .add_systems(Update, ((toggle_free, zoom, fly, apply_zoom).chain(), fit_mirror))
@@ -244,6 +250,7 @@ pub fn follow(
     zoom: Res<Zoom>,
     free: Res<FreeCamera>,
     shake: Res<crate::fx::ShakeOffset>,
+    aside: Res<Aside>,
     mut shaken: Local<Vec2>,
     mut glide: Local<Glide>,
     target: Query<Target, (With<CameraTarget>, Without<MainCamera>)>,
@@ -301,7 +308,8 @@ pub fn follow(
     let snap = |v: f32| (v * ppc + SNAP_BIAS).round() / ppc;
     cam.translation.x = snap(cam.translation.x);
     cam.translation.y = snap(cam.translation.y);
-    *shaken = (shake.0 * ppc).round() / ppc;
+    // (And whatever it's drawn aside by.)
+    *shaken = ((shake.0 + aside.0) * ppc).round() / ppc;
     cam.translation += shaken.extend(0.0);
 }
 

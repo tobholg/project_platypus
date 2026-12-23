@@ -111,8 +111,8 @@ const LEDGES: [(i32, i32, i32); 2] = [(560, 660, 62), (1260, 1360, 62)];
 const CHAPEL_START: i32 = 640;
 const IN_CHAPEL: [(i32, i32, Spawn); 9] = [
     (1070, 0, Spawn::Creature("ghost_bride")),
-    (700, 0, Spawn::Station("brazier")),
-    (740, 0, Spawn::Station("vigil_table")),
+    (742, 0, Spawn::Station("bride_tomb")),
+    (686, 0, Spawn::Station("brazier")),
     (850, 0, Spawn::Station("brazier")),
     (960, 0, Spawn::Station("vigil_table")),
     (1080, 0, Spawn::Station("brazier")),

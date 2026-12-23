@@ -53,6 +53,8 @@ pub fn haunting(def: &super::def::CreatureDef) -> Option<HauntDef> {
 pub struct Haunting {
     pub out: f32,
     pub also: Vec<(Vec2, f32)>,
+    /// It haunts nothing any more.
+    pub still: bool,
 }
 
 /// Where the ghosts are this frame, and how far each haunts.
@@ -266,7 +268,7 @@ pub fn haunt(
     };
     let tick = (now * 4.0) as u64;
     for (e, anim, k, more) in &ghosts {
-        let Some(h) = haunting(&anim.def) else { continue };
+        let Some(h) = haunting(&anim.def).filter(|_| more.is_none_or(|m| !m.still)) else { continue };
         haunts.at.push((k.body.pos, h.reach));
         if let Some(m) = more {
             haunts.at.extend(&m.also);

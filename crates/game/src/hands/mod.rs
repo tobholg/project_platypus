@@ -126,7 +126,7 @@ impl Hand {
 
 /// Mouse and keys, sampled per frame, consumed per tick.
 #[derive(Resource, Default)]
-struct HandInput {
+pub(crate) struct HandInput {
     primary: bool,
     /// The right button held (force: pull).
     secondary: bool,
@@ -249,7 +249,7 @@ fn q_is_right(keys: Res<ButtonInput<KeyCode>>, mut mouse: ResMut<ButtonInput<Mou
     }
 }
 
-fn sample_input(
+pub(crate) fn sample_input(
     mouse: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
     cursor: Res<CursorWorld>,
@@ -673,6 +673,13 @@ fn use_hands(
                 && pos.distance(from) <= reach * BLOCK as f32
             {
                 hand.cooldown = 1.0 / speed.max(0.1);
+                if crafting.stations.get(kind).is_some_and(|d| d.fixed) {
+                    if let Ok((_, mut station, _)) = stations.get_mut(e) {
+                        station.struck = true;
+                    }
+                    sounds.write(crate::sound::PlaySound::at("mine_stone", pos));
+                    return;
+                }
                 if let Ok((_, mut station, _)) = stations.get_mut(e)
                     && station.hit(power as f32)
                     && let Some(item) = crafting.stations.get(kind).and_then(|d| items.id(&d.id))

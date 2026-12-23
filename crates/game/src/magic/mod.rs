@@ -371,6 +371,16 @@ impl Plugin for MagicPlugin {
     }
 }
 
+/// Whether a spell's fire is in the box about `mid` (half its size each way):
+/// a bolt passing through, a beam held on it.
+pub fn fire_in<'a>(spells: impl Iterator<Item = &'a Spell>, beams: &beam::Beams, mid: Vec2, half: Vec2) -> bool {
+    let crosses = |a: Vec2, b: Vec2| {
+        let n = (a.distance(b) / 4.0).ceil().max(1.0) as usize;
+        (0..=n).any(|i| ((a.lerp(b, i as f32 / n as f32) - mid).abs() - half).max_element() <= 0.0)
+    };
+    spells.filter(|s| s.cast.fiery() && !s.wet).any(|s| crosses(s.prev, s.pos)) || beams.lines.iter().filter(|l| l.fiery).any(|l| l.path.windows(2).any(|w| crosses(w[0], w[1])))
+}
+
 fn reload_runes(mut book: ResMut<Spellbook>) {
     let polled = book.bypass_change_detection();
     let (a, b) = (polled.watch.changed(), polled.spells_watch.changed());

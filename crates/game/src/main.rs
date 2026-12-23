@@ -21,6 +21,7 @@ mod arena;
 mod backdrop;
 mod bestiary;
 mod boss;
+mod converse;
 mod camera;
 mod clock;
 mod cloth;
@@ -221,7 +222,7 @@ fn main() {
         .add_plugins(sky::SkyPlugin)
         .add_plugins(zerog::ZeroGPlugin)
         .add_plugins(space::SpacePlugin)
-        .add_plugins((reset::ResetPlugin, clock::ClockPlugin, gold::GoldPlugin, hearts::HeartsPlugin, breath::BreathPlugin, kick::KickPlugin, traps::TrapsPlugin, hazards::HazardsPlugin, death::DeathPlugin, talk::TalkPlugin, events::EventsPlugin, show::ShowPlugin, display::DisplayPlugin, pickups::PickupsPlugin, cursor::CursorPlugin))
+        .add_plugins((reset::ResetPlugin, clock::ClockPlugin, gold::GoldPlugin, hearts::HeartsPlugin, breath::BreathPlugin, kick::KickPlugin, traps::TrapsPlugin, hazards::HazardsPlugin, death::DeathPlugin, (talk::TalkPlugin, converse::ConversePlugin), events::EventsPlugin, show::ShowPlugin, display::DisplayPlugin, pickups::PickupsPlugin, cursor::CursorPlugin))
         .add_plugins((tempo::TempoPlugin, potion::PotionPlugin, screen_fx::ScreenFxPlugin, cloth::ClothPlugin, healing::HealingPlugin, hanging::HangingPlugin))
         .add_plugins((settings::SettingsPlugin, sound::SoundPlugin))
         .add_plugins(backdrop::BackdropPlugin)
