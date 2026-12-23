@@ -356,19 +356,17 @@ Health, stamina (dash, attacks, blocking), poise (Elden Ring stagger), and movem
 - **The down-strike (the pogo; built 2026-09-27):** in the air, S and
   attack (or attack aimed more than ~20° below level) is a down-strike: the
   weapon's `down` move, its angles from straight down, apart from the combo.
-  What it meets bounces you up a jump's worth (445 cells/s) and gives back
-  air jumps and the dash: a creature, a hostile spell (cut out of the air,
+  What it meets bounces you off a jump's worth, on the way you were going
+  (2026-12-23: it went straight up), and gives back air jumps and the dash:
+  a creature, a hostile spell (cut out of the air,
   its path this tick checked against the blade), a hazard (lava, fire,
   acid, web; not plain ground, or every landing and fall could be skipped).
-  Two kinds, by weapon: a **slash** (the shortsword, the dagger: a quick arc
-  under you, once a strike) and a **plunge** (the longsword: point down,
-  falling at least `dive` cells/s, past the fall cap, live until it lands;
-  with S held it bounces off all it meets on the way down, let go it ends at
-  the next bounce; landing, it slams what's within `slam` cells along the
-  ground). The body shows it (`strike_down`, `plunge` clips). Weapons
-  without a `down` move turn their first move down. Fall damage stays
-  height-based: a bounce starts the fall over; a plunge from high up still
-  lands as a fall.
+  Every weapon's is a swipe: a quick arc under you, once a strike, that
+  drives you down faster while it sweeps and keeps your sideways speed. (The
+  longsword had a plunge, point down till it landed: too long, and it missed
+  whatever wasn't right under it.) The body shows it (`strike_down`).
+  Weapons without a `down` move turn their first move down. Fall damage
+  stays height-based: a bounce starts the fall over.
 - **AI** picks moves from what the creature actually has equipped, using tags on moves: range, wind-up, area, gap-closer. An NPC with a spear pokes from range; the same NPC with a greatsword charges.
 
 ## 7b. Magic, weapons and crafting (agreed 2026-09-26, branch `magic-arc`)

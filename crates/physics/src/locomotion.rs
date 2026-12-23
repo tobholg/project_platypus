@@ -160,6 +160,9 @@ const ROCKET_WATER: (f32, f32) = (0.75, 0.72);
 
 /// Rocket boots steer sideways this many times as hard as air control.
 const ROCKET_STEER: f32 = 1.5;
+/// Coasting (`coast`), what it has sideways past where it steers slows by
+/// this share of its air control.
+const COAST_SLOWS: f32 = 0.04;
 /// Extra braking thrust multiplier while rocket boots fire during a fall
 /// (`vel.y < 0`), giving weighty yet responsive fall-arrest and crisp hover
 /// precision without raising top climb speed.
@@ -493,9 +496,11 @@ pub struct Locomotion {
     /// it, left, right, over it): it can take hold of that as of what it
     /// touches.
     pub reach: [bool; 4],
-    /// A plunge (set for the next `steer`, then spent): it may fall this
-    /// fast, past `max_fall`.
+    /// A down-strike (set for the next `steer`, then spent): it may fall
+    /// this fast, past `max_fall`.
     pub dive: f32,
+    /// `coast`: this long yet.
+    coasting: f32,
     /// Last tick's contacts, so brains and animation can read them.
     pub contacts: Contacts,
     /// Crouched on the ground this tick (animation, and what sees it).
@@ -542,6 +547,7 @@ impl Default for Locomotion {
             backed: false,
             reach: [false; 4],
             dive: 0.0,
+            coasting: 0.0,
             sprinting: false,
             cling: None,
             held: None,
@@ -617,6 +623,12 @@ impl Locomotion {
         self.hold_left = 0.0;
     }
 
+    /// For this long yet (s) in the air, what it has sideways lasts unless
+    /// it steers against it (a down-strike, the bounce off one).
+    pub fn coast(&mut self, secs: f32) {
+        self.coasting = self.coasting.max(secs);
+    }
+
     /// Air jumps and the air dash back, as if it had landed (a pogo off
     /// something struck below).
     pub fn refresh_air(&mut self, s: &MovementStats) {
@@ -684,6 +696,7 @@ impl Locomotion {
         self.buffer = if jump_pressed { s.jump_buffer } else { (self.buffer - dt).max(0.0) };
         self.dash_cooldown = (self.dash_cooldown - dt).max(0.0);
         self.wall_lock = (self.wall_lock - dt).max(0.0);
+        self.coasting = if grounded { 0.0 } else { (self.coasting - dt).max(0.0) };
         // (Recharging in the air.)
         if self.air_dash_used && s.air_dash_recharge > 0.0 {
             self.air_dash_wait -= dt;
@@ -907,6 +920,8 @@ impl Locomotion {
             s.air_accel * 0.25
         } else if self.rocketing && rocket_run {
             s.air_accel * ROCKET_STEER
+        } else if self.coasting > 0.0 && target * body.vel.x >= 0.0 && body.vel.x.abs() > target.abs() {
+            s.air_accel * COAST_SLOWS
         } else {
             s.air_accel
         };
@@ -1882,6 +1897,26 @@ mod tests {
         let expect = s.dash_speed * s.dash_time;
         assert!((dx - expect).abs() < s.dash_speed * DT * 1.5, "dashed {dx}, expected ~{expect}");
         assert!((b.pos.y - y0).abs() < 1.0, "no gravity during dash");
+    }
+
+    #[test]
+    fn coasting_keeps_what_it_has_sideways_until_it_steers_back_or_it_runs_out() {
+        let g = room();
+        let after = |coast: f32, steer: f32, ticks: usize| {
+            let (s, mut l, mut b) = player();
+            settle(&g, &s, &mut l, &mut b);
+            b.vel = Vec2::new(130.0, 400.0);
+            l.contacts.ground = false;
+            l.coast(coast);
+            for _ in 0..ticks {
+                l.steer(&s, &Intent { move_x: steer, ..default_intent() }, &mut b, 1.0 / 60.0);
+            }
+            b.vel.x
+        };
+        assert!(after(0.0, 0.0, 9) < 1.0, "no coasting: stopped at once");
+        assert!(after(0.3, 0.0, 9) > 95.0, "coasting, no key held: still going");
+        assert!(after(0.3, -1.0, 9) < 0.0, "steering back turns it as ever");
+        assert!(after(0.1, 0.0, 18) < 1.0, "run out: it stops");
     }
 
     #[test]

@@ -1455,7 +1455,7 @@ pub(crate) fn move_creatures(
             let most = 2.0 * stats.step_height as f32;
             e.0 = (e.0 - contacts.stepped as f32 + contacts.snapped).clamp(-most, most);
         }
-        // (A plunge's dive lasts the tick it was given for.)
+        // (A down-strike's dive lasts the tick it was given for.)
         k.loco.dive = 0.0;
         // Slammed into a wall or a ceiling (flung by a spell, a blast): an
         // impact like a landing, by the speed it hit at. (Not on a hook's

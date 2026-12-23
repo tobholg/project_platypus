@@ -313,6 +313,7 @@ mod caverun;
 mod gait;
 mod ladder;
 mod spar;
+mod swipe;
 mod wits;
 
 pub struct ScenarioPlugin;
@@ -410,6 +411,7 @@ impl Plugin for ScenarioPlugin {
             .add_systems(PreUpdate, (rocket_script, rocketswim_script, soak_script, pickarea_script).after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(PreUpdate, spider_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(PreUpdate, hook_script.after(InputSystems).before(crate::camera::track_cursor))
+            .add_systems(PreUpdate, swipe::swipe_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(PreUpdate, pogo_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(PreUpdate, leap_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(Update, slimecheck_script)
@@ -9768,7 +9770,7 @@ fn backwall_script(
     }
 }
 
-type Pogoer<'a> = (&'a mut Kinematics, &'a crate::creatures::Health, Option<&'a crate::combat::Swing>);
+type Pogoer<'a> = (&'a mut Kinematics, &'a crate::creatures::Health, &'a mut crate::hands::items::Inventory);
 
 /// `dread` (`PLATYPUS_WORLD=arena PLATYPUS_ARENA=flat`): a dread knight
 /// at 1120; the player (who can't die) stands at 900 (`PLATYPUS_DREAD=near`:
@@ -11196,7 +11198,7 @@ fn necro_script(
 #[allow(clippy::too_many_arguments)]
 fn strikes_script(
     s: Res<Scenario>,
-    mut player: Query<(&mut Kinematics, &mut crate::creatures::Health, &crate::hands::items::Inventory), With<LocalPlayer>>,
+    mut player: Query<(&mut Kinematics, &mut crate::creatures::Health, &mut crate::hands::items::Inventory), With<LocalPlayer>>,
     dummies: Query<(&Kinematics, &crate::creatures::custom::dummy::Tally), (With<crate::creatures::custom::dummy::Dummy>, Without<LocalPlayer>)>,
     (mut hand, items): (ResMut<crate::hands::Hand>, Option<Res<crate::hands::items::Items>>),
     (mut mouse, mut cursor, mut keys): (ResMut<ButtonInput<MouseButton>>, ResMut<CursorOverride>, ResMut<ButtonInput<KeyCode>>),
@@ -11205,7 +11207,7 @@ fn strikes_script(
     if s.name != "strikes" {
         return;
     }
-    let Ok((mut k, mut h, inv)) = player.single_mut() else { return };
+    let Ok((mut k, mut h, mut inv)) = player.single_mut() else { return };
     h.hp = h.max;
     let t = s.elapsed;
     let fl = platypus_worldgen::arena::FLOOR as f32;
@@ -11214,7 +11216,7 @@ fn strikes_script(
     if t < 0.5 {
         return;
     }
-    take_up(&mut hand, inv, items.as_deref(), if mode == "pogo" { "shortsword" } else { &weapon });
+    arm(&mut hand, &mut inv, items.as_deref(), if mode == "pogo" { "shortsword" } else { &weapon });
     let hurt = |x: f32| dummies.iter().find(|(dk, _)| (dk.body.pos.x - x).abs() < 20.0).map_or(0.0, |(_, tl)| tl.total);
     let put = |k: &mut Kinematics, at: Vec2| {
         k.body.pos = at;
@@ -14419,14 +14421,12 @@ fn leap_script(
 }
 
 
-/// The down-strike (DESIGN §8): a shortsword's down slash chained across
-/// the three dummies with S held and the cursor off level ahead; the
-/// longsword's plunges onto a dummy (the dive, the bounce, another plunge
-/// on the way down again: a click each), then off a spider's spit thrown up
-/// at it; a bounce off the lava (the sandbox's pit; a pool is made there in
-/// a layout without it); a plunge onto the floor beside a dummy (the slam).
-/// (A plunge is live for only so far of its fall, `PLUNGE_FALL`: each is
-/// begun within that of what it's to strike.)
+/// The down-strike (DESIGN §8): the shortsword's chained across the three
+/// dummies with S held and the cursor off level ahead; the longsword's on a
+/// dummy, dropped from high and again on the way down from each bounce (a
+/// click each), then off a spider's spit thrown up at it; a bounce off the
+/// lava (the sandbox's pit; a pool is made there in a layout without it).
+/// (`swipe`: how it bounces and how forgiving it is.)
 #[allow(clippy::too_many_arguments)]
 fn pogo_script(
     s: Res<Scenario>,
@@ -14439,14 +14439,18 @@ fn pogo_script(
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut mouse: ResMut<ButtonInput<MouseButton>>,
     mut sim: ResMut<SimWorld>,
+    (mut hand, items): (ResMut<crate::hands::Hand>, Option<Res<crate::hands::items::Items>>),
     // (phase, its start, bounces, the fastest fall, last vel.y, hits then)
     mut state: Local<(u8, f32, u32, f32, f32, u32)>,
 ) {
     if s.name != "pogo" {
         return;
     }
-    let Ok((mut k, h, swing)) = player.single_mut() else { return };
+    let Ok((mut k, h, mut inv)) = player.single_mut() else { return };
     let t = s.elapsed;
+    if t > 0.3 {
+        arm(&mut hand, &mut inv, items.as_deref(), if (2..=4).contains(&state.0) { "longsword" } else { "shortsword" });
+    }
     let fl = platypus_worldgen::arena::FLOOR as f32;
     let p = k.body.pos;
     let dt = t - state.1;
@@ -14459,8 +14463,6 @@ fn pogo_script(
     if k.body.vel.y > 225.0 && state.4 < 90.0 {
         state.2 += 1;
     }
-    // (Diving now, and not a moment ago.)
-    let dove = k.body.vel.y < -700.0 && state.3 >= -700.0;
     state.3 = state.3.min(k.body.vel.y);
     state.4 = k.body.vel.y;
     let mut want: Vec<KeyCode> = Vec::new();
@@ -14473,14 +14475,7 @@ fn pogo_script(
     let next = |state: &mut (u8, f32, u32, f32, f32, u32)| *state = (state.0 + 1, t, 0, 0.0, 0.0, 0);
     let all = || [1050.0, 1140.0, 1230.0].iter().map(|&x| hits(x)).sum::<u32>();
     match state.0 {
-        // The shortsword (hotbar 2, slot 8).
         0 => {
-            if (0.3..0.4).contains(&t) {
-                want.push(KeyCode::KeyX);
-            }
-            if (0.5..0.6).contains(&t) {
-                want.push(KeyCode::Digit8);
-            }
             if t > 0.8 {
                 put(&mut k, Vec2::new(1041.0, fl + 90.0));
                 next(&mut state);
@@ -14491,9 +14486,11 @@ fn pogo_script(
             want.push(KeyCode::KeyS);
             let goal = [1050.0, 1140.0, 1230.0].into_iter().find(|&x| hits(x) == 0);
             if let Some(gx) = goal.and_then(dummy_at).map(|d| d.x) {
-                // (Along the row, left to right.)
-                if p.x < 1245.0 {
+                // (Along the row, left to right, and held over the next.)
+                if p.x < gx - 6.0 {
                     want.push(KeyCode::KeyD);
+                } else if p.x > gx + 6.0 {
+                    want.push(KeyCode::KeyA);
                 }
                 click = (p.x - gx).abs() < 21.0 && !k.loco.grounded() && k.body.vel.y < 0.0 && p.y - fl < 68.0;
             }
@@ -14511,49 +14508,41 @@ fn pogo_script(
                 next(&mut state);
             }
         }
-        // The longsword (slot 9); up over the middle dummy.
+        // The longsword; up over the middle dummy.
         2 => {
-            if dt < 0.1 {
-                want.push(KeyCode::Digit9);
-            }
             if dt > 0.3 {
                 put(&mut k, Vec2::new(1140.0, fl + 165.0));
                 next(&mut state);
                 state.5 = all();
             }
         }
-        // Plunges: dropped from 165 up, S held; a click as it falls within
-        // reach of the dummy's top (its windup's fall and then 45 cells:
-        // the plunge, live for 70, meets it), and again each time it falls
-        // back after a bounce. At 2 s S let go and no more clicks: down.
+        // Dropped from 165 up, S held; a click as it comes within reach of
+        // the dummy's top, and again each time it falls back after a
+        // bounce. At 2 s S let go and no more clicks: down.
         3 => {
             cursor.0 = Some(p + Vec2::new(0.0, -45.0));
             if dt < 2.0 {
                 want.push(KeyCode::KeyS);
                 if let Some(top) = dummy_top(1140.0) {
-                    // (The windup, 0.08 s, falls on at this speed.)
-                    let gap = p.y - k.body.half.y - top + k.body.vel.y * 0.08;
-                    click = !k.loco.grounded() && k.body.vel.y < 0.0 && gap < 45.0;
+                    click = !k.loco.grounded() && k.body.vel.y < 0.0 && p.y - k.body.half.y - top < 45.0;
                 }
             }
-            if dove {
-                info!("pogo: plunging: a down-strike {}, falling at {:.0} cells/s, {:.0} above the floor", swing.is_some_and(|s| s.downward()), -k.body.vel.y, p.y - k.body.half.y - fl);
-            }
             if dt > 3.0 {
-                info!("pogo: longsword plunges, dropped from 165 up: fastest fall {:.0} cells/s, {} bounces (a click each, S held 2 s, then let go), the dummy struck {} times", -state.3, state.2, all() - state.5);
+                info!("pogo: longsword, dropped from 165 up: fastest fall {:.0} cells/s, {} bounces (a click each, S held 2 s, then let go), the dummy struck {} times", -state.3, state.2, all() - state.5);
                 next(&mut state);
             }
         }
-        // Off a spider's spit: thrown up at the player as it plunges, off
-        // to the side of the dummies (low enough that they meet while the
-        // plunge is live).
+        // Off a spider's spit: thrown up at the player as it falls, off to
+        // the side of the dummies; struck as it comes near.
         4 => {
             if dt < 0.05 {
                 put(&mut k, Vec2::new(930.0, fl + 115.0));
             }
             cursor.0 = Some(p + Vec2::new(0.0, -45.0));
             want.push(KeyCode::KeyS);
-            click = (0.1..0.15).contains(&dt);
+            let near = spells.iter().map(|sp| sp.at().distance(p)).fold(999.0, f32::min);
+            state.5 = if dt < 0.13 { 999 } else { state.5.min(near as u32) };
+            click = near < 80.0;
             if (0.12..0.14).contains(&dt)
                 && let Some(spell) = book.spells.iter().position(|x| x.id == "spider_spit")
                 && let Some((e, ..)) = dummies.iter().next()
@@ -14561,7 +14550,7 @@ fn pogo_script(
                 casts.write(crate::magic::CastRequest { caster: e, spell, from: Vec2::new(p.x, fl + 9.0), toward: p, alt: false });
             }
             if dt > 1.4 {
-                info!("pogo: plunge onto a spit thrown up at it: {} bounces, {} spells left in the air, hp {:.0}", state.2, spells.iter().count(), h.hp);
+                info!("pogo: onto a spit thrown up at it: {} bounces, the nearest it came {}, hp {:.0}", state.2, state.5, h.hp);
                 next(&mut state);
             }
         }
@@ -14569,7 +14558,6 @@ fn pogo_script(
         // without the pit, `flat`: a pool of lava sunk into the floor there.)
         5 => {
             if dt < 0.1 {
-                want.push(KeyCode::Digit8);
                 let lava = sim.materials().id("lava");
                 let at = CellPos::new(1395, fl as i32 - 12);
                 if let Some(lava) = lava
@@ -14595,30 +14583,9 @@ fn pogo_script(
                 next(&mut state);
             }
         }
-        // The longsword: a plunge onto the floor beside the last dummy.
-        6 => {
-            if dt < 0.1 {
-                want.push(KeyCode::Digit9);
-            }
-            // (Once the last swing's done and the longsword's in hand; low
-            // enough to land within the plunge's live fall.)
-            if (0.5..0.55).contains(&dt) {
-                put(&mut k, Vec2::new(1209.0, fl + 70.0));
-                state.5 = hits(1230.0);
-            }
-            if dt > 0.55 {
-                cursor.0 = Some(p + Vec2::new(0.0, -45.0));
-                want.push(KeyCode::KeyS);
-                click = dt < 0.65;
-            }
-            if dt > 2.0 {
-                info!("pogo: plunge onto the floor 21 cells from a dummy: it was struck {} times; hp {:.0}", hits(1230.0).saturating_sub(state.5), h.hp);
-                next(&mut state);
-            }
-        }
         _ => {}
     }
-    for key in [KeyCode::KeyX, KeyCode::Digit8, KeyCode::Digit9, KeyCode::KeyA, KeyCode::KeyD, KeyCode::KeyS] {
+    for key in [KeyCode::KeyA, KeyCode::KeyD, KeyCode::KeyS] {
         match (want.contains(&key), keys.pressed(key)) {
             (true, false) => keys.press(key),
             (false, true) => keys.release(key),
@@ -14814,6 +14781,15 @@ type BeamTarget<'a> = (&'a Kinematics, Option<&'a crate::creatures::custom::dumm
 /// with it: scenarios that held a slot drifted onto boots and rings.)
 fn t_before(s: &Scenario, t: f32) -> bool {
     s.elapsed < t
+}
+
+/// `take_up`, put in the first slot if it isn't in the pack.
+fn arm(hand: &mut crate::hands::Hand, inv: &mut crate::hands::items::Inventory, items: Option<&crate::hands::items::Items>, id: &str) {
+    let Some(item) = items.and_then(|i| i.id(id)) else { return };
+    if !inv.slots.iter().flatten().any(|st| st.item == item) {
+        inv.slots[0] = Some(crate::hands::items::Stack::new(item, 1));
+    }
+    take_up(hand, inv, items, id);
 }
 
 fn take_up(hand: &mut crate::hands::Hand, inv: &crate::hands::items::Inventory, items: Option<&crate::hands::items::Items>, id: &str) {

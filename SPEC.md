@@ -2428,9 +2428,26 @@ DESIGN §13 item 6.
 - **Every hit is one `Hit` message**; `apply_hits` does what hits do:
   damage, knockback (away, and up a little) and stun, sparks, hit-stop
   (virtual time at 3 % for ~55 ms, longer for heavier hits), a shake.
-  Striking downward in the air (aimed more than 30° below level), a hit
-  bounces the swinger up by `pogo` (a share of its own jump's height) and
-  gives back its air jumps and air dash.
+- **The down-strike** (in the air, S held or aimed more than 20° below
+  level; a weapon's `down` move): a swipe from ahead of you round under your
+  feet, live 0.15 s, quickest at its start so it's under you however fast
+  you fall. While it sweeps it drives you down faster (`drop`: 2 000
+  cells/s² more, the longsword 1.2 times that, to 720 cells/s at most) and
+  what speed you have sideways lasts, key held or not (`Locomotion::coast`);
+  struck out of a dash, it ends the dash and carries on down from it. What
+  it meets bounces you off the way you came in (`bounce_off`): the way in
+  mirrored, 0.6 of its slant kept and 30° at most, never slower sideways
+  than you came (to twice your run speed), its speed that of a jump `pogo`
+  of yours high; off something's side, tipped up to 12° away from it,
+  unless you were going the other way. That lasts 0.55 s unless you steer
+  back. It gives back your air jumps and air dash.
+  The longsword's was a plunge (point down at 780 cells/s, live for 70 cells
+  of fall, slamming where it landed). The `swipe` scenario, before and
+  after: struck from a grid of 119 places over a dummy, the longsword
+  bounced from 30: 100, the shortsword 77: 76; running over it, the
+  longsword missed: bounces, 101 cells along (key held); the key let go as
+  it struck, the shortsword's bounce went 2 cells along: 65; out of a dash,
+  4: 165.
 - **Stamina** (a creature file's `stamina`; the player 100, a green bar
   under mana) comes back at 45/s half a second after it was last spent.
   **The dash is the dodge:** it costs 18 (none left: no dash) and makes
@@ -2491,8 +2508,7 @@ DESIGN §13 item 6.
 - The shortsword (12 damage: slash, backslash, thrust) and the longsword
   (24: cleave, sweep, drive; slower, heavier on stamina). In the `melee`
   scenario: the shortsword lands 4 hits (53) in 0.7 s; the longsword
-  empties the stamina bar in 1.5 s; striking down from above bounces
-  (389 cells/s); a blast mid-dodge costs 0 hp against ~12 standing.
+  empties the stamina bar in 1.5 s; striking down from above bounces; a blast mid-dodge costs 0 hp against ~12 standing.
 
 ### 6.3 Underground enemies (`creatures/brain/hunter.rs`, `assets/data/creatures/`)
 

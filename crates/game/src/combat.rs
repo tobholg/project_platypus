@@ -14,7 +14,8 @@
 //!   against every body near it: against the pixel of its frame there (a
 //!   rigged creature), or its box. Each is hit once a swing: damage,
 //!   knockback and stun, a moment of hit-stop, a shake, sparks; struck
-//!   downward in the air, the swinger bounces up (a pogo). The blade cuts
+//!   downward in the air (a swipe under it that drives it down faster),
+//!   the swinger bounces off, by the way it came in (a pogo). The blade cuts
 //!   grass it passes through and rings off stone.
 //! - Stamina pays for swings and the dodge (the dash), which makes you
 //!   untouchable for a moment.
@@ -75,6 +76,9 @@ const STOP_SPEED: f32 = 0.03;
 struct WeaponsFile {
     combo_gap: f32,
     pogo: f32,
+    /// A down-strike's swipe drives its swinger down: this much faster a
+    /// second (cells/s², a move's `drop` times it), up to this fast.
+    drop: (f32, f32),
     hit: Emitter,
     clang: Emitter,
     trail: Emitter,
@@ -222,13 +226,12 @@ pub struct MoveDef {
     pub damage: f32,
     #[serde(default = "one")]
     pub knock: f32,
-    /// A plunge (a down-strike): the blade held point down, falling at
-    /// least this fast (cells/s), live until it lands (or `active` s).
-    #[serde(default)]
-    pub dive: f32,
-    /// A plunge landing slams the ground: what's within this many cells is
-    /// struck (the move's damage and knock, halved). A dash attack's too (a
-    /// leaping smash, where it comes down).
+    /// A down-strike: this share of the file's `drop`.
+    #[serde(default = "one")]
+    pub drop: f32,
+    /// A dash attack coming down slams the ground (a leaping smash): what's
+    /// within this many cells is struck (the move's damage and knock,
+    /// halved).
     #[serde(default)]
     pub slam: f32,
     /// A dash attack's hop as its sweep starts (cells/s up: a rising
@@ -276,9 +279,11 @@ impl MoveDef {
     }
 
     /// The blade's angle from the aim (degrees) and how far it's thrust,
-    /// `t` seconds in, starting from `start` (where it was held).
-    fn pose(&self, t: f32, start: f32) -> (f32, f32) {
-        let ease = |x: f32| x * x * (3.0 - 2.0 * x);
+    /// `t` seconds in, starting from `start` (where it was held). `snap`: a
+    /// down-strike's sweep, quickest at its start: under you at once,
+    /// however fast you fall.
+    fn pose(&self, t: f32, start: f32, snap: bool) -> (f32, f32) {
+        let ease = |x: f32| if snap { 1.0 - (1.0 - x) * (1.0 - x) } else { x * x * (3.0 - 2.0 * x) };
         if t < self.windup {
             let k = ease(t / self.windup.max(1e-3));
             (start + (self.from - start) * k, 0.0)
@@ -733,15 +738,45 @@ pub struct Felt {
     pub crit: bool,
 }
 
-/// What a swing does to the swinger: a lunge forward, a pogo up (which
-/// gives back its air jumps and dash).
+/// What a swing does to the swinger: a lunge forward, a pogo off what it
+/// struck (which gives back its air jumps and dash).
 #[derive(Message, Clone, Copy, Debug)]
 pub struct Recoil {
     pub who: Entity,
     pub add: Vec2,
-    pub pogo: Option<f32>,
-    /// A plunge: falling at least this fast (cells/s).
-    pub dive: Option<f32>,
+    pub pogo: Option<Pogo>,
+    /// A down-strike under way: driven down this much faster (cells/s), up
+    /// to this fast, what it has sideways kept.
+    pub dive: Option<(f32, f32)>,
+}
+
+/// A bounce off what a down-strike struck.
+#[derive(Clone, Copy, Debug)]
+pub struct Pogo {
+    /// Up to this share of its own jump's height (`pogo` in weapons.ron).
+    pub share: f32,
+    /// How far past its edge the swinger was (-1 … 1, its side; 0: over it).
+    pub aside: f32,
+}
+
+/// How a bounce leaves: the way in, mirrored, so much of its slant kept (a
+/// steep strike goes up, a shallow one skims off low and far), up to so
+/// much (degrees); never slower sideways than it came, to so many times its
+/// run speed; what it has sideways then lasts this long (s) unless it
+/// steers against it. Off the side of what it struck, tipped away from it
+/// by up to `POGO_GLANCE` degrees (never against the way it's going).
+const POGO_LEAN: f32 = 0.6;
+const POGO_LEAN_MOST: f32 = 30.0;
+const POGO_ACROSS: f32 = 2.0;
+const POGO_GLANCE: f32 = 12.0;
+const POGO_COAST: f32 = 0.55;
+
+/// Its velocity off what it struck, come in at `v`; `up` the bounce's speed.
+fn bounce_off(v: Vec2, up: f32, run: f32, aside: f32) -> Vec2 {
+    let lean = (v.x.abs().atan2(v.y.abs().max(1.0)) * POGO_LEAN).min(POGO_LEAN_MOST.to_radians());
+    let across = (up * lean.sin()).max(v.x.abs()).min(run * POGO_ACROSS) * if v.x == 0.0 { 0.0 } else { v.x.signum() };
+    let glance = if across.abs() < 15.0 || across * aside > 0.0 { up * POGO_GLANCE.to_radians().sin() * aside } else { 0.0 };
+    Vec2::new((across + glance).clamp(-run * POGO_ACROSS, run * POGO_ACROSS), up * lean.cos())
 }
 
 /// Contact damage: what it touches of another side (anyone can touch the
@@ -980,22 +1015,17 @@ pub struct Swing {
     windup_frac: f32,
     /// A down-strike (struck downward in the air): what it hits (a
     /// creature, a hostile spell, a hazard: lava, fire, acid, web) bounces
-    /// the swinger up, once a strike (a plunge: again after `rebound`).
+    /// the swinger off it, once a strike.
     down: bool,
     /// An up strike (aimed steeply up: `UP_AIM`): the move swung round
     /// straight up, held up over the head.
     up: bool,
     bounced: bool,
-    rebound: f32,
-    /// A plunge: how long it's been diving, and whether it slammed (or
-    /// ran out); the height it's live from (where it began).
-    dived: f32,
-    slammed: bool,
-    from_y: Option<f32>,
     /// A dash attack; off the ground since it began (a leaping smash slams
-    /// where it comes down).
+    /// where it comes down), and whether it has.
     dash: bool,
     aloft: bool,
+    slammed: bool,
     /// Its blade live this tick (a down-strike live over what it strikes:
     /// that can't hurt you by touch, `touch`).
     pub(crate) live: bool,
@@ -1025,22 +1055,14 @@ const SPLASH_BURST_SPREAD: f32 = 0.95;
 /// Aimed at least this far below level (the sine), a swing in the air is a
 /// down-strike (S held: always).
 const DOWN_AIM: f32 = 0.34;
-/// A plunge can bounce again this long after a bounce (s).
-const REBOUND: f32 = 0.2;
-/// The longest a plunge dives before it gives up (s), and the furthest it
-/// falls live (cells, from where it began: as Hollow Knight's, a strike
-/// for so far, not a dive that lasts all the way down); run out, it's
-/// over, falling on no faster than `PLUNGE_SPENT`.
-const PLUNGE_MAX: f32 = 4.0;
-const PLUNGE_FALL: f32 = 70.0;
-/// A down-strike (not a plunge) is live no longer than this (s), after a
+/// A down-strike is live no longer than this (s), after a
 /// windup no longer than `DOWN_WINDUP`, back in no longer than `DOWN_BACK`;
 /// its blade reaches this much further down, and it strikes whatever's
 /// within this of a body's box, not only its picture (a pogo's to be timed,
 /// not threaded).
 const DOWN_LIVE: f32 = 0.15;
 const DOWN_REACH: f32 = 5.0;
-const DOWN_GRACE: f32 = 3.0;
+const DOWN_GRACE: f32 = 5.0;
 /// A pogo's bounce: this long after it, what it bounced off (anything)
 /// can't hurt you by touch (`PogoGrace`).
 const POGO_GRACE: f32 = 0.2;
@@ -1048,7 +1070,8 @@ const POGO_GRACE: f32 = 0.2;
 const DASH_AFTER: f32 = 0.12;
 const DOWN_WINDUP: f32 = 0.04;
 const DOWN_BACK: f32 = 0.07;
-const PLUNGE_SPENT: f32 = 320.0;
+/// While it strikes, what it has sideways lasts this much longer (s).
+const DIVE_COAST: f32 = 0.05;
 
 /// Just bounced off something with a down-strike: no touch hurts it for a
 /// moment (`POGO_GRACE`).
@@ -1231,9 +1254,6 @@ fn start_swings(
             down,
             up,
             bounced: false,
-            rebound: 0.0,
-            dived: 0.0,
-            from_y: None,
             slammed: false,
             dash,
             aloft: false,
@@ -1385,7 +1405,7 @@ fn swing(
     let Some(weapons) = weapons else { return };
     let none = crate::gear::Stats::default();
     for (me, mut s, k, hand, team, stats, eq, inv, (rope, slowed)) in &mut swingers {
-        // (Grappled mid-swing: a down-strike doesn't bounce, a plunge stops.)
+        // (Grappled mid-swing: a down-strike doesn't bounce.)
         let roped = rope.is_some_and(|r| r.roped());
         if roped && s.down {
             s.bounced = true;
@@ -1399,11 +1419,10 @@ fn swing(
             commands.entity(me).remove::<Swing>();
             continue;
         };
-        // (A down-strike, a plunge's aside, is live only a moment, however
-        // long its swing: a pogo's to be timed, as Hollow Knight's. Its
-        // sweep is that moment, and it's quickly back: what you see is
-        // when it strikes.)
-        if s.down && mv.dive <= 0.0 {
+        // (A down-strike's live only a moment, however long its swing: a
+        // pogo's to be timed, as Hollow Knight's. Its sweep is that moment,
+        // and it's quickly back: what you see is when it strikes.)
+        if s.down {
             mv.windup = mv.windup.min(DOWN_WINDUP);
             mv.active = mv.active.min(DOWN_LIVE);
             mv.recovery = mv.recovery.min(DOWN_BACK);
@@ -1415,40 +1434,16 @@ fn swing(
             mv.windup = (mv.windup * ENEMY_WINDUP_SCALE).max(floor);
         }
         s.t += DT * stats.mult(crate::gear::Stat::AttackSpeed) * crate::magic::field::share(slowed);
-        s.rebound -= DT;
         let grounded = k.loco.grounded();
-        // A plunge: live until it lands (then it slams), diving on the way.
-        let plunge = s.down && mv.dive > 0.0;
-        let live_end = mv.windup + mv.active;
-        if plunge && s.t >= mv.windup && !s.slammed {
-            s.dived += DT;
-            let from = *s.from_y.get_or_insert(k.body.pos.y);
-            if !grounded && from - k.body.pos.y > PLUNGE_FALL {
-                // (Run out: over, no slam; falling on at an ordinary speed.)
-                s.slammed = true;
-                s.t = s.t.max(live_end);
-                let over = -k.body.vel.y - PLUNGE_SPENT;
-                if over > 0.0 {
-                    recoil.write(Recoil { who: me, add: Vec2::Y * over, pogo: None, dive: None });
-                }
-            } else if grounded || s.dived > PLUNGE_MAX {
-                s.slammed = true;
-                s.t = s.t.max(live_end);
-                if grounded && mv.slam > 0.0 {
-                    slam(me, k, team, &def, &mv, stats, &targets, &mut hits, &mut sparks, &mut trauma, &weapons.file.clang);
-                    sounds.write(crate::sound::PlaySound::at("slam", k.body.pos - Vec2::Y * k.body.half.y));
-                }
-            } else {
-                s.t = s.t.min(live_end - DT);
-                if k.body.vel.y < 0.0 {
-                    recoil.write(Recoil { who: me, add: Vec2::ZERO, pogo: None, dive: Some(mv.dive) });
-                }
+        // A down-strike's swipe drives it down faster (the lighter it falls,
+        // the less), and what it has sideways is kept all through.
+        if s.down && !s.bounced && !grounded && !roped {
+            let weight = crate::zerog::gravity_at(&sim, k.body.pos.y);
+            if weight >= crate::zerog::WEIGHTLESS {
+                let (more, most) = weapons.file.drop;
+                let more = if mv.active_at(s.t) { more * mv.drop * weight.min(1.0) * DT } else { 0.0 };
+                recoil.write(Recoil { who: me, add: Vec2::ZERO, pogo: None, dive: Some((more, most)) });
             }
-        }
-        // A plunge that bounced is over: another pogo is another strike.
-        if plunge && s.bounced && !s.slammed {
-            s.slammed = true;
-            s.t = s.t.max(live_end);
         }
         // Done: the next swing if it was asked for (melee swings are stamina-free,
         // Hollow Knight style; stamina is reserved for dash, sprint & guard).
@@ -1472,8 +1467,6 @@ fn swing(
                 s.glinted = false;
                 s.windup_frac = 0.0;
                 s.bounced = false;
-                s.dived = 0.0;
-                s.from_y = None;
                 s.slammed = false;
                 s.dash = false;
                 s.aloft = false;
@@ -1492,10 +1485,8 @@ fn swing(
                 sounds.write(crate::sound::PlaySound::at("slam", k.body.pos - Vec2::Y * k.body.half.y));
             }
         }
-        let (rel, thrust) = if is_enemy { mv.pose_enemy(s.t, s.start) } else { mv.pose(s.t, s.start) };
+        let (rel, thrust) = if is_enemy { mv.pose_enemy(s.t, s.start) } else { mv.pose(s.t, s.start, s.down) };
         s.windup_frac = if mv.windup > 1e-4 { (s.t / mv.windup).clamp(0.0, 1.0) } else { 1.0 };
-        // (A plunge holds its thrust all the way down.)
-        let thrust = if plunge && s.t >= mv.windup { mv.thrust } else { thrust };
         // (An up strike's blade raised clear over the head.)
         let thrust = thrust + if s.up { UP_RAISE } else { 0.0 };
         let angle = s.aim + shaped(&mv, rel, s.aim, s.up, s.down || s.dash);
@@ -1583,7 +1574,8 @@ fn swing(
         if s.dash && dodging {
             commands.entity(me).remove::<Invulnerable>();
         }
-        if s.dash && k.loco.is_dashing() {
+        // (A down-strike's out of a dash too: on down from it, as fast.)
+        if (s.dash || s.down) && k.loco.is_dashing() {
             commands.entity(me).insert(EndDash);
         }
         // From last tick's angle to this one, a turn at a time.
@@ -1615,8 +1607,7 @@ fn swing(
                     // A down-strike bounces off a hazard (lava, fire, acid,
                     // web) without touching it.
                     s.bounced = true;
-                    s.rebound = REBOUND;
-                    recoil.write(Recoil { who: me, add: Vec2::ZERO, pogo: Some(weapons.file.pogo), dive: None });
+                    recoil.write(Recoil { who: me, add: Vec2::ZERO, pogo: Some(Pogo { share: weapons.file.pogo, aside: 0.0 }), dive: None });
                     sparks.emit(&weapons.file.clang, weapons.file.clang.count as usize, c, Vec2::Y, Vec2::ZERO);
                     stop.hit(STOP * 0.6);
                 }
@@ -1720,14 +1711,18 @@ fn swing(
                 let along = dir(s.aim);
                 let along = if along.x * away.x < 0.0 { Vec2::new(-along.x, along.y) } else { along };
                 let push = (along + Vec2::new(0.0, KNOCK_LIFT + mv.launch)).normalize() * knock;
-                hits.write(Hit { by: Some(me), target: e, damage, harm: mv.harm.unwrap_or(def.harm), knock: push, stun: def.stun, at, dir: dir(a), weight: damage / 12.0, crit });
+                // (A down-strike's blow is downward, wherever its swipe is.)
+                let blow = if s.down { (dir(a) + dir(s.aim)).normalize_or(dir(s.aim)) } else { dir(a) };
+                hits.write(Hit { by: Some(me), target: e, damage, harm: mv.harm.unwrap_or(def.harm), knock: push, stun: def.stun, at, dir: blow, weight: damage / 12.0, crit });
                 if let Some(name) = &coat {
                     crate::creatures::body::elements::stain(&mut commands, e, name, 1.0, &coatings);
                 }
                 if s.down && !s.bounced {
                     s.bounced = true;
-                    s.rebound = REBOUND;
-                    recoil.write(Recoil { who: me, add: Vec2::ZERO, pogo: Some(weapons.file.pogo), dive: None });
+                    // (Past its edge by its own half width: right off its side.)
+                    let off = k.body.pos.x - tk.body.pos.x;
+                    let aside = off.signum() * ((off.abs() - tk.body.half.x) / k.body.half.x.max(1.0)).clamp(0.0, 1.0);
+                    recoil.write(Recoil { who: me, add: Vec2::ZERO, pogo: Some(Pogo { share: weapons.file.pogo, aside }), dive: None });
                     commands.entity(me).insert(PogoGrace(POGO_GRACE));
                 } else if !s.down && s.hit.len() == 1 {
                     // Crisp Hollow-Knight-style counter-recoil on melee contact
@@ -1741,7 +1736,7 @@ fn swing(
             // bolt) and bounces off it.
             if s.down && !s.bounced {
                 // (Its way this tick, as seen from the swinger, against the
-                // blade: a plunge and a spit close fast.)
+                // blade: the two close fast.)
                 let (now, was) = (k.body.pos, k.prev_pos);
                 let cut = spells.iter().find(|(_, sp)| {
                     let (a, b) = (sp.was() - was, sp.at() - now);
@@ -1749,8 +1744,7 @@ fn swing(
                 });
                 if let Some((e, sp)) = cut {
                     s.bounced = true;
-                    s.rebound = REBOUND;
-                    recoil.write(Recoil { who: me, add: Vec2::ZERO, pogo: Some(weapons.file.pogo), dive: None });
+                    recoil.write(Recoil { who: me, add: Vec2::ZERO, pogo: Some(Pogo { share: weapons.file.pogo, aside: 0.0 }), dive: None });
                     sparks.emit(&weapons.file.hit, weapons.file.hit.count as usize, sp.at(), Vec2::Y, Vec2::ZERO);
                     stop.hit(STOP * 0.6);
                     commands.entity(e).despawn();
@@ -1785,20 +1779,15 @@ fn swing(
     }
 }
 
-/// A down-strike shows in the body: tucked for a slash, knees up over the
-/// blade for a plunge (clips `strike_down` and `plunge`, where the art has
-/// them).
-fn down_pose(weapons: Option<Res<Weapons>>, mut q: Query<(Option<&Swing>, &mut Animator)>) {
-    let Some(weapons) = weapons else { return };
+/// A down-strike shows in the body: tucked over the blade (the clip
+/// `strike_down`, where the art has it).
+fn down_pose(mut q: Query<(Option<&Swing>, &mut Animator)>) {
+    const CLIP: &str = "strike_down";
     for (swing, mut anim) in &mut q {
-        let want = swing.filter(|s| s.down).map(|s| {
-            let plunge = weapons.def(s.weapon).move_of(s.mv, true, false).is_some_and(|m| m.dive > 0.0);
-            if plunge { "plunge" } else { "strike_down" }
-        });
-        let now = anim.force.as_deref().filter(|f| *f == "plunge" || *f == "strike_down");
-        match (want, now) {
-            (Some(w), n) if n != Some(w) && anim.def.animations.contains_key(w) => anim.play(w),
-            (None, Some(_)) => anim.force = None,
+        let shown = anim.force.as_deref() == Some(CLIP);
+        match swing.is_some_and(|s| s.down) {
+            true if !shown && anim.def.animations.contains_key(CLIP) => anim.play(CLIP),
+            false if shown => anim.force = None,
             _ => {}
         }
     }
@@ -1817,7 +1806,7 @@ fn springy(ph: &platypus_sim::material::MatPhys) -> bool {
     ph.kind == Kind::Fire || (ph.hot && ph.kind == Kind::Liquid) || (ph.corrosive > 0 && ph.kind == Kind::Liquid) || ph.sticky
 }
 
-/// A plunge lands: everything of another side near where it came down is
+/// A leaping smash lands: everything of another side near where it came down is
 /// struck up and away (half the move's damage and knock), dust flies, the
 /// ground shakes.
 #[allow(clippy::too_many_arguments)]
@@ -1841,7 +1830,7 @@ fn slam(
     trauma.0 = (trauma.0 + 0.25).min(1.0);
     for (e, tk, tteam, _, safe, _, _) in targets {
         // (Along the ground: its nearest side within `slam`, its feet near
-        // where the plunge came down.)
+        // where the smash came down.)
         let near = (tk.body.pos.x - feet.x).abs() - tk.body.half.x <= mv.slam;
         let level = (tk.body.pos.y - tk.body.half.y - feet.y).abs() <= 9.0;
         if e == me || safe || !near || !level {
@@ -1899,21 +1888,25 @@ fn apply_hits(
     for r in recoils.read() {
         let Ok((mut k, _, _, stats, _, player)) = q.get_mut(r.who) else { continue };
         k.body.vel += r.add;
-        if let Some(share) = r.pogo {
-            // (Up to that share of its own jump's height, at the tempo;
-            // weightless, nothing to climb against: it bounces back off
-            // what it struck, as fast as it came down at, or `POGO_FLOAT`.)
-            k.body.vel.y = if crate::zerog::gravity_at(&sim, k.body.pos.y) < crate::zerog::WEIGHTLESS {
-                k.body.vel.y.abs().max(POGO_FLOAT) * share.sqrt()
+        if let Some(Pogo { share, aside }) = r.pogo {
+            // (Up to that share of its own jump's height, at the tempo, by
+            // the way it came in; weightless, nothing to climb against: it
+            // bounces back off what it struck, as fast as it came down at,
+            // or `POGO_FLOAT`.)
+            if crate::zerog::gravity_at(&sim, k.body.pos.y) < crate::zerog::WEIGHTLESS {
+                k.body.vel.y = k.body.vel.y.abs().max(POGO_FLOAT) * share.sqrt();
             } else {
-                tempo.apply(&stats.0, player).bounce_speed() * share.sqrt()
-            };
+                let m = tempo.apply(&stats.0, player);
+                k.body.vel = bounce_off(k.body.vel, m.bounce_speed() * share.sqrt(), m.run_speed, aside);
+                k.loco.coast(POGO_COAST);
+            }
             k.loco.refresh_air(&stats.0);
             sounds.write(crate::sound::PlaySound::at("bounce", k.body.pos - Vec2::Y * k.body.half.y));
         }
-        if let Some(dive) = r.dive {
-            k.body.vel.y = k.body.vel.y.min(-dive);
-            k.loco.dive = dive;
+        if let Some((more, most)) = r.dive {
+            k.body.vel.y = k.body.vel.y.min((k.body.vel.y - more).max(-most));
+            k.loco.dive = most;
+            k.loco.coast(DIVE_COAST);
         }
     }
     // (Given its grace this tick: the rest of this tick's hits miss too, or
@@ -2308,5 +2301,32 @@ fn draw(
             }
             (None, None) => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// (The player's, about: up at 593, running at 128.)
+    fn off(vx: f32, vy: f32, aside: f32) -> Vec2 {
+        bounce_off(Vec2::new(vx, vy), 593.0, 128.0, aside)
+    }
+
+    #[test]
+    fn a_pogo_leaves_the_way_it_came_in() {
+        assert_eq!(off(0.0, -600.0, 0.0), Vec2::new(0.0, 593.0), "straight down, straight up");
+        let (steep, shallow) = (off(128.0, -600.0, 0.0), off(128.0, -150.0, 0.0));
+        assert!(steep.x >= 128.0 && steep.y > 580.0, "nothing sideways lost, nearly the whole height: {steep}");
+        assert!(shallow.x > steep.x * 1.5 && shallow.y < steep.y && shallow.y > 500.0, "shallower: further along, lower: {shallow}");
+        assert_eq!(off(-128.0, -150.0, 0.0), shallow * Vec2::new(-1.0, 1.0), "the same either way");
+        let dashed = off(530.0, -200.0, 0.0);
+        assert!(dashed.x <= 256.0 && dashed.y > 500.0, "a dash's speed isn't all kept: {dashed}");
+    }
+
+    #[test]
+    fn a_pogo_off_somethings_side_tips_away_from_it_but_never_turns_it_back() {
+        assert!(off(0.0, -600.0, 1.0).x > 100.0 && off(0.0, -600.0, -1.0).x < -100.0);
+        assert_eq!(off(128.0, -600.0, -1.0), off(128.0, -600.0, 0.0), "going right, off its left side: on right all the same");
     }
 }
