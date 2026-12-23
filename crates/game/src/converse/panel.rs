@@ -4,7 +4,10 @@
 //! world; the world's eased over to the left of that, so you see who
 //! you're talking to.
 //!
-//! Space, Enter or a click: on. A number, or a click on it: that. Up and
+//! What's said comes in a letter at a time, faster than it's read, and what
+//! you can say after it.
+//!
+//! Space, Enter or a click: the rest of it at once; then, on. A number, or a click on it: that. Up and
 //! down and Enter do too. The wheel looks back up it.
 
 use bevy::input::InputSystems;
@@ -37,9 +40,36 @@ const LAPS: f32 = 0.1;
 /// Coming up, going (s).
 const COMES: f32 = 0.7;
 const GOES: f32 = 0.45;
+/// Letters a second (it's read at some 25), how long each takes to come up
+/// (s), and the breath after a comma and after a sentence (s).
+const LETTERS: f32 = 58.0;
+const LETTER_UP: f32 = 0.14;
+const BREATHS: (f32, f32) = (0.05, 0.13);
+
+/// When each letter of `says` begins to come in, and when the last is in (s).
+fn letters(says: &str) -> (Vec<f32>, f32) {
+    let mut t = 0.0;
+    let mut out = Vec::with_capacity(says.len());
+    let mut it = says.chars().peekable();
+    while let Some(c) = it.next() {
+        out.push(t);
+        t += 1.0 / LETTERS;
+        // (Not inside a word, nor after the last.)
+        if it.peek().is_some_and(|n| n.is_whitespace()) {
+            t += match c {
+                '.' | '?' | '!' => BREATHS.1,
+                ',' | ';' | ':' => BREATHS.0,
+                _ => 0.0,
+            };
+        }
+    }
+    (out, t)
+}
 
 const INK: Color = Color::srgb(0.028, 0.024, 0.036);
 const PAPER: Color = Color::srgb(0.86, 0.83, 0.77);
+/// What's told, and by nobody: in italics, set in, and quieter.
+const TOLD: Color = Color::srgb(0.64, 0.66, 0.70);
 const YOU: Color = Color::srgb(0.93, 0.89, 0.80);
 const ASK: Color = Color::srgb(0.86, 0.40, 0.25);
 const ASK_ON: Color = Color::srgb(1.0, 0.74, 0.50);
@@ -54,11 +84,14 @@ pub(crate) struct Panel {
     on: usize,
     /// How far back up it you've looked (pixels).
     back: f32,
-    /// How long since the last was set down (s).
+    /// How long since the last was set down (s); when it's all in.
     age: f32,
+    typed: f32,
     /// What's drawn: how many lines, whose painting.
     drawn: Option<(usize, Waits)>,
     face: Option<String>,
+    /// How far that painting's come in (0..1).
+    seen: f32,
     asks: usize,
 }
 
@@ -67,6 +100,18 @@ impl Panel {
     /// pressing still), nor twice for one.
     fn ready(&self) -> bool {
         self.up > 0.95 && self.age > 0.12
+    }
+
+    /// Still coming in (or up)?
+    pub(crate) fn typing(&self) -> bool {
+        !self.ready() || self.age < self.typed
+    }
+
+    /// A press while it's still coming in: the rest of it, at once.
+    fn hurry(&mut self) -> bool {
+        let still = self.age < self.typed;
+        self.age = self.age.max(self.typed);
+        still
     }
 }
 
@@ -81,6 +126,9 @@ struct Painting;
 /// Set down this turn: it comes in, this long after the first of them.
 #[derive(Component)]
 struct Fresh(f32);
+/// A letter, and when it comes in.
+#[derive(Component)]
+struct Letter(f32);
 /// Something to press; which it is, of what can be said.
 #[derive(Component, Clone, Copy)]
 struct Button(Press, usize);
@@ -92,7 +140,10 @@ pub(crate) fn capture(c: Res<Converse>, mut p: ResMut<Panel>, mut keys: ResMut<B
     const NUMBERS: [[KeyCode; 2]; 9] = [[Digit1, Numpad1], [Digit2, Numpad2], [Digit3, Numpad3], [Digit4, Numpad4], [Digit5, Numpad5], [Digit6, Numpad6], [Digit7, Numpad7], [Digit8, Numpad8], [Digit9, Numpad9]];
     let go = keys.any_just_pressed([Space, Enter, NumpadEnter, KeyE]);
     if p.ready() {
-        if o.waits == Waits::You {
+        let any = go || NUMBERS.iter().any(|k| keys.any_just_pressed(*k));
+        if any && p.hurry() {
+            // (That's all this press does.)
+        } else if o.waits == Waits::You {
             let n = p.asks.max(1);
             if keys.any_just_pressed([ArrowDown, KeyS]) {
                 p.on = (p.on + 1) % n;
@@ -127,10 +178,12 @@ fn hold(c: Res<Converse>, mut taken: ResMut<KeyboardTaken>) {
 }
 
 /// A click: on what's under it; anywhere, with nothing to say: on.
-fn clicks(c: Res<Converse>, p: Res<Panel>, mut mouse: ResMut<ButtonInput<MouseButton>>, buttons: Query<(&Interaction, &Button)>, mut press: MessageWriter<Press>) {
+fn clicks(c: Res<Converse>, mut p: ResMut<Panel>, mut mouse: ResMut<ButtonInput<MouseButton>>, buttons: Query<(&Interaction, &Button)>, mut press: MessageWriter<Press>) {
     let Some(o) = &c.open else { return };
     if mouse.just_pressed(MouseButton::Left) && p.ready() {
-        if let Some((_, b)) = buttons.iter().find(|(i, _)| **i != Interaction::None) {
+        if p.hurry() {
+            // (That's all this click does.)
+        } else if let Some((_, b)) = buttons.iter().find(|(i, _)| **i != Interaction::None) {
             press.write(b.0);
         } else if o.waits != Waits::You {
             press.write(Press::On);
@@ -155,7 +208,10 @@ fn raise(
     let dt = time.delta_secs().min(0.05);
     let was = p.up;
     p.up = if c.talking() { (p.up + dt / COMES).min(1.0) } else { (p.up - dt / GOES).max(0.0) };
-    p.age += dt;
+    // (Nothing's said till it's nearly up.)
+    if p.up > 0.7 || !c.talking() {
+        p.age += dt;
+    }
     if p.up == 0.0 {
         if was > 0.0 {
             for e in &root {
@@ -194,14 +250,16 @@ fn raise(
     let new = face.is_some() && face != p.face;
     if new {
         p.face = face;
+        p.seen = 0.0;
     }
+    p.seen = (p.seen + dt / COMES).min(1.0);
     for (mut n, mut image) in &mut painting {
         if new && let Some(f) = &p.face {
             image.image = assets.load(format!("portraits/{f}.png"));
         }
         // (It comes in after the column does, from under it; and breathes:
         // a candle's light on it.)
-        let k = ((p.up - 0.3) / 0.7).clamp(0.0, 1.0);
+        let k = ((p.up - 0.3) / 0.7).clamp(0.0, 1.0).min(p.seen);
         let k = k * k * (3.0 - 2.0 * k);
         let t = time.elapsed_secs();
         let lit = 0.94 + 0.035 * (t * 1.1).sin() + 0.025 * (t * 2.7 + 1.0).sin() * (t * 0.7).sin();
@@ -257,6 +315,7 @@ fn write(
     let known = Known { is: &o.is, done: &progress.done };
     let asks: Vec<String> = if o.waits == Waits::You { o.talk.asks(known).map(|(_, a)| a.say.clone()).collect() } else { Vec::new() };
     p.asks = asks.len();
+    p.typed = 0.0;
     commands.entity(log).despawn_children().with_children(|col| {
         // (No further back than anyone looks.)
         const KEPT: usize = 60;
@@ -264,23 +323,44 @@ fn write(
         for (i, e) in o.log.iter().enumerate().skip(from) {
             let fresh = i + o.fresh >= o.log.len();
             let dim = if fresh { 1.0 } else { 0.56 };
-            let mut said = |name: String, color: Color, words: String, ink: Color| {
-                let mut line = col.spawn((Text::new(name), font(size), TextColor(color.with_alpha(dim))));
-                line.with_child((TextSpan::new(words), font(size), TextColor(ink.with_alpha(dim))));
+            let from = p.typed;
+            // (Your own words, and what you're given: at once.)
+            let slow = fresh && matches!(e, Entry::Said { .. });
+            let mut typed = from;
+            let mut said = |name: String, color: Color, words: String, ink: Color, face: TextFont, node: Node| {
+                let mut line = col.spawn((Text::new(name), face.clone(), TextColor(color.with_alpha(dim)), node));
                 if fresh {
-                    line.insert(Fresh((i + o.fresh - o.log.len()) as f32 * 0.16));
+                    line.insert(Fresh(from));
                 }
+                if !slow {
+                    line.with_child((TextSpan::new(words), face, TextColor(ink.with_alpha(dim))));
+                    typed = from + if fresh { 0.16 } else { 0.0 };
+                    return;
+                }
+                // (All laid out from the first, so nothing moves as it comes.)
+                let (at, over) = letters(&words);
+                line.with_children(|l| {
+                    for (c, t) in words.chars().zip(at) {
+                        l.spawn((Letter(from + t), TextSpan::new(c), face.clone(), TextColor(ink.with_alpha(0.0))));
+                    }
+                });
+                typed = from + over;
             };
             match e {
+                Entry::Said { who, says } if who.is_empty() => {
+                    let slant = TextFont { font: assets.load::<Font>("fonts/EBGaramond-Italic.ttf").into(), ..font(size) };
+                    said(String::new(), TOLD, says.clone(), TOLD, slant, Node { margin: UiRect { left: px(size * 1.2), top: px(size * 0.2), bottom: px(size * 0.2), ..default() }, ..default() });
+                }
                 Entry::Said { who, says } => {
                     let (name, color) = o.talk.who(who).map_or((who.clone(), PAPER), |w| (w.name.to_uppercase(), Color::srgb_u8(w.color.0, w.color.1, w.color.2)));
-                    said(name, color, format!(" \u{2014} {says}"), PAPER);
+                    said(name, color, format!(" \u{2014} {says}"), PAPER, font(size), Node::default());
                 }
-                Entry::You(says) => said("YOU".into(), ASK, format!(" \u{2014} {says}"), YOU),
-                Entry::Gained(what) => said("Given to you: ".into(), GAINED, what.clone(), GAINED),
+                Entry::You(says) => said("YOU".into(), ASK, format!(" \u{2014} {says}"), YOU, font(size), Node::default()),
+                Entry::Gained(what) => said("Given to you: ".into(), GAINED, what.clone(), GAINED, font(size), Node::default()),
             }
+            p.typed = typed;
         }
-        let after = o.fresh as f32 * 0.16;
+        let after = p.typed + 0.1;
         let gap = Node { margin: UiRect::top(px(size * 0.55)), ..default() };
         match o.waits {
             Waits::You => {
@@ -305,7 +385,7 @@ fn look(
     mut p: ResMut<Panel>,
     c: Res<Converse>,
     mut lines: Query<(&Fresh, Option<(&Interaction, &Button)>, &mut TextColor, Option<&Children>), Without<TextSpan>>,
-    mut spans: Query<&mut TextColor, With<TextSpan>>,
+    mut spans: Query<(&mut TextColor, Option<&Letter>), With<TextSpan>>,
     others: Query<&Interaction, With<Button>>,
     mut log: Query<(&mut Node, &ComputedNode), With<Log>>,
     column: Query<&ComputedNode, With<Column>>,
@@ -320,8 +400,11 @@ fn look(
         }
         color.0.set_alpha(a);
         for s in children.into_iter().flat_map(|c| c.iter()) {
-            if let Ok(mut c) = spans.get_mut(s) {
-                c.0.set_alpha(a);
+            if let Ok((mut c, letter)) = spans.get_mut(s) {
+                let a = letter.map_or(a, |l| ((p.age - l.0) / LETTER_UP).clamp(0.0, 1.0) * gone);
+                if c.0.alpha() != a {
+                    c.0.set_alpha(a);
+                }
             }
         }
     }
@@ -345,5 +428,28 @@ fn aside(p: Res<Panel>, zoom: Res<crate::camera::Zoom>, window: Single<&Window, 
     let to = Vec2::new((w * 0.5 - (clear * 0.5 + 24.0)) / zoom.0, 0.0) * k;
     if aside.0 != to {
         aside.0 = to;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn whats_said_comes_in_faster_than_its_read_and_not_all_at_once() {
+        let says = "I'd like to tell you it wasn't me. But it was my dress, and they were my hands.";
+        let (at, over) = letters(says);
+        assert_eq!(at.len(), says.chars().count());
+        assert!(at.is_sorted() && over > *at.last().unwrap());
+        let pace = at.len() as f32 / over;
+        assert!((40.0..65.0).contains(&pace), "{pace:.0} letters a second");
+        assert_eq!(letters("").1, 0.0);
+    }
+
+    #[test]
+    fn a_press_while_its_coming_in_only_brings_the_rest() {
+        let mut p = Panel { age: 0.5, typed: 2.0, ..default() };
+        assert!(p.hurry());
+        assert!(!p.hurry() && p.age == 2.0);
     }
 }

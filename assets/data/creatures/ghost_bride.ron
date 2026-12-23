@@ -2,7 +2,7 @@
 // does and how each of it is answered: custom/bride.rs.
 (
     name: "Ghost bride",
-    boss: Some((title: "Lady Elspeth, the Unwed", felled: "THE BRIDE IS LAID TO REST", reach: 210)),
+    boss: Some((title: "Lady Elspeth, the Unwed", reach: 210)),
     haunt: Some((reach: 330, chill: (40, -20))),
     size: (15, 52),
     health: 2900,

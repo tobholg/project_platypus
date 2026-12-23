@@ -11,7 +11,7 @@ use bevy::prelude::*;
 use platypus_sim::CellPos;
 
 use super::{Bride, DT, HOVER, ground, walled_in};
-use crate::boss::{Banner, Boss};
+use crate::boss::Boss;
 use crate::cloth::Drapes;
 use crate::combat::Invulnerable;
 use crate::converse::{Begin, Ended};
@@ -111,7 +111,6 @@ pub(super) fn tombs(
                 info!("tomb: open at ({:.0}, {:.0})", at.x, at.y);
                 commands.entity(e).despawn();
                 crafting.spawn(&mut commands, kind, feet, s.flip);
-                toasts.write(Toast("ELSPETH, BELOVED WIFE. The slab goes over.".into()));
                 sounds.write(PlaySound::at("stone_shift", at).pitch(0.8));
                 sounds.write(PlaySound::at("mine_stone", feet).pitch(0.5).volume(1.0));
                 sparks.emit(&DUST, 46, at - Vec2::Y * 6.0, Vec2::Y, Vec2::ZERO);
@@ -127,7 +126,7 @@ pub(super) fn tombs(
         if used {
             catches = flames(toggles.carry) || me.is_some_and(|(_, inv)| inv.slots.iter().flatten().any(|s| burns(s.item)));
             if !catches {
-                toasts.write(Toast("Dry linen, dry bones, dead roses. They'd burn, if you had a flame.".into()));
+                toasts.write(Toast("You have no flame".into()));
             }
         }
         catches |= crate::magic::fire_in(spells.iter(), &beams, mid, wide);
@@ -172,7 +171,6 @@ pub(super) fn burn(
     player: Query<&Progress, With<LocalPlayer>>,
     mut sparks: ResMut<crate::vfx::Sparks>,
     mut sounds: MessageWriter<PlaySound>,
-    mut toasts: MessageWriter<Toast>,
 ) {
     for (e, mut p, tf, kids) in &mut pyres {
         let mid = tf.translation.truncate();
@@ -208,9 +206,8 @@ pub(super) fn burn(
         // (Nobody about: she comes from wherever she is; unless she's dead.)
         if !p.called && p.age > 1.0 {
             p.called = true;
-            if player.single().is_ok_and(|p| p.kills.contains_key("ghost_bride")) {
-                toasts.write(Toast("It burns quietly. Nobody comes.".into()));
-            } else {
+            // (Killed already: it burns quietly, and nobody comes.)
+            if !player.single().is_ok_and(|p| p.kills.contains_key("ghost_bride")) {
                 crate::creatures::def::spawn_creature(&mut commands, "ghost_bride", p.feet, |_| {});
             }
         }
@@ -233,7 +230,6 @@ pub(super) fn laid(
     player: Query<&Kinematics, (With<LocalPlayer>, Without<Bride>)>,
     mut begin: MessageWriter<Begin>,
     mut ended: MessageReader<Ended>,
-    mut banner: MessageWriter<Banner>,
     mut sparks: ResMut<crate::vfx::Sparks>,
     mut sounds: MessageWriter<PlaySound>,
     mut flares: MessageWriter<crate::fx::Flare>,
@@ -309,7 +305,6 @@ pub(super) fn laid(
                     sparks.emit(&EMBERS, 2, pos + Vec2::new(r(1) * half.x, r(2) * half.y), Vec2::Y, Vec2::ZERO);
                 }
                 if t > 3.5 {
-                    banner.write(Banner("THE BRIDE GOES FREE".into()));
                     commands.entity(e).despawn();
                 }
                 Free::Away(t + DT)

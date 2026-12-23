@@ -108,8 +108,9 @@ you drop on its $ slot.
 Some have more to say than that: a conversation (`assets/data/talk/`, one
 file each) runs down a column at the right of the screen, beside a painting
 of whoever's speaking (`assets/portraits/`, made from any painting by
-`tools/portrait.py`). Space, Enter or a click goes on; a number, or a click
-on it, says that; the wheel looks back; Esc leaves. Lines and replies can
+`tools/portrait.py`). Lines come in letter by letter; Space, Enter or a click brings the rest, then goes on; a number, or a click
+on it, says that; the wheel looks back; Esc leaves. A line with no
+`who:` is narration, set in italics with no name to it. Lines and replies can
 wait on what's so (`when:`), and parts can give things and note them of you
 (`does:`). A file's checked by the tests: everyone and everywhere it names,
 and that it can be got to the end of whatever's said.

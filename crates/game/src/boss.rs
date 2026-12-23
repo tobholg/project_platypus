@@ -14,7 +14,7 @@ use serde::Deserialize;
 
 use crate::creatures::body::animation::Animator;
 use crate::creatures::player::LocalPlayer;
-use crate::creatures::{Died, Health, Kinematics};
+use crate::creatures::{Health, Kinematics};
 use crate::world::{SimWorld, TICK_HZ, TickSet};
 
 /// What a creature's file says of it as a boss.
@@ -22,8 +22,6 @@ use crate::world::{SimWorld, TICK_HZ, TickSet};
 pub struct BossDef {
     /// Its name, over its bar.
     pub title: String,
-    /// What's said when it's dead.
-    pub felled: String,
     /// It's met this near (cells), if nothing's between.
     #[serde(default = "met_at")]
     pub reach: f32,
@@ -47,8 +45,8 @@ pub struct BossPlugin;
 
 impl Plugin for BossPlugin {
     fn build(&self, app: &mut App) {
-        app.add_message::<Banner>().add_systems(FixedUpdate, (crown, meet).chain().in_set(TickSet::Intent).before(crate::creatures::custom::CustomSet::Think))
-            .add_systems(Update, (bars, felled, fade));
+        app.add_systems(FixedUpdate, (crown, meet).chain().in_set(TickSet::Intent).before(crate::creatures::custom::CustomSet::Think))
+            .add_systems(Update, (bars, fade));
     }
 }
 
@@ -262,50 +260,6 @@ fn fade(rows: Query<(Entity, &Bar)>, kids: Query<&Children>, mut q: Query<(&Fade
                 *c = BorderColor::all(EDGE.with_alpha(a));
             }
         }
-    }
-}
-
-/// Something said across the screen, large, as when a boss is dead.
-#[derive(Message, Clone, Debug)]
-pub struct Banner(pub String);
-
-/// What's said when one's dead, across the screen.
-#[derive(Component)]
-struct Felled(f32);
-
-/// Said this long after, for this long (s).
-const SAID: (f32, f32) = (0.9, 4.6);
-
-fn felled(mut commands: Commands, time: Res<Time>, assets: Res<AssetServer>, mut died: MessageReader<Died>, mut banners: MessageReader<Banner>, mut sounds: MessageWriter<crate::sound::PlaySound>, mut said: Query<(Entity, &mut Felled, &mut TextColor, &mut TextShadow)>) {
-    let dead = died.read().filter_map(|d| d.def.boss.as_ref()).map(|def| def.felled.clone());
-    for says in dead.chain(banners.read().map(|b| b.0.clone())) {
-        info!("boss: {says}");
-        commands.spawn((
-            Felled(0.0),
-            GlobalZIndex(30),
-            Text::new(says),
-            TextFont { font: assets.load::<Font>("fonts/EBGaramond.ttf").into(), font_size: FontSize::Px(54.0), ..default() },
-            TextColor(Color::NONE),
-            TextShadow { offset: Vec2::new(1.0, 2.0), color: Color::NONE },
-            TextLayout::justify(Justify::Center),
-            Node { position_type: PositionType::Absolute, top: percent(38), width: percent(100), ..default() },
-        ));
-    }
-    for (e, mut f, mut c, mut s) in &mut said {
-        let was = f.0;
-        f.0 += time.delta_secs();
-        if was < SAID.0 && f.0 >= SAID.0 {
-            sounds.write(crate::sound::PlaySound::here("vessel_claim").pitch(0.5).volume(0.8));
-        }
-        let t = f.0 - SAID.0;
-        if t > SAID.1 {
-            commands.entity(e).despawn();
-            continue;
-        }
-        let a = (t / 0.9).min((SAID.1 - t) / 1.2).clamp(0.0, 1.0);
-        let a = a * a * (3.0 - 2.0 * a);
-        c.0 = Color::srgba(0.95, 0.80, 0.48, a);
-        s.color = Color::srgba(0.0, 0.0, 0.0, 0.9 * a);
     }
 }
 

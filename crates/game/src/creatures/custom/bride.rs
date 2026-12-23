@@ -293,6 +293,8 @@ struct Guest {
 struct Ring {
     at: Vec2,
     age: f32,
+    /// How far it goes (cells).
+    reach: f32,
     struck: bool,
 }
 
@@ -320,13 +322,13 @@ const HOVER: f32 = 4.0;
 const DRAW: (f32, f32, f32) = (0.68, 0.42, 0.78);
 const RUSH: (f32, f32) = (440.0, 62.0);
 const NAILS: f32 = 30.0;
-/// Her wail: her veil lifted this long, rings this far apart, how many by
-/// verse; how fast, how far they go; what one does. This many good blows
+/// Her wail: her veil lifted this long, then three rings, this far apart (s),
+/// each going farther than the last; how fast, how far; what one does. This many good blows
 /// while she lifts it, and it's stopped (a blow that takes this much or
 /// more is one, whatever's swung; less, so much of one).
 const LIFT: f32 = 1.15;
-const RINGS: (f32, [u32; 3]) = (0.55, [2, 3, 4]);
-const RING: (f32, f32) = (310.0, 215.0);
+const RINGS: f32 = 0.55;
+const RING: (f32, [f32; 3]) = (310.0, [160.0, 215.0, 270.0]);
 const WAIL: f32 = 30.0;
 const HUSHED: (f32, f32) = (2.0, 10.0);
 /// Her flowers: thrown in this long, this many by verse; the first goes
@@ -546,7 +548,7 @@ fn sounding(sim: &SimWorld, at: Vec2) -> Vec<f32> {
         .map(|i| {
             let way = Vec2::from_angle(std::f32::consts::TAU * i as f32 / SPOKES as f32);
             let mut r = 6.0;
-            while r < RING.1 && !solid(sim, at + way * r) {
+            while r < RING.1[2] && !solid(sim, at + way * r) {
                 r += 2.0;
             }
             r
@@ -760,19 +762,20 @@ fn think(
                 }
             }
             Doing::Wail(t) => {
-                let n = RINGS.1[v];
                 let m = pos + mouth(face);
-                let beat = |t: f32| (t / RINGS.0).floor() as i32;
-                if t == 0.0 || (beat(t) != beat(t - DT) && beat(t) < n as i32) {
-                    b.rings.push(Ring { at: m, age: 0.0, struck: false });
+                let beat = |t: f32| (t / RINGS).floor() as i32;
+                if (t == 0.0 || beat(t) != beat(t - DT))
+                    && let Some(reach) = RING.1.get(beat(t) as usize).copied()
+                {
+                    b.rings.push(Ring { at: m, age: 0.0, reach, struck: false });
                     b.spread = 75.0;
-                    shocks.0.push(crate::fx::Shock { at: m, age: 0.0, radius: 30.0, was: 0.0, steady: Some(RING) });
-                    sounds.write(PlaySound::at("wraith_wail", pos).pitch(1.15 + 0.1 * beat(t) as f32).volume(1.0));
+                    shocks.0.push(crate::fx::Shock { at: m, age: 0.0, radius: 30.0, was: 0.0, steady: Some((RING.0, reach)) });
+                    sounds.write(PlaySound::at("wraith_wail", pos).pitch(1.3 - 0.13 * beat(t) as f32).volume(1.0));
                     sounds.write(PlaySound::at("groan", pos).pitch(2.4).volume(0.8));
-                    trauma.0 = (trauma.0 + 0.35).min(0.8);
+                    trauma.0 = (trauma.0 + 0.28 + 0.08 * beat(t) as f32).min(0.8);
                     flares.write(crate::fx::Flare { at: m, color: [0.7, 0.95, 1.3], life: 0.25 });
                 }
-                if t + DT >= RINGS.0 * n as f32 + 0.25 { Doing::Rest(1.35) } else { Doing::Wail(t + DT) }
+                if t + DT >= RINGS * RING.1.len() as f32 + 0.25 { Doing::Rest(1.35) } else { Doing::Wail(t + DT) }
             }
             Doing::Toss(t) => {
                 face = toward;
@@ -1007,7 +1010,7 @@ fn think(
         // screams; out while she's gone; out as her verse turns.
         let out = match next {
             Doing::Lift(t) => 0.75 * (t / (LIFT * haste)).powi(2),
-            Doing::Wail(t) => if t.rem_euclid(RINGS.0) < 0.32 { 1.0 } else { 0.7 },
+            Doing::Wail(t) => if t.rem_euclid(RINGS) < 0.32 { 1.0 } else { 0.7 },
             Doing::Turn(t) => if t < 1.0 { 1.0 } else { 0.5 },
             Doing::Fade(t) => t / VANISH.0,
             Doing::Gone(..) => 0.95,
@@ -1070,7 +1073,7 @@ fn flying(
                 && !dodges
             {
                 let d = tp.distance(r.at);
-                if d - th.x <= now.min(RING.1) && d + th.x >= was {
+                if d - th.x <= now.min(r.reach) && d + th.x >= was {
                     // (In the lee of something: it goes by.)
                     let seen = unwalled(&sim, r.at, tp) || unwalled(&sim, r.at, tp + Vec2::Y * th.y * 0.7);
                     if seen {
@@ -1081,7 +1084,7 @@ fn flying(
                 }
             }
         }
-        b.rings.retain(|r| r.age * RING.0 < RING.1);
+        b.rings.retain(|r| r.age * RING.0 < r.reach);
         // Her lances.
         b.lances.retain_mut(|p| {
             p.age += DT;
@@ -1294,7 +1297,7 @@ fn draw_guest(px: &mut Pixels, g: &Guest) {
 /// streaming away behind, and in it the faces of everyone who's heard it.
 fn draw_ring(px: &mut Pixels, r: &Ring, fan: &[f32], t: f32) {
     let far = r.age * RING.0;
-    let left = 1.0 - (far / RING.1).clamp(0.0, 1.0).powi(3);
+    let left = 1.0 - (far / r.reach).clamp(0.0, 1.0).powi(3);
     let salt = r.at.x * 0.13 + r.at.y * 0.07;
     let deep = 66.0f32.min(far);
     let out = far + 6.0;
@@ -1308,7 +1311,7 @@ fn draw_ring(px: &mut Pixels, r: &Ring, fan: &[f32], t: f32) {
             let p = Vec2::new(x as f32, y as f32);
             let d = p.length();
             let a = p.y.atan2(p.x).rem_euclid(std::f32::consts::TAU);
-            let reach = fan.get((a / std::f32::consts::TAU * SPOKES as f32) as usize % SPOKES).copied().unwrap_or(RING.1);
+            let reach = fan.get((a / std::f32::consts::TAU * SPOKES as f32) as usize % SPOKES).copied().unwrap_or(r.reach);
             if d > reach {
                 continue;
             }
@@ -1339,14 +1342,14 @@ fn draw_ring(px: &mut Pixels, r: &Ring, fan: &[f32], t: f32) {
         }
     }
     let n = 8;
-    let size = 0.9 + 1.2 * (far / RING.1).min(1.0);
+    let size = 0.9 + 1.2 * (far / RING.1[1]).min(1.2);
     if far < 26.0 {
         return;
     }
     for i in 0..n {
         let a = std::f32::consts::TAU * (i as f32 + 0.35 * (souls::roll(i as u64, salt.to_bits() as u64) - 0.5)) / n as f32 + 0.17 + salt;
         let c = Vec2::from_angle(a);
-        let reach = fan.get((a.rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU * SPOKES as f32) as usize % SPOKES).copied().unwrap_or(RING.1);
+        let reach = fan.get((a.rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU * SPOKES as f32) as usize % SPOKES).copied().unwrap_or(r.reach);
         if reach < far - 2.0 {
             continue;
         }
@@ -1484,16 +1487,21 @@ fn draw(
     for (b, k) in &brides {
         let face = if k.loco.facing < 0.0 { -1.0 } else { 1.0 };
         let m = k.body.pos + mouth(face);
-        // How far her scream will get: motes, a thin ring of them, closing
-        // up as it comes.
-        if let Doing::Lift(s) = b.doing {
-            let near = (s / LIFT).min(1.0);
-            let n = 150;
+        // How far each of her screams will get: motes, a thin ring of them,
+        // closing up as she lifts her veil, there till that one's out.
+        let (near, out) = match b.doing {
+            Doing::Lift(s) => ((s / LIFT).min(1.0), 0),
+            Doing::Wail(s) => (1.0, (s / RINGS) as usize + 1),
+            _ => (0.0, RING.1.len()),
+        };
+        for (r, reach) in RING.1.iter().enumerate().skip(out) {
+            let n = (reach * 0.7) as i32;
+            let turn = if r % 2 == 0 { 0.25 } else { -0.2 };
             for i in 0..n {
-                let a = std::f32::consts::TAU * i as f32 / n as f32 + t * 0.25;
-                let p = m + Vec2::from_angle(a) * (RING.1 - 1.0);
-                if i as f32 % 5.0 < 1.0 + 3.0 * near && !solid(&sim, p) {
-                    dab(&mut px, p, [150, 190, 225], 0.15 + 0.4 * near);
+                let a = std::f32::consts::TAU * i as f32 / n as f32 + t * turn;
+                let p = m + Vec2::from_angle(a) * (reach - 1.0);
+                if (i % 5) as f32 <= 3.0 * near && !solid(&sim, p) {
+                    dab(&mut px, p, [150, 190, 225], (0.15 + 0.4 * near) * (1.0 - 0.22 * r as f32));
                 }
             }
         }
@@ -1621,6 +1629,10 @@ mod tests {
         assert!(over > CATCHES_FOR + 0.12, "over it for {over:.2} s");
         // Off a walk, her scream can be got away from as she lifts her veil,
         // from anywhere but beside her: 143 cells a second.
-        assert!(RING.1 - LIFT * quick * 143.0 < KEEP);
+        for (i, reach) in RING.1.iter().enumerate() {
+            assert!(reach - (LIFT * quick + RINGS * i as f32) * 143.0 < KEEP, "scream {i}");
+        }
+        // Each goes farther than the last.
+        assert!(RING.1.is_sorted_by(|a, b| a + 40.0 < *b));
     }
 }

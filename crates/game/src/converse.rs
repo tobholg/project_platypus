@@ -1,5 +1,5 @@
-//! Conversations. Someone speaks; so do you, and so, now and then, does
-//! something in you that nobody else hears. Each is a file
+//! Conversations. Someone speaks; so do you; and between, now and then,
+//! it's told what there is to see (narration, nobody's words). Each is a file
 //! (`assets/data/talk/`): who's in it, and its parts, each a few lines and
 //! then what you can say to them, which leads to another part.
 //!
@@ -32,8 +32,8 @@ use crate::progress::Progress;
 pub struct Who {
     pub name: String,
     pub color: (u8, u8, u8),
-    /// Their painting (`assets/portraits/<this>.png`). None: a voice, and
-    /// whoever's painting is up stays up.
+    /// Their painting (`assets/portraits/<this>.png`). None: whoever's
+    /// painting is up stays up.
     #[serde(default)]
     pub portrait: Option<String>,
 }
@@ -56,6 +56,8 @@ pub enum If {
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Line {
+    /// Who says it; nobody (left out): it's narration.
+    #[serde(default)]
     pub who: String,
     pub says: String,
     #[serde(default)]
@@ -460,7 +462,7 @@ mod tests {
             }
             for (name, p) in &s.parts {
                 for l in &p.says {
-                    assert!(s.who.contains_key(&l.who), "{id}/{name}: who's `{}`?", l.who);
+                    assert!(l.who.is_empty() || s.who.contains_key(&l.who), "{id}/{name}: who's `{}`?", l.who);
                 }
                 for to in p.asks.iter().filter_map(|a| a.to.as_ref()).chain(&p.then) {
                     assert!(s.parts.contains_key(to), "{id}/{name}: leads to no such part `{to}`");

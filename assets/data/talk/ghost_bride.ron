@@ -4,23 +4,21 @@
 // She was to be married. He didn't come; her father barred the doors so
 // nobody could go home and tell it; and it snowed. The stone over her says
 // "beloved wife", and she never could lie down under it.
+//
+// A line with no `who` is narration: what there is to see, nobody's opinion.
 (
     who: {
         "bride": (name: "Lady Elspeth", color: (164, 196, 222), portrait: "bride"),
-        // What's in you.
-        "fear": (name: "The old fear", color: (148, 124, 196)),
-        "hands": (name: "Your hands", color: (196, 150, 84)),
-        "heart": (name: "Your heart", color: (206, 92, 96)),
     },
     start: "warm",
     leaves: [Give("heart_vessel", 1), Note("bride_freed")],
     parts: {
         "warm": (
             says: [
-                (who: "fear", says: "The cold goes out of the room like a held breath. You hadn't noticed it was a breath."),
+                (says: "The cold goes out of the room all at once, like a held breath."),
                 (who: "bride", says: "Oh."),
                 (who: "bride", says: "It's warm."),
-                (who: "heart", says: "She is looking at her own hands as if somebody has just given them back to her."),
+                (says: "She is looking at her own hands as if somebody has just given them back to her."),
                 (who: "bride", says: "I could see you, all that while. The way you see somebody on the road from a carriage window. I could see what I was doing to you, and I couldn't make it stop.", when: Is("fought")),
                 (who: "bride", says: "You aren't one of the guests. Nobody asked you here. And you came down in the dark, and you brought a fire.", when: Not(Is("fought"))),
             ],
@@ -35,13 +33,13 @@
             says: [
                 (who: "bride", says: "I know. I felt the lace go first."),
                 (who: "bride", says: "Two hundred years of being cold in a dress, and it went up like paper. You can't think how good it was."),
-                (who: "hands", says: "Dry linen, dry bones, a good draught. It was a clean job. You did it properly."),
+                (says: "The last of the linen catches and is gone, quickly, with hardly any smoke."),
             ],
             then: "hub",
         ),
         "nothing": (
             says: [
-                (who: "heart", says: "You stand one either side of it, the two of you, as if it were the stove in somebody's kitchen. It is the most ordinary thing that has happened in this room for two hundred years."),
+                (says: "You stand one either side of it, the two of you, as if it were the stove in somebody's kitchen."),
                 (who: "bride", says: "Yes. That's right. Come in close."),
             ],
             then: "hub",
@@ -50,7 +48,7 @@
             says: [
                 (who: "bride", says: "Yes."),
                 (who: "bride", says: "I'd like to tell you it wasn't me. But it was my dress, and they were my hands."),
-                (who: "fear", says: "You remember the hands."),
+                (says: "She looks at them, back and front, and puts them behind her."),
                 (who: "bride", says: "Everyone else who came either ran or drew a sword. I don't blame them. You're the only one who ever thought to look at what I was lying on."),
             ],
             asks: [
@@ -67,7 +65,7 @@
         "hurt": (
             says: [
                 (who: "bride", says: "Good. No, I don't mean that. I mean, you can say so, and somebody hears you, and says they're sorry. I'm sorry."),
-                (who: "heart", says: "She means it. She has had a long time to find out what it's worth."),
+                (says: "She waits, to see whether you believe her."),
             ],
             then: "hub",
         ),
@@ -87,7 +85,7 @@
                 (who: "bride", says: "Elspeth. The youngest. The one with the cough."),
                 (who: "bride", says: "It was to be at four o'clock, in the chapel, with all the candles lit. He liked them lit."),
                 (who: "bride", says: "He didn't come."),
-                (who: "heart", says: "She says it lightly. It has been said so many times that it has no edges left."),
+                (says: "She says it lightly. It has been said so many times that it has no edges left."),
             ],
             then: "hub",
         ),
@@ -101,7 +99,7 @@
         "stone": (
             says: [
                 (who: "bride", says: "My father had it cut the same week. He'd told everyone there had been a wedding, you see. So there had to have been a wife."),
-                (who: "hands", says: "Good letters. Deep, even, paid for by the word. The best mason in the valley, telling a lie."),
+                (says: "The letters are deep and even, paid for by the word. Something has been scratching at the second one."),
                 (who: "bride", says: "You can't lie down under a thing like that. I did try."),
             ],
             then: "hub",
@@ -109,7 +107,7 @@
         "guests": (
             says: [
                 (who: "bride", says: "They stayed. That's all they ever did wrong. Father had the doors barred so nobody could go home and tell it, and then it snowed, and the doors stayed barred."),
-                (who: "fear", says: "The ones that crawled. You saw what the doors had done to their fingers.", when: Is("fought")),
+                (says: "She is looking past you, at where the doors would be."),
                 (who: "bride", says: "When I called, they had to come. They always had to come. I should like to be the one who opens the doors."),
             ],
             then: "hub",
@@ -124,7 +122,7 @@
         "bye": (
             says: [
                 (who: "bride", says: "Wait. Here."),
-                (who: "heart", says: "A ring. It was in the ashes; it isn't even warm. She has worn it for two hundred years for somebody who never saw it."),
+                (says: "She holds out a ring. It has been in the fire with the rest of her, and it isn't even warm."),
                 (who: "bride", says: "It was never his, so it's mine to give."),
             ],
             asks: [
@@ -144,7 +142,7 @@
             says: [
                 (who: "bride", says: "For whom?"),
                 (who: "bride", says: "Oh. For me. Yes. I could, couldn't I?"),
-                (who: "heart", says: "She puts it on the other hand. It fits. Of course it does: it's hers."),
+                (says: "She puts it on the other hand. It fits."),
             ],
             then: "last",
         ),

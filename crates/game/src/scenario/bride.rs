@@ -53,7 +53,7 @@ pub(super) struct Run {
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub(super) fn bride_script(
     s: Res<Scenario>,
-    (talk, crafting, mut toggles): (Res<crate::converse::Converse>, Res<crate::craft::Crafting>, ResMut<crate::light::LightToggles>),
+    (talk, panel, crafting, mut toggles): (Res<crate::converse::Converse>, Res<crate::converse::panel::Panel>, Res<crate::craft::Crafting>, ResMut<crate::light::LightToggles>),
     stations: Query<(&crate::craft::Station, &Kinematics), Without<LocalPlayer>>,
     mut player: Query<(Entity, &Kinematics, &mut Health, &mut Inventory), With<LocalPlayer>>,
     items: Option<Res<Items>>,
@@ -91,8 +91,11 @@ pub(super) fn bride_script(
             mouse.release(button);
         }
         if let Some(waits) = talk.waits() {
-            if t > run.pressed {
-                run.pressed = t + 1.1;
+            // (Each let come in, and a moment to be seen.)
+            if panel.typing() {
+                run.pressed = t + 0.5;
+            } else if t > run.pressed {
+                run.pressed = t + 0.5;
                 if waits == crate::converse::Waits::You {
                     let says = std::env::var("PLATYPUS_SAY").unwrap_or_default();
                     let n = says.split(',').filter_map(|n| n.trim().parse::<usize>().ok()).nth(run.said).unwrap_or(1);
