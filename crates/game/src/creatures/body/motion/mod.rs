@@ -5,12 +5,14 @@ use platypus_art::{ArtFile, Clip, Layer};
 use std::f32::consts::TAU;
 
 pub(crate) mod player;
+mod skeleton;
 mod zombie;
 
 pub(crate) fn prepare(name: &str, file: &mut ArtFile) {
     match name {
         "zombie" | "zombie_crimson" => zombie::prepare(file, name == "zombie_crimson"),
         "player" => player::prepare(file),
+        "skeleton" | "skeleton_archer" | "skeleton_mage" => skeleton::prepare(file),
         _ => return,
     }
     // Same pivot and drawn direction as the authored aim fan. Five
@@ -92,6 +94,31 @@ mod tests {
                         let &(x, y) = art.anchors[anchor].get(f).unwrap_or_else(|| panic!("{name}/{clip}: missing {anchor}"));
                         assert!(x >= 0 && x < art.size.0 as i32 && y >= 0 && y < art.size.1 as i32, "{name}/{clip}: {anchor} out at {x},{y}");
                     }
+                }
+            }
+        }
+    }
+
+    /// Every kind of skeleton: its hands stay in its frames (its weapon's
+    /// drawn from them), its stride's sampled finely, its aim's every five
+    /// degrees.
+    #[test]
+    fn skeletons_keep_their_hands() {
+        for (name, text) in [
+            ("skeleton", include_str!("../../../../../../assets/art/skeleton.ron")),
+            ("skeleton_archer", include_str!("../../../../../../assets/art/skeleton_archer.ron")),
+            ("skeleton_mage", include_str!("../../../../../../assets/art/skeleton_mage.ron")),
+        ] {
+            let mut file = platypus_art::parse(text).unwrap();
+            prepare(name, &mut file);
+            let art = platypus_art::compile(&file).unwrap();
+            assert_eq!(file.fans["front_arm"].len(), 37);
+            for clip in ["idle", "stalk", "run", "rattle", "jump", "fall", "hurt"] {
+                let frames = &art.clips[clip].frames;
+                assert!(frames.len() >= 12, "{name}/{clip}: {} frames", frames.len());
+                for f in frames {
+                    let &(x, y) = art.anchors["hand"].get(f).unwrap_or_else(|| panic!("{name}/{clip}: no hand"));
+                    assert!(x >= 0 && x < art.size.0 as i32 && y >= 0 && y < art.size.1 as i32, "{name}/{clip}: hand out at {x},{y}");
                 }
             }
         }
