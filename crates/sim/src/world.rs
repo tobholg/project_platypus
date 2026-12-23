@@ -513,7 +513,7 @@ impl World {
     /// harder than `max_hardness`; how many cells were cut.
     pub fn cut_plant(&mut self, at: CellPos, dir: [f32; 2], max_hardness: u8) -> usize {
         let Some(first) = self.get(at) else { return 0 };
-        let ph = self.materials.phys(first.material);
+        let ph = *self.materials.phys(first.material);
         if ph.kind != Kind::Plant || ph.hardness > max_hardness {
             return 0;
         }
@@ -531,6 +531,10 @@ impl World {
             clip.gravity = 0.18;
             self.particles.push(clip);
             cut += 1;
+            // (A web's thread: cut there; its own pull does the rest.)
+            if ph.strung {
+                break;
+            }
             p = p.offset(0, 1);
         }
         cut

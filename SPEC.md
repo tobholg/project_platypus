@@ -520,8 +520,25 @@ DESIGN.md §3.2 step 6, stage 5 of the world arc (`worldgen/src/minerals.rs`).
   down. The fight's the spiders; the sacs give two spiderlings each (it
   was a spider and nine, or fourteen). Of a large world's 586 spider nests
   329 are large or great, of 614 phase nests 433. The big ones (`spread`)
-  take only a dry floor, their keepers apart on it. `webs`: how many are
-  slung in one.
+  take only a dry floor, their keepers apart on it.
+- `webs`: how many orb webs at most are slung in one (`lairs::orbs`), of
+  `web_silk`: a hub hung in the open on frame threads to rock up to 190 off,
+  spokes, a sagging spiral out to 92 at most, their hubs 105 apart; laid
+  over the lining. A den on an open floor with nothing to hang them from
+  has spires of rock stand on it first (`lairs::Spire`: 2–4, 70–165 tall,
+  leaning, ledged), and hangs them between those. The nest's first chunk
+  costs about 1 ms more (median; 6 at the 95th, 10 at worst), the rest nothing.
+- `web_silk` is `strung` (`sim/rules.rs`): a cell holds while it's held from
+  two sides that aren't beside each other; cut, a thread runs back to the
+  next knot; lit, it burns along itself like a fuse, a web gone in 3–4 s.
+- A web's a floor for what walks on webs (`web_walker`: spiders, phase
+  spiders, spiderlings): they climb it anywhere in it, no wall behind
+  needed, their feet on the threads, and their ways go over it (`nav`:
+  `webs` in the profile). Anyone else wades at 0.3 of their speed, tearing
+  it. Climbed or struggled in, it ripples (`game/src/webs.rs`: a grid of
+  sprung nodes 4 cells apart; drawn, not simulated cells), and one plucked
+  by you is felt by the spiders within 320. `silk` scenario
+  (`PLATYPUS_SILK=cut|wade|burn`).
 - Great hollows (above, with the caves) take only lairs marked `great`, and nothing else
   does: a third are spiders' (900 or more under the ground, a chest; the
   upper caves' only nests), about a third bats', the rest empty. Their
@@ -1751,7 +1768,22 @@ DESIGN §13 item 4, PLAN L1 `world-events`.
   a real nest (seed 1, 28 s, four places) 0–4 blows: 8–17.
   Spiders, and spiderlings, take turns (`shared`): one's on you, the
   others off spitting and shooting web; whoever you're right on top of
-  bites all the same. A spiderling's slower than you (100 to your 143),
+  bites all the same.
+  Their webs (`moves/web.rs`): the *pull* (`spider_web`; 0.52 s of its back
+  turned on you, abdomen reared, then a strand at 520 cells/s, to 210): caught,
+  the strand snaps taut (0.14 s), you're hauled in (240 cells/s at least),
+  held at its jaws 0.14 s, and it's up on its back legs 0.1 s and bites
+  (26, venom): 0.5 s from the catch at 70 cells, 0.8 from far off. A dash, or a blade, an arrow, a spell or a
+  blast along or across the strand, or any blow to the spider, frees you before; rock
+  between you cuts it. The *wrap* (`spider_wrap`; 0.58 s of tell, lower, a wad at 340
+  cells/s, to 250): it wraps you up (`body/webbed.rs`), a tenth of your
+  speed, 2.2 s at most. Two attacks tear it off (a blow you take counts as
+  one), each press of jump, dash or a turn loosens it 0.15 s, fire burns
+  it; none takes hold for 5 s after, and nobody shoots more web at who's
+  wrapped. Step off its line, or strike the wad out of the air. Both, the
+  phase spider too. (`spider` scenario, `PLATYPUS_SPIDER_DODGE=tear`: out
+  in 0.58 s with a longsword, before the charge that follows lands.)
+  A spiderling's slower than you (100 to your 143),
   notices you from 140 and pounces every 1.8 s; it bleeds ichor, not acid.
   Given: raptor (flank, skirmish 52 / 1.4 s / one at a time, flee 0.25), cave centipede (ambush), cave spider
   (no longer kept off by light: it made them too easy; skirmish 70 / 1 s,

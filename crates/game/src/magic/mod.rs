@@ -125,6 +125,10 @@ pub struct CastRequest {
 pub struct SpellCastFired {
     pub spell: usize,
     pub from: Vec2,
+    pub toward: Vec2,
+    pub by: Entity,
+    /// Not heard each time (a beam's every tick, most of a stream's).
+    pub quiet: bool,
 }
 
 /// A spell came down (each tick, for a beam): on what body (if it struck
@@ -470,13 +474,14 @@ fn request(
             w.well = well::spawn_field(&mut commands, cast.clone(), r.caster, r.from, r.toward, r.alt);
             w.wait = *recharge;
             w.of = w.wait;
-            cast_fired.write(SpellCastFired { spell: r.spell, from: r.from });
+            cast_fired.write(SpellCastFired { spell: r.spell, from: r.from, toward: r.toward, by: r.caster, quiet: false });
             continue;
         }
         let silent_continuous = matches!(cast.carrier, Carrier::Brush { .. } | Carrier::Beam { .. });
         let stream_tick = matches!(cast.carrier, Carrier::Stream { .. });
-        if !silent_continuous && (!stream_tick || (*sprays).is_multiple_of(8)) {
-            cast_fired.write(SpellCastFired { spell: r.spell, from: r.from });
+        let quiet = silent_continuous || (stream_tick && !(*sprays).is_multiple_of(8));
+        cast_fired.write(SpellCastFired { spell: r.spell, from: r.from, toward: r.toward, by: r.caster, quiet });
+        if !quiet {
         }
         if stream_tick {
             *sprays = sprays.wrapping_add(1);

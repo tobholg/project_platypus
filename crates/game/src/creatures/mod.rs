@@ -56,7 +56,8 @@ impl Plugin for CreaturesPlugin {
             .add_systems(FixedUpdate, displace_liquid.after(move_creatures).in_set(TickSet::Bodies))
             // Under a gaze: heavy, then stone (`body::stone`).
             .add_message::<body::stone::Gazed>()
-            .add_systems(FixedUpdate, body::stone::harden.before(move_creatures).in_set(TickSet::Bodies))
+            .add_message::<body::webbed::Wrapped>()
+            .add_systems(FixedUpdate, (body::stone::harden, body::webbed::wrap).before(move_creatures).in_set(TickSet::Bodies))
             // What a grab holds stays in its grip.
             .add_systems(FixedUpdate, moves::pin.after(move_creatures).before(deaths).in_set(TickSet::Bodies))
             .add_systems(FixedUpdate, moves::struggle.before(moves::pin).after(move_creatures).in_set(TickSet::Bodies))
@@ -912,11 +913,21 @@ pub struct WebWalker;
 const STUCK_SPEED: f32 = 0.3;
 
 /// Whether any cell a body is in is sticky (cobweb).
-fn stuck_in(world: &World, body: &Body) -> bool {
+pub(crate) fn stuck_in(world: &World, body: &Body) -> bool {
     let (lo, hi) = (body.pos - body.half, body.pos + body.half);
     (lo.y.floor() as i32..hi.y.ceil() as i32).any(|y| {
         (lo.x.floor() as i32..hi.x.ceil() as i32).any(|x| world.get(CellPos::new(x, y)).is_some_and(|c| !c.is_air() && world.materials().phys(c.material).sticky))
     })
+}
+
+/// What a climber's foot can hold at about `at` with nothing solid by it:
+/// the wall behind, there; or a slung web's nearest thread.
+pub(crate) fn gripped(world: &World, at: Vec2) -> Option<Vec2> {
+    if backed(world, at) {
+        return Some(at);
+    }
+    let (x, y) = (at.x.floor() as i32, at.y.floor() as i32);
+    (0..=5i32).find_map(|r| (-r..=r).flat_map(|d| [(d, r), (d, -r), (r, d), (-r, d)]).find(|(dx, dy)| crate::webs::strung(world, x + dx, y + dy))).map(|(dx, dy)| Vec2::new((x + dx) as f32 + 0.5, (y + dy) as f32 + 0.5))
 }
 
 /// The cell world as bodies (and the planner) see it: `platypus_nav`.
@@ -1328,7 +1339,7 @@ fn separate_creatures(
 }
 
 /// One movement code path for every creature.
-type Movers<'a> = (Entity, &'a mut Kinematics, &'a MoveStats, &'a Controls, (Option<&'a body::elements::Chilled>, Option<&'a body::elements::Coated>, Has<body::goo::Goo>, Has<Phasing>, Option<&'a mut Tugged>, Option<&'a crate::magic::field::Slowed>, Option<&'a body::stone::Stony>), Option<&'a mut FallTrack>, Has<WebWalker>, Option<&'a crate::gear::hook::Rope>, Option<&'a player::LocalPlayer>, Option<&'a mut StepEase>, (Has<body::hurt::Faltering>, Option<&'a brain::hunter::HunterMind>));
+type Movers<'a> = (Entity, &'a mut Kinematics, &'a MoveStats, &'a Controls, (Option<&'a body::elements::Chilled>, Option<&'a body::elements::Coated>, Has<body::goo::Goo>, Has<Phasing>, Option<&'a mut Tugged>, Option<&'a crate::magic::field::Slowed>, (Option<&'a body::stone::Stony>, Option<&'a body::webbed::Webbed>)), Option<&'a mut FallTrack>, Has<WebWalker>, Option<&'a crate::gear::hook::Rope>, Option<&'a player::LocalPlayer>, Option<&'a mut StepEase>, (Has<body::hurt::Faltering>, Option<&'a brain::hunter::HunterMind>));
 
 pub(crate) fn move_creatures(
     sim: Res<SimWorld>,
@@ -1342,7 +1353,7 @@ pub(crate) fn move_creatures(
 ) {
     let grid = WorldGrid(&sim.world);
     let top = sim.generator.sky_layers().map(|s| s.top as f32);
-    for (entity, mut k, stats, controls, (chilled, coated, gooey, phasing, tug, slowed, stony), track, web_walker, rope, local, ease, (faltering, mind)) in &mut q {
+    for (entity, mut k, stats, controls, (chilled, coated, gooey, phasing, tug, slowed, (stony, wrapped)), track, web_walker, rope, local, ease, (faltering, mind)) in &mut q {
         // Frozen until the ground under it is loaded.
         if !sim.world.is_loaded(CellPos::from_world(k.body.pos.x, k.body.pos.y).chunk()) {
             continue;
@@ -1373,7 +1384,7 @@ pub(crate) fn move_creatures(
         let webbed = !web_walker && stuck_in(&sim.world, &k.body);
         // (A body of goo isn't clogged by goo.)
         let clogged = if gooey { 1.0 } else { coated.map_or(1.0, |c| c.speed(&coatings.by_name)) };
-        let speed = chilled.map_or(1.0, |c| c.speed()).min(stony.map_or(1.0, |s| s.speed())).min(clogged).min(if webbed { STUCK_SPEED } else { 1.0 }).min(if faltering { body::hurt::FALTER_SPEED } else { 1.0 });
+        let speed = chilled.map_or(1.0, |c| c.speed()).min(stony.map_or(1.0, |s| s.speed())).min(wrapped.map_or(1.0, |w| w.speed())).min(clogged).min(if webbed { STUCK_SPEED } else { 1.0 }).min(if faltering { body::hurt::FALTER_SPEED } else { 1.0 });
         let stats = if speed < 1.0 {
             slowed = paced.slowed(speed);
             &slowed
@@ -2031,8 +2042,8 @@ mod tests {
         // Pure Touch attackers (rats, lithe rats, slimes, spiderlings):
         // combat::touch triggers at <= half_a + half_b + 0.75.
         for (name, half) in [
-            ("rat", Vec2::new(12.0, 6.0)),
-            ("rat_lithe", Vec2::new(7.0, 5.5)),
+            ("rat", Vec2::new(14.0, 7.0)),
+            ("rat_lithe", Vec2::new(8.5, 6.5)),
             ("slime", Vec2::new(10.5, 7.5)),
             ("spiderling", Vec2::new(4.0, 3.0)),
         ] {

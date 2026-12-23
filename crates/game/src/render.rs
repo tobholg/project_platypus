@@ -40,6 +40,14 @@ const SWAY_HZ: f32 = 30.0;
 #[derive(Component)]
 pub struct ChunkSprite;
 
+/// A cell of a slung web: where it is in the chunk, its colour.
+#[derive(Clone, Copy)]
+struct WebPx {
+    x: u8,
+    y: u8,
+    rgba: [u8; 4],
+}
+
 /// One plant pixel: where it is in the chunk, its colour, and how far it is
 /// above its root (more height, more sway).
 #[derive(Clone, Copy)]
@@ -131,6 +139,8 @@ struct Layer {
     /// RGBA without plants or animated gas (texture row order: row 0 = top).
     base: Vec<u8>,
     plants: Vec<PlantPx>,
+    /// A slung web's cells: drawn off their places as it swings (webs.rs).
+    webs: Vec<WebPx>,
     /// A pool's top cells (`SurfPx`): its waves are drawn off them.
     surface: Vec<SurfPx>,
     /// Volumetric feathered gas cells (`GasPx`): animated with billowing drift in `compose`.
@@ -817,6 +827,7 @@ fn rebuild(layer: &mut Layer, seed: u64, cells: &[Cell], mats: &MaterialTable, o
     // (A background, shaded by what's in front of it.)
     let shade = front.map(|f| occlusion(f, mats));
     layer.plants.clear();
+    layer.webs.clear();
     layer.surface.clear();
     layer.gas.clear();
     layer.glints.clear();
@@ -1001,7 +1012,9 @@ fn rebuild(layer: &mut Layer, seed: u64, cells: &[Cell], mats: &MaterialTable, o
                     layer.surface.push(SurfPx { x: lx as u8, y: ly as u8, rgba, room, depth, cave_water });
                 }
             }
-            if !back && is_plant(mats, c) && c.flags & flags::BURNING == 0 {
+            if !back && ph.strung && c.flags & flags::BURNING == 0 {
+                layer.webs.push(WebPx { x: lx as u8, y: ly as u8, rgba });
+            } else if !back && is_plant(mats, c) && c.flags & flags::BURNING == 0 {
                 // Height above its root: plant cells below it in this column.
                 let lift = (1..=23).take_while(|d| ly >= *d && is_plant(mats, cells[(ly - d) * N + lx])).count() as u8 + 1;
                 layer.plants.push(PlantPx { x: lx as u8, y: ly as u8, rgba, lift });
@@ -1019,8 +1032,17 @@ struct Sway {
 
 /// Base + grass shifted by wind and springs, into the image. Each blade bends
 /// with its height above the root, so the tip moves most.
-fn compose(layer: &Layer, data: &mut [u8], origin: (i32, i32), sway: &Sway, springs: &FoliageSprings, waves: &WaterWaves) {
+fn compose(layer: &Layer, data: &mut [u8], origin: (i32, i32), sway: &Sway, springs: &FoliageSprings, waves: &WaterWaves, webs: &crate::webs::WebRipples) {
     data.copy_from_slice(&layer.base);
+    for p in &layer.webs {
+        let off = if webs.still() { Vec2::ZERO } else { webs.off(origin.0 + p.x as i32, origin.1 + p.y as i32) };
+        let (x, y) = ((p.x as i32 + off.x.round() as i32).clamp(0, CHUNK - 1), (p.y as i32 + off.y.round() as i32).clamp(0, CHUNK - 1));
+        let i = px(x as usize, y as usize);
+        // (Behind what's there: rock, a pool.)
+        if data[i + 3] == 0 {
+            data[i..i + 4].copy_from_slice(&p.rgba);
+        }
+    }
     // A pool's surface, lifted or sunk by its waves (and a chop in a wind):
     // lifted, its top cell's colour drawn that many cells up into the air
     // over it, the crest a little lighter; sunk, that many of its top cells
@@ -1100,7 +1122,7 @@ fn new_layer(commands: &mut Commands, images: &mut Assets<Image>, pos: ChunkPos,
     let entity = commands
         .spawn((Sprite { image: image.clone(), custom_size: Some(Vec2::splat(CHUNK as f32)), ..default() }, layer_transform(pos, z), ChunkSprite))
         .id();
-    Layer { entity, image, base: vec![0; N * N * 4], plants: Vec::new(), surface: Vec::new(), gas: Vec::new(), glints: Vec::new(), faces: Vec::new(), out: Vec::new(), composed: false }
+    Layer { entity, image, base: vec![0; N * N * 4], plants: Vec::new(), webs: Vec::new(), surface: Vec::new(), gas: Vec::new(), glints: Vec::new(), faces: Vec::new(), out: Vec::new(), composed: false }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1109,7 +1131,7 @@ fn sync_chunks(
     time: Res<Time>,
     sim: Res<SimWorld>,
     springs: Res<FoliageSprings>,
-    waves: Res<WaterWaves>,
+    (waves, webs, mut slack): (Res<WaterWaves>, Res<crate::webs::WebRipples>, Local<bool>),
     mut clock: ResMut<SwayClock>,
     mut gfx: ResMut<ChunkGfxs>,
     mut images: ResMut<Assets<Image>>,
@@ -1130,6 +1152,11 @@ fn sync_chunks(
     });
 
     let sway_now = clock.0.tick(time.delta()).just_finished();
+    // (Once more after it's come to rest.)
+    let swinging = !webs.still() || *slack;
+    if sway_now {
+        *slack = !webs.still();
+    }
     let sway = Sway { t: time.elapsed_secs(), wind: sim.world.wind() };
     // Only chunks on screen (plus a margin) animate.
     let view = camera.single().ok().map(|(tf, l)| {
@@ -1201,12 +1228,12 @@ fn sync_chunks(
             rebuild(&mut g.back, sim.world.seed(), chunk.background(), mats, o, &climate, true, ground.as_deref(), Some(chunk.cells()), None, None);
         }
         for (layer, dirty) in [(&mut g.front, dirty), (&mut g.back, bg_dirty || reshade)] {
-            let animate = sway_now && visible && (!layer.plants.is_empty() || !layer.surface.is_empty() || !layer.gas.is_empty());
+            let animate = sway_now && visible && (!layer.plants.is_empty() || !layer.surface.is_empty() || !layer.gas.is_empty() || !layer.webs.is_empty() && swinging);
             layer.composed = dirty || animate || (sway_now && visible && !layer.faces.is_empty());
             if layer.composed {
                 let mut out = std::mem::take(&mut layer.out);
                 out.resize(N * N * 4, 0);
-                compose(layer, &mut out, (seen.x, seen.y), &sway, &springs, &waves);
+                compose(layer, &mut out, (seen.x, seen.y), &sway, &springs, &waves, &webs);
                 if let Some(light) = &lighting {
                     for p in layer.surface.iter().filter(|p| p.cave_water) {
                         let (x, y) = (seen.x + p.x as i32, seen.y + p.y as i32);

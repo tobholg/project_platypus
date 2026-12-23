@@ -290,6 +290,11 @@
             colors: [(34, 62, 30), (52, 88, 40), (70, 110, 50), (92, 128, 62)]),
         (name: "cobweb",     kind: Plant, still: true, hangs: true, sticky: true, density: 20, hardness: 1, flammability: 90, ignites_at: 200, burn_time: 6, opacity: 12,
             colors: [(150, 150, 150), (190, 190, 194), (220, 220, 226)]),
+        // A slung web's silk: held by its own pull (`strung`), rock to rock;
+        // cut, a thread runs back to the next knot. Spiders walk it, anyone
+        // else wades and tears it; it swings (webs.rs); it goes up at once.
+        (name: "web_silk",   kind: Plant, still: true, strung: true, sticky: true, density: 20, hardness: 1, flammability: 120, ignites_at: 200, burn_time: 5, opacity: 6,
+            colors: [(168, 170, 178), (196, 198, 206), (224, 226, 234)]),
         (name: "tall_grass", kind: Plant, living: true, density: 100, hardness: 1, flammability: 8, spread: 176, ignites_at: 240, burn_time: 5, chars_at: 1.0, colors: [(64, 146, 46), (92, 176, 62), (54, 124, 40)]),
 
         // ---- powders ------------------------------------------------------

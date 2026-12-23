@@ -682,7 +682,7 @@ pub struct TerrainGen {
 #[derive(Default)]
 struct Laid {
     posts: OnceLock<Vec<(CellPos, &'static str)>>,
-    webs: OnceLock<Vec<lairs::Thread>>,
+    webs: OnceLock<(Vec<lairs::Spire>, Vec<lairs::Thread>)>,
     chest: OnceLock<Option<CellPos>>,
 }
 
@@ -876,6 +876,23 @@ impl TerrainGen {
             let at = |lx: i32, ly: i32| (0..CHUNK).contains(&lx) && (0..CHUNK).contains(&ly);
             let solid = |cells: &[Cell], lx: i32, ly: i32| at(lx, ly) && self.solid[cells[(ly * CHUNK + lx) as usize].material.0 as usize];
             let mut lining = Vec::new();
+            let mut slung = Vec::new();
+            let (spires, threads) = self.webs(ci as usize, lair.webs);
+            for sp in spires {
+                let near = (sp.foot.0 - (o.x + CHUNK / 2) as f32).abs() < CHUNK as f32 / 2.0 + 60.0 && sp.foot.1 - 30.0 < (o.y + CHUNK) as f32 && sp.foot.1 + sp.tall > o.y as f32;
+                if !near {
+                    continue;
+                }
+                // (Of the rock it stands on.)
+                let rock = self.material_at(sp.foot.0 as i32, sp.foot.1 as i32 - 6);
+                let rock = if self.solid[rock.0 as usize] { rock } else { self.ids.stone };
+                for (lx, ly) in (0..CHUNK).flat_map(|ly| (0..CHUNK).map(move |lx| (lx, ly))) {
+                    let i = (ly * CHUNK + lx) as usize;
+                    if cells[i].is_air() && sp.at(o.x + lx, o.y + ly) {
+                        cells[i] = Cell::new(rock, (hash(&[(o.x + lx) as u64, (o.y + ly) as u64, 0x5B20]) & 255) as u8);
+                    }
+                }
+            }
             let mut heaped = Vec::new();
             for ly in 0..CHUNK {
                 for lx in 0..CHUNK {
@@ -920,7 +937,7 @@ impl TerrainGen {
                     }
                 }
             }
-            for th in self.webs(ci as usize, lair.webs) {
+            for th in threads {
                 // (Only what of it's in this chunk.)
                 let low = th.a.1.min(th.b.1) - th.sag.abs() - 3.0;
                 if th.a.0.max(th.b.0) < o.x as f32 - 3.0 || th.a.0.min(th.b.0) > (o.x + CHUNK) as f32 + 3.0 || th.a.1.max(th.b.1) < o.y as f32 - 3.0 || low > (o.y + CHUNK) as f32 {
@@ -932,13 +949,17 @@ impl TerrainGen {
                     for d in 0..th.thick {
                         let (lx, ly) = (x.floor() as i32 - o.x, y.floor() as i32 + d - o.y);
                         if at(lx, ly) && cells[(ly * CHUNK + lx) as usize].is_air() {
-                            lining.push((lx, ly));
+                            slung.push((lx, ly));
                         }
                     }
                 }
             }
             for (lx, ly) in lining {
                 cells[(ly * CHUNK + lx) as usize] = Cell::new(lair.lining, (hash(&[lx as u64, ly as u64, 0x3ED]) & 255) as u8);
+            }
+            // (Over the lining: a thread's whole, end to end.)
+            for (lx, ly) in slung {
+                cells[(ly * CHUNK + lx) as usize] = Cell::new(lair.silk, (hash(&[lx as u64, ly as u64, 0x3F0]) & 255) as u8);
             }
             for (lx, ly, m) in heaped {
                 cells[(ly * CHUNK + lx) as usize] = Cell::new(m, (hash(&[lx as u64, ly as u64, 0x3EF]) & 255) as u8);
@@ -1007,24 +1028,37 @@ impl TerrainGen {
         })
     }
 
-    /// The webs slung in a lair, to the rock they hang from.
-    fn webs(&self, ci: usize, many: u32) -> &[lairs::Thread] {
+    /// What's built in a lair: the webs slung in it, to the rock they hang
+    /// from; out in the open, where there's hardly any to hang one from,
+    /// spires of rock on its floor for them first.
+    fn webs(&self, ci: usize, many: u32) -> &(Vec<lairs::Spire>, Vec<lairs::Thread>) {
         self.laid[ci].webs.get_or_init(|| {
+            if many == 0 {
+                return Default::default();
+            }
             let c = &self.plan.caves.chambers[ci];
-            lairs::webs(self.plan.seed, ci, many, |a| {
-                let at = |r: f32| (c.x + a.cos() * c.rx * r, c.y + a.sin() * c.ry * r);
-                let rock = |r: f32| {
-                    let (x, y) = at(r);
-                    self.solid[self.material_at(x as i32, y as i32).0 as usize]
-                };
-                // (Out by eights, then back to its face.)
-                let step = 1.0 / c.rx.max(c.ry);
-                let mut far = (1..).map(|n| 0.4 + 8.0 * step * n as f32).take_while(|r| *r < 1.38).find(|r| rock(*r))?;
-                while far > 0.4 && rock(far - step) {
-                    far -= step;
+            let seed = self.plan.seed;
+            let solid = |x: i32, y: i32| self.solid[self.material_at(x, y).0 as usize];
+            let room = (c.x, c.y, c.rx, c.ry);
+            let (threads, hung) = lairs::orbs(seed, ci, many, room, solid);
+            if hung * 2 >= many || c.great {
+                return (Vec::new(), threads);
+            }
+            let roll = |n: i32, salt: u64| (hash(&[seed, 0x5B1E, ci as u64, n as u64, salt]) % 1000) as f32 / 1000.0;
+            let n = (c.rx / 62.0).round().clamp(2.0, 4.0) as i32;
+            let mut spires = Vec::new();
+            for k in 0..n {
+                let x = c.x + c.rx * 1.5 * ((k as f32 + 0.5 + 0.3 * (roll(k, 0) - 0.5)) / n as f32 - 0.5);
+                // (On the floor there, dry, open well over it.)
+                let Some(y) = ((c.y - c.ry * 1.4) as i32..(c.y + c.ry * 0.4) as i32).rev().find(|&y| !solid(x as i32, y) && solid(x as i32, y - 1)) else { continue };
+                let open = (0..200).take_while(|d| self.material_at(x as i32, y + d) == self.ids.air).count() as f32;
+                let tall = (105.0 + 60.0 * roll(k, 1)).min(open - 45.0);
+                if tall > 70.0 {
+                    spires.push(lairs::Spire { foot: (x, y as f32), tall, lean: 24.0 * (roll(k, 2) - 0.5), wide: 11.0 + 5.0 * roll(k, 3), seed: hash(&[seed, 0x5B1F, ci as u64, k as u64]) });
                 }
-                Some(at(far + 2.0 * step))
-            })
+            }
+            let (threads, _) = lairs::orbs(seed, ci, many, room, |x, y| solid(x, y) || spires.iter().any(|s| s.at(x, y)));
+            (spires, threads)
         })
     }
 

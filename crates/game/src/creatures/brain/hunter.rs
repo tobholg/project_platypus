@@ -1278,7 +1278,7 @@ fn hunt(
         base.run_speed *= m.pace();
         let g = sim.world.gravity(pos.y);
         let stats = if g < 1.0 { crate::zerog::lighter(&base, g) } else { base };
-        let ahead = super::ahead::Ahead { world: &sim.world, k, stats: &stats, dread, safe: def.fall_damage.map(|f| f.safe_height) };
+        let ahead = super::ahead::Ahead { world: &sim.world, k, stats: &stats, dread, safe: def.fall_damage.map(|f| f.safe_height), webs: def.web_walker };
         if coming.is_empty() && idle && !ahead.in_it() {
             continue;
         }

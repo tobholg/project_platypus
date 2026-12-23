@@ -248,7 +248,7 @@ impl Ways {
                 let drop = def.fall_damage.map_or(150.0, |f| f.safe_height);
                 let stats = tempo.apply(&def.movement, false);
                 let stats = if eighths < 8 { crate::zerog::lighter(&stats, eighths as f32 / 8.0) } else { stats };
-                let p = Profile::new(def.size, &stats, drop).dreading(def.dread());
+                let p = Profile::new(def.size, &stats, drop).dreading(def.dread()).webbing(def.web_walker);
                 Arc::new(match &def.dig {
                     Some(d) if digs => p.digging(d.digging()),
                     _ => p,

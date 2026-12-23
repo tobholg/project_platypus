@@ -328,8 +328,11 @@ impl Legs {
             return self.spot(sim, i, hip, to.dot(self.along()));
         }
         let at = hip + to.clamp_length_max(self.def.reach * 0.93);
-        if back && crate::creatures::backed(&sim.world, at) && !solid(sim, at) {
-            return Some(at);
+        if back
+            && !solid(sim, at)
+            && let Some(hold) = crate::creatures::gripped(&sim.world, at)
+        {
+            return Some(hold);
         }
         foothold(sim, hip, to.y.atan2(to.x), self.def.reach, back)
     }
@@ -373,7 +376,7 @@ impl Legs {
         if self.def.view == View::Side {
             return supported(sim, at, self.off());
         }
-        back && crate::creatures::backed(&sim.world, at) || [Vec2::X, Vec2::Y, Vec2::NEG_X, Vec2::NEG_Y].iter().any(|d| solid(sim, at + *d * 1.5))
+        back && crate::creatures::gripped(&sim.world, at).is_some() || [Vec2::X, Vec2::Y, Vec2::NEG_X, Vec2::NEG_Y].iter().any(|d| solid(sim, at + *d * 1.5))
     }
 
     /// Its steps, holding a surface, or (`back`) the wall behind.

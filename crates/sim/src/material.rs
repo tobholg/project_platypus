@@ -253,6 +253,11 @@ pub struct MaterialDef {
     /// below (cobwebs, roots).
     #[serde(default)]
     pub hangs: bool,
+    /// Held by its own pull (a slung web's silk): a cell of it stays while
+    /// it's held from two sides, by its like or by rock, any of the eight
+    /// ways; cut, a thread runs back to where another holds it.
+    #[serde(default)]
+    pub strung: bool,
     /// A plant that lives under water (kelp): liquids neither crush it nor
     /// flow into it as if it were open.
     #[serde(default)]
@@ -497,6 +502,8 @@ pub struct MatPhys {
     pub fizzles: u16,
     /// See `MaterialDef::hangs`.
     pub hangs: bool,
+    /// See `MaterialDef::strung`.
+    pub strung: bool,
     /// See `MaterialDef::aquatic`.
     pub aquatic: bool,
     /// See `MaterialDef::grows`.
@@ -749,6 +756,7 @@ impl MaterialTable {
                 spread: d.spread.unwrap_or(d.flammability as u16 * 16),
                 fizzles: d.fizzles,
                 hangs: d.hangs,
+                strung: d.strung,
                 aquatic: d.aquatic,
                 grows: d.grows,
                 remains: false,

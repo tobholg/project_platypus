@@ -23,5 +23,6 @@ pub mod sight;
 pub mod signs;
 pub mod spine;
 pub mod stone;
+pub mod webbed;
 pub mod tumble;
 pub mod wounds;

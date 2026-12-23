@@ -93,6 +93,8 @@ pub struct Profile {
     /// `walls`) only to walls (a rat).
     pub climb: bool,
     pub walls: bool,
+    /// At home on webs (a spider): holds on to one as to a wall behind.
+    pub webs: bool,
     /// Flies (cells/s; 0: doesn't).
     pub fly: f32,
     /// Swims (cells/s in liquid; 0: as bodies do, slowly).
@@ -135,6 +137,7 @@ impl Profile {
             gravity: stats.gravity * stats.fall_gravity.max(1.0),
             climb: climbs,
             walls: climbs && !stats.cling,
+            webs: false,
             fly: stats.fly_speed,
             swim: stats.swim_speed,
             jumps: Vec::new(),
@@ -178,6 +181,13 @@ impl Profile {
         self
     }
 
+    /// The same body, at home on webs.
+    pub fn webbing(mut self, webs: bool) -> Profile {
+        self.webs = webs;
+        self.key = self.make_key();
+        self
+    }
+
     /// The same body, minding what hurts it.
     pub fn dreading(mut self, dread: crate::Dread) -> Profile {
         self.dread = dread;
@@ -190,7 +200,7 @@ impl Profile {
         {
             use std::hash::{Hash, Hasher};
             let mut h = std::hash::DefaultHasher::new();
-            (p.size, p.step, p.drop, p.climb, p.walls, p.fly > 0.0, p.swim > 0.0).hash(&mut h);
+            (p.size, p.step, p.drop, p.climb, p.walls, p.webs, p.fly > 0.0, p.swim > 0.0).hash(&mut h);
             for j in &p.jumps {
                 (j.to, &j.arc).hash(&mut h);
             }

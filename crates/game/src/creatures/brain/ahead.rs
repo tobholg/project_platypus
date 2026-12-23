@@ -129,6 +129,8 @@ pub struct Ahead<'a> {
     pub stats: &'a MovementStats,
     pub dread: Dread,
     pub safe: Option<f32>,
+    /// At home on webs.
+    pub webs: bool,
 }
 
 /// How a play came out.
@@ -185,7 +187,7 @@ impl Ahead<'_> {
         let mut top = b.pos.y;
         let mut struck = [false; 8];
         for i in 0..LANDING {
-            l.backed = self.stats.cling && platypus_nav::world::backed(self.world, b.pos);
+            l.backed = self.stats.cling && (platypus_nav::world::backed(self.world, b.pos) || self.webs && crate::creatures::stuck_in(self.world, &b));
             let intent = if i < ticks { p.intent(i) } else { Intent::default() };
             l.steer(self.stats, &intent, &mut b, DT);
             let c = move_and_collide(&grid, &mut b, DT);
@@ -323,7 +325,7 @@ mod tests {
             self.k.loco.after_move(c);
         }
         fn ahead<'a>(&'a self, world: &'a World) -> Ahead<'a> {
-            Ahead { world, k: &self.k, stats: &self.stats, dread: self.dread, safe: self.safe }
+            Ahead { world, k: &self.k, stats: &self.stats, dread: self.dread, safe: self.safe, webs: false }
         }
     }
 

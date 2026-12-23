@@ -11,7 +11,8 @@
 //     max_size: and under this; min_tall: half height at least
 //   spread: its keepers each on the floor or a ledge, right across it (a big
 //     room's; a great hollow's always are), not in a row at its middle
-//   webs: how many webs are slung across its upper corners
+//   webs: how many orb webs are slung in it at most, rock to rock (silk
+//     that holds by its own pull: lairs::orbs), where there's rock to hold one
 //   start: one of the start valley's shallow caverns' (only those): Any
 //     side, the Dark wood's or the Light forest's; each cavern takes one
 //     of its side's in turn, so they differ
@@ -40,7 +41,7 @@
     // them); a sac or two of young (two in each) is a nuisance on the side,
     // never the fight.
     (name: "great spider nest", depth: (180, 150000), bands: ["caverns"], zones: ["none", "fungal"], chance: 0.13, min_size: 180, min_tall: 75, spread: true, chest: true,
-     lining: "cobweb", density: 0.5, webs: 7, keepers: [("spider", 3), ("egg_sac", 2), ("cocoon", 6)]),
+     lining: "cobweb", density: 0.5, webs: 6, keepers: [("spider", 3), ("egg_sac", 2), ("cocoon", 6)]),
     (name: "large spider nest", depth: (180, 150000), bands: ["caverns"], zones: ["none", "fungal"], chance: 0.1, min_size: 125, max_size: 210, min_tall: 55, spread: true,
      lining: "cobweb", density: 0.5, webs: 4, keepers: [("spider", 2), ("egg_sac", 1), ("cocoon", 4)]),
     (name: "spider nest", depth: (180, 150000), bands: ["caverns"], zones: ["none", "fungal"], chance: 0.09, max_size: 125,
@@ -48,9 +49,9 @@
     // Phase nests: the deep's, the same, their eggs glowing; its chasms are
     // the greatest of all.
     (name: "great phase nest", depth: (180, 150000), bands: ["deep"], zones: ["none", "fungal", "crystal"], chance: 0.11, min_size: 200, min_tall: 85, spread: true, chest: true,
-     lining: "cobweb", density: 0.5, webs: 8, keepers: [("phase_spider", 3), ("phase_egg_sac", 2), ("cocoon", 6)]),
+     lining: "cobweb", density: 0.5, webs: 6, keepers: [("phase_spider", 3), ("phase_egg_sac", 2), ("cocoon", 6)]),
     (name: "large phase nest", depth: (180, 150000), bands: ["deep"], zones: ["none", "fungal", "crystal"], chance: 0.09, min_size: 130, max_size: 230, min_tall: 60, spread: true,
-     lining: "cobweb", density: 0.5, webs: 5, keepers: [("phase_spider", 2), ("phase_egg_sac", 1), ("cocoon", 4)]),
+     lining: "cobweb", density: 0.5, webs: 4, keepers: [("phase_spider", 2), ("phase_egg_sac", 1), ("cocoon", 4)]),
     (name: "phase nest", depth: (180, 150000), bands: ["deep"], zones: ["none", "fungal", "crystal"], chance: 0.09, max_size: 130,
      lining: "cobweb", density: 0.5, webs: 2, keepers: [("phase_spider", 1), ("phase_egg_sac", 1), ("cocoon", 3)]),
     // Bat colonies: the upper caves' commonest lair, asleep on the roof,

@@ -47,12 +47,13 @@ impl Plugin for MovesPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(MoveBook::load())
             .init_resource::<web::SilkCanvas>()
+            .init_resource::<web::WrapCanvas>()
             .add_message::<Began>()
             .add_systems(Update, reload)
             // (Its strands fly after the moves that shoot them, before the
             // bodies move: what's caught is tugged this tick.)
             .add_systems(FixedUpdate, web::fly.after(run).in_set(crate::creatures::brain::BrainSet))
-            .add_systems(Update, web::draw);
+            .add_systems(Update, (web::draw, web::draw_wrapped));
     }
 }
 
@@ -515,6 +516,11 @@ pub(crate) fn unwalled(sim: &SimWorld, a: Vec2, b: Vec2) -> bool {
 type Mover<'a> = (Entity, &'a mut Moves, &'a mut Kinematics, &'a mut Controls, Option<&'a mut Rear>, Option<&'a mut Animator>, Option<&'a crate::magic::field::Slowed>);
 type Prey<'a> = (Entity, &'a Kinematics, &'a Team);
 
+/// A strand that reels its catch in (not a wad flung).
+fn pulls(a: &Act) -> bool {
+    matches!(a, Act::Web(w) if w.wrap <= 0.0)
+}
+
 /// What a move goes for: where it is, how it's moving, its half size.
 #[derive(Clone, Copy)]
 struct Quarry {
@@ -542,6 +548,7 @@ pub fn start(
     mut movers: Query<Starter, (Without<crate::creatures::brain::Staged>, Without<crate::creatures::Disguised>, Without<Occupied>)>,
     prey: Query<Prey, Without<crate::creatures::brain::villager::Hiding>>,
     summoned: Query<&Summoned>,
+    wrapped: Query<&crate::creatures::body::webbed::Webbed>,
 ) {
     let now = time.elapsed_secs();
     for (e, mut moves, k, swinging, legs, alert, way, mind) in &mut movers {
@@ -570,12 +577,17 @@ pub fn start(
         // moves by them, not by its body's speed.)
         let went = (k.body.pos - k.prev_pos) * TICK_HZ as f32;
         let closing = k.body.vel.max(went).dot(to.normalize_or_zero()).max(0.0);
+        // (Wrapped up in web already, it's no more web they get: a blow.)
+        let held = wrapped.get(pe).is_ok_and(|w| w.held());
         let start = (0..moves.ids.len()).find(|&i| {
             let Some(m) = book.get(&moves.ids[i]) else { return false };
             // (A close one begun coming at it: as far further out as it
             // comes in the time before it reaches, so it lands as it gets
             // there, not after it's stopped there.)
             let before: f32 = m.phases.iter().take_while(|p| !p.acts.iter().any(Act::reaches)).map(|p| p.secs).sum();
+            if held && m.phases.iter().flat_map(|p| &p.acts).any(|a| matches!(a, Act::Web(_))) {
+                return false;
+            }
             if going_in && !m.close() || m.when.closing > 0.0 && (closing < m.when.closing || !straight_in) {
                 return false;
             }
@@ -677,7 +689,7 @@ pub fn run(
                 // them in: straight to the last phase. Its strand's let go
                 // either way: what it reeled in, it bites.)
                 let acts = &m.phases[d.phase].acts;
-                let missed = (d.held.is_none() && acts.iter().any(|a| matches!(a, Act::Grab(_)))) || (acts.iter().any(|a| matches!(a, Act::Web(_))) && d.cut != Some(true));
+                let missed = (d.held.is_none() && acts.iter().any(|a| matches!(a, Act::Grab(_)))) || (acts.iter().any(pulls) && d.cut != Some(true));
                 d.cut = None;
                 if let Some(mut s) = d.strand.take().and_then(|s| strands.get_mut(s).ok()) {
                     s.let_go();
@@ -725,11 +737,15 @@ pub fn run(
                 {
                     let s = web::shoot(w, e, &k, limbs.get(e).ok(), pk);
                     sounds.write(crate::sound::PlaySound::at("silk", s.root));
-                    d.strand = Some(commands.spawn(s).id());
+                    let id = commands.spawn(s).id();
+                    // (A wad's off on its own.)
+                    if pulls(act) {
+                        d.strand = Some(id);
+                    }
                 }
             }
         }
-        if stunned && d.held.is_none() && m.phases.get(d.phase).is_some_and(|p| p.acts.iter().any(|a| matches!(a, Act::Grab(_) | Act::Beam { .. } | Act::Web(_)))) {
+        if stunned && d.held.is_none() && m.phases.get(d.phase).is_some_and(|p| p.acts.iter().any(|a| matches!(a, Act::Grab(_) | Act::Beam { .. }) || pulls(a))) {
             // (Struck senseless mid-grab, mid-beam or mid-web: the move's
             // off.)
             done = true;
@@ -905,7 +921,7 @@ pub fn run(
                 // Its strand: reeled in, on to the bite; spent (missed,
                 // broken free of), or never shot (no one to shoot at), to
                 // the last phase. (Not out yet the tick it's shot.)
-                Act::Web(_) => match (d.strand, d.strand.and_then(|s| strands.get(s).ok()).map(|s| s.hold)) {
+                Act::Web(w) if w.wrap <= 0.0 => match (d.strand, d.strand.and_then(|s| strands.get(s).ok()).map(|s| s.hold)) {
                     (_, Some(web::Hold::Reeled(_))) => d.cut = Some(true),
                     (_, Some(web::Hold::Spent { .. })) | (None, _) => d.cut = Some(false),
                     _ => {}

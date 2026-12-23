@@ -74,7 +74,7 @@
         params: (aggro: 360, close: Crawl(pounce_range: 0, pounce_every: 1.5, keep: 26), wander: (speed: 0.4), senses: (dark: 1.0, smell: 160), tactics: (skirmish: Some((back: 80, wait: 1.3, together: 1, shared: true, stay: 0.5, guard: 60, rush: 1.35)))),
     ),
     // Its own moves (moves.ron), tried in this order.
-    moves: ["spider_charge", "spider_stamp", "spider_bite", "phase_net", "spider_web"],
+    moves: ["spider_charge", "spider_stamp", "spider_bite", "spider_wrap", "phase_net", "spider_web"],
     // It slips through the world (custom/phase.rs), biting as it comes out.
     custom: (name: "phase", params: (every: (3.5, 6.5), near: (24.0, 38.0), speed: 280, ambush: "spider_bite", dodge: 0.3, dazed: 1.4, color: (190, 140, 255))),
 )

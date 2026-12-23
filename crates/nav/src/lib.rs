@@ -65,6 +65,11 @@ pub trait NavWorld: Grid {
         false
     }
 
+    /// Web at this cell, for what's at home on it to climb.
+    fn webbed(&self, _x: i32, _y: i32) -> bool {
+        false
+    }
+
     /// A solid cell's hardness and whether nothing eats it (acid), for a
     /// digger; None: open (air, liquid, a plant: nothing to dig).
     fn solid_cell(&self, x: i32, y: i32) -> Option<(u8, bool)> {

@@ -2790,6 +2790,46 @@ fn part_of_a_block_fills_from_the_bottom_and_the_next_fills_the_rest() {
     assert!(laid < (BLOCK * BLOCK) as u32 && laid >= (BLOCK * BLOCK) as u32 - 8, "whole but for its rounded corners: {laid}");
 }
 
+/// A slung web's silk: a thread from rock to rock stays, whichever way it
+/// runs; cut, it runs back both ways to what else holds it; lit, it burns
+/// from end to end.
+#[test]
+fn a_thread_of_silk_holds_till_its_cut_and_burns_like_a_fuse() {
+    let mut w = boxed_world(2, 2, 29);
+    fill(&mut w, "stone", 10, 14, 40, 90);
+    fill(&mut w, "stone", 90, 94, 40, 90);
+    let silk = w.materials().expect_id("web_silk");
+    let line = |w: &mut World, y0: i32, y1: i32| {
+        for x in 14..90 {
+            let y = y0 + (y1 - y0) * (x - 14) / 75;
+            w.set(CellPos::new(x, y), Cell::new(silk, 100));
+        }
+    };
+    let left = |w: &World| (14..90).flat_map(|x| (30..95).map(move |y| (x, y))).filter(|&(x, y)| w.get(CellPos::new(x, y)).is_some_and(|c| c.material == silk)).count();
+    // Level, and slanting; a cross thread joins them.
+    line(&mut w, 60, 60);
+    line(&mut w, 50, 80);
+    for _ in 0..200 {
+        w.step();
+    }
+    let whole = left(&w);
+    assert!(whole >= 145, "both hold: {whole}");
+    // One cut: it runs back from the cut to where the other crosses it.
+    w.cut_plant(CellPos::new(70, 60), [0.0; 2], 2);
+    for _ in 0..200 {
+        w.step();
+    }
+    let after = left(&w);
+    assert!(after < whole - 40 && after >= 76, "the cut one's end is gone, the other's whole: {after} of {whole}");
+    // Lit at one end, it's all gone.
+    fill(&mut w, "fire", 16, 20, 50, 54);
+    for _ in 0..1200 {
+        w.step();
+    }
+    // (A cell flat against the rock may stay.)
+    assert!(left(&w) <= 3, "burnt from end to end: {} left", left(&w));
+}
+
 #[test]
 fn cobwebs_hang_from_a_ceiling_and_nothing_else() {
     let mut w = boxed_world(2, 2, 29);

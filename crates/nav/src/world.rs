@@ -237,6 +237,11 @@ impl NavWorld for WorldGrid<'_> {
     fn backed(&self, x: i32, y: i32) -> bool {
         self.0.get_bg(CellPos::new(x, y)).is_some_and(|c| self.0.materials().phys(c.material).kind != Kind::Empty)
     }
+
+    #[inline]
+    fn webbed(&self, x: i32, y: i32) -> bool {
+        self.0.get(CellPos::new(x, y)).is_some_and(|c| !c.is_air() && self.0.materials().phys(c.material).strung)
+    }
 }
 
 #[cfg(test)]

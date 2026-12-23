@@ -1146,6 +1146,9 @@ fn spring(h: &mut Hood, x: i32, y: i32, liquid: MaterialId, rate: u8) {
     h.wake(x, y);
 }
 
+/// A web's silk beside flames catches with this chance a tick (of 256).
+const FUSE: u8 = 70;
+
 fn plant(h: &mut Hood, x: i32, y: i32) {
     // Held from below by ground or a plant standing on it; a hanging plant
     // also from above, by ground or the hanging plant it hangs from. (So a
@@ -1153,6 +1156,35 @@ fn plant(h: &mut Hood, x: i32, y: i32) {
     // the air comes apart.)
     let hangs = |c: Cell| h.mats.phys(c.material).hangs;
     let ground = |c: Cell| !c.is_air() && matches!(h.mats.phys(c.material).kind, Kind::Static | Kind::Powder);
+    // Strung: pulled from two sides at least (two that aren't beside each
+    // other), or in the thick of it.
+    let strung = |c: Cell| !c.is_air() && h.mats.phys(c.material).strung;
+    if h.get(x, y).is_some_and(strung) {
+        const ROUND: [(i32, i32); 8] = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)];
+        // (Afire, it hangs till it's burnt; beside flames, it goes up: a
+        // fuse, faster along it than it runs back.)
+        let lit = |c: Cell| !c.is_air() && (c.flags & flags::BURNING != 0 || h.mats.phys(c.material).kind == Kind::Fire);
+        if h.get(x, y).is_some_and(lit) {
+            return;
+        }
+        if ROUND.iter().any(|(dx, dy)| h.get(x + dx, y + dy).is_some_and(lit)) {
+            if h.rng.chance(FUSE) {
+                let p = h.get(x, y).map(|c| *h.mats.phys(c.material));
+                if let Some(p) = p {
+                    ignite(h, x, y, &p);
+                }
+            } else {
+                h.wake(x, y);
+            }
+            return;
+        }
+        let held = ROUND.map(|(dx, dy)| h.get(x + dx, y + dy).is_none_or(|c| ground(c) || strung(c)));
+        let apart = (0..8).any(|i| held[i] && (i + 1..8).any(|j| held[j] && ((ROUND[i].0 - ROUND[j].0).abs() > 1 || (ROUND[i].1 - ROUND[j].1).abs() > 1)));
+        if !apart {
+            h.set(x, y, Cell::AIR);
+        }
+        return;
+    }
     let plant = |c: Cell| !c.is_air() && h.mats.phys(c.material).kind == Kind::Plant;
     let this_hangs = h.get(x, y).is_some_and(hangs);
     let below = h.get(x, y - 1).is_none_or(|b| ground(b) || (plant(b) && !hangs(b)));

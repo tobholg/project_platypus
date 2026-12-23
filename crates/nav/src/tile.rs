@@ -41,7 +41,8 @@ pub fn node_feet(n: NodePos) -> Vec2 {
 /// floor's height in it (cells up from its bottom; -1: nothing to stand
 /// on), and bits per row: fits (the body free with its feet at the node's
 /// bottom), wet (its middle in liquid), hold (a climber can hold on there),
-/// wall (a wall climber can: a wall beside it, or the ground).
+/// wall (a wall climber can: a wall beside it, or the ground), web (it's in
+/// a slung web: what's at home on one can hold on there).
 #[derive(Clone)]
 pub struct Tile {
     /// Each of its cells' clearance: open cells upward, up to the body's
@@ -52,6 +53,7 @@ pub struct Tile {
     wet: [u16; TILE as usize],
     hold: [u16; TILE as usize],
     wall: [u16; TILE as usize],
+    web: [u16; TILE as usize],
     /// Where a body there touches what hurts (`crate::harm`'s bits, a node
     /// each), if there's any of it here.
     harm: Option<Box<[u8; (TILE * TILE) as usize]>>,
@@ -80,12 +82,23 @@ impl Tile {
         let mut column = vec![Occupancy::Empty; rows];
         let mut hurts: Vec<u8> = Vec::new();
         let mut harms = vec![0u8; rows];
+        // Web, by every fourth column (a thread across it is met there): its
+        // rows, a column after another.
+        let mut webbed: Vec<bool> = Vec::new();
         for c in 0..cols {
             let x = cx0 + c as i32;
             world.column(x, ry0, &mut column);
             if world.harms(x, ry0, &mut harms) {
                 hurts.resize(cols * rows, 0);
                 hurts[c * rows..(c + 1) * rows].copy_from_slice(&harms);
+            }
+            if x.rem_euclid(NODE) == 1 {
+                for r in 0..rows {
+                    if column[r] == Occupancy::Empty && world.webbed(x, ry0 + r as i32) {
+                        webbed.resize(cols * rows, false);
+                        webbed[c * rows + r] = true;
+                    }
+                }
             }
             let mut above = cap;
             for r in (0..rows).rev() {
@@ -106,7 +119,7 @@ impl Tile {
                 open[(y * TILE_CELLS + x) as usize] = up[at(x0 + x, y0 + y)];
             }
         }
-        let mut t = Tile { open, floor: [-1; (TILE * TILE) as usize], fits: [0; TILE as usize], wet: [0; TILE as usize], hold: [0; TILE as usize], wall: [0; TILE as usize], harm: (!hurts.is_empty()).then(|| Box::new([0; (TILE * TILE) as usize])) };
+        let mut t = Tile { open, floor: [-1; (TILE * TILE) as usize], fits: [0; TILE as usize], wet: [0; TILE as usize], hold: [0; TILE as usize], wall: [0; TILE as usize], web: [0; TILE as usize], harm: (!hurts.is_empty()).then(|| Box::new([0; (TILE * TILE) as usize])) };
         for ny in 0..TILE {
             for nx in 0..TILE {
                 let xc = x0 + nx * NODE + NODE / 2;
@@ -140,6 +153,9 @@ impl Tile {
                 let roof = (0..NODE).any(|d| (xc - half..xc + half).any(|x| solid[at(x, yb + h + d)]));
                 if walled || roof || stood_on(xc, yb) || world.backed(xc, yb + h / 2) {
                     t.hold[ny as usize] |= bit;
+                }
+                if !webbed.is_empty() && (xc - half..xc + half).filter(|x| x.rem_euclid(NODE) == 1).any(|x| (yb..yb + h).any(|y| webbed[at(x, y)])) {
+                    t.web[ny as usize] |= bit;
                 }
                 if walled || stood_on(xc, yb) {
                     t.wall[ny as usize] |= bit;
@@ -357,9 +373,9 @@ impl<W: NavWorld> View<'_, W> {
 
     /// Whether a body that moves as `p` holds on at a node: a climber
     /// anywhere it can (`hold`), a wall climber only by a wall or the
-    /// ground (`wall`).
+    /// ground (`wall`), one at home on webs by one of those too.
     pub fn holds(&mut self, p: &crate::Profile, n: NodePos) -> bool {
-        p.climb && if p.walls { self.with(n, |t, l| Tile::bit(&t.wall, l)) } else { self.hold(n) }
+        p.climb && if p.walls { self.with(n, |t, l| Tile::bit(&t.wall, l)) } else { self.hold(n) || p.webs && self.with(n, |t, l| Tile::bit(&t.web, l)) }
     }
 
     /// A solid cell's hardness and whether acid can't eat it (a digger's

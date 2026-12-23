@@ -111,6 +111,8 @@ pub fn parse(text: &str) -> Result<Vec<LairDef>, String> {
 pub struct Lair {
     pub name: String,
     pub lining: MaterialId,
+    /// What its slung webs are of.
+    pub silk: MaterialId,
     pub density: f32,
     pub litter: Option<(MaterialId, f32)>,
     pub keepers: Vec<&'static str>,
@@ -136,42 +138,168 @@ impl Thread {
     }
 }
 
-/// The webs slung in a chamber: each across a corner of its upper half,
-/// three threads one inside the other (the outermost a cable) and rungs
-/// between them; where there's no wall up there in reach (a chasm that
-/// opens into a greater one), low, across its floor's dips. `wall` finds the rock that way from its middle (an angle),
-/// if there's any near enough.
-pub fn webs(seed: u64, chamber: usize, many: u32, wall: impl Fn(f32) -> Option<(f32, f32)>) -> Vec<Thread> {
-    let roll = |w: u32, salt: u64| (hash(&[seed, 0x3EB5, chamber as u64, w as u64, salt]) % 10_000) as f32 / 10_000.0;
-    let mut out = Vec::new();
-    for w in 0..many {
-        // (Round from one side to the other, evenly, a little off.)
-        let mid = std::f32::consts::PI * ((w as f32 + 0.25 + 0.5 * roll(w, 0)) / many as f32);
-        let half = 0.32 + 0.3 * roll(w, 1);
-        let rows = |mid: f32, sags: f32| -> Vec<Thread> {
-            (0..3)
-                .filter_map(|k| {
-                    let h = half * (1.0 - 0.26 * k as f32);
-                    let (a, b) = (wall(mid - h)?, wall(mid + h)?);
-                    let long = (a.0 - b.0).hypot(a.1 - b.1);
-                    Some(Thread { a, b, sag: long * (0.12 - 0.03 * k as f32) * sags, thick: if k == 0 { 2 } else { 1 } })
-                })
-                .collect()
-        };
-        // (A chasm open overhead: low instead, across the dips of its floor.)
-        let mut hung = rows(mid, 1.0);
-        if hung.len() < 2 {
-            hung = rows(-mid, 0.3);
+/// A spire of rock standing in a den in the open, for its webs to hang
+/// from: its foot, how tall, how far its tip leans, how wide its foot is
+/// (cells); ledges up it, one side then the other.
+#[derive(Clone, Copy, Debug)]
+pub struct Spire {
+    pub foot: (f32, f32),
+    pub tall: f32,
+    pub lean: f32,
+    pub wide: f32,
+    pub seed: u64,
+}
+
+impl Spire {
+    /// Whether it's rock there.
+    pub fn at(&self, x: i32, y: i32) -> bool {
+        let up = y as f32 - self.foot.1;
+        if !(-30.0..self.tall).contains(&up) {
+            return false;
         }
-        for r in hung.windows(2) {
-            for n in 1..7u64 {
-                let t = (n as f32 + 0.5 * (roll(w, 10 + n) - 0.5)) / 7.0;
-                out.push(Thread { a: r[0].at(t), b: r[1].at(t), sag: 1.0, thick: 1 });
-            }
+        let u = (up / self.tall).max(0.0);
+        let rough = |k: i32, side: u64| (hash(&[self.seed, side, k as u64]) % 100) as f32 / 100.0;
+        let off = x as f32 + 0.5 - (self.foot.0 + self.lean * u * u);
+        let side = (off > 0.0) as u64;
+        // (Its edge: rough, eased from one bump to the next.)
+        let (k, f) = (y.div_euclid(7), y.rem_euclid(7) as f32 / 7.0);
+        let bump = rough(k, side) * (1.0 - f) + rough(k + 1, side) * f;
+        let mut half = self.wide * (1.0 - u).powf(0.75) + 2.2 + bump * 4.0;
+        // A ledge: flat on top, tapering in under it.
+        let (n, down) = ((up / 38.0).ceil(), (up / 38.0).ceil() * 38.0 - up);
+        if up > 20.0 && n * 38.0 < self.tall - 18.0 && (n as i32 % 2 == 1) == (side == 1) && down < 9.0 {
+            half += 15.0 - down * 1.5;
         }
-        out.extend(hung);
+        off.abs() < half
     }
-    out
+}
+
+/// How far a web's threads reach for rock from its middle, and how big its
+/// wheel is at most (cells); how far off each other two webs' middles are.
+const REACH: f32 = 190.0;
+const WHEEL: f32 = 92.0;
+const APART: f32 = 105.0;
+
+/// The webs slung in a chamber (`(x, y, rx, ry)`), as orb weavers do it:
+/// from a middle out in the open, threads to the rock round it, wherever
+/// there's any in reach; a frame between those; spokes to the frame; and a
+/// spiral on the spokes, wider spaced further out, torn here and there.
+/// Only where the rock's on enough sides to hold one taut: a corner, a
+/// cleft, under a roof, across a dip or from ledge to wall. `solid` is the
+/// world as it's made. The threads, and how many webs they are.
+pub fn orbs(seed: u64, chamber: usize, many: u32, (cx, cy, rx, ry): (f32, f32, f32, f32), solid: impl Fn(i32, i32) -> bool) -> (Vec<Thread>, u32) {
+    use std::f32::consts::{PI, TAU};
+    let roll = |w: u32, salt: u64| (hash(&[seed, 0x3EB5, chamber as u64, w as u64, salt]) % 10_000) as f32 / 10_000.0;
+    const RAYS: usize = 14;
+    // Middles tried, all round the chamber: each with the rock round it
+    // (the way, how far).
+    let mut found: Vec<(f32, (f32, f32), Vec<(f32, f32)>)> = Vec::new();
+    for w in 0..many * 6 {
+        let (a, r) = (TAU * (w as f32 * 0.618 + 0.3 * roll(w, 0)), 0.45 + 0.65 * roll(w, 1));
+        let (x, y) = (cx + a.cos() * rx * r, cy + a.sin() * ry * r);
+        let rock = |a: f32, d: f32| solid((x + a.cos() * d).floor() as i32, (y + a.sin() * d).floor() as i32);
+        if rock(0.0, 0.0) || rock(0.0, 14.0) || rock(PI, 14.0) || rock(PI * 0.5, 14.0) || rock(-PI * 0.5, 14.0) {
+            continue;
+        }
+        let turn = roll(w, 2) * TAU / RAYS as f32;
+        let held: Vec<(f32, f32)> = (0..RAYS)
+            .filter_map(|k| {
+                let a = turn + (k as f32 + 0.5 * (roll(w, 20 + k as u64) - 0.5)) * TAU / RAYS as f32;
+                let mut d = (3..).map(|n| n as f32 * 7.0).take_while(|d| *d < REACH).find(|d| rock(a, *d))?;
+                while d > 8.0 && rock(a, d - 1.0) {
+                    d -= 1.0;
+                }
+                Some((a, d + 1.0))
+            })
+            .collect();
+        if held.len() < 4 {
+            continue;
+        }
+        // (Its middle within them, or it'd be pulled off.)
+        let gap = (0..held.len()).map(|k| (held[(k + 1) % held.len()].0 - held[k].0).rem_euclid(TAU)).fold(0.0, f32::max);
+        let near = held.iter().map(|h| h.1).fold(f32::MAX, f32::min);
+        if gap > PI * 0.92 || near < 20.0 {
+            continue;
+        }
+        let mean = held.iter().map(|h| h.1).sum::<f32>() / held.len() as f32;
+        // (Big ones, well held, first.)
+        found.push((mean.min(120.0) + 6.0 * held.len() as f32 - 12.0 * gap, (x, y), held));
+    }
+    found.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut out = Vec::new();
+    let mut hung: Vec<(f32, f32)> = Vec::new();
+    for (n, (_, mid, held)) in found.into_iter().enumerate() {
+        if hung.len() >= many as usize {
+            break;
+        }
+        if hung.iter().any(|m| (m.0 - mid.0).hypot(m.1 - mid.1) < APART) {
+            continue;
+        }
+        hung.push(mid);
+        orb(mid, &held, &|salt| roll(n as u32, 1000 + salt), &mut out);
+    }
+    (out, hung.len() as u32)
+}
+
+/// One web, from its middle, held by those (the way, how far), in order
+/// round it.
+fn orb(mid: (f32, f32), held: &[(f32, f32)], roll: &dyn Fn(u64) -> f32, out: &mut Vec<Thread>) {
+    use std::f32::consts::TAU;
+    let at = |a: f32, d: f32| (mid.0 + a.cos() * d, mid.1 + a.sin() * d);
+    // The frame: a point on each holding thread, a line from each to the
+    // next.
+    let mean = held.iter().map(|h| h.1).sum::<f32>() / held.len() as f32;
+    let frame: Vec<(f32, f32)> = held.iter().map(|&(a, d)| (a, (d * 0.86).min(mean * 1.15).min(WHEEL))).collect();
+    let n = frame.len();
+    for (&(a, d), &(_, f)) in held.iter().zip(&frame) {
+        // (Its own spoke, on to the rock: a cable past the frame.)
+        out.push(Thread { a: mid, b: at(a, f), sag: 0.0, thick: 1 });
+        out.push(Thread { a: at(a, f), b: at(a, d), sag: (d - f) * 0.03, thick: 2 });
+    }
+    // How far out the frame is that way.
+    let edge = |a: f32| -> f32 {
+        let k = (0..n).find(|&k| (a - frame[k].0).rem_euclid(TAU) <= (frame[(k + 1) % n].0 - frame[k].0).rem_euclid(TAU)).unwrap_or(0);
+        let ((a0, d0), (a1, d1)) = (frame[k], frame[(k + 1) % n]);
+        let (wide, on) = ((a1 - a0).rem_euclid(TAU), (a - a0).rem_euclid(TAU));
+        // (Where the line from one to the other crosses it.)
+        d0 * d1 * wide.sin() / (d0 * on.sin() + d1 * (wide - on).sin()).max(0.01)
+    };
+    let mut spokes: Vec<(f32, f32)> = Vec::new();
+    for k in 0..n {
+        let ((a0, d0), (a1, _)) = (frame[k], frame[(k + 1) % n]);
+        let wide = (a1 - a0).rem_euclid(TAU);
+        out.push(Thread { a: at(a0, d0), b: at(a1, frame[(k + 1) % n].1), sag: 0.0, thick: 2 });
+        spokes.push((a0, d0));
+        let more = (wide / 0.33).round().max(1.0) as i32;
+        for s in 1..more {
+            let a = a0 + wide * (s as f32 + 0.3 * (roll(100 + (k * 16) as u64 + s as u64) - 0.5)) / more as f32;
+            let d = edge(a);
+            out.push(Thread { a: mid, b: at(a, d), sag: 0.0, thick: 1 });
+            spokes.push((a, d));
+        }
+    }
+    // The spiral: from spoke to spoke, a little further out each time
+    // round. A wedge of it torn out, and a strand here and there.
+    let torn = (roll(1) * TAU, 0.25 + 0.4 * roll(2));
+    let mut salt = 5_000;
+    for k in 0..spokes.len() {
+        let ((a0, d0), (a1, d1)) = (spokes[k], spokes[(k + 1) % spokes.len()]);
+        let (from, to) = (k as f32 / spokes.len() as f32, (k + 1) as f32 / spokes.len() as f32);
+        let wide = (a1 - a0).rem_euclid(TAU);
+        if wide > 1.2 {
+            continue;
+        }
+        let (mut r, mut gap) = (7.0, 5.5);
+        while r + gap < d0.min(d1) {
+            salt += 1;
+            let holed = (a0 - torn.0).rem_euclid(TAU) < torn.1 && r > 24.0;
+            if !holed && roll(salt) > 0.06 {
+                out.push(Thread { a: at(a0, r + gap * from), b: at(a1, r + gap * to), sag: 0.0, thick: 1 });
+            }
+            r += gap;
+            gap = (gap * 1.07).min(10.0);
+        }
+    }
 }
 
 /// Which chamber each lair takes: `(chamber, lair)`, from the seed. The
@@ -243,6 +371,7 @@ pub fn ready(defs: &[LairDef], mats: &MaterialTable) -> Vec<Lair> {
         .map(|d| Lair {
             name: d.name.clone(),
             lining: mats.id(&d.lining).unwrap_or_else(|| mats.expect_id("cobweb")),
+            silk: mats.expect_id("web_silk"),
             density: d.density,
             litter: d.litter.as_deref().and_then(|m| mats.id(m)).map(|m| (m, d.litter_density)),
             chest: d.chest,

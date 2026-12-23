@@ -1094,7 +1094,7 @@ fn foothold(sim: &SimWorld, hip: Vec2, way: f32, reach: f32, back: bool) -> Opti
     // On the wall behind: anywhere along its way on that wall (rock in
     // reach still first).
     let behind = hip + Vec2::from_angle(way) * reach * 0.7;
-    let back = (back && crate::creatures::backed(&sim.world, behind) && !solid(sim, behind)).then_some(behind);
+    let back = if back && !solid(sim, behind) { crate::creatures::gripped(&sim.world, behind) } else { None };
     let mut best: Option<(f32, Vec2)> = None;
     for sweep in [0.0f32, 15.0, -15.0, 30.0, -30.0, 45.0, -45.0, 60.0, -60.0, 75.0, -75.0, 90.0, -90.0] {
         let d = Vec2::from_angle(way + sweep.to_radians());

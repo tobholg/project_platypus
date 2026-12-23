@@ -271,7 +271,9 @@
 //!   slips the strand (`dash`: through it as it comes, `jump`: over it as
 //!   it's shot, `run`: away from the tell on) or breaks free of it caught
 //!   (`breakdash`, `strike`: a longsword at the spider; `wall`: stone put
-//!   up between them cuts it);
+//!   up between them cuts it), or fights its way out of a wad of it
+//!   (`tear`), or shoots at it as it's caught (`shoot`: the blaze staff);
+//!   `PLATYPUS_KIND`: another (`phase_spider`);
 //!   `PLATYPUS_SPIDER_SHOTS=dir`: pictures of each web's tell, its flight,
 //!   the player reeled in, the bite, a miss
 //! - `hold`       (`PLATYPUS_WORLD=arena PLATYPUS_ARENA=flat`) the player stands
@@ -463,7 +465,7 @@ impl Plugin for ScenarioPlugin {
             .add_systems(PreUpdate, necro_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(PreUpdate, strikes_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(Update, pierced_script)
-            .add_systems(Update, (watcher_script, gnasher_script, bats_script, headshot_script, keepsake_script, rats_script, worldmap_script, ropehook_script, loadouts_script, jumps_script, stormboots_script, layers_script, crimson_script, lineup_script, sprint_script, phase_script, build_script))
+            .add_systems(Update, (silk_script, watcher_script, gnasher_script, bats_script, headshot_script, keepsake_script, rats_script, worldmap_script, ropehook_script, loadouts_script, jumps_script, stormboots_script, layers_script, crimson_script, lineup_script, sprint_script, phase_script, build_script))
             .add_systems(PreUpdate, templar_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(Update, backwall_script)
             .add_systems(Update, (overhang_script, shots_script, parts_script, safari_script, reach_script))
@@ -3366,6 +3368,100 @@ fn nest_script(
         }
         info!("nest: about the player: {n:?}");
         state.0 = 2;
+    }
+}
+
+/// `silk` (`PLATYPUS_WORLD=arena PLATYPUS_ARENA=flat`): two pillars and a
+/// roof with nothing behind, webs slung between them as worldgen slings a
+/// den's, a spider (`PLATYPUS_KIND`) on the floor and the player on a ledge
+/// up across from it. Logs how much web there is as it's laid and as it's
+/// gone on, how much of the time the spider's on it, how far it swings.
+/// `PLATYPUS_SILK=`: `cut`: a thread's cut every half second from 2 s;
+/// `wade`: the player walks through one; `burn`: fire put to it at 2 s.
+#[allow(clippy::type_complexity)]
+fn silk_script(
+    mut commands: Commands,
+    s: Res<Scenario>,
+    mut sim: ResMut<SimWorld>,
+    ripples: Res<crate::webs::WebRipples>,
+    mut player: Query<(&mut Kinematics, &mut crate::creatures::Health), With<LocalPlayer>>,
+    foes: Query<(&crate::creatures::Creature, &Kinematics), Without<LocalPlayer>>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut state: Local<(u8, f32, u32, u32, f32, f32)>,
+) {
+    if s.name != "silk" {
+        return;
+    }
+    let Ok((mut k, mut h)) = player.single_mut() else { return };
+    h.hp = h.max;
+    let (t, fl) = (s.elapsed, platypus_worldgen::arena::FLOOR);
+    let mode = std::env::var("PLATYPUS_SILK").unwrap_or_default();
+    let kind = std::env::var("PLATYPUS_KIND").unwrap_or_else(|_| "spider".into());
+    let silk = sim.materials().expect_id("web_silk");
+    let count = |w: &platypus_sim::World| (780..1160).flat_map(|x| (0..260).map(move |y| (x, y))).filter(|&(x, y)| w.get(CellPos::new(x, fl + y)).is_some_and(|c| c.material == silk)).count();
+    if state.0 == 0 && t > 0.3 {
+        let m = sim.materials().expect_id("stone");
+        let mut rock = |x0: i32, x1: i32, y0: i32, y1: i32| {
+            for (x, y) in (x0..x1).flat_map(|x| (y0..y1).map(move |y| (x, y))) {
+                sim.world.set(CellPos::new(x, fl + y), platypus_sim::Cell::new(m, ((x * 7 + y * 13) % 200) as u8));
+            }
+        };
+        rock(780, 810, 0, 260);
+        rock(1130, 1160, 0, 260);
+        rock(780, 1160, 230, 260);
+        if mode != "wade" {
+            rock(1085, 1130, 110, 122);
+        }
+        let (threads, _) = platypus_worldgen::lairs::orbs(3, 1, 2, (970.0, fl as f32 + 115.0, 160.0, 115.0), |x, y| sim.world.is_solid(CellPos::new(x, y)));
+        for th in &threads {
+            let n = ((th.a.0 - th.b.0).hypot(th.a.1 - th.b.1) * 1.6).ceil().max(1.0) as i32;
+            for i in 0..=n {
+                let (x, y) = th.at(i as f32 / n as f32);
+                for d in 0..th.thick {
+                    let p = CellPos::new(x.floor() as i32, y.floor() as i32 + d);
+                    if sim.world.get(p).is_some_and(|c| c.is_air()) {
+                        sim.world.set(p, platypus_sim::Cell::new(silk, ((p.x * 31 + p.y * 17) & 255) as u8));
+                    }
+                }
+            }
+        }
+        let at = if mode == "wade" { Vec2::new(840.0, fl as f32 + 16.0) } else { Vec2::new(1110.0, fl as f32 + 138.0) };
+        (k.body.pos, k.prev_pos, k.body.vel) = (at, at, Vec2::ZERO);
+        if mode != "wade" && mode != "burn" && mode != "cut" {
+            crate::creatures::def::spawn_creature(&mut commands, &kind, Vec2::new(840.0, fl as f32 + 2.0), |_| {});
+        }
+        info!("silk: {} threads, {} cells of web", threads.len(), count(&sim.world));
+        state.0 = 1;
+        return;
+    }
+    if state.0 == 0 {
+        return;
+    }
+    if mode == "wade" {
+        if t > 1.5 { keys.press(KeyCode::KeyD) } else { keys.release(KeyCode::KeyD) }
+    }
+    if mode == "cut" && t > 2.0 && t > state.4 {
+        state.4 = t + 0.5;
+        let hit = (0..300).map(|d| CellPos::new(830 + d, fl + 60 + (t * 37.0) as i32 % 120)).find(|p| sim.world.get(*p).is_some_and(|c| c.material == silk));
+        if let Some(p) = hit {
+            sim.world.cut_plant(p, [0.5, 0.0], 2);
+        }
+    }
+    if mode == "burn" && state.4 == 0.0 && t > 2.0 {
+        state.4 = 1.0;
+        let fire = sim.materials().expect_id("fire");
+        sim.queue(WorldEdit::Paint { center: CellPos::new(970, fl + 115), radius: 6, material: fire, overwrite: true });
+    }
+    if let Some((_, f)) = foes.iter().find(|(c, _)| c.kind == kind) {
+        state.2 += 1;
+        state.3 += (f.loco.clinging() == Some(Vec2::ZERO)) as u32;
+        state.5 = state.5.max(f.body.pos.y - fl as f32);
+    }
+    if t >= state.1 + 1.0 {
+        state.1 = t.floor();
+        let (n, far) = ripples.swing();
+        let at = foes.iter().find(|(c, _)| c.kind == kind).map(|(_, f)| (f.body.pos.x as i32, f.body.pos.y as i32 - fl));
+        info!("silk: t {t:.0} {} cells of web; the player at ({:.0}, {:.0} up); the spider at {at:?}, on the web {:.0} % of it, {:.0} up at most; {n} nodes swinging, {far:.1} cells at most", count(&sim.world), k.body.pos.x, k.body.pos.y - fl as f32, 100.0 * state.3 as f32 / state.2.max(1) as f32, state.5);
     }
 }
 
@@ -7555,6 +7651,8 @@ struct WebWatch {
     pictures: std::collections::HashSet<(&'static str, u32)>,
     tally: [u32; 5],
     summed: bool,
+    /// Wrapped up since (s).
+    wrapped: Option<f32>,
 }
 
 /// A spider's attacks against a player standing still.
@@ -7568,7 +7666,7 @@ fn spider_script(
     book: Res<crate::creatures::moves::MoveBook>,
     mut hits: MessageReader<crate::combat::Hit>,
     mut state: Local<(u8, f32, Option<String>)>,
-    (mut web, strands, offscreen): (Local<WebWatch>, Query<&crate::creatures::moves::web::Strand>, Option<Res<crate::camera::Offscreen>>),
+    (mut web, strands, offscreen, webbed): (Local<WebWatch>, Query<&crate::creatures::moves::web::Strand>, Option<Res<crate::camera::Offscreen>>, Query<&crate::creatures::body::webbed::Webbed, With<LocalPlayer>>),
     (mut keys, mut mouse, mut cursor): (ResMut<ButtonInput<KeyCode>>, ResMut<ButtonInput<MouseButton>>, ResMut<CursorOverride>),
     // (The nearest spider's facing last frame, and its turns: logged a
     // second at a time, to see it doesn't flip round and round.)
@@ -7577,7 +7675,8 @@ fn spider_script(
     if s.name != "spider" {
         return;
     }
-    if let Some((_, .., e)) = spiders.iter().filter(|x| x.3.kind == "spider").min_by(|x, y| x.0.body.pos.distance_squared(player.single().map_or(Vec2::ZERO, |p| p.1.body.pos)).total_cmp(&y.0.body.pos.distance_squared(player.single().map_or(Vec2::ZERO, |p| p.1.body.pos))))
+    let kind = std::env::var("PLATYPUS_KIND").unwrap_or_else(|_| "spider".into());
+    if let Some((_, .., e)) = spiders.iter().filter(|x| x.3.kind == kind).min_by(|x, y| x.0.body.pos.distance_squared(player.single().map_or(Vec2::ZERO, |p| p.1.body.pos)).total_cmp(&y.0.body.pos.distance_squared(player.single().map_or(Vec2::ZERO, |p| p.1.body.pos))))
         && let Ok(l) = rigs.get(e)
     {
         if turns.0 != 0.0 && l.facing() != turns.0 {
@@ -7635,7 +7734,7 @@ fn spider_script(
             }
             // (Facing the player: facing away, it sees a share as far, and
             // whether it ever turned round was up to its wander.)
-            crate::creatures::def::spawn_creature(&mut commands, "spider", Vec2::new(1020.0, floor), |e| {
+            crate::creatures::def::spawn_creature(&mut commands, &kind, Vec2::new(1020.0, floor), |e| {
                 if let Some(mut kk) = e.get_mut::<Kinematics>() {
                     kk.loco.facing = -1.0;
                 }
@@ -7648,7 +7747,7 @@ fn spider_script(
             k.body.pos = Vec2::new(px, py + k.body.half.y + 0.5);
             k.prev_pos = k.body.pos;
             let feet = Vec2::new(sx, sy + 1.0);
-            crate::creatures::def::spawn_creature(&mut commands, "spider", feet, |e| {
+            crate::creatures::def::spawn_creature(&mut commands, &kind, feet, |e| {
                 if let Some(mut kk) = e.get_mut::<Kinematics>() {
                     kk.loco.facing = -1.0;
                 }
@@ -7662,7 +7761,7 @@ fn spider_script(
         }
     }
     // (The one nearest the player: the world has spiders of its own.)
-    let nearest = spiders.iter().filter(|x| x.3.kind == "spider").min_by(|x, y| x.0.body.pos.distance(k.body.pos).total_cmp(&y.0.body.pos.distance(k.body.pos)));
+    let nearest = spiders.iter().filter(|x| x.3.kind == kind).min_by(|x, y| x.0.body.pos.distance(k.body.pos).total_cmp(&y.0.body.pos.distance(k.body.pos)));
     if let Some((sk, a, _, _, _)) = nearest {
         let now = a.doing(&book).map(|d| d.0.to_string());
         if now != state.2 {
@@ -7677,14 +7776,9 @@ fn spider_script(
     let dodge = std::env::var("PLATYPUS_SPIDER_DODGE").unwrap_or_default();
     let mut want = std::collections::HashSet::new();
     let mut swing = None;
-    // (`strike`: the longsword in hand, hotbar 2's slot 9.)
-    if dodge == "strike" {
-        if (0.3..0.4).contains(&t) {
-            want.insert(KeyCode::KeyX);
-        }
-        if (0.5..0.6).contains(&t) {
-            want.insert(KeyCode::Digit9);
-        }
+    // (`strike`, `tear`: the longsword in hand, the hotbar's second.)
+    if matches!(dodge.as_str(), "strike" | "tear" | "shoot") && (0.3..0.4).contains(&t) {
+        want.insert(if dodge == "shoot" { KeyCode::Digit4 } else { KeyCode::Digit2 });
     }
     let mut picture = None;
     if let Some((sk, a, _, _, se)) = nearest {
@@ -7787,6 +7881,7 @@ fn spider_script(
             ("jump", Some("out")) if fresh(&web, web.shot) => web.dodge = (t + 0.3, web.shot),
             ("run", _) if web.phase.as_deref() == Some("hold") && fresh(&web, web.tell) => web.dodge = (t + 1.2, web.tell),
             ("breakdash", Some("caught")) if t - web.caught > 0.15 && fresh(&web, web.caught) => web.dodge = (t + 0.1, web.caught),
+            ("shoot", Some("out" | "caught")) => swing = Some(sk.body.pos),
             ("strike", Some("caught")) => swing = Some(sk.body.pos),
             _ => {}
         }
@@ -7832,7 +7927,7 @@ fn spider_script(
         commands.spawn(image).observe(save_to_disk(format!("{dir}/web{nth}_{what}.png")));
     }
     if !dodge.is_empty() {
-        for key in [KeyCode::KeyX, KeyCode::Digit9, KeyCode::KeyA, KeyCode::KeyD, KeyCode::Space, KeyCode::ShiftLeft] {
+        for key in [KeyCode::Digit2, KeyCode::Digit4, KeyCode::KeyA, KeyCode::KeyD, KeyCode::Space, KeyCode::ShiftLeft] {
             match (want.contains(&key), keys.pressed(key)) {
                 (true, false) => keys.press(key),
                 (false, true) => keys.release(key),
@@ -7840,7 +7935,22 @@ fn spider_script(
             }
         }
     }
-    if dodge == "strike" {
+    // Wrapped up in its web: since when, and how it came off.
+    match (webbed.iter().find(|w| w.held()), web.wrapped) {
+        (Some(_), None) => {
+            info!("spider: t {t:.2} web: the player wrapped up");
+            web.wrapped = Some(t);
+        }
+        (None, Some(since)) => {
+            info!("spider: t {t:.2} web: out of it after {:.2} s ({} attacks)", t - since, webbed.iter().next().map_or(0, |w| w.torn));
+            web.wrapped = None;
+        }
+        _ => {}
+    }
+    if dodge == "tear" && web.wrapped.is_some() {
+        swing = Some(k.body.pos + Vec2::new(40.0, 6.0));
+    }
+    if matches!(dodge.as_str(), "strike" | "tear" | "shoot") {
         cursor.0 = swing.or(Some(k.body.pos + Vec2::new(45.0, 0.0)));
         match (swing.is_some(), mouse.pressed(MouseButton::Left)) {
             (true, false) => mouse.press(MouseButton::Left),
@@ -12143,7 +12253,7 @@ fn ropehook_script(
                 sim.queue(WorldEdit::Paint { center: CellPos::new(1080, fl as i32 + 100), radius: 4, material: stone, overwrite: true });
             }
             if let (Some(items), Some(slot)) = (items.as_ref(), crate::gear::WORN.iter().position(|w| *w == crate::gear::Slot::Hook))
-                && let Some(id) = items.id("rope_hook")
+                && let Some(id) = items.id(&std::env::var("PLATYPUS_HOOK").unwrap_or_else(|_| "rope_hook".into()))
             {
                 eq.worn[slot] = Some(crate::hands::items::Stack::new(id, 1));
             }

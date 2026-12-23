@@ -208,7 +208,7 @@ fn world_sounds(
 /// spamming while holding LMB on cooldown or out of mana).
 fn casts(mut casts: MessageReader<crate::magic::SpellCastFired>, book: Res<crate::magic::Spellbook>, mut out: MessageWriter<PlaySound>) {
     use crate::magic::spells::Element;
-    for c in casts.read() {
+    for c in casts.read().filter(|c| !c.quiet) {
         let sfx = match book.spells.get(c.spell) {
             Some(s) if s.beast => "spit",
             Some(s) => match s.element {

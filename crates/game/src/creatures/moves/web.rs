@@ -10,6 +10,14 @@
 //! it. Missed, it lands where it hits (a little cobweb where it sticks)
 //! or droops from the end of its reach.
 //!
+//! A `wrap` is the other thing it does with it: a wad of web, flung, that
+//! wraps up who it strikes (`body::webbed`) and holds them there a couple of
+//! seconds, or till they've fought it off. A blade or a shot through it in
+//! the air bursts it.
+//!
+//! What cuts a strand: a blade, an arrow, a bolt or a blast across it, or
+//! any blow to its spider from who it holds.
+//!
 //! A strand is a thing of its own, its spider's (`by`): the move only
 //! shoots it and reads how it's doing (`Hold`), and lets go of it as its
 //! phase ends; let go, it's cut loose from the spinnerets, droops a
@@ -34,8 +42,8 @@ const STICK: f32 = 2.0;
 /// Reeled in no slower than this (cells/s), however near. Caught, the
 /// first yank: toward its jaws and up off their feet (cells/s); held up a
 /// moment (a step, a rise), a hop up over it.
-const REEL_LEAST: f32 = 140.0;
-const YANK: (f32, f32) = (130.0, 120.0);
+const REEL_LEAST: f32 = 240.0;
+const YANK: (f32, f32) = (240.0, 110.0);
 const HOP: f32 = 170.0;
 /// Let go, a strand still in the air falls this fast (cells/s²), and it's
 /// gone after this long (s).
@@ -43,6 +51,17 @@ const FALL: f32 = 260.0;
 const FADE: f32 = 0.7;
 /// A little cobweb where a strand sticks to the rock (cells across).
 const COBWEB: i32 = 2;
+/// Caught, the strand snaps taut this long before it hauls (s), and at its
+/// jaws they're held this long before it's let go for the bite: the moments
+/// to cut it.
+const TAUT: f32 = 0.14;
+const JAWS: f32 = 0.14;
+/// And where a wad does.
+const SPLAT: i32 = 5;
+/// A shot this near a strand cuts it (cells).
+const CUTS: f32 = 3.5;
+/// A spell cast as near along it as this (a cosine: 20 degrees) does too.
+const ALONG: f32 = 0.94;
 
 /// A `Web` act, as moves.ron writes it.
 #[derive(Clone, Debug, Deserialize)]
@@ -58,6 +77,9 @@ pub struct Web {
     pub reel: f32,
     #[serde(default = "near")]
     pub near: f32,
+    /// A wad, not a strand: it holds who it strikes this long (s).
+    #[serde(default)]
+    pub wrap: f32,
 }
 
 fn near() -> f32 {
@@ -82,6 +104,9 @@ pub struct Strand {
     reel: f32,
     closest: f32,
     stall: f32,
+    /// Since it caught them, and held at its jaws for (s).
+    caught: f32,
+    held: f32,
     pub hold: Hold,
     /// What broke its catch free, if anything did (a readout).
     pub freed: Option<&'static str>,
@@ -132,7 +157,7 @@ pub(super) fn shoot(def: &Web, by: Entity, k: &Kinematics, legs: Option<&Legs>, 
     let root = spinnerets(def, k, legs);
     let flight = root.distance(at.pos) / def.speed.max(1.0);
     let aim = (at.pos + at.vel * flight * LEAD - root).normalize_or(Vec2::X * k.loco.facing);
-    Strand { def: def.clone(), by, target: at.e, root, tip: root, was: root, vel: aim * def.speed, flown: 0.0, reel: 0.0, closest: f32::MAX, stall: 0.0, hold: Hold::Out, freed: None, landed: false, gone: 0.0 }
+    Strand { def: def.clone(), by, target: at.e, root, tip: root, was: root, vel: aim * def.speed, flown: 0.0, reel: 0.0, closest: f32::MAX, stall: 0.0, caught: 0.0, held: 0.0, hold: Hold::Out, freed: None, landed: false, gone: 0.0 }
 }
 
 /// Each strand, a tick: flown on (stuck to its target, or landed), its
@@ -143,12 +168,34 @@ pub(crate) fn fly(
     sim: Res<SimWorld>,
     blades: Res<crate::combat::LiveBlades>,
     mut dashed: MessageReader<crate::combat::Dashed>,
+    (mut hits, mut blasts, mut wraps, mut casts): (MessageReader<crate::combat::Hit>, MessageReader<crate::fx::Explosion>, MessageWriter<crate::creatures::body::webbed::Wrapped>, MessageReader<crate::magic::SpellCastFired>),
+    (arrows, bolts, teams): (Query<(&crate::archery::Arrow, &Transform)>, Query<&crate::magic::Spell>, Query<&crate::creatures::Team>),
     mut strands: Query<(Entity, &mut Strand)>,
     bodies: Query<(&Kinematics, Option<&Legs>, Has<crate::combat::Invulnerable>)>,
     mut sounds: MessageWriter<crate::sound::PlaySound>,
     mut recoils: MessageWriter<crate::combat::Recoil>,
 ) {
     let dashers: Vec<Entity> = dashed.read().map(|d| d.0).collect();
+    let struck_by: Vec<(Entity, Entity)> = hits.read().filter(|h| h.damage > 0.0).filter_map(|h| Some((h.target, h.by?))).collect();
+    let blasts: Vec<(Vec2, f32)> = blasts.read().map(|b| (b.at, b.radius)).collect();
+    // (Rays, jets and lightning are there at once: whose, from where, which
+    // way.)
+    let rays: Vec<(Entity, Vec2, Vec2)> = casts.read().map(|c| (c.by, c.from, (c.toward - c.from).normalize_or_zero())).collect();
+    // (What's been shot by one a spider hunts: its way this tick.)
+    let ours = |e: Entity| teams.get(e).is_ok_and(|t| t.hunted());
+    let shots: Vec<(Vec2, Vec2)> = if strands.is_empty() {
+        Vec::new()
+    } else {
+        let arrows = arrows.iter().filter(|(a, _)| a.flying() && ours(a.shooter())).map(|(a, t)| (t.translation.truncate(), a.vel));
+        arrows.chain(bolts.iter().filter(|b| ours(b.caster())).map(|b| b.flight())).map(|(p, v)| (p - v * DT, p)).collect()
+    };
+    let shot_through = |a: Vec2, b: Vec2| {
+        let off = |p: Vec2| {
+            let ab = b - a;
+            p.distance(a + ab * ((p - a).dot(ab) / ab.length_squared().max(1e-6)).clamp(0.0, 1.0))
+        };
+        shots.iter().any(|(p, q)| (0..=6).any(|i| off(p.lerp(*q, i as f32 / 6.0)) < CUTS)) || blasts.iter().any(|(p, r)| off(*p) < *r)
+    };
     let solid = |p: Vec2| sim.world.is_solid(platypus_sim::CellPos::from_world(p.x, p.y));
     for (me, mut s) in &mut strands {
         let s = &mut *s;
@@ -162,6 +209,13 @@ pub(crate) fn fly(
             None => s.let_go(),
         }
         match s.hold {
+            // (A wad struck out of the air.)
+            Hold::Out if s.def.wrap > 0.0 && s.flown > 12.0 && (blades.across(s.was - s.vel * DT, s.tip + s.vel * DT, s.by).is_some() || shot_through(s.was, s.tip) || rays.iter().any(|(by, from, way)| *by == s.target && way.dot((s.tip - *from).normalize_or_zero()) > ALONG)) => {
+                sounds.write(crate::sound::PlaySound::at("snap", s.tip).pitch(1.8).volume(0.8));
+                s.hold = Hold::Spent { missed: true };
+                s.freed = Some("struck down");
+                s.vel *= 0.1;
+            }
             Hold::Out => {
                 let step = s.vel * DT;
                 let n = (step.length() / 1.5).ceil().max(1.0) as i32;
@@ -185,16 +239,17 @@ pub(crate) fn fly(
                 }
                 s.flown += step.length();
                 match next {
+                    Some(Hold::Caught(who)) if s.def.wrap > 0.0 => {
+                        wraps.write(crate::creatures::body::webbed::Wrapped { who, secs: s.def.wrap });
+                        s.hold = Hold::Spent { missed: false };
+                        s.gone = FADE;
+                        sounds.write(crate::sound::PlaySound::at("spit", s.tip).pitch(0.5));
+                    }
                     Some(Hold::Caught(who)) => {
-                        // (About `reel` s in, from where it caught them;
-                        // yanked off their feet.)
+                        // (About `reel` s in, from where it caught them.)
                         let jaws = jaws(s, spider.map(|b| b.0), s.tip);
                         s.reel = (s.tip.distance(jaws) / s.def.reel.max(0.05)).max(REEL_LEAST);
                         s.hold = Hold::Caught(who);
-                        if let Ok((tk, ..)) = bodies.get(who) {
-                            let to = (jaws.x - tk.body.pos.x).signum();
-                            recoils.write(crate::combat::Recoil { who, add: Vec2::new(to * YANK.0, YANK.1) - tk.body.vel, pogo: None, dive: None });
-                        }
                         sounds.write(crate::sound::PlaySound::at("spit", s.tip).pitch(0.6).volume(0.8));
                     }
                     Some(_) => {
@@ -204,8 +259,9 @@ pub(crate) fn fly(
                         s.vel = Vec2::ZERO;
                         if let Some(web) = sim.world.materials().id("cobweb") {
                             let at = platypus_sim::CellPos::from_world(s.tip.x, s.tip.y);
+                            let radius = if s.def.wrap > 0.0 { SPLAT } else { COBWEB };
                             commands.queue(move |world: &mut World| {
-                                world.resource_mut::<SimWorld>().queue(platypus_sim::WorldEdit::Paint { center: at, radius: COBWEB, material: web, overwrite: false });
+                                world.resource_mut::<SimWorld>().queue(platypus_sim::WorldEdit::Paint { center: at, radius, material: web, overwrite: false });
                             });
                         }
                         sounds.write(crate::sound::PlaySound::at("step_dirt", s.tip).pitch(1.6).volume(0.4));
@@ -236,20 +292,39 @@ pub(crate) fn fly(
                     Some("the spider senseless")
                 } else if struck || blades.across(s.root, tp, s.by).is_some() {
                     Some("a blade")
+                } else if shot_through(s.root, tp) {
+                    Some("a shot")
+                } else if rays.iter().any(|(by, from, way)| *by == who && [Some(s.root), spider.map(|k| k.body.pos)].into_iter().flatten().any(|at| way.dot((at - *from).normalize_or_zero()) > ALONG)) {
+                    // (Cast along it, or at the spider.)
+                    Some("a spell")
+                } else if struck_by.contains(&(s.by, who)) {
+                    Some("a blow to the spider")
                 } else if !super::clear(&sim, s.root, tp) {
                     Some("rock between")
                 } else {
                     None
                 };
                 let jaws = jaws(s, spider, tp);
+                let was = s.caught;
+                s.caught += DT;
                 if free.is_some() {
                     s.let_go();
                     s.freed = free;
                     commands.entity(who).try_remove::<Tugged>();
                     sounds.write(crate::sound::PlaySound::at("snap", tp).pitch(1.8).volume(0.7));
-                } else if ((jaws - tp).abs() - th).max_element() <= s.def.near {
+                } else if s.caught < TAUT {
+                    // (Taut, not hauling yet.)
+                } else if was < TAUT {
+                    // Yanked off their feet.
+                    let to = (jaws.x - tp.x).signum();
+                    recoils.write(crate::combat::Recoil { who, add: Vec2::new(to * YANK.0, YANK.1) - tk.body.vel, pogo: None, dive: None });
+                    sounds.write(crate::sound::PlaySound::at("silk", tp).pitch(1.5));
+                } else if s.held >= JAWS {
                     s.hold = Hold::Reeled(who);
                     commands.entity(who).try_remove::<Tugged>();
+                } else if s.held > 0.0 || ((jaws - tp).abs() - th).max_element() <= s.def.near {
+                    s.held += DT;
+                    commands.entity(who).try_insert(Tugged { to: jaws, speed: s.reel, left: 0.1 });
                 } else {
                     commands.entity(who).try_insert(Tugged { to: jaws, speed: s.reel, left: 0.1 });
                     // (Held up a moment, not rising: hopped up over it.)
@@ -328,6 +403,30 @@ pub(crate) fn draw(
     let Some(mut px) = canvas.0.frame(&mut commands, &mut images, &mut sprites, cam.translation().truncate(), loader.half_extent, any) else { return };
     let a = time.overstep_fraction();
     for s in &strands {
+        // A wad: a ragged ball of it, a few wisps trailing.
+        if s.def.wrap > 0.0 {
+            let tip = s.was.lerp(s.tip, a);
+            let fade = 1.0 - s.gone / FADE;
+            let back = -s.vel.normalize_or(Vec2::Y);
+            for y in -4..=4i32 {
+                for x in -4..=4i32 {
+                    let d = Vec2::new(x as f32, y as f32).length();
+                    if d < 3.0 || d < 4.4 && (x * 3 + y * 5 + (s.flown * 0.2) as i32).rem_euclid(3) == 0 {
+                        let p = (tip + Vec2::new(x as f32, y as f32)).floor().as_ivec2();
+                        let c = if d < 2.0 { [250, 250, 244] } else { [204, 206, 210] };
+                        px.put(p.x, p.y, [c[0], c[1], c[2], (250.0 * fade).clamp(0.0, 255.0) as u8]);
+                    }
+                }
+            }
+            for w in 0..3 {
+                for i in 3..16 + w * 3 {
+                    let wave = ((i as f32) * 0.5 + s.flown * 0.12 + w as f32 * 2.0).sin() * (1.0 + i as f32 * 0.12);
+                    let p = (tip + back * i as f32 + back.perp() * wave).floor().as_ivec2();
+                    px.put(p.x, p.y, [214, 214, 212, ((210 - i * 9) as f32 * fade).clamp(0.0, 255.0) as u8]);
+                }
+            }
+            continue;
+        }
         // (From the spinnerets as they're drawn this frame; let go, from
         // where it was cut loose.)
         let root = match s.hold {
@@ -364,3 +463,51 @@ pub(crate) fn draw(
         }
     }
 }
+/// What's wrapped round a body, over it.
+#[derive(Resource)]
+pub struct WrapCanvas(Canvas);
+
+impl Default for WrapCanvas {
+    fn default() -> Self {
+        WrapCanvas(Canvas::new("Wrapped in silk", 11.22))
+    }
+}
+
+pub fn draw_wrapped(
+    mut commands: Commands,
+    mut canvas: ResMut<WrapCanvas>,
+    mut images: ResMut<Assets<Image>>,
+    time: Res<Time>,
+    camera: Query<(&GlobalTransform, &ChunkLoader), With<MainCamera>>,
+    wrapped: Query<(&crate::creatures::body::webbed::Webbed, &Transform, &Kinematics), Without<CanvasSprite>>,
+    mut sprites: CanvasSprites,
+) {
+    let Ok((cam, loader)) = camera.single() else { return };
+    let any = wrapped.iter().any(|w| w.0.held());
+    let Some(mut px) = canvas.0.frame(&mut commands, &mut images, &mut sprites, cam.translation().truncate(), loader.half_extent, any) else { return };
+    // Who's wrapped up: bands of it round them, slantwise, fewer as it
+    // comes off.
+    for (w, t, k) in wrapped.iter().filter(|w| w.0.held()) {
+        let (c, h) = (t.translation.truncate(), k.body.half + Vec2::new(3.0, 1.0));
+        let bands = (3.0_f32 + 8.0 * w.share()).round() as i32;
+        // (Heaving at it, it shakes.)
+        let shake = if w.torn > 0 { ((time.elapsed_secs() * 40.0).sin() * 0.8).round() } else { 0.0 };
+        for b in 0..bands {
+            let lean = if b % 2 == 0 { 1.0 } else { -1.0 } * (4.0 + (b * 5 % 7) as f32);
+            let y = -h.y + 2.0 * h.y * (b as f32 + 0.5) / bands as f32;
+            let n = (h.x * 2.6) as i32;
+            for i in 0..=n {
+                let u = i as f32 / n as f32 * 2.0 - 1.0;
+                // (Round: bowed down over the front of them, in at its ends.)
+                let p = c + Vec2::new(u * h.x * (1.0 - 0.25 * (y / h.y).powi(2)) + shake, y + lean * u * 0.5 - (1.0 - u * u) * 2.0);
+                let p = p.floor().as_ivec2();
+                let lit = if (i + b) % 5 == 0 { [250, 250, 244, 250] } else { [222, 222, 218, 225] };
+                px.put(p.x, p.y, lit);
+                if b % 3 == 0 {
+                    px.put(p.x, p.y - 1, [176, 176, 176, 190]);
+                }
+            }
+        }
+    }
+}
+
