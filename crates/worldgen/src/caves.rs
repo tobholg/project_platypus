@@ -184,6 +184,9 @@ pub struct Chamber {
     pub crystals: Vec<CrystalCluster>,
     pub mushrooms: Vec<Mushroom>,
     pub shelves: Vec<Shelf>,
+    /// A great hollow (`hollows.rs`), and the rock ledges out from its walls.
+    pub great: bool,
+    pub ledges: Vec<Shelf>,
     /// One of the start valley's caverns (something's: `lairs`).
     pub start: bool,
     /// Its ceiling loose, if it is (`Loose`).
@@ -538,7 +541,7 @@ impl Caves {
                 }
                 let (kx, ky) = key(x, y);
                 grid.entry((kx, ky)).or_default().push(chambers.len());
-                chambers.push(Chamber { x, y, rx, ry, pool: None, zone: None, crystals: Vec::new(), mushrooms: Vec::new(), shelves: Vec::new(), start: true, roof: None, gas: None });
+                chambers.push(Chamber { x, y, rx, ry, pool: None, zone: None, crystals: Vec::new(), mushrooms: Vec::new(), shelves: Vec::new(), great: false, ledges: Vec::new(), start: true, roof: None, gas: None });
                 break;
             }
         }
@@ -588,7 +591,7 @@ impl Caves {
                 p => p,
             };
             grid.entry((kx, ky)).or_default().push(chambers.len());
-            chambers.push(Chamber { x, y, rx, ry, pool, zone, crystals: Vec::new(), mushrooms: Vec::new(), shelves: Vec::new(), start: false, roof: None, gas: None });
+            chambers.push(Chamber { x, y, rx, ry, pool, zone, crystals: Vec::new(), mushrooms: Vec::new(), shelves: Vec::new(), great: false, ledges: Vec::new(), start: false, roof: None, gas: None });
         }
 
         // Great lake halls, each inside one stretch of the water table (one
@@ -1042,6 +1045,8 @@ impl Caves {
             }
         }
 
+        crate::hollows::open(seed, g, &mut chambers);
+
         // Bins: every chunk a shape's box touches.
         let mut bins: Bins = HashMap::new();
         let chunks = |x0: f32, y0: f32, x1: f32, y1: f32| {
@@ -1164,6 +1169,9 @@ impl Caves {
     fn settle(&mut self) {
         let open = |c: &Caves, x: f32, y: f32| c.at(x as i32, y as i32) == Some(Open::Air);
         for ci in 0..self.chambers.len() {
+            if self.chambers[ci].great {
+                self.settle_ledges(ci);
+            }
             if self.chambers[ci].shelves.is_empty() && self.chambers[ci].mushrooms.is_empty() {
                 continue;
             }
@@ -1219,6 +1227,34 @@ impl Caves {
             self.chambers[ci].shelves = placed;
             self.chambers[ci].mushrooms = stand;
         }
+    }
+
+    /// A great hollow's ledges, each from the real wall behind it (dropped
+    /// where a tunnel's come in).
+    fn settle_ledges(&mut self, ci: usize) {
+        let ledges = std::mem::take(&mut self.chambers[ci].ledges);
+        let (cx, rx) = (self.chambers[ci].x, self.chambers[ci].rx);
+        let open = |c: &Caves, x: f32, y: f32| c.at(x as i32, y as i32) == Some(Open::Air);
+        let mut placed = Vec::new();
+        for mut l in ledges {
+            let mut x = cx;
+            while (x - cx).abs() < rx * 1.4 && open(self, x, l.y) {
+                x -= l.dir;
+            }
+            // (Rock behind it, over and under where it starts too.)
+            let wall = [0.0, -8.0, -16.0].iter().all(|d| !open(self, x - l.dir * 10.0, l.y + d));
+            if (x - cx).abs() < rx * 0.3 || !wall {
+                continue;
+            }
+            l.x = x;
+            placed.push(l);
+        }
+        self.chambers[ci].ledges = placed;
+    }
+
+    /// In a great hollow (or its walls)?
+    pub(crate) fn in_hollow(&self, x: i32, y: i32) -> bool {
+        self.chambers_in(x.div_euclid(CHUNK), y.div_euclid(CHUNK)).iter().map(|&i| &self.chambers[i as usize]).any(|c| c.great && ((x as f32 - c.x) / c.rx).hypot((y as f32 - c.y) / c.ry) < 1.4)
     }
 
     /// The chambers touching a chunk (by index).
@@ -1355,6 +1391,19 @@ impl Caves {
                 out > -45.0 && out < s.len && p.1 <= s.y && p.1 > s.y - thick
             }) {
                 return Some(Open::Grown { what: Growth::Shelf, root: ((s.x - s.dir * 3.0) as i32, s.y as i32 - 1), inside: true });
+            }
+            // A great hollow's ledge: rock, thick at the wall, its underside
+            // rough, tapering to its end.
+            if let Some(l) = c.ledges.iter().find(|l| {
+                let out = (p.0 - l.x) * l.dir;
+                if !(-60.0..l.len).contains(&out) || p.1 > l.y || p.1 < l.y - crate::hollows::LEDGE_THICK * 1.5 {
+                    return false;
+                }
+                let u = (out / l.len).max(0.0);
+                let rough = self.rim.get([p.0 as f64 / 13.0, l.y as f64 / 7.0, 3.3]) as f32;
+                p.1 > l.y - (crate::hollows::LEDGE_THICK * (1.0 - u).powf(0.7) + 2.5) * (1.0 + 0.45 * rough)
+            }) {
+                return Some(Open::Grown { what: Growth::Ledge, root: ((l.x - l.dir * 10.0) as i32, l.y as i32 - 4), inside: true });
             }
             return Some(match (c.pool, c.gas) {
                 (Some((kind, level)), _) if p.1 < level => Open::Pool(kind),

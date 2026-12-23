@@ -14,6 +14,7 @@ pub mod biome;
 pub mod caves;
 pub mod crystal;
 pub mod flora;
+pub(crate) mod hollows;
 pub mod islands;
 pub mod space;
 pub mod lairs;
@@ -922,6 +923,9 @@ impl TerrainGen {
             let Some(Some(k)) = self.lair_of.get(ci as usize) else { continue };
             let c = &self.plan.caves.chambers[ci as usize];
             let mid = CellPos::new(c.x as i32, c.y as i32);
+            if c.great {
+                out.extend(self.hollow_keepers(ci as usize, *k as usize, pos));
+            }
             // Its chest, on its floor off to a side (from the chunk the
             // floor's in).
             if self.lairs[*k as usize].chest
@@ -930,7 +934,7 @@ impl TerrainGen {
             {
                 out.push((at, Spawn::Chest));
             }
-            if mid.chunk() != pos {
+            if mid.chunk() != pos || c.great {
                 continue;
             }
             let keepers = &self.lairs[*k as usize].keepers;
@@ -941,6 +945,31 @@ impl TerrainGen {
             }
         }
         out
+    }
+
+    /// A great hollow's keepers: spread across it, each on what's under it
+    /// there, a ledge or the floor (from the middle it's a long fall).
+    fn hollow_keepers(&self, ci: usize, k: usize, pos: ChunkPos) -> Vec<(CellPos, Spawn)> {
+        let c = &self.plan.caves.chambers[ci];
+        let keepers = &self.lairs[k].keepers;
+        let open = |x: i32, y: i32| self.material_at(x, y) == self.ids.air;
+        let n = keepers.len().max(1) as f32;
+        keepers
+            .iter()
+            .enumerate()
+            .filter_map(|(j, kind)| {
+                // (Out from the middle, one side then the other.)
+                let side = if j % 2 == 0 { 1.0 } else { -1.0 };
+                let x = (c.x + side * c.rx * 0.75 * (j as f32 + 0.5) / n) as i32;
+                if x.div_euclid(CHUNK) != pos.x {
+                    return None;
+                }
+                let from = (c.y + c.ry * 0.3) as i32;
+                let y = (((c.y - c.ry * 1.4) as i32)..from).rev().find(|&y| open(x, y) && !open(x, y - 1))?;
+                let at = CellPos::new(x, y + 12);
+                (at.chunk() == pos && (0..20).all(|d| open(x, y + d))).then_some((at, Spawn::Keeper(kind)))
+            })
+            .collect()
     }
 
     /// Where a lair's chest stands: on its chamber's floor, part way to a
@@ -1647,7 +1676,8 @@ impl TerrainGen {
             // smaller opening leaves a stripe above the floor of the vault.
             *cut = field > CAVERN_EDGE - 0.018
                 || (depth > 200 && matches!(band, Band::Caverns | Band::Deep) && self.plan.caves.rear_opening(x, y, &self.open_rooms))
-                || (field < 0.18 && self.rear_fissure(x, y, depth, band));
+                // (A great hollow's back wall is whole.)
+                || (field < 0.18 && self.rear_fissure(x, y, depth, band) && !self.plan.caves.in_hollow(x, y));
             self.rock(x, y, band)
         } else if depth > 9 { i.dirt } else { i.air };
         (wall, None)
@@ -6015,6 +6045,7 @@ mod tests {
             keepers: vec![("spider".into(), 1), ("egg_sac".into(), 2)],
             min_size: 21.0,
             start: None,
+            great: false,
             chest: false,
         }];
         let g = TerrainGen::new(7, Preset::Small, &m).with_lairs(&defs, &m);
@@ -6054,6 +6085,7 @@ mod tests {
             keepers: vec![("cave_bat".into(), 8)],
             min_size: 16.0,
             start: None,
+            great: false,
             chest: false,
         }];
         let g = TerrainGen::new(7, Preset::Small, &m).with_lairs(&defs, &m);

@@ -52,6 +52,10 @@ pub struct LairDef {
     /// the dark wood's, or the light forest's.
     #[serde(default)]
     pub start: Option<Side>,
+    /// One of the underground's great hollows' (and only those:
+    /// `hollows.rs`).
+    #[serde(default)]
+    pub great: bool,
     /// A chest on its floor.
     #[serde(default)]
     pub chest: bool,
@@ -137,7 +141,7 @@ pub fn place(plan: &WorldPlan, caves: &Caves, defs: &[LairDef]) -> Vec<Option<u1
             defs.iter()
                 .enumerate()
                 .find(|(k, d)| {
-                    if d.start.is_some() {
+                    if d.start.is_some() || d.great != c.great {
                         return false;
                     }
                     let roll = (hash(&[plan.seed, 0x1A12, i as u64, *k as u64]) % 10_000) as f32 / 10_000.0;

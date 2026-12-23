@@ -3297,7 +3297,8 @@ fn underground_script(
     }
 }
 
-/// Into the nearest spider nest, torch in hand.
+/// Into the nearest spider nest, torch in hand (`PLATYPUS_NEST`: another
+/// lair by name, a "spider hollow").
 fn nest_script(
     s: Res<Scenario>,
     sim: Res<SimWorld>,
@@ -3312,15 +3313,16 @@ fn nest_script(
     let Ok(mut k) = player.single_mut() else { return };
     if state.0 == 0 && s.elapsed > 0.3 {
         let home = sim.generator.spawn_point();
+        let what = std::env::var("PLATYPUS_NEST").unwrap_or_else(|_| "spider nest".into());
         let nest = sim
             .generator
             .landmarks()
             .into_iter()
-            .filter(|(_, n)| n == "spider nest")
+            .filter(|(_, n)| *n == what)
             .min_by_key(|(p, _)| (p.x - home.x).abs() + (p.y - home.y).abs());
         match nest {
             Some((p, _)) => {
-                info!("nest: a spider nest at {},{} ({} cells down from the start)", p.x, p.y, home.y - p.y);
+                info!("nest: a {what} at {},{} ({} cells down from the start)", p.x, p.y, home.y - p.y);
                 let at = Vec2::new(p.x as f32 - 30.0, p.y as f32);
                 k.body.pos = at;
                 k.body.vel = Vec2::ZERO;

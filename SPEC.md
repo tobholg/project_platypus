@@ -290,6 +290,14 @@ checksums.
     other, made every shaft an easy climb), each out from its wall to
     halfway across or to 27 (`ROOM_PAST`) from the far wall, whichever's
     shorter: a cave spider (24 wide) climbs past;
+  - great hollows (`hollows.rs`): in the underground, one to about every
+    1 500 cells across (132 in a large world), a planned chamber opened out
+    to 350–600 × 250–450 once its tunnels are laid (they come in wherever
+    its walls are now; nothing else of the world moves), with rock ledges
+    out from either side and its back wall whole, so a crawler can take to
+    it. Only dry, with 260 of rock over it, over the caverns, none within
+    1 100 of another. `HOLLOWS`, `WIDE`, `TALL`, `APART` set them. A chunk
+    of one takes 1.5 ms, of the ordinary caves there 1.3;
   - crevices: a fifth of the extra links (never the tree) are cracks 4.5–10.5
     wide, too thin to pass: throw a glow stick in; and from about a third
     of the chambers (dry ones) a dead-end fissure 3–8 wide, 80–220 long;
@@ -505,6 +513,12 @@ DESIGN.md §3.2 step 6, stage 5 of the world arc (`worldgen/src/minerals.rs`).
   (creature, how many) and a `min_size`. `TerrainGen::with_lairs` takes
   them; which chambers they take (never a pool's) is decided from the seed
   with the plan, so every peer agrees.
+- Great hollows (above, with the caves) take only lairs marked `great`, and nothing else
+  does: a third are spiders' (900 or more under the ground, a chest; the
+  upper caves' only nests), about a third bats', the rest empty. Their
+  keepers are spread across them, on the ledges and the floor, each
+  reported by the chunk it's in. `PLATYPUS_NEST="spider hollow"` takes the
+  `nest` scenario to one.
 - A lair's chamber is lined as its chunks generate: the lining on air cells
   within three of rock, in clumps (`density`), and threads of it hanging from
   the roof. Its keepers are reported (as `Spawn::Keeper`) by the chunk of
