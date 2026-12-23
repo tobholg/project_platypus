@@ -355,7 +355,7 @@ impl Plugin for ScenarioPlugin {
         let Ok(name) = std::env::var("PLATYPUS_SCENARIO") else { return };
         // (`sneak` is played: an hour.)
         let duration = std::env::var("PLATYPUS_SCENARIO_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(if matches!(name.as_str(), "sneak" | "hollow") { 3600.0 } else { 20.0 });
-        if matches!(name.as_str(), "hollow" | "hollow_test" | "hollow_scent" | "hollow_climb") {
+        if matches!(name.as_str(), "hollow" | "hollow_test" | "hollow_scent" | "hollow_climb" | "hollow_under" | "hollow_corner") {
             app.init_resource::<hollow::Stage>()
                 .add_systems(Update, hollow::stage)
                 .add_systems(PreUpdate, hollow::mine.after(InputSystems).before(crate::camera::track_cursor));

@@ -57,6 +57,7 @@ struct Mind {
     launch_x: f32,
     tall: bool,
     patrol: f32,
+    descending: bool,
     trips: u32,
     samples: u8,
     landed: bool,
@@ -165,11 +166,12 @@ struct Noise {
     at: Vec2,
     range: f32,
     pick: bool,
+    step: bool,
 }
 
 impl Noise {
     fn impact(at: Vec2, range: f32) -> Self {
-        Self { at, range, pick: false }
+        Self { at, range, pick: false, step: false }
     }
 
     // Only physical impacts, not music, torches burning, the answering
@@ -181,12 +183,22 @@ impl Noise {
             "torch_land" | "arrow_stone" => (290.0, false),
             _ => return None,
         };
-        Some(Self { at: s.at?, range: range * s.volume, pick })
+        Some(Self { at: s.at?, range: range * s.volume, pick, step: false })
     }
 
     fn feet(k: &Kinematics) -> Option<Self> {
         let speed = k.body.vel.x.abs();
-        (k.loco.grounded() && !k.loco.crouching && speed > 15.0).then(|| Self::impact(k.body.pos, (28.0 + speed * 1.25).min(260.0)))
+        (k.loco.grounded() && !k.loco.crouching && speed > 15.0)
+            .then(|| Self { step: true, ..Self::impact(k.body.pos, (28.0 + speed * 1.25).min(260.0)) })
+    }
+
+    // The tunnel transmits a nearby footfall through its roof even when
+    // the air path is blocked. Limit both lateral offset and rock depth.
+    fn overhead(self, delta: Vec2, rock: u32, hearing: f32) -> f32 {
+        if !self.step || delta.x.abs() > 78. || !(10.0..=112.).contains(&delta.y) || rock > 48 {
+            return 0.;
+        }
+        (self.range * hearing).min(165.) - delta.length() - rock as f32 * 0.75
     }
 
     fn strength(self, dist: f32, walls: u32, hearing: f32) -> f32 {
@@ -312,7 +324,7 @@ fn think(
         return;
     }
     let mut noises: Vec<_> = audio.p0().read().filter_map(Noise::sound).collect();
-    noises.extend(picks.read().map(|p| Noise { at: p.from, range: if p.hard { 365.0 } else { 230.0 }, pick: true }));
+    noises.extend(picks.read().map(|p| Noise { at: p.from, range: if p.hard { 365.0 } else { 230.0 }, pick: true, step: false }));
     noises.extend(blasts.read().map(|b| Noise::impact(b.at, 270.0 + b.radius * 12.0)));
     noises.extend(alerts.read().map(|a| Noise::impact(a.at, a.reach)));
     let mut hurt = Vec::new();
@@ -342,6 +354,7 @@ fn think(
         let k = &mut *k;
         let pos = k.body.pos;
         use Phase::*;
+        let jumping = c.0.jump;
         c.0 = default();
         m.time += DT;
         m.age += DT;
@@ -383,12 +396,28 @@ fn think(
                         let mid = pos.lerp(n.at, 0.5) + Vec2::Y * 13.0;
                         walls = walls.min(wall_thickness(&sim, pos, mid) + wall_thickness(&sim, mid, n.at));
                     }
-                    let strength = n.strength(d, walls, *hearing);
+                    let mut strength = n.strength(d, walls, *hearing);
+                    if strength <= 0. && n.overhead(n.at - pos, 0, *hearing) > 0. {
+                        // The ordinary sound ray stops counting at seven
+                        // samples. Measure the short vibration path in cells.
+                        let dir = (n.at - pos) / d;
+                        let depth = (1..d.ceil() as u32)
+                            .filter(|i| {
+                                let q = pos + dir * (*i as f32);
+                                sim.world.is_solid(platypus_sim::CellPos::from_world(q.x, q.y))
+                            })
+                            .take(49)
+                            .count();
+                        strength = n.overhead(n.at - pos, depth as u32, *hearing);
+                    }
                     (strength > 0.0).then_some((*n, strength))
                 })
                 .max_by(|a, b| a.1.total_cmp(&b.1));
             if let Some((n, _)) = loudest {
                 m.hear(n);
+                if n.step && pos.distance(n.at) <= 122. && m.phase == Listen {
+                    m.enter(Follow);
+                }
             } else if !matches!(m.phase, Listen | Follow | Creep | Sniff) {
                 let closest = living
                     .iter()
@@ -416,6 +445,9 @@ fn think(
             }
         }
 
+        if !matches!(m.phase, Rest | Roam) || !(k.loco.contacts.wall_left || k.loco.contacts.wall_right) {
+            m.descending = false;
+        }
         let to = m.point - pos;
         if !matches!(m.phase, Rest | Roam | Leap | Recover | Retreat) {
             c.0.aim = m.point;
@@ -461,8 +493,21 @@ fn think(
                 if !fleeing && m.time >= 0.91 && m.time < 0.91 + DT {
                     sound.write(PlaySound::at("hollow_scrape", pos));
                 }
-                // Follow a vertical face up and round its inside corner.
-                if contact.ceiling || cling == Some(Vec2::Y) {
+                // Trace the inside corner in both directions. Once committed
+                // downward, keep going until grounded, even across a rest.
+                if !fleeing && cling == Some(Vec2::Y) && (contact.wall_left && m.patrol < 0. || contact.wall_right && m.patrol > 0.) {
+                    m.descending = true;
+                }
+                if m.descending && !fleeing && (contact.wall_left || contact.wall_right) {
+                    let away = if contact.wall_right { -1. } else { 1. };
+                    m.patrol = away;
+                    c.0.move_x = away * speed;
+                    if contact.ground {
+                        m.descending = false;
+                    } else {
+                        c.0.move_y = -speed;
+                    }
+                } else if contact.ceiling || cling == Some(Vec2::Y) {
                     if contact.wall_left {
                         m.patrol = 1.0;
                     }
@@ -476,7 +521,7 @@ fn think(
                         c.0.move_y = speed;
                     }
                 }
-                if m.time > if fleeing { 0.64 } else { 2.02 } {
+                if m.time > (if fleeing { 0.64 } else { 2.02 }) && (!m.descending || fleeing || m.time > 3.) {
                     m.enter(if fleeing { Search } else { Rest });
                 }
             }
@@ -511,8 +556,16 @@ fn think(
             }
             Follow => {
                 let aim = m.point - to.normalize_or_zero() * 6.0;
+                // Its head can see over a lip while the hips are still
+                // pressed to the face. Keep climbing until the whole
+                // body rounds the edge before launching across it.
+                let lip = cling.is_some_and(|face| face.x * to.x > 0.)
+                    && !k.loco.contacts.ceiling && to.y > -k.body.half.y;
                 if m.age > 4.5 {
                     m.enter(Search);
+                } else if lip {
+                    c.0.move_x = to.x.signum();
+                    c.0.move_y = 1.;
                 } else if held && to.length() <= *reach && unwalled(&sim, pos, aim) {
                     m.direction = to.normalize_or(Vec2::X * k.loco.facing);
                     if to.length() < 38.0 && k.loco.grounded() {
@@ -602,10 +655,38 @@ fn think(
         }
         if let Some(pace) = walk {
             let goal = m.point - Vec2::Y * k.body.half.y;
-            if let Some(s) = ways.steer(&sim.world, &defs, &tempo, creature, k, &mut way, goal, sim.world.tick()) {
+            // A stale climb step can press back into the wall at its
+            // foot. Walk away as soon as the floor to the sound is clear.
+            let contact = k.loco.contacts;
+            let wall = if contact.wall_left {
+                -1.
+            } else if contact.wall_right {
+                1.
+            } else {
+                0.
+            };
+            // After a jump into a shaft the navigation grid can ask for
+            // another jump from the wall. A clinging animal already has
+            // purchase there. Keep going while the shaft is open above.
+            let climbing = wall != 0.
+                && to.y > 13.
+                && !contact.ceiling
+                && (!contact.ground || to.x * wall > 0.)
+                && [-0.85, 0., 0.85].iter().all(|dx| {
+                    let at = pos + Vec2::new(dx * k.body.half.x, k.body.half.y - 1.);
+                    unwalled(&sim, at, at + Vec2::Y * 10.)
+                });
+            if climbing {
+                c.0.move_x = wall * pace;
+                c.0.move_y = pace;
+            } else if k.loco.grounded()
+                && crate::creatures::brain::way::straight(&sim.world, pos - Vec2::Y * k.body.half.y, goal, k.body.half, stats.0.step_height as f32)
+            {
+                c.0.move_x = to.x.signum() * pace;
+            } else if let Some(s) = ways.steer(&sim.world, &defs, &tempo, creature, k, &mut way, goal, sim.world.tick()) {
                 c.0.move_x = s.move_x * pace;
                 c.0.move_y = s.move_y * pace;
-                c.0.jump = s.jump && pace > 0.5;
+                c.0.jump = (s.jump || jumping && s.hold) && pace > 0.5;
             } else {
                 c.0.move_x = (to.x / 9.0).clamp(-1.0, 1.0) * pace;
                 c.0.move_y = if to.y.abs() > 12.0 { to.y.signum() * pace } else { 0.0 };
@@ -739,6 +820,18 @@ mod tests {
             }
             assert!(hit);
         }
+    }
+
+    #[test]
+    fn only_local_overhead_steps_transmit_through_the_roof() {
+        let noise = Noise::impact(Vec2::ZERO, 220.);
+        let step = Noise { step: true, ..noise };
+        let near = Vec2::new(10., 90.);
+        assert!(step.overhead(near, 42, 1.) > 0.);
+        assert!(step.overhead(near, 60, 1.) <= 0.);
+        assert!(step.overhead(-near, 1, 1.) <= 0.);
+        assert!(step.overhead(Vec2::new(110., 30.), 12, 1.) <= 0.);
+        assert!(noise.overhead(near, 38, 1.) <= 0.);
     }
 
     #[test]
