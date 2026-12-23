@@ -47,7 +47,7 @@ pub(super) fn stage(
                 commands.entity(e).despawn();
             }
         }
-        if matches!(s.name.as_str(), "hollow" | "hollow_climb") && sim.generator.stage().is_some() {
+        if matches!(s.name.as_str(), "hollow" | "hollow_climb" | "hollow_under" | "hollow_corner") && sim.generator.stage().is_some() {
             warren(&mut sim, state.origin.x as i32);
         }
         let floor = |dx: f32| {
@@ -60,8 +60,20 @@ pub(super) fn stage(
                 plant_torch(&mut commands, at, &settings, &art);
             }
         }
-        if let Some(at) = floor(if s.name == "hollow_scent" { 52.0 } else { 92.0 }) {
-            crate::creatures::def::spawn_creature(&mut commands, "hollow", at, |_| {});
+        let spawn = match s.name.as_str() {
+            "hollow_corner" => Some(Vec2::new(state.origin.x + 123., platypus_worldgen::arena::FLOOR as f32 + 43.)),
+            "hollow_under" => Some(Vec2::new(state.origin.x, platypus_worldgen::arena::FLOOR as f32 - 75.)),
+            "hollow_scent" => floor(52.),
+            _ => floor(92.),
+        };
+        if let Some(at) = spawn {
+            let corner = s.name == "hollow_corner";
+            crate::creatures::def::spawn_creature(&mut commands, "hollow", at, move |e| {
+                // Give it a grip under the roof before it starts its patrol.
+                if corner && let Some(mut k) = e.get_mut::<Kinematics>() {
+                    k.body.vel.y = 135.;
+                }
+            });
         }
         state.step = 1;
     }
@@ -116,10 +128,19 @@ pub(super) fn stage(
 /// cooldown, tool power and the world edit, after testing both decoys.
 pub(super) fn mine(
     state: Res<Stage>,
+    s: Res<Scenario>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
     player: Query<&Kinematics, With<LocalPlayer>>,
     mut cursor: ResMut<crate::camera::CursorOverride>,
     mut mouse: ResMut<ButtonInput<MouseButton>>,
 ) {
+    if s.name == "hollow_under" {
+        if (1.7..1.84).contains(&s.elapsed) {
+            keys.press(KeyCode::KeyD);
+        } else {
+            keys.release(KeyCode::KeyD);
+        }
+    }
     if state.step < 5 {
         return;
     }

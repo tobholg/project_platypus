@@ -80,3 +80,30 @@ awk '
 }
 END {if(!hit) exit 1}' "$logs/climb"
 echo "Passed. Climbed the wall, crossed the ceiling and hit the miner from above."
+# A brief real walk crosses the occupied tunnel. It must hear the step
+# below, emerge, then land a hit. A hit through rock would fail this.
+run_scene under 8
+awk '
+/hollow: t / {
+    sub(/^.*hollow: t /,"")
+    gsub(/Vec2\(|,|\)/,"")
+    if (!hp) hp=$10
+    if ($2=="crawl" && $5 < -45 && $1 < 2.5) heard=1
+    if (heard && $5 > -24 && ($2=="leap" || $2=="rake")) out=1
+    if ($10<hp && !out) early=1
+    if (out && $10<hp) hit=1
+}
+END {if(!hit || early) exit 1}' "$logs/under"
+echo "Passed. Heard a short walk through the roof and attacked after coming up."
+run_scene corner 7
+awk '
+/hollow: grip Some\(Vec2\(0.0, 1.0/ {roof=1}
+/hollow: grip Some\(Vec2\(1.0, 0.0/ && roof {wall=1}
+/hollow: grip None/ && wall {floor=1}
+/hollow: t / && floor {
+    sub(/^.*hollow: t /,"")
+    gsub(/Vec2\(|,|\)/,"")
+    if ($4 < 132 && $5 < 18) clear=1
+}
+END {if(!clear) exit 1}' "$logs/corner"
+echo "Passed. Traversed the ceiling, descended the right wall and left the corner."
