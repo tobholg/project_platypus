@@ -862,6 +862,12 @@ mod tests {
                 assert!(def.animations.contains_key(clip), "{id}: no `{clip}` clip");
             }
         }
+        // The dead carry what they were buried with: no bright steel.
+        for (id, def) in defs.iter().filter(|(id, _)| id.contains("skeleton")) {
+            if let Some(w) = def.weapon.as_deref().filter(|w| w.contains("sword")) {
+                assert!(w.starts_with("rust"), "{id}: a shiny `{w}`");
+            }
+        }
         // Eyes glow by their colour: its art must have that colour, exactly
         // (the zombie's redrawn eye was a shade off, and never glowed).
         for (id, def) in &defs {

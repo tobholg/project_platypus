@@ -159,8 +159,10 @@
     // to the second by how far it was drawn. (It shows only while drawn.)
     // The metals' blades: each a shortsword's or a longsword's moves (and
     // crit), its own picture and damage. (`longsword` itself, as written,
-    // is the armoured skeleton's; the player's iron one is a tier.)
+    // is only what the others are like; the player's iron one is a tier.
+    // The armoured skeleton's is the old one, as heavy as it ever was.)
     tiers: [
+        (id: "rusted_longsword", like: "longsword", art: "rusted_longsword", damage: 24),
         (id: "copper_shortsword", like: "shortsword", art: "copper_shortsword", damage: 15),
         (id: "iron_shortsword", like: "shortsword", art: "shortsword", damage: 19),
         (id: "silver_shortsword", like: "shortsword", art: "silver_shortsword", damage: 23),
