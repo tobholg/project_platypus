@@ -32,6 +32,9 @@
 //!   behind; the body rides `ride` cells over its planted feet and tilts
 //!   with them (front feet higher: nose up), so it follows the ground.
 //!
+//! - **`scuttle`** (spiders; either view): each leg in its own turn, feet
+//!   that stay where they're put, its body on springs (`legs/scuttle.rs`).
+//!
 //! Looks only: the body's movement is its own box's (`cling` to climb);
 //! its box takes in the legs.
 
@@ -44,6 +47,8 @@ use serde::Deserialize;
 use crate::creatures::body::animation::{Animator, CreatureSprite};
 use crate::creatures::Kinematics;
 use crate::world::SimWorld;
+
+mod scuttle;
 
 pub struct LegsPlugin;
 
@@ -87,6 +92,13 @@ pub struct LegDef {
     /// Its name, for a move to drive it (`LimbPose`) or strike from it.
     #[serde(default)]
     pub name: Option<String>,
+    /// `scuttle`: its turn in the cycle (0..1: how far ahead of the clock
+    /// it is), and how far out toward you (or away, a far one) its foot
+    /// stands from its hip (cells): its knee's bent in that depth too.
+    #[serde(default)]
+    pub turn: f32,
+    #[serde(default)]
+    pub out: f32,
 }
 
 /// How a leg is drawn.
@@ -209,6 +221,10 @@ pub struct LegsDef {
     /// Without it, it runs on its walk's steps, only quicker.
     #[serde(default)]
     pub run: Option<(f32, f32, f32)>,
+    /// It goes as a spider does (`legs/scuttle.rs`): each leg in its own
+    /// `turn`, feet staying where they're put, its body on springs.
+    #[serde(default)]
+    pub scuttle: bool,
     /// Side: the far legs' colour (else the near ones', darker).
     #[serde(default)]
     pub far: Option<(u8, u8, u8)>,
@@ -780,6 +796,8 @@ pub struct Legs {
     face: Option<String>,
     /// The body's frame shown and whether it's mirrored (`parts`: what's hit).
     drawn: Option<(usize, bool)>,
+    /// How it's going, if it goes as a spider does (`scuttle`).
+    gait: scuttle::Gait,
 }
 
 #[derive(Component)]
@@ -923,6 +941,34 @@ impl Legs {
         (self.chains.iter().filter_map(|c| Some(*c.pts.last()? - *c.pts.first()?)).collect(), self.aim.is_some(), self.facing)
     }
 
+    /// Each leg as it's drawn (the world): its hip, knee and foot, and
+    /// whether the foot's down and holds (`PLATYPUS_GAITLOG`'s).
+    pub fn limbs(&self, sim: &SimWorld) -> Vec<(Vec2, Vec2, Vec2, bool)> {
+        let held: Vec<Vec2> = self.feet.iter().filter(|f| f.grips).map(|f| f.shown).collect();
+        let side = self.def.view == View::Side;
+        let up = if held.is_empty() { Vec2::Y } else { (self.grip - held.iter().sum::<Vec2>() / held.len() as f32).normalize_or(Vec2::Y) };
+        let (a, b) = (self.def.reach * self.def.upper, self.def.reach * (1.0 - self.def.upper));
+        (0..self.feet.len())
+            .map(|i| {
+                let (hip, f) = (self.hip(i, self.grip), self.feet[i]);
+                if self.def.scuttle {
+                    let l = self.gait.limbs[i];
+                    return (hip, l.knee, l.end, f.grips && f.t >= 1.0);
+                }
+                let bend = if side { self.bend(self.def.each[i].knee, self.def.each[i].lean) } else { (up + Vec2::from_angle(self.way(i)) * 0.6).normalize_or(up) };
+                let (k, foot) = knee(hip, f.shown, a, b, bend, |p| solid(sim, p));
+                (hip, k, foot, f.grips && f.t >= 1.0)
+            })
+            .collect()
+    }
+
+    /// The body as it's drawn: its grip (the world), which turned frame,
+    /// whether mirrored; and whether it's seen as its `back`.
+    pub fn body_drawn(&self) -> (Vec2, usize, bool, bool) {
+        let (index, flip) = self.drawn.unwrap_or_default();
+        (self.grip, index, flip, self.on_back)
+    }
+
     /// Where its feet are (the world), and whether each holds something.
     pub fn feet(&self) -> impl Iterator<Item = (Vec2, bool)> + '_ {
         self.feet.iter().map(|f| (f.at, f.grips))
@@ -988,6 +1034,8 @@ impl Legs {
     fn hip(&self, i: usize, c: Vec2) -> Vec2 {
         if self.def.view == View::Side {
             let (x, y) = self.def.each[i].hip;
+            // (Turning round, its hips come across.)
+            let x = if self.def.scuttle { x * self.gait.yaw * self.facing } else { x };
             return c + self.turn(Vec2::new(x, y));
         }
         let n = self.def.count.max(2);
@@ -1108,8 +1156,11 @@ fn turn_over(mut commands: Commands, time: Res<Time>, mut q: Query<(Entity, &mut
             continue;
         }
         legs.other += time.delta_secs();
-        if legs.other < 0.12 {
+        if legs.other < 0.12 || legs.def.scuttle && legs.gait.age < 0.4 {
             continue;
+        }
+        if legs.def.scuttle {
+            commands.entity(e).insert(legs.carried());
         }
         let parts = [Some(legs.body), legs.eyes, legs.stinger]
             .into_iter()
@@ -1132,9 +1183,9 @@ fn grow_legs(
     mut images: ResMut<Assets<Image>>,
     mut layouts: ResMut<Assets<TextureAtlasLayout>>,
     sim: Res<SimWorld>,
-    new: Query<(Entity, &Animator, &Kinematics), Without<Legs>>,
+    new: Query<(Entity, &Animator, &Kinematics, Option<&scuttle::Carried>), Without<Legs>>,
 ) {
-    for (e, anim, k) in &new {
+    for (e, anim, k, carried) in &new {
         let Some(def) = anim.def.legs.clone() else { continue };
         // (On the wall behind: its view from there, if it has one.)
         let on_back = def.back.is_some() && k.loco.clinging() == Some(Vec2::ZERO);
@@ -1191,7 +1242,7 @@ fn grow_legs(
             commands.entity(e).add_child(s);
         }
         let facing = if k.loco.facing < 0.0 { -1.0 } else { 1.0 };
-        let mut legs = Legs { feet: Vec::new(), heading: 0.0, body, eyes, stinger, offset: Vec2::ZERO, facing, turn_wait: 0.0, tilt: 0.0, ride: None, surface: 0.0, slope: 0.0, arms: Vec::new(), claws: Vec::new(), hold: Vec::new(), air: 0.0, strain: 0.0, last: None, phase: 0.0, chains: Vec::new(), aim: None, snaps: (0, 0, 0), before: Vec::new(), before_body: None, on_back, other: 0.0, segs: Vec::new(), trail: std::collections::VecDeque::new(), seg_phase: 0.0, settled: 0.0, backing: 0.0, piled: (0, 0), aloft: 0.0, dangle: 0.0, grip: Vec2::ZERO, turrets: Vec::new(), lock: None, face: None, drawn: None, def };
+        let mut legs = Legs { feet: Vec::new(), heading: 0.0, body, eyes, stinger, offset: Vec2::ZERO, facing, turn_wait: 0.0, tilt: 0.0, ride: None, surface: 0.0, slope: 0.0, arms: Vec::new(), claws: Vec::new(), hold: Vec::new(), air: 0.0, strain: 0.0, last: None, phase: 0.0, chains: Vec::new(), aim: None, snaps: (0, 0, 0), before: Vec::new(), before_body: None, on_back, other: 0.0, segs: Vec::new(), trail: std::collections::VecDeque::new(), seg_phase: 0.0, settled: 0.0, backing: 0.0, piled: (0, 0), aloft: 0.0, dangle: 0.0, grip: Vec2::ZERO, turrets: Vec::new(), lock: None, face: None, drawn: None, gait: default(), def };
         // Its arms' claws: turned sprites at their wrists.
         for arm in legs.def.arms.clone() {
             let claw = arm.claw.and_then(|name| {
@@ -1274,6 +1325,10 @@ fn grow_legs(
             let at = held.unwrap_or(hip + Vec2::from_angle(legs.way(i)) * legs.def.full_reach() * 0.5);
             legs.feet.push(Foot::new(at, true));
         }
+        if legs.def.scuttle {
+            legs.go_on(carried, k.body.vel);
+            commands.entity(e).remove::<scuttle::Carried>();
+        }
         commands.entity(e).insert(legs);
     }
 }
@@ -1332,6 +1387,9 @@ fn walk(
             rear.lift += 4.0;
             rear.pitch -= 16.0;
         }
+        if legs.def.scuttle {
+            legs.gait.pose(&mut rear, dt);
+        }
         let v = k.body.vel;
         // Where the body is: from above, raised off what it holds and
         // drawn back from its heading (an attack); from the side, riding
@@ -1345,8 +1403,12 @@ fn walk(
                 Some(d) if d != Vec2::ZERO => d.y.atan2(d.x) + std::f32::consts::FRAC_PI_2,
                 _ => 0.0,
             };
-            let d = (want - legs.surface + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
-            legs.surface = if jumped { want } else { legs.surface + d.clamp(-10.0 * dt, 10.0 * dt) };
+            if legs.def.scuttle {
+                legs.onto(want, jumped, dt);
+            } else {
+                let d = (want - legs.surface + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+                legs.surface = if jumped { want } else { legs.surface + d.clamp(-10.0 * dt, 10.0 * dt) };
+            }
         }
         let (along, off) = (legs.along(), legs.off());
         let going = v.dot(along);
@@ -1380,12 +1442,25 @@ fn walk(
         // (Put down somewhere else: drawn there at once. Turned round:
         // the feet planted afresh, but drawn swinging over.)
         let put = jumped;
-        let jumped = jumped || turned;
+        let jumped = jumped || turned && !legs.def.scuttle;
         let (c, up) = if legs.def.rig {
             // (Its own art's body: where its box is, upright.)
             legs.facing = facing;
             legs.tilt = 0.0;
             (middle, Vec2::Y)
+        } else if side && legs.def.scuttle {
+            // (On springs, its feet where they are when it turns round.)
+            legs.facing = facing;
+            if put {
+                legs.gait.yaw = facing;
+            } else if turned {
+                legs.swap_feet();
+                legs.tilt = -legs.tilt;
+                legs.slope = -legs.slope;
+            }
+            legs.turn_round(dt);
+            let at = legs.carry(middle, k.body.half, v, rear.pitch, now, dt);
+            (at + off * rear.lift - along * legs.gait.yaw * rear.back, off)
         } else if side {
             legs.facing = facing;
             let f = facing;
@@ -1469,10 +1544,16 @@ fn walk(
         }
         if !side {
             // Heading: where it goes (or, still, where it aims), turning steadily.
-            let want = if v.length() > 9.0 { v.y.atan2(v.x) } else { legs.heading };
-            let mut d = (want - legs.heading + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
-            d = d.clamp(-8.0 * dt, 8.0 * dt);
-            legs.heading += d;
+            if legs.def.scuttle {
+                // (Its back to it, if that's what shoots: `away`.)
+                legs.head(v, rear.target.map(|t| if rear.away { middle - t } else { t - middle }), dt);
+                legs.turn_round(dt);
+            } else {
+                let want = if v.length() > 9.0 { v.y.atan2(v.x) } else { legs.heading };
+                let mut d = (want - legs.heading + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+                d = d.clamp(-8.0 * dt, 8.0 * dt);
+                legs.heading += d;
+            }
         }
         // The drawn body: the creature's own sprite hidden (its colour
         // borrowed: hurt flashes, tints), the turned one shown. (Its own
@@ -1487,7 +1568,21 @@ fn walk(
         // (From the side: tilted, mirrored to face left.)
         // (Knocked about, spinning: `tumble`; mirrored facing left.)
         let spun = tumble.map_or(0.0, |t| t.angle);
-        let (index, flip) = if side { (crate::combat::Turned::index((legs.tilt + legs.facing * legs.surface + spun * legs.facing).to_degrees()), legs.facing < 0.0) } else { (crate::combat::Turned::index((legs.heading + spun).to_degrees()), false) };
+        // (`scuttle`: narrowed as it turns round, breathing a little.)
+        let mut shape = Vec2::ONE;
+        let (index, flip) = if legs.def.scuttle {
+            let breath = (now * 2.3 + 0.8).sin() * 0.02;
+            if side {
+                let f = if legs.gait.yaw < 0.0 { -1.0 } else { 1.0 };
+                shape = Vec2::new(legs.gait.yaw.abs().max(0.35), 1.0 + breath);
+                let angle = (legs.tilt * legs.facing * f + f * legs.surface + spun * f).to_degrees();
+                (legs.frame_for(angle), f < 0.0)
+            } else {
+                shape = Vec2::ONE + breath;
+                let angle = (legs.heading + spun).to_degrees();
+                (legs.frame_for(angle), false)
+            }
+        } else if side { (crate::combat::Turned::index((legs.tilt + legs.facing * legs.surface + spun * legs.facing).to_degrees()), legs.facing < 0.0) } else { (crate::combat::Turned::index((legs.heading + spun).to_degrees()), false) };
         let offset = legs.offset;
         legs.drawn = Some((index, flip));
         // Its look: the frame its move's pose shows (body and eyes).
@@ -1519,6 +1614,7 @@ fn walk(
                 s.color = t;
             }
             t.translation = offset.extend(t.translation.z);
+            t.scale = shape.extend(1.0);
         }
         if let Some(Ok((mut s, mut t))) = legs.eyes.map(|e| bodies.get_mut(e)) {
             if let Some(atlas) = s.texture_atlas.as_mut() {
@@ -1526,6 +1622,7 @@ fn walk(
             }
             s.flip_x = flip;
             t.translation = offset.extend(t.translation.z);
+            t.scale = shape.extend(1.0);
         }
         // The stinger: from over the abdomen, up over the back, down past
         // the head, turning from pointing back to pointing where it strikes.
@@ -1565,7 +1662,9 @@ fn walk(
         // the ground under where it'll be needed: ahead of where it rests
         // by half a stride. Standing, the clock stops, unless a step's to
         // finish or a foot's been left behind.
-        if side && !aloft {
+        if legs.def.scuttle && !aloft {
+            legs.scuttle(&sim, c, v, back, now, dt);
+        } else if side && !aloft {
             let speed = going.abs();
             let (stride, lift, lean) = legs.def.gait(speed);
             let groups = legs.def.each.iter().map(|l| l.gait).max().unwrap_or(0) as f32 + 1.0;
@@ -1635,7 +1734,7 @@ fn walk(
             }
         }
         for i in 0..n {
-            if side && !aloft {
+            if (side || legs.def.scuttle) && !aloft {
                 break;
             }
             if aloft {
@@ -1714,9 +1813,10 @@ fn walk(
             if held.is_empty() { Vec2::Y } else { (c - held.iter().sum::<Vec2>() / held.len() as f32).normalize_or(Vec2::Y) }
         };
         let lift = legs.def.lift;
+        let scuttles = legs.def.scuttle;
         for f in &mut legs.feet {
             // (From the side, the gait's clock moves them.)
-            if f.t < 1.0 && !side {
+            if f.t < 1.0 && !side && !scuttles {
                 f.t = (f.t + dt / step_time.max(0.01)).min(1.0);
                 let s = f.t * f.t * (3.0 - 2.0 * f.t);
                 f.at = f.from.lerp(f.to, s) + away * lift * (std::f32::consts::PI * f.t).sin();
@@ -1887,7 +1987,12 @@ fn walk(
             let hip = legs.hip(i, c);
             // (From the side: tucked up under it, a little ahead or behind.)
             let reach_out = if side {
-                hip + legs.turn(Vec2::new(legs.def.each[i].lean * 0.3, -reach * 0.5))
+                if legs.def.scuttle {
+                    // (Splayed for what's coming, each twitching.)
+                    hip + legs.turn(Vec2::new(legs.def.each[i].lean * 0.85 + wiggle * 12.0, -reach * 0.38))
+                } else {
+                    hip + legs.turn(Vec2::new(legs.def.each[i].lean * 0.3, -reach * 0.5))
+                }
             } else {
                 hip + Vec2::from_angle(legs.way(i) + wiggle) * reach * 0.7
             };
@@ -1909,7 +2014,7 @@ fn walk(
         }
         // The drawn feet after where the steps put them, with weight.
         let most = v.length() + reach * FOOT_SPEED;
-        let lag = foot_lag();
+        let lag = legs.foot_lag();
         let l = &mut *legs;
         for f in l.feet.iter_mut().chain(l.segs.iter_mut().flat_map(|s| s.feet.iter_mut())) {
             if put || lag <= 0.0 {
@@ -1918,6 +2023,9 @@ fn walk(
             } else {
                 f.shown = smooth_damp(f.shown, f.at, &mut f.speed, lag, most, dt);
             }
+        }
+        if legs.def.scuttle {
+            legs.limbs_now(&sim, c, dt);
         }
         // (A readout: feet that went faster than a leg swings, against
         // the body: 9 reaches a second.)
@@ -2420,7 +2528,7 @@ fn parts(mut commands: Commands, art: Res<BodyArt>, mut q: Query<(Entity, &Legs,
             } else {
                 Vec2::Y
             };
-            let (k, foot) = knee(hip, f.at, a, b, bend, |_| false);
+            let (k, foot) = if def.scuttle { (legs.gait.limbs[i].knee, legs.gait.limbs[i].end) } else { knee(hip, f.at, a, b, bend, |_| false) };
             list.push(Part { a: hip, b: k, r: w(0), mult: pd.legs, kind: PartKind::Leg, limb: Some(Limb::Leg(i as u8)) });
             list.push(Part { a: k, b: foot, r: w(1), mult: pd.legs, kind: PartKind::Leg, limb: Some(Limb::Leg(i as u8)) });
         }
@@ -2789,7 +2897,11 @@ fn draw(
             let ankle = (legs.def.ankle > 0.0).then(|| f.at + (-ahead * legs.def.heel.to_radians().cos() + lift * legs.def.heel.to_radians().sin()) * legs.def.ankle);
             // (Drawn as solved: past its reach the leg is at full length
             // and the foot comes with it, never stretched.)
-            let (k, end) = knee(hip, ankle.unwrap_or(f.at), a, b, bend, |p| solid(&sim, p + o));
+            let (k, end) = if legs.def.scuttle {
+                (legs.gait.limbs[i].knee - o, legs.gait.limbs[i].end - o)
+            } else {
+                knee(hip, ankle.unwrap_or(f.at), a, b, bend, |p| solid(&sim, p + o))
+            };
             let (ankle, foot) = match ankle {
                 Some(at) => (Some(end), f.at + (end - at)),
                 None => (None, end),
@@ -2864,6 +2976,12 @@ fn draw(
                         stroke(at, at, (wk * 0.25).max(0.8), (wk * 0.25).max(0.8), joint, to);
                     }
                 }
+                continue;
+            }
+            if legs.def.scuttle {
+                let line = rgb(legs.def.outline.unwrap_or_else(|| dark(dark(legs.def.color))));
+                let up = if side { lift } else { Vec2::Y };
+                scuttle::limb([hip, k, end], up, legs.def.thick as f32, [leg, joint, line], far, to);
                 continue;
             }
             // Thick lines: the cells beside the line, across it.
