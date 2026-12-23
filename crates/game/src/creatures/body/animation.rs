@@ -93,6 +93,8 @@ pub struct Animator {
     /// not a jump), and whether it's running (with some give either way).
     air: f32,
     running: bool,
+    /// Going well under its run (its `stalk` clip, if it has one).
+    slow: bool,
     /// A clip that doesn't loop has played to its end.
     done: bool,
     /// The body frame drawn now (what a blade hits: `pixel_at`).
@@ -101,7 +103,7 @@ pub struct Animator {
 
 impl Animator {
     pub fn new(def: Arc<CreatureDef>) -> Self {
-        Animator { def, clip: String::new(), frame: 0, timer: 0.0, force: None, air: 0.0, running: false, done: false, shown: 0 }
+        Animator { def, clip: String::new(), frame: 0, timer: 0.0, force: None, air: 0.0, running: false, slow: false, done: false, shown: 0 }
     }
 
     /// Pick the clip (and its image) again next frame (the art changed).
@@ -132,6 +134,8 @@ const AIR_GRACE: f32 = 0.12;
 /// Starts running above this speed, stops below the lower one (cells/s).
 const RUN_ON: f32 = 12.0;
 const RUN_OFF: f32 = 4.5;
+/// Slow: under this share of its run (and till over the second).
+const SLOW: (f32, f32) = (0.62, 0.74);
 /// Firing against the way it's going faster than this (cells/s): braking.
 const BRAKE_FROM: f32 = 60.0;
 
@@ -164,6 +168,8 @@ fn wanted(k: &Kinematics, anim: &mut Animator, dt: f32) -> &'static [&'static st
     anim.air = if k.loco.state == MoveState::Air { anim.air + dt } else { 0.0 };
     let airborne = anim.air > AIR_GRACE || v.y > 90.0;
     anim.running = if anim.running { v.x.abs() > RUN_OFF } else { v.x.abs() > RUN_ON };
+    let run = (anim.def.movement.run_speed * anim.def.movement.scale).max(1.0);
+    anim.slow = v.x.abs() < run * if anim.slow { SLOW.1 } else { SLOW.0 };
     // If a low ceiling prevents standing up, keep the low silhouette even
     // when briefly off the ground or dashing under it.
     if k.loco.crouching {
@@ -193,6 +199,7 @@ fn wanted(k: &Kinematics, anim: &mut Animator, dt: f32) -> &'static [&'static st
         MoveState::Air if airborne && v.y > 0.0 => &["jump", "fall", "idle"],
         MoveState::Air if airborne => &["fall", "jump", "idle"],
         _ if k.loco.sprinting && anim.running => &["sprint", "run", "idle"],
+        _ if anim.running && anim.slow => &["stalk", "run", "idle"],
         _ if anim.running => &["run", "idle"],
         _ => &["idle"],
     }
@@ -246,7 +253,7 @@ pub fn animate(
             // it faces (backing off while aiming).
             let mut rate = 1.0;
             let mut back = false;
-            if name == "run" {
+            if name == "run" || name == "stalk" {
                 let run = (def.movement.run_speed * def.movement.scale).max(1.0);
                 rate = (k.body.vel.x.abs() / run).clamp(0.5, 1.5);
                 back = k.body.vel.x * k.loco.facing < 0.0;
@@ -276,7 +283,7 @@ pub fn animate(
         }
         // In step with its feet (`legs::in_step`): the run's frame is where
         // its gait is, whatever the clock says.
-        if anim.clip == "run"
+        if matches!(anim.clip.as_str(), "run" | "stalk")
             && let Some(p) = legs.and_then(|l| l.in_step())
         {
             let n = clip.frames.len().max(1);

@@ -266,6 +266,10 @@ pub struct CreatureDef {
     /// zombie's spurt: suddenly fast, for a couple of seconds).
     #[serde(default)]
     pub spurt: Option<SpurtDef>,
+    /// It stalks what it hunts, rattles, then runs at it (`stalk.rs`: a
+    /// skeleton).
+    #[serde(default)]
+    pub stalk: Option<super::stalk::StalkDef>,
     /// It bounces when it lands: back up at this share of how hard it came
     /// down (a blue slime).
     #[serde(default)]
@@ -852,6 +856,12 @@ mod tests {
         assert!(of("star_wisp", Harm::Fire) < 0.0 && of("star_wisp", Harm::Frost) > 1.0);
         assert!(defs["troll"].regen.as_ref().is_some_and(|r| r.stopped_by.contains(&Harm::Fire)));
         assert_eq!(of("dummy", Harm::Slash), 1.0, "practice dummies take hits as anyone (readouts stay honest)");
+        // What stalks has the clips for it.
+        for (id, def) in defs.iter().filter(|(_, d)| d.stalk.is_some()) {
+            for clip in ["stalk", super::super::stalk::RATTLE] {
+                assert!(def.animations.contains_key(clip), "{id}: no `{clip}` clip");
+            }
+        }
         // Eyes glow by their colour: its art must have that colour, exactly
         // (the zombie's redrawn eye was a shade off, and never glowed).
         for (id, def) in &defs {

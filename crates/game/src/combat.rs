@@ -1187,8 +1187,23 @@ fn hit_stop(real: Res<Time<Real>>, mut stop: ResMut<HitStop>, mut virt: ResMut<T
 
 // ---- systems ----
 
+/// A dragged blade's sparks off stone: how many a second, what.
+const SCRAPES: f32 = 9.0;
+static SCRAPE: std::sync::LazyLock<crate::magic::runes::Emitter> = std::sync::LazyLock::new(|| crate::magic::runes::Emitter {
+    count: 1.0,
+    life: (0.12, 0.3),
+    colors: vec![(255, 220, 150), (240, 150, 70)],
+    speed: 38.0,
+    spread: 0.8,
+    gravity: 220.0,
+    drag: 1.0,
+    size: 0.8,
+    jitter: 0.0,
+    glow: true,
+});
+
 type Fighter<'a> = (&'a Kinematics, &'a Wielding, Option<&'a mut Swing>, Option<&'a mut Combo>, Option<&'a mut Stamina>, Option<&'a crate::creatures::Controls>, Option<&'a DashWindow>, Option<&'a crate::gear::hook::Rope>, Option<&'a mut crate::gear::shield::Guard>);
-type Holder<'a> = (Entity, &'a Wielding, &'a Kinematics, Option<&'a HandPos>, Option<&'a Swing>, Option<&'a crate::archery::Nocked>, Option<&'a Aiming>, Option<&'a Children>, Option<&'a crate::gear::shield::Guard>, Has<crate::creatures::player::LocalPlayer>);
+type Holder<'a> = (Entity, &'a Wielding, &'a Kinematics, Option<&'a HandPos>, Option<&'a Swing>, Option<&'a crate::archery::Nocked>, Option<&'a Aiming>, Option<&'a Children>, Option<&'a crate::gear::shield::Guard>, Has<crate::creatures::player::LocalPlayer>, Option<(&'a crate::creatures::stalk::Stalk, &'a crate::creatures::body::animation::Animator)>);
 
 /// Swings begin (or queue the next) when asked for.
 fn start_swings(
@@ -2147,7 +2162,7 @@ fn draw(
     mut owed: Local<std::collections::HashMap<Entity, f32>>,
 ) {
     let Some(weapons) = weapons else { return };
-    for (e, wielding, k, hand, swing, nocked, aiming, children, guard, is_player) in &holders {
+    for (e, wielding, k, hand, swing, nocked, aiming, children, guard, is_player, stalk) in &holders {
         // What it holds glows at its tip (an aura: a wand's), placed below.
         let glow = children.and_then(|c| c.iter().find(|c| glows.contains(*c)));
         let held = wielding.0.as_deref().and_then(|id| items.as_ref()?.id(id)).and_then(|i| Some(items.as_ref()?.def(i)));
@@ -2205,6 +2220,21 @@ fn draw(
                     let fwd = k.body.half.x + if parrying { 4.5 } else { 3.0 };
                     guard_offset = Vec3::new(k.loco.facing * fwd, -4.0, 0.04);
                     (if parrying { 78.0 } else { 72.0 }, 0.0)
+                } else if let Some((drag, back)) = stalk.filter(|(s, _)| s.drags()).and_then(|(_, a)| a.def.stalk.as_ref()?.drag) {
+                    // (Dragged behind it, its point on the ground: what it
+                    // scrapes over sparks.)
+                    if k.loco.grounded() && k.body.vel.x.abs() > 12.0 {
+                        let due = owed.entry(e).or_insert(0.0);
+                        *due += time.delta_secs() * SCRAPES;
+                        if *due >= 1.0 {
+                            *due -= 1.0;
+                            let feet = k.body.pos + Vec2::new(-k.loco.facing * back, -k.body.half.y + 0.5);
+                            if crate::sound::hooks::underfoot(&sim.world, CellPos::from_world(feet.x, feet.y - 1.0)) == Some("stone") {
+                                sparks.emit(&SCRAPE, 1, feet, Vec2::new(-k.loco.facing, 0.7), Vec2::ZERO);
+                            }
+                        }
+                    }
+                    (drag, 0.0)
                 } else {
                     (weapons.def(w).rest, 0.0)
                 };

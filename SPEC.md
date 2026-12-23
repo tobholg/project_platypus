@@ -2165,6 +2165,22 @@ DESIGN §13 item 6.
   carry): the light on you and your noise, as hunters sense them
   (`senses::Exposure`). Nothing about creatures (that waits for the
   bestiary). The `cursor` scenario shows each look a second.
+- **Stalking** (`stalk` in a creature file, `creatures/stalk.rs`: the
+  skeleton, the armoured one). Hunting what it can walk straight to, it
+  comes on at 0.45 of its run, its blade dragged behind it (`drag`: sparks
+  off stone); within 125 cells (a fifth more or less), after 2 to 4.5 s, or
+  struck, it stops and rattles, its jaw dropped (0.45 s: the tell; a blow
+  or a shove ends it), then runs at you at 1.3 of its run till it's struck,
+  1.8 s at most. You 165 cells off for a second, it stalks again. Where it
+  has a way to find it goes at its plain run (its jumps are planned at
+  that). Getting round lava, acid, spikes and a moat (`wits`), it's there
+  as often as before, up to 0.4 s later.
+  All four skeletons limp (`legs`: `turn`, `lifts`, `vary`: a far leg that
+  drags and comes down early, no two alike, gone at a run), their bodies in
+  step with their feet (clips `stalk`, `run`, eight frames each), reach
+  ahead running (`lead`), click as each foot comes down (`bone_step`), and
+  their eyes glow in the dark. Some wear a `burial_cowl` (not the mages'
+  `cloth_hood`).
 - **Lanky skeletons on legs** (`legs.rig`): a creature's `legs` with
   `rig: true` only add legs to a body its own art draws, animated (a
   humanoid's arms, what it holds, its swings and aims): no turned body of

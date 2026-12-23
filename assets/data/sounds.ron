@@ -233,6 +233,9 @@
         "groan": (make: Groan(pitch: 76, length: 1.15, sag: 0.32, rasp: 0.62), variants: 8, pitch: 0.16, reverb: 0.18, room: 1.4, volume: 0.56, every: 2.8),
         "snarl": (make: Groan(pitch: 118, length: 0.46, sag: 0.42, rasp: 0.88), variants: 6, pitch: 0.14, reverb: 0.14, room: 1.1, volume: 0.70, every: 0.65),
         "bone_rattle": (make: Bones(pieces: 2, length: 0.14), variants: 6, pitch: 0.14, reverb: 0.20, room: 1.4, volume: 0.34, every: 1.8),
+        // A skeleton's foot coming down; its rattle before it runs at you.
+        "bone_step": (make: Bones(pieces: 2, length: 0.10), variants: 8, pitch: 0.18, reverb: 0.18, room: 1.2, volume: 0.34),
+        "bone_threat": (make: Bones(pieces: 14, length: 0.46), variants: 5, pitch: 0.10, reverb: 0.24, room: 1.6, volume: 0.80),
         "bone_collapse": (make: Bones(pieces: 10, length: 0.48), variants: 5, pitch: 0.10, reverb: 0.24, room: 1.6, volume: 0.76),
         "slime_die": (make: Foley(kind: "slime_die", length: 0.36), variants: 4, pitch: 0.12, reverb: 0.12, room: 1.0, volume: 0.64),
         "wraith_wail": (make: Foley(kind: "wraith_wail", length: 0.88), variants: 4, pitch: 0.12, reverb: 0.42, room: 2.8, volume: 0.54, every: 2.4),

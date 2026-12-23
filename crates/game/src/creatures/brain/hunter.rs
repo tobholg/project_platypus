@@ -201,6 +201,8 @@ pub struct HunterMind {
     /// (0: it isn't); and whether straight at it, not by a way.
     rush: f32,
     direct: bool,
+    /// Its gait's share of its run (`stalk.rs`; 0: none, its run).
+    pub gait: f32,
     wait_until: u64,
     out_since: u64,
     was_busy: bool,
@@ -247,7 +249,12 @@ impl HunterMind {
 
     /// How many times its run speed it goes.
     pub fn pace(&self) -> f32 {
-        if self.rush > 0.0 { self.rush } else { 1.0 }
+        (if self.rush > 0.0 { self.rush } else { 1.0 }) * if self.gait > 0.0 { self.gait } else { 1.0 }
+    }
+
+    /// No way to find: straight at what it's after.
+    pub fn straight(&self) -> bool {
+        self.direct
     }
 
     /// In the air on a jump it made to get out of trouble (`ahead.rs`).

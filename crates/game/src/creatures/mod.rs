@@ -25,6 +25,7 @@ pub mod moves;
 pub mod nature;
 pub mod player;
 pub mod spawn;
+pub mod stalk;
 pub mod swim;
 
 use bevy::prelude::*;
@@ -74,7 +75,7 @@ impl Plugin for CreaturesPlugin {
             .add_systems(Update, body::animation::hug.before(body::animation::animate))
             .add_systems(Update, haunt::haunt.before(crate::camera::follow))
             .add_systems(FixedUpdate, voices.in_set(TickSet::Bodies))
-            .add_systems(FixedUpdate, (spurts, bearings).chain().after(brain::BrainSet).before(move_creatures))
+            .add_systems(FixedUpdate, (spurts, bearings, stalk::stalk).chain().after(brain::BrainSet).before(move_creatures))
             // Soft elastic body separation (prevents enemies stacking on top of
             // the player or each other; dash-through & jumping over stay completely free!).
             .add_systems(FixedUpdate, separate_creatures.after(move_creatures).before(deaths).in_set(TickSet::Bodies))
