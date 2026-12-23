@@ -7,7 +7,11 @@
 //     this world's size); [] any
 //   chance: share of the chambers it could take that it does
 //   lining: what lines its walls (and hangs from its roof), density 0..1
-//   keepers: who lives there, and how many; min_size: half width at least
+//   keepers: who lives there, and how many; min_size: half width at least;
+//     max_size: and under this; min_tall: half height at least
+//   spread: its keepers each on the floor or a ledge, right across it (a big
+//     room's; a great hollow's always are), not in a row at its middle
+//   webs: how many webs are slung across its upper corners
 //   start: one of the start valley's shallow caverns' (only those): Any
 //     side, the Dark wood's or the Light forest's; each cavern takes one
 //     of its side's in turn, so they differ
@@ -31,11 +35,24 @@
      lining: "cobweb", density: 0.05, litter: "guano", litter_density: 0.6, keepers: [("cave_bat", 4)]),
     (name: "treasure grotto", depth: (0, 400), chance: 1.0, start: Light, chest: true,
      lining: "cobweb", density: 0.05, keepers: [("cave_bat", 2)]),
-    (name: "spider nest", depth: (180, 150000), bands: ["caverns"], zones: ["none", "fungal"], chance: 0.1,
-     lining: "cobweb", density: 0.55, keepers: [("spider", 1), ("egg_sac", 2), ("spiderling", 1), ("cocoon", 3)]),
-    // A phase nest: the deep's spider nest, its eggs glowing.
-    (name: "phase nest", depth: (180, 150000), bands: ["deep"], zones: ["none", "fungal", "crystal"], chance: 0.1,
-     lining: "cobweb", density: 0.5, keepers: [("phase_spider", 1), ("phase_egg_sac", 3), ("phase_spiderling", 2), ("cocoon", 2)]),
+    // Spider nests: the fight's with the big ones, one to three of them by
+    // the size of the room (three in the great chasms, webs slung across
+    // them); a sac or two of young (two in each) is a nuisance on the side,
+    // never the fight.
+    (name: "great spider nest", depth: (180, 150000), bands: ["caverns"], zones: ["none", "fungal"], chance: 0.13, min_size: 180, min_tall: 75, spread: true, chest: true,
+     lining: "cobweb", density: 0.5, webs: 7, keepers: [("spider", 3), ("egg_sac", 2), ("cocoon", 6)]),
+    (name: "large spider nest", depth: (180, 150000), bands: ["caverns"], zones: ["none", "fungal"], chance: 0.1, min_size: 125, max_size: 210, min_tall: 55, spread: true,
+     lining: "cobweb", density: 0.5, webs: 4, keepers: [("spider", 2), ("egg_sac", 1), ("cocoon", 4)]),
+    (name: "spider nest", depth: (180, 150000), bands: ["caverns"], zones: ["none", "fungal"], chance: 0.09, max_size: 125,
+     lining: "cobweb", density: 0.55, webs: 2, keepers: [("spider", 1), ("egg_sac", 1), ("cocoon", 3)]),
+    // Phase nests: the deep's, the same, their eggs glowing; its chasms are
+    // the greatest of all.
+    (name: "great phase nest", depth: (180, 150000), bands: ["deep"], zones: ["none", "fungal", "crystal"], chance: 0.11, min_size: 200, min_tall: 85, spread: true, chest: true,
+     lining: "cobweb", density: 0.5, webs: 8, keepers: [("phase_spider", 3), ("phase_egg_sac", 2), ("cocoon", 6)]),
+    (name: "large phase nest", depth: (180, 150000), bands: ["deep"], zones: ["none", "fungal", "crystal"], chance: 0.09, min_size: 130, max_size: 230, min_tall: 60, spread: true,
+     lining: "cobweb", density: 0.5, webs: 5, keepers: [("phase_spider", 2), ("phase_egg_sac", 1), ("cocoon", 4)]),
+    (name: "phase nest", depth: (180, 150000), bands: ["deep"], zones: ["none", "fungal", "crystal"], chance: 0.09, max_size: 130,
+     lining: "cobweb", density: 0.5, webs: 2, keepers: [("phase_spider", 1), ("phase_egg_sac", 1), ("cocoon", 3)]),
     // Bat colonies: the upper caves' commonest lair, asleep on the roof,
     // guano heaped under them: a couple near the top (the Burrows), five
     // from 800 down, nine or so in the caverns and below.
@@ -55,10 +72,12 @@
     (name: "bone pit", depth: (600, 150000), bands: ["caverns", "deep"], zones: [], chance: 0.06,
      lining: "cobweb", density: 0.2, keepers: [("skeleton", 3), ("vampire_bat", 2)]),
     // The upper caves' only spiders: in a third of their great hollows, well
-    // under the ground, webs down the walls and ledges, a chest for whoever
-    // gets past them.
-    (name: "spider hollow", depth: (900, 150000), great: true, chance: 0.34, chest: true,
-     lining: "cobweb", density: 0.45, keepers: [("spider", 1), ("egg_sac", 3), ("spiderling", 3), ("cocoon", 4)]),
+    // under the ground, webs down the walls and ledges and slung across, a
+    // chest for whoever gets past them. One spider; further down, two.
+    (name: "spider hollow", depth: (900, 2600), great: true, chance: 0.34, chest: true,
+     lining: "cobweb", density: 0.45, webs: 5, keepers: [("spider", 1), ("egg_sac", 1), ("cocoon", 5)]),
+    (name: "spider hollow", depth: (2600, 150000), great: true, chance: 0.34, chest: true,
+     lining: "cobweb", density: 0.45, webs: 6, keepers: [("spider", 2), ("egg_sac", 1), ("cocoon", 5)]),
     // Most of the rest: bats, a lot of them.
     (name: "bat hollow", depth: (250, 150000), great: true, chance: 0.4,
      lining: "cobweb", density: 0.0, litter: "guano", litter_density: 0.5, keepers: [("cave_bat", 8)]),

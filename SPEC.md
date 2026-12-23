@@ -510,9 +510,18 @@ DESIGN.md §3.2 step 6, stage 5 of the world arc (`worldgen/src/minerals.rs`).
   `depth` under the surface, the underground biomes (`zones`: `fungal`,
   `crystal`, `toxic`, `none`), a `chance` (the share of the chambers it
   could take that it does), its `lining` and `density`, its `keepers`
-  (creature, how many) and a `min_size`. `TerrainGen::with_lairs` takes
+  (creature, how many), and the chambers it fits: `min_size`, `max_size`,
+  `min_tall`. `TerrainGen::with_lairs` takes
   them; which chambers they take (never a pool's) is decided from the seed
   with the plan, so every peer agrees.
+- Spider nests come in three sizes, by the chamber: a nest (to 125 half
+  wide: 1 spider, 1 egg sac), a large one (to 210: 2 and 1), a great one
+  (over 180, a chest: 3 and 2), and the phase spiders' the same further
+  down. The fight's the spiders; the sacs give two spiderlings each (it
+  was a spider and nine, or fourteen). Of a large world's 586 spider nests
+  329 are large or great, of 614 phase nests 433. The big ones (`spread`)
+  take only a dry floor, their keepers apart on it. `webs`: how many are
+  slung in one.
 - Great hollows (above, with the caves) take only lairs marked `great`, and nothing else
   does: a third are spiders' (900 or more under the ground, a chest; the
   upper caves' only nests), about a third bats', the rest empty. Their
@@ -1219,7 +1228,7 @@ Saved with the world (`WorldFile::clock`; older saves load with none of it).
 - **Lairs refill**, hourly: a keeper alive anywhere keeps its record's day;
   one gone three days is back where it was put (the spot out of view).
   `refill` scenario (the nearest spider nest's keepers killed, away four
-  days, back): exactly the seven that were killed come back; the other
+  days, back): exactly those that were killed come back; the other
   lairs, their keepers alive, are left as they are.
 - The dev readout says, for the cursor, how wet the land is, a wildfire's
   scar there, whether its chunk is healing (cells, days in) and how far a
@@ -1740,6 +1749,10 @@ DESIGN §13 item 4, PLAN L1 `world-events`.
   from 100 off to its blow 1.13 s, 0.97 of it standing: 0.31 s, none;
   blows landed on open floor 4.0: 6–7; by a keeper past its leash 0: 8. At
   a real nest (seed 1, 28 s, four places) 0–4 blows: 8–17.
+  Spiders, and spiderlings, take turns (`shared`): one's on you, the
+  others off spitting and shooting web; whoever you're right on top of
+  bites all the same. A spiderling's slower than you (100 to your 143),
+  notices you from 140 and pounces every 1.8 s; it bleeds ichor, not acid.
   Given: raptor (flank, skirmish 52 / 1.4 s / one at a time, flee 0.25), cave centipede (ambush), cave spider
   (no longer kept off by light: it made them too easy; skirmish 70 / 1 s,
   stay 0.7, guard 60, rush 1.6 (197 cells/s; you run 143): in at a rush
@@ -2219,6 +2232,16 @@ DESIGN §13 item 6.
   bouncing (4 times; the elder 7) as fast as it began; struck by hand it's
   batted off, harmless, and dizzy 2.4 s (else 1.3 s). *Spit*: at what it's
   looking at. A lamp by it, no gaze or charge; a flash blinds it.
+  The elder's besides: *wall eyes* (`eyes: 3`; `custom/wall_eye.rs`): threads
+  out 0.7 s, then three eyes in the rock round you (40–150 off, 60 apart, 12
+  health). What they see it sees; with rock between you and it, its gaze
+  comes out of one that has you, 170 long. One lost, it flinches 0.7 s; the
+  last, it reels 2.6 s, and sets no more for 14 s; the rock dug from behind
+  one, it's gone. *By ear* (`listens: 7`): a flash reels it 1.3 s, then it
+  hunts with its eye shut, low: feet faster than 55 cells/s, landings,
+  blows, blasts, arrows coming down, within 300. It winds up 0.55 s at
+  what it heard and charges it (one bounce), dizzy 1.9 s after. Stand
+  still or creep, and make it hear something else.
 - **Gnashers** (`custom/gnasher.rs`; each trick a setting in the creature
   file, so the angler lurker and the cave eel, the same code, have none):
   `feint`: the lunge's tell lasts up to 0.5 s longer, no two alike; its
@@ -2232,6 +2255,18 @@ DESIGN §13 item 6.
   rubble (rock flies faster), sand and snow a shower that hurts nothing;
   it lands as ground again. `swallows`: a bomb in its open mouth goes down
   it and off in there 0.9 s on, muffled (0.4 of its reach outside).
+  The abyssal's besides, its first two turn about every 6 s: `inhale`: it
+  swells 0.65 s, sinking to your height, then breathes in 2.3 s: a cone 24
+  degrees to each side, 225 long, turning 0.6 rad/s, that draws you at up
+  to 200 cells/s (70 at its edge), and arrows, bombs, what lies about, sand
+  and liquid; not begun nearer than 75. At its jaws, it has you; what it
+  swallowed it spits back. 14 cells of acid, lava, fire or blight down it
+  and it chokes: hurt, and spent. `lures: 4`: its light out, it's gone in
+  the dark 2.7 s, a lure at each of four places round you; its own beats
+  every 0.5 s, with its teeth. Struck there it's found out and reels; else
+  it lunges from there. `lunges: 3`: the first two skim off the ground
+  (only a wall holds its teeth), it draws off between them, the last from
+  behind you; all missed, it's down 1.1 s longer.
 - **Lanky skeletons on legs** (`legs.rig`): a creature's `legs` with
   `rig: true` only add legs to a body its own art draws, animated (a
   humanoid's arms, what it holds, its swings and aims): no turned body of
@@ -2969,7 +3004,7 @@ parts, so another is a new file, not new code:
   poise 60 and heft 4, a troll's weight: it shrugs off most blows;
   bleeds acid, and acid doesn't hurt it; its spit a big glob, 338 cells of
   acid (`acid_glob`): it drenches you; dead, its body keeps its legs curled in over it:
-  `corpses::curled_legs`), spiderlings (the same, small, acid too), egg sacs (burst into four
+  `corpses::curled_legs`), spiderlings (the same, small, acid too), egg sacs (burst into two
   spiderlings), cocoons (hung from a nest's roof by their thread: negative
   gravity takes them up; cut open: blood and a victim's things), the slime
   (hops; full of glowing `slime`), the acid slime (full of acid, which it

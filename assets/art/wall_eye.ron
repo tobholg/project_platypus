@@ -1,0 +1,63 @@
+// An eye grown in rock: a yellowed white in a ring of bruised flesh, its
+// roots running out over the stone. Its iris is drawn by custom/wall_eye.rs.
+(
+    size: (17, 17),
+    feet: (8.5, 13),
+    outline: (24, 10, 30),
+    palette: {
+        'f': (72, 38, 78),      // its flesh
+        'F': (50, 26, 58),      // its flesh, darker; its roots
+        'W': (236, 226, 190),   // its white
+        'w': (206, 190, 152),   // its white, shaded
+        'v': (160, 60, 90),     // a vein
+        'k': (24, 10, 30),      // its lids' edge
+    },
+    frames: {
+        "open": [
+            ".......F.........",
+            "..F....F.....F...",
+            "...F...FF...F....",
+            "....FffffffF.....",
+            "....ffkkkkkff....",
+            "...ffkWWWWWkff...",
+            "..FfkWWWWWWwkf...",
+            "FFffkWWWWWWwkfFFF",
+            "...fkWWWWWwwkf...",
+            "...fkWvWWwwwkfF..",
+            "...ffkwvwwwkff.F.",
+            "....ffkkkkkff....",
+            "....FfffffffF....",
+            "...F...FF....F...",
+            "..F.....F.....F..",
+            "........F........",
+            ".................",
+        ],
+        "shut": [
+            ".......F.........",
+            "..F....F.....F...",
+            "...F...FF...F....",
+            "....FffffffF.....",
+            "....fffffffff....",
+            "...fffffffffff...",
+            "..Fffffffffffff..",
+            "FFfkkfffffffkkFFF",
+            "...ffkkkkkkkff...",
+            "...ffffFfFffffF..",
+            "...fffffffffff.F.",
+            "....fffffffff....",
+            "....FfffffffF....",
+            "...F...FF....F...",
+            "..F.....F.....F..",
+            "........F........",
+            ".................",
+        ],
+    },
+    clips: {
+        "idle": (frames: ["open"], fps: 1),
+        "run": (frames: ["open"], fps: 1),
+        "jump": (frames: ["open"], fps: 1),
+        "fall": (frames: ["open"], fps: 1),
+        "hurt": (frames: ["shut"], fps: 1),
+        "shut": (frames: ["shut"], fps: 1),
+    },
+)

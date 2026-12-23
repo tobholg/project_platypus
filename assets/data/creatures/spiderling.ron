@@ -1,4 +1,4 @@
-// A spiderling: small, fast, many (they hatch from egg sacs); a nip each.
+// A spiderling: small, quick, a couple to an egg sac; a nip each.
 (
     name: "Spiderling",
     size: (8, 6),
@@ -8,8 +8,9 @@
     // Its kind (kinds.ron): how it takes each kind of hurt.
     kind: "insect",
     profile: {acid: -0.25},
-    // Acid in its veins, like its mother's; acid doesn't hurt it.
-    blood: "acid",
+    // (No acid in it yet, as in its mother's veins: no splash of it for
+    // stepping on one.)
+    blood: "ichor",
     // Little: half as much as most.
     bleeds: 0.5,
     art: "spiderling_body",
@@ -17,7 +18,7 @@
            color: (30, 22, 26), body: "spiderling_body", eyes: (255, 52, 38)),
     light: (color: (255, 40, 30), strength: 0.025),
     movement: (
-        run_speed: 132,
+        run_speed: 100,
         ground_accel: 1800,
         jump_height: 18,
         air_jumps: 0,
@@ -27,8 +28,10 @@
     ),
     web_walker: true,
     touch: (damage: 3, knock: 75, every: 0.5),
+    // (A nuisance, not a homing shot: slower than you, one at a time, a
+    // nip and out again.)
     brain: (
         kind: "hunter",
-        params: (aggro: 210, close: Crawl(pounce_range: 30, pounce_every: 1.0), wander: (speed: 0.6), senses: (dark: 1.0, smell: 90), tactics: (flee: 0.3)),
+        params: (aggro: 140, close: Crawl(pounce_range: 30, pounce_every: 1.8), wander: (speed: 0.6), senses: (dark: 1.0, smell: 90), tactics: (flee: 0.3, skirmish: Some((back: 50, wait: 1.8, together: 1, shared: true)))),
     ),
 )

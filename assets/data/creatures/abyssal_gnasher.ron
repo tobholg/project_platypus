@@ -1,8 +1,10 @@
 // An abyssal gnasher: the gnasher's kin from deeper still, a third bigger,
-// blacker, its lure glowing blood-red. Its lure flares and pulses, and
-// what sees it is drawn in toward its jaws (break the line, or run against
-// it); near, it snaps. It lunges twice before it tires, the second a
-// short tell after the first; its bite is harder. The deep dark.
+// blacker, its lure glowing blood-red. It breathes in, and you're dragged
+// to its jaws with the sand, the arrows and the bombs (out of its side, or
+// feed it acid or fire: it chokes); what it swallowed it spits back. It goes
+// dark, and lures light round you, one of them real: the one that beats
+// with its teeth (strike it). It lunges three times before it tires, the
+// last from behind you; its bite is harder. The deep dark.
 // (custom/gnasher.rs)
 (
     name: "Abyssal gnasher",
@@ -34,5 +36,5 @@
         fly_accel: 360,
     ),
     brain: (kind: "hunter", params: (aggro: 380, close: Range(near: 70, far: 150))),
-    custom: (name: "gnasher", params: (lunges: 2, lure: 110, lure_range: (50, 220), bite: 1.4, glow: (255, 90, 120), feint: 0.5, latch: true, sticks: true, spits: true, swallows: true)),
+    custom: (name: "gnasher", params: (lunges: 3, inhale: (24, 225, 200), lures: 4, bite: 1.4, glow: (255, 90, 120), feint: 0.5, latch: true, sticks: true, spits: true, swallows: true)),
 )

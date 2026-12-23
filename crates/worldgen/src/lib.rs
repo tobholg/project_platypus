@@ -670,9 +670,20 @@ pub struct TerrainGen {
     /// Lairs (`with_lairs`), and which each chamber is, if any.
     lairs: Vec<lairs::Lair>,
     lair_of: Vec<Option<u16>>,
+    /// Of each chamber: where its keepers stand (`spread`), its webs, found
+    /// as the first chunk of it is made.
+    laid: Vec<Laid>,
     /// Where the player starts, found once: systems ask every tick, and a
     /// deep start (`PLATYPUS_SPAWN_Y`) is a search of thousands of columns.
     spawn: OnceLock<CellPos>,
+}
+
+/// What's laid out in a lair, once it's looked at.
+#[derive(Default)]
+struct Laid {
+    posts: OnceLock<Vec<(CellPos, &'static str)>>,
+    webs: OnceLock<Vec<lairs::Thread>>,
+    chest: OnceLock<Option<CellPos>>,
 }
 
 impl TerrainGen {
@@ -820,6 +831,7 @@ impl TerrainGen {
             heat: mats.iter().map(|(id, _)| mats.phys(id).heat).collect(),
             lairs: Vec::new(),
             lair_of: Vec::new(),
+            laid: Vec::new(),
             spawn: OnceLock::new(),
         };
         // Decide once per room. Smaller chambers intersecting a great
@@ -848,6 +860,7 @@ impl TerrainGen {
     pub fn with_lairs(mut self, defs: &[lairs::LairDef], mats: &MaterialTable) -> Self {
         self.lair_of = lairs::place(&self.plan, &self.plan.caves, defs);
         self.lairs = lairs::ready(defs, mats);
+        self.laid = self.lair_of.iter().map(|_| Laid::default()).collect();
         self
     }
 
@@ -868,7 +881,8 @@ impl TerrainGen {
                 for lx in 0..CHUNK {
                     let (x, y) = (o.x + lx, o.y + ly);
                     let (dx, dy) = ((x as f32 - c.x) / c.rx, (y as f32 - c.y) / c.ry);
-                    if dx * dx + dy * dy > 1.6 || !cells[(ly * CHUNK + lx) as usize].is_air() {
+                    // (A big open one's floor can be further out than its edge.)
+                    if dx * dx + dy * dy > if lair.spread { 2.0 } else { 1.6 } || !cells[(ly * CHUNK + lx) as usize].is_air() {
                         continue;
                     }
                     let h = hash(&[self.plan.seed, 0x3EB, x as u64, y as u64]);
@@ -906,6 +920,23 @@ impl TerrainGen {
                     }
                 }
             }
+            for th in self.webs(ci as usize, lair.webs) {
+                // (Only what of it's in this chunk.)
+                let low = th.a.1.min(th.b.1) - th.sag.abs() - 3.0;
+                if th.a.0.max(th.b.0) < o.x as f32 - 3.0 || th.a.0.min(th.b.0) > (o.x + CHUNK) as f32 + 3.0 || th.a.1.max(th.b.1) < o.y as f32 - 3.0 || low > (o.y + CHUNK) as f32 {
+                    continue;
+                }
+                let n = ((th.a.0 - th.b.0).hypot(th.a.1 - th.b.1) * 1.6).ceil().max(1.0) as i32;
+                for s in 0..=n {
+                    let (x, y) = th.at(s as f32 / n as f32);
+                    for d in 0..th.thick {
+                        let (lx, ly) = (x.floor() as i32 - o.x, y.floor() as i32 + d - o.y);
+                        if at(lx, ly) && cells[(ly * CHUNK + lx) as usize].is_air() {
+                            lining.push((lx, ly));
+                        }
+                    }
+                }
+            }
             for (lx, ly) in lining {
                 cells[(ly * CHUNK + lx) as usize] = Cell::new(lair.lining, (hash(&[lx as u64, ly as u64, 0x3ED]) & 255) as u8);
             }
@@ -923,18 +954,19 @@ impl TerrainGen {
             let Some(Some(k)) = self.lair_of.get(ci as usize) else { continue };
             let c = &self.plan.caves.chambers[ci as usize];
             let mid = CellPos::new(c.x as i32, c.y as i32);
-            if c.great {
-                out.extend(self.hollow_keepers(ci as usize, *k as usize, pos));
+            let spread = c.great || self.lairs[*k as usize].spread;
+            if spread {
+                out.extend(self.posts(ci as usize, *k as usize).iter().filter(|(at, _)| at.chunk() == pos).map(|&(at, kind)| (at, Spawn::Keeper(kind))));
             }
             // Its chest, on its floor off to a side (from the chunk the
             // floor's in).
             if self.lairs[*k as usize].chest
-                && let Some(at) = self.lair_chest(ci as usize)
+                && let Some(at) = *self.laid[ci as usize].chest.get_or_init(|| self.lair_chest(ci as usize))
                 && at.chunk() == pos
             {
                 out.push((at, Spawn::Chest));
             }
-            if mid.chunk() != pos || c.great {
+            if mid.chunk() != pos || spread {
                 continue;
             }
             let keepers = &self.lairs[*k as usize].keepers;
@@ -947,29 +979,53 @@ impl TerrainGen {
         out
     }
 
-    /// A great hollow's keepers: spread across it, each on what's under it
-    /// there, a ledge or the floor (from the middle it's a long fall).
-    fn hollow_keepers(&self, ci: usize, k: usize, pos: ChunkPos) -> Vec<(CellPos, Spawn)> {
-        let c = &self.plan.caves.chambers[ci];
-        let keepers = &self.lairs[k].keepers;
-        let open = |x: i32, y: i32| self.material_at(x, y) == self.ids.air;
-        let n = keepers.len().max(1) as f32;
-        keepers
-            .iter()
-            .enumerate()
-            .filter_map(|(j, kind)| {
+    /// A great hollow's keepers, or a big nest's: spread across it, each on
+    /// what's under it there, a ledge or the floor (from the middle it's a
+    /// long fall), or as near there as there's room.
+    fn posts(&self, ci: usize, k: usize) -> &[(CellPos, &'static str)] {
+        self.laid[ci].posts.get_or_init(|| {
+            let c = &self.plan.caves.chambers[ci];
+            let keepers = &self.lairs[k].keepers;
+            let n = keepers.len().max(1) as f32;
+            let post = |x: i32| {
+                let open = |y: i32| self.material_at(x, y) == self.ids.air;
+                let solid = |y: i32| self.solid[self.material_at(x, y).0 as usize];
+                let y = (((c.y - c.ry * 1.4) as i32)..(c.y + c.ry * 0.3) as i32).rev().find(|&y| open(y) && !open(y - 1))?;
+                (solid(y - 1) && (0..20).all(|d| open(y + d))).then_some(CellPos::new(x, y + 12))
+            };
+            let mut out: Vec<(CellPos, &'static str)> = Vec::new();
+            for (j, kind) in keepers.iter().enumerate() {
                 // (Out from the middle, one side then the other.)
                 let side = if j % 2 == 0 { 1.0 } else { -1.0 };
                 let x = (c.x + side * c.rx * 0.75 * (j as f32 + 0.5) / n) as i32;
-                if x.div_euclid(CHUNK) != pos.x {
-                    return None;
+                let free = |p: &CellPos| out.iter().all(|(o, _)| *o != *p);
+                if let Some(at) = [0, 13, -13, 26, -26, 39, -39, 60, -60].iter().find_map(|d| post(x + d).filter(free)) {
+                    out.push((at, *kind));
                 }
-                let from = (c.y + c.ry * 0.3) as i32;
-                let y = (((c.y - c.ry * 1.4) as i32)..from).rev().find(|&y| open(x, y) && !open(x, y - 1))?;
-                let at = CellPos::new(x, y + 12);
-                (at.chunk() == pos && (0..20).all(|d| open(x, y + d))).then_some((at, Spawn::Keeper(kind)))
+            }
+            out
+        })
+    }
+
+    /// The webs slung in a lair, to the rock they hang from.
+    fn webs(&self, ci: usize, many: u32) -> &[lairs::Thread] {
+        self.laid[ci].webs.get_or_init(|| {
+            let c = &self.plan.caves.chambers[ci];
+            lairs::webs(self.plan.seed, ci, many, |a| {
+                let at = |r: f32| (c.x + a.cos() * c.rx * r, c.y + a.sin() * c.ry * r);
+                let rock = |r: f32| {
+                    let (x, y) = at(r);
+                    self.solid[self.material_at(x as i32, y as i32).0 as usize]
+                };
+                // (Out by eights, then back to its face.)
+                let step = 1.0 / c.rx.max(c.ry);
+                let mut far = (1..).map(|n| 0.4 + 8.0 * step * n as f32).take_while(|r| *r < 1.38).find(|r| rock(*r))?;
+                while far > 0.4 && rock(far - step) {
+                    far -= step;
+                }
+                Some(at(far + 2.0 * step))
             })
-            .collect()
+        })
     }
 
     /// Where a lair's chest stands: on its chamber's floor, part way to a
@@ -6027,6 +6083,41 @@ mod tests {
         }
     }
 
+    /// `cargo test --release -p platypus_worldgen spiders_counted -- --ignored
+    /// --nocapture`: the nests by kind, their size, who's in them; and the
+    /// rooms there are for them.
+    #[test]
+    #[ignore]
+    fn spiders_counted() {
+        let m = mats();
+        let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/data/lairs.ron")).expect("lairs.ron");
+        let defs = lairs::parse(&text).expect("lairs parse");
+        for (seed, preset) in [(1, Preset::Large), (7, Preset::Large), (3, Preset::Small)] {
+            let g = TerrainGen::new(seed, preset, &m).with_lairs(&defs, &m);
+            let mut kinds: std::collections::BTreeMap<&str, Vec<(f32, f32, f32)>> = Default::default();
+            let mut rooms: std::collections::BTreeMap<String, Vec<f32>> = Default::default();
+            for (i, c) in g.plan.caves.chambers.iter().enumerate() {
+                let depth = g.plan.surface_at(c.x as i32) as f32 - c.y;
+                if let Some(k) = g.lair_of[i] {
+                    kinds.entry(&defs[k as usize].name).or_default().push((depth, c.rx, c.ry));
+                }
+                let floor = !g.plan.flooded(c.x as i32, (c.y - c.ry) as i32);
+                if c.pool.is_none() && !c.start && floor {
+                    rooms.entry(format!("{:?} naked {} great {}", g.plan.band_at(c.y as i32), g.open_rooms[i], c.great)).or_default().push(c.rx);
+                }
+            }
+            eprintln!("seed {seed} {preset:?}");
+            for (n, v) in &kinds {
+                let of = |f: fn(&(f32, f32, f32)) -> f32| { let mut a: Vec<f32> = v.iter().map(f).collect(); a.sort_by(f32::total_cmp); (a[0] as i32, a[a.len() / 2] as i32, a[a.len() - 1] as i32) };
+                eprintln!("  {n}: {} of them; depth {:?}, half width {:?}, half height {:?}", v.len(), of(|x| x.0), of(|x| x.1), of(|x| x.2));
+            }
+            for (n, v) in &mut rooms {
+                v.sort_by(f32::total_cmp);
+                eprintln!("  room: {n}: {}; half width {:.0} / {:.0} / {:.0}; over 130: {}, over 180: {}", v.len(), v[0], v[v.len() / 2], v[v.len() - 1], v.iter().filter(|r| **r >= 130.0).count(), v.iter().filter(|r| **r >= 180.0).count());
+            }
+        }
+    }
+
     /// Lairs take some chambers (the same ones every time), line them, and
     /// report their keepers once, from the chunk of the chamber's middle.
     #[test]
@@ -6044,6 +6135,10 @@ mod tests {
             litter_density: 0.0,
             keepers: vec![("spider".into(), 1), ("egg_sac".into(), 2)],
             min_size: 21.0,
+            max_size: f32::INFINITY,
+            min_tall: 0.0,
+            spread: false,
+            webs: 0,
             start: None,
             great: false,
             chest: false,
@@ -6084,6 +6179,10 @@ mod tests {
             litter_density: 0.6,
             keepers: vec![("cave_bat".into(), 8)],
             min_size: 16.0,
+            max_size: f32::INFINITY,
+            min_tall: 0.0,
+            spread: false,
+            webs: 0,
             start: None,
             great: false,
             chest: false,

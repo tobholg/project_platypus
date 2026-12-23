@@ -72,10 +72,11 @@
     // It comes in at a rush, faster than you run, straight into its bite,
     // and mostly stays in for more; now and then it backs out to about 70
     // off, spits or shoots its web, and is in again in a second. Come near
-    // it and it goes for you at once (`skirmish`).
+    // it and it goes for you at once (`skirmish`). Two or three of them take
+    // turns: one on you, the others round you, spitting and shooting webs.
     brain: (
         kind: "hunter",
-        params: (aggro: 255, close: Crawl(pounce_range: 0, pounce_every: 1.5, keep: 26), wander: (speed: 0.4), senses: (dark: 1.0, smell: 160), tactics: (skirmish: Some((back: 70, wait: 1.0, together: 1, stay: 0.7, guard: 60, rush: 1.6))), leash: 240),
+        params: (aggro: 255, close: Crawl(pounce_range: 0, pounce_every: 1.5, keep: 26), wander: (speed: 0.4), senses: (dark: 1.0, smell: 160), tactics: (skirmish: Some((back: 70, wait: 1.0, together: 1, shared: true, stay: 0.7, guard: 60, rush: 1.6))), leash: 240),
     ),
     // Its own moves (moves.ron), tried in this order.
     moves: ["spider_charge", "spider_stamp", "spider_bite", "spider_web", "spider_spit"],

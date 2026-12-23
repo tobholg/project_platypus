@@ -1,5 +1,5 @@
 // An egg sac, stuck in a spider nest: come near (or hit it) and it bursts
-// into spiderlings.
+// into a couple of spiderlings.
 (
     name: "Egg sac",
     // Leaves no body: what it had spills out.
@@ -18,6 +18,6 @@
     movement: (run_speed: 0, jump_height: 0, air_jumps: 0, step_height: 0, dash_speed: 0),
     custom: (
         name: "hatchery",
-        params: (brood: "spiderling", count: 4, range: 51),
+        params: (brood: "spiderling", count: 2, range: 51),
     ),
 )

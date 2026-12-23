@@ -115,6 +115,10 @@
     // five deep down (`packs`: by depth, the smaller more often).
     (kind: "cave_bat", place: Cave, depth: (20, 150000), bands: ["surface", "underground", "caverns"], packs: [(0, 2), (300, 3), (800, 4), (1600, 5)], most: 6, rate: 0.12),
     (kind: "skeleton", place: Cave, depth: (500, 150000), bands: ["underground", "caverns"], most: 2, rate: 0.2),
+    // The Hollow: blind, hunting by sound and scent. One at a time; seldom in
+    // the Burrows' lower half, a regular of the dark below.
+    (kind: "hollow", place: Cave, depth: (900, 150000), bands: ["underground"], most: 1, rate: 0.02),
+    (kind: "hollow", place: Cave, bands: ["caverns", "deep"], most: 1, rate: 0.045),
     (kind: "acid_slime", place: Cave, zone: "toxic", most: 4, rate: 0.6),
     // The Caverns.
     (kind: "spider", place: Cave, bands: ["caverns"], most: 1, rate: 0.06),

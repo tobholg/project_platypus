@@ -45,6 +45,7 @@ pub mod olmer;
 pub mod phase;
 pub mod rat;
 pub mod toad;
+pub mod wall_eye;
 pub mod watcher;
 pub mod templar;
 pub mod wraith;
@@ -82,6 +83,7 @@ impl Plugin for CustomPlugin {
             .register_custom::<toad::Toad>()
             .register_custom::<necro::Necro>()
             .register_custom::<watcher::Watcher>()
+            .register_custom::<wall_eye::WallEye>()
             .register_custom::<gnasher::Gnasher>()
             .register_custom::<leviathan::Leviathan>()
             .register_custom::<cave_bat::CaveBat>()

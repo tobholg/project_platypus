@@ -11351,7 +11351,9 @@ fn strikes_script(
 /// `lamp`: a light put beside it at 3 s (it squints, backs off, won't
 /// gaze); `cover` / `ice`: as its gaze opens, a wall of stone / ice between;
 /// `bat`: its charge struck as it comes; `away`: they run from its look;
-/// `mash`: stone, they struggle).
+/// `mash`: stone, they struggle; an elder's: `hide`: a hut over them at 4 s,
+/// `pluck`: its eyes in the walls struck from 7 s, `ear`: flashed, they
+/// stand still till 8.5 s and run, `arrow`: they stand, arrows come down).
 /// Logs what it does, them turning to stone (and it), the player's health lost, the blight and its mist.
 fn watcher_script(
     mut commands: Commands,
@@ -11360,8 +11362,8 @@ fn watcher_script(
     mut player: Query<(Entity, &mut Kinematics, &mut crate::creatures::Health, Option<&crate::creatures::body::stone::Stony>), With<LocalPlayer>>,
     them: Query<(Entity, &crate::creatures::Creature, &Kinematics, Option<&crate::creatures::custom::watcher::Watcher>, Option<&crate::creatures::body::stone::Stony>), Without<LocalPlayer>>,
     mut hits: MessageWriter<crate::combat::Hit>,
-    (mut keys, mut stones): (ResMut<ButtonInput<KeyCode>>, Local<(bool, bool, f32)>),
-    mut flares: MessageWriter<crate::fx::Flare>,
+    (mut keys, mut stones, mut walls): (ResMut<ButtonInput<KeyCode>>, Local<(bool, bool, f32)>, Local<((usize, bool),)>),
+    (mut flares, mut sounds): (MessageWriter<crate::fx::Flare>, MessageWriter<crate::sound::PlaySound>),
     mut state: Local<(u8, f32, f32, &'static str)>,
     mut second: Local<u32>,
     mut menu: ResMut<crate::devmenu::DevMenu>,
@@ -11387,6 +11389,17 @@ fn watcher_script(
         }
         k.body.pos = Vec2::new(950.0, fl + k.body.half.y);
         k.prev_pos = k.body.pos;
+        // (An elder: a cave about them, a wall to either side and a roof.)
+        if kind != "watcher" {
+            let m = sim.materials().expect_id("stone");
+            for (x, y) in (0..30).flat_map(|x| (0..170).map(move |y| (x, y))) {
+                sim.world.set(CellPos::new(820 + x, fl as i32 + y), platypus_sim::Cell::new(m, (x * y % 200) as u8));
+                sim.world.set(CellPos::new(1330 + x, fl as i32 + y), platypus_sim::Cell::new(m, (x * y % 200) as u8));
+            }
+            for (x, y) in (820..1360).flat_map(|x| (0..20).map(move |y| (x, y))) {
+                sim.world.set(CellPos::new(x, fl as i32 + 150 + y), platypus_sim::Cell::new(m, (x * y % 200) as u8));
+            }
+        }
         crate::creatures::def::spawn_creature(&mut commands, &kind, Vec2::new(1150.0, fl), |_| {});
         info!("watcher: a {kind} at 1150 ({mode})");
         state.0 = 1;
@@ -11430,6 +11443,40 @@ fn watcher_script(
         let run = doing == "gaze" || doing == "opening";
         if run { keys.press(KeyCode::KeyD) } else { keys.release(KeyCode::KeyD) }
     }
+    // `hide`: a wall laid between them and it at 4 s, over their head too
+    // (its eyes in the walls see them yet); `pluck`: its eyes struck one by
+    // one from 7 s.
+    if mode == "hide" && (4.0..4.02).contains(&t) {
+        let m = sim.materials().expect_id("stone");
+        for y in 0..14 {
+            sim.queue(platypus_sim::WorldEdit::Paint { center: CellPos::new(985, fl as i32 + y * 5), radius: 4, material: m, overwrite: true });
+        }
+        for x in 0..12 {
+            sim.queue(platypus_sim::WorldEdit::Paint { center: CellPos::new(985 - x * 6, fl as i32 + 70), radius: 4, material: m, overwrite: true });
+        }
+    }
+    if mode == "pluck" && t > 7.0 && t > stones.2 {
+        stones.2 = t + 1.5;
+        if let Some((w, _, ek, ..)) = them.iter().find(|x| x.1.kind == "wall_eye") {
+            hits.write(crate::combat::Hit { by: Some(me), target: w, damage: 14.0, harm: crate::creatures::Harm::Slash, knock: Vec2::ZERO, stun: 0.0, at: ek.body.pos, dir: Vec2::X, weight: 1.0, crit: false });
+            info!("watcher: t {t:.2} one of its eyes struck");
+        }
+    }
+    // `ear`: flashed at 5 s; still till 8, then running; `arrow`: still, and
+    // an arrow comes down off to one side every two seconds.
+    if mode == "ear" {
+        if (8.5..11.0).contains(&t) { keys.press(KeyCode::KeyA) } else { keys.release(KeyCode::KeyA) }
+    }
+    if mode == "arrow" && t > 7.5 && t > stones.2 {
+        stones.2 = t + 2.5;
+        sounds.write(crate::sound::PlaySound::at("arrow_stone", Vec2::new(1260.0, fl + 20.0)));
+        info!("watcher: t {t:.2} an arrow at 1260");
+    }
+    let set = o.map_or((0, false), |o| o.walls());
+    if set != walls.0 {
+        walls.0 = set;
+        info!("watcher: t {t:.2} {} eyes in the walls; its gaze out of one: {}", set.0, set.1);
+    }
     if mode == "mash" && now.0 {
         if (t * 12.0) as u32 % 2 == 0 { keys.press(KeyCode::Space) } else { keys.release(KeyCode::Space) }
     }
@@ -11445,7 +11492,7 @@ fn watcher_script(
     }
     if (5.0..5.02).contains(&t) {
         match mode.as_str() {
-            "flash" => {
+            "flash" | "ear" | "arrow" => {
                 flares.write(crate::fx::Flare { at: wk.body.pos + Vec2::new(-20.0, 0.0), color: [2.0, 2.0, 1.8], life: 0.3 });
             }
             "radiant" => {
@@ -11466,7 +11513,9 @@ fn watcher_script(
 /// go at it (into snapping reach); `kill`: struck till it dies at 8 s;
 /// `shake` / `dash`: latched on to 0.4 s, they strike it / dash; `wall`:
 /// latched on to, they run into a wall; `bomb`: 0.5 s into its tell
-/// (`bomb0.3`: 0.3 s), they throw one at it). `PLATYPUS_GROUND`: the ground there of that, 14 deep.
+/// (`bomb0.3`: 0.3 s), they throw one at it; an abyssal one's tricks:
+/// `feed`: acid in its breath's way, `out`: they run from it, `find`: gone
+/// dark, it's struck, `miss`: every lunge missed). `PLATYPUS_GROUND`: the ground there of that, 14 deep.
 /// Logs what it does,
 /// where, and the player's health lost.
 fn gnasher_script(
@@ -11539,7 +11588,10 @@ fn gnasher_script(
     }
     if doing != state.3 {
         info!("gnasher: t {t:.2} {doing} at ({:.0}, {:.0} up); the player at {:.0}, lost {:.0}", gk.body.pos.x, gk.body.pos.y - gk.body.half.y - fl, k.body.pos.x, state.2);
-        if doing == "draw" || doing == "latched" {
+        if o.is_some_and(|o| o.eaten() != (0, 0)) {
+            info!("gnasher: t {t:.2} swallowed {:?} (all, bad)", o.unwrap().eaten());
+        }
+        if doing == "draw" || doing == "latched" || doing == "dark" {
             state.4 = t;
         }
         state.3 = doing;
@@ -11548,6 +11600,10 @@ fn gnasher_script(
     // slants down into the ground where they stood).
     if mode == "dodge" && doing == "draw" && t > state.4 + 0.7 && t < state.4 + 1.1 {
         k.body.pos.x -= 2.5;
+    }
+    // `miss`: untouchable as each lunge comes (a dash through it, each time).
+    if mode == "miss" && doing == "lunge" {
+        commands.entity(me).insert(crate::combat::Invulnerable { left: 0.1, hp: h.hp, dodge: true });
     }
     if doing == "draw" && mode.starts_with("bomb") && t > state.4 + mode[4..].parse().unwrap_or(0.5) {
         let cfg = tools.bomb.clone();
@@ -11568,6 +11624,21 @@ fn gnasher_script(
             "wall" => k.body.pos.x -= 2.2,
             _ => {}
         }
+    }
+    // Breathing in: `feed`: acid poured in its way; `out`: they run out of
+    // its side. In the dark: `find`: its own lure struck.
+    if doing == "inhale" && mode == "feed" && t > state.4 {
+        state.4 = t + 0.1;
+        let at = gk.body.pos.lerp(k.body.pos, 0.5);
+        let acid = sim.materials().expect_id("acid");
+        sim.queue(platypus_sim::WorldEdit::Paint { center: CellPos::from_world(at.x, at.y), radius: 4, material: acid, overwrite: false });
+    }
+    if doing == "inhale" && mode == "out" {
+        k.body.pos.x -= 2.3;
+    }
+    if doing == "dark" && mode == "find" && t > state.4 + 1.5 {
+        state.4 = t + 9.0;
+        hits.write(crate::combat::Hit { by: Some(me), target: e, damage: 12.0, harm: crate::creatures::Harm::Slash, knock: Vec2::ZERO, stun: 0.0, at: gk.body.pos, dir: Vec2::X, weight: 1.0, crit: false });
     }
     // `near`: they go at it (into its snapping reach).
     if mode == "near" && doing == "hover" && (gk.body.pos.x - k.body.pos.x).abs() > 26.0 {

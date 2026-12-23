@@ -483,7 +483,8 @@ fn hunt(
                 };
                 let room = crowd.is_none_or(|c| charging_then.get(&c).copied().unwrap_or(0).max(charging_now.get(&c).copied().unwrap_or(0)) < sk.together);
                 let crowded = target.is_some_and(|t| t.0.distance(pos) < sk.guard) && tick >= m.out_since + ticks(OUT_LEAST);
-                if !m.charging && (tick >= m.wait_until || crowded) && room {
+                // (Who's right on top of it it goes for, its turn or not.)
+                if !m.charging && (crowded || tick >= m.wait_until && room) {
                     m.charging = true;
                     m.charge_since = tick;
                 }

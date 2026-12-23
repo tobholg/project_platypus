@@ -17,7 +17,19 @@
 //! - **Lure** (an abyssal gnasher's, `lure`): its lure flares and pulses,
 //!   and what sees it is drawn in toward its jaws while it lasts (break the
 //!   line, or run against it); near enough, it snaps.
-//! - An abyssal gnasher lunges again before it tires (`lunges`).
+//! - An abyssal gnasher lunges again before it tires (`lunges`); at three,
+//!   the last comes from behind you: it whips round you first. The
+//!   first two skim off the ground (a wall still holds its teeth). Three
+//!   misses, and it's spent, down low.
+//! - **Inhale** (`inhale`): it swells, then draws breath: a cone of it,
+//!   turning slowly, that drags in you (run out of its side, get behind
+//!   something; near it, only a dash is quicker), arrows, bombs, what lies
+//!   about, sand and liquid. Reach its jaws and it has you. It spits what it
+//!   swallowed back at you; but acid, lava or fire it chokes on.
+//! - **False lures** (`lures`): its light goes out and it's gone in the dark;
+//!   lures light round you, all but one of them false. The real one beats in
+//!   time with its teeth. Strike that and it's found out, and reels; else it
+//!   comes from there.
 //!
 //! - An angler lurker's (`aquatic`): all of it in the water (the flooded
 //!   caverns'): it never leaves it, turning back at its surface and edges.
@@ -52,6 +64,11 @@ pub struct Gnasher {
     pub lure: f32,
     pub lure_range: (f32, f32),
     pub bite: f32,
+    /// Its breath: how wide (degrees to each side), how far, how hard it
+    /// drags at its jaws (cells/s; fading out to its reach). (0: none.)
+    pub inhale: (f32, f32, f32),
+    /// Lures it shows in the dark, false ones and its own (0: none).
+    pub lures: u32,
     /// Its lure's light as it flares.
     pub glow: (u8, u8, u8),
     /// It lives in the water and never leaves it (an angler lurker).
@@ -109,6 +126,22 @@ pub struct Gnasher {
     /// The way it lunges.
     #[serde(skip)]
     aim: Vec2,
+    /// Breathing in: how much of what it can't stomach it's had.
+    #[serde(skip)]
+    sick: u32,
+    #[serde(skip)]
+    pub(super) breath: Option<(Vec2, Vec2)>,
+    /// Gone dark: its lures (off who it's after), its own the first; its
+    /// lamp as it was. Which trick's next.
+    #[serde(skip)]
+    fakes: Vec<Vec2>,
+    #[serde(skip)]
+    lamp: Option<[f32; 3]>,
+    #[serde(skip)]
+    turn: bool,
+    /// Who it's after, now (its lures are round them).
+    #[serde(skip)]
+    after: Vec2,
     /// Its tendrils, trailing under it.
     #[serde(skip)]
     tendrils: Vec<Links>,
@@ -125,6 +158,8 @@ impl Default for Gnasher {
             lure: 0.0,
             lure_range: (50.0, 200.0),
             bite: 1.0,
+            inhale: (0.0, 0.0, 0.0),
+            lures: 0,
             glow: (130, 255, 228),
             aquatic: false,
             den: false,
@@ -147,6 +182,12 @@ impl Default for Gnasher {
             mouth: Vec::new(),
             belly: None,
             aim: Vec2::ZERO,
+            sick: 0,
+            breath: None,
+            fakes: Vec::new(),
+            lamp: None,
+            turn: false,
+            after: Vec2::ZERO,
             tendrils: Vec::new(),
             clock: 0.0,
             started: false,
@@ -181,6 +222,12 @@ enum Doing {
     Spent(f32),
     /// Its lure flaring, drawing in what sees it.
     Lure(f32),
+    /// Swelling (the tell), then breathing in.
+    Inhale(f32),
+    /// Its light out, false lures about.
+    Dark(f32),
+    /// Whipping off them for another lunge (behind them, for the last).
+    Round(f32),
 }
 
 impl CustomCreature for Gnasher {
@@ -188,9 +235,10 @@ impl CustomCreature for Gnasher {
 
     fn build(app: &mut App) {
         app.init_resource::<GnasherCanvas>()
-            .add_systems(FixedUpdate, think.in_set(CustomSet::Think))
+            .add_systems(FixedUpdate, (think, draw_in).chain().in_set(CustomSet::Think))
             .add_systems(FixedUpdate, keep_wet.after(crate::creatures::move_creatures))
-            .add_systems(Update, draw);
+            .init_resource::<LureCanvas>()
+            .add_systems(Update, (draw, draw_tricks));
     }
 }
 
@@ -212,7 +260,16 @@ impl Gnasher {
             Doing::Spent(t) if t < 0.0 => "reeling",
             Doing::Spent(_) => "spent",
             Doing::Lure(_) => "lure",
+            Doing::Inhale(t) if t < SWELL => "swell",
+            Doing::Inhale(_) => "inhale",
+            Doing::Dark(_) => "dark",
+            Doing::Round(_) => "round",
         }
+    }
+
+    /// How much it's got in its mouth, and how much of it's bad for it.
+    pub fn eaten(&self) -> (usize, u32) {
+        (self.mouth.len(), self.sick)
     }
 }
 
@@ -249,6 +306,36 @@ const LURE_I: usize = 2;
 /// The lure: drawing in this long; then it waits this long.
 const LURE: f32 = 1.8;
 const LURE_EVERY: f32 = 7.0;
+
+/// Breathing in (`inhale`): swelling this long; then this long at it,
+/// turning after you at this (rad/s); as many looks for loose cells a tick,
+/// each that far off its line at most; most it holds; this much acid, lava
+/// or fire down it and it chokes (hurt this much a cell).
+const SWELL: f32 = 0.65;
+const INHALE: (f32, f32) = (2.3, 0.6);
+const SUCKS: u32 = 14;
+/// It doesn't breathe in at one nearer than this.
+const BREATHES_FROM: f32 = 75.0;
+/// Breathing in, it comes to their height this fast at most (cells/s).
+const BREATH_SINKS: f32 = 85.0;
+const HOLDS: usize = 90;
+const CHOKES: (u32, f32) = (14, 3.0);
+/// Its tricks (`inhale`, `lures`: turn about), this long between.
+const TRICK_EVERY: f32 = 6.0;
+/// What it breathes in drags as hard as this share of its pull at its reach.
+const FAINT: f32 = 0.35;
+/// Gone dark (`lures`): fading this long, lures about till this; each this
+/// far off you (from, to); its own beat (s); it goes to its place this fast.
+const DARK: (f32, f32) = (0.45, 2.7);
+const LURES_AT: (f32, f32) = (80.0, 125.0);
+const BEAT: f32 = 0.5;
+const SNEAKS: f32 = 230.0;
+/// Round behind you before the last of three (`lunges`): there this far off
+/// and up, this fast, in this long at most; its tell then this long.
+const ROUND: (f32, f32, f32, f32) = (92.0, 34.0, 430.0, 0.6);
+const BEHIND_TELL: f32 = 0.5;
+/// Three lunges missed: it reels this long.
+const WORN: f32 = 1.1;
 
 /// A lunge that latches (`latch`): its bite (damage, knock, stun: they can
 /// still move); whether it took is known within this long.
@@ -477,7 +564,7 @@ fn on(maw: Vec2, k: &Kinematics) -> bool {
 fn think(
     mut commands: Commands,
     mut sim: ResMut<SimWorld>,
-    mut q: Query<(Entity, &mut Gnasher, &mut Kinematics, &mut Controls, &mut Animator, &crate::creatures::Health, Option<&mut crate::creatures::swim::Swimmer>)>,
+    mut q: Query<(Entity, &mut Gnasher, &mut Kinematics, &mut Controls, &mut Animator, &crate::creatures::Health, Option<&mut crate::creatures::swim::Swimmer>, (&mut Visibility, Option<&mut crate::light::LightSource>))>,
     hunted: Query<(Entity, &Kinematics, &Team, Option<&crate::combat::Invulnerable>), Without<Gnasher>>,
     (mut hits, mut sounds, mut trauma): (MessageWriter<crate::combat::Hit>, MessageWriter<crate::sound::PlaySound>, ResMut<crate::fx::Trauma>),
     (mut flares, mut sparks): (MessageWriter<crate::fx::Flare>, ResMut<crate::vfx::Sparks>),
@@ -485,7 +572,7 @@ fn think(
 ) {
     let felt: Vec<crate::combat::Felt> = felt.read().copied().collect();
     let mut gulped: Vec<Entity> = Vec::new();
-    for (e, mut o, mut k, mut c, mut anim, health, mut swimmer) in &mut q {
+    for (e, mut o, mut k, mut c, mut anim, health, mut swimmer, (mut vis, mut lamp)) in &mut q {
         let (pos, half) = (k.body.pos, k.body.half);
         if !o.started {
             o.started = true;
@@ -531,6 +618,7 @@ fn think(
         let open = match o.doing {
             Doing::Gape(_) | Doing::Dart(_, false) | Doing::Draw(_) | Doing::Lunge(_, false) | Doing::Scoop(_) => true,
             Doing::Grind(t) => t > GRIND - OPENS,
+            Doing::Inhale(t) => t > SWELL,
             _ => false,
         };
         if o.swallows
@@ -549,6 +637,9 @@ fn think(
             o.mouth.clear();
             o.doing = Doing::Swallowed(0.0);
             sounds.write(crate::sound::PlaySound::at("chomp", maw).pitch(0.6));
+        }
+        if let Some(tp) = tp {
+            o.after = tp;
         }
         // Bites what its maw's on (once a dart, once a lunge).
         let hard = o.bite;
@@ -569,6 +660,31 @@ fn think(
                     if o.ready[SNAP_I] <= 0.0 && seen && dist < SNAP_RANGE {
                         sounds.write(crate::sound::PlaySound::at("chatter", maw).pitch(1.0).volume(0.7));
                         next = Doing::Gape(0.0);
+                    } else if (o.inhale.1 > 0.0 || o.lures > 0) && o.ready[LURE_I] <= 0.0 && seen && dist > SNAP_RANGE && dist < 240.0 {
+                        // Its tricks, turn about.
+                        let breathes = o.lures == 0 || (o.inhale.1 > 0.0 && !o.turn && dist < o.inhale.1 * 0.95);
+                        // (Not at its jaws already: there'd be no getting out of it.)
+                        let near = breathes && dist < BREATHES_FROM;
+                        if !near {
+                            o.turn = !o.turn;
+                            o.ready[LURE_I] = TRICK_EVERY;
+                        }
+                        if near {
+                            // (Off them, first.)
+                            o.ready[LURE_I] = 0.4;
+                        } else if breathes {
+                            o.aim = (tp - maw).normalize_or(o.aim);
+                            o.sick = 0;
+                            o.mouth.clear();
+                            sounds.write(crate::sound::PlaySound::at("groan", maw).pitch(0.6).volume(1.0));
+                            next = Doing::Inhale(0.0);
+                        } else {
+                            o.fakes = lures(&sim, tp, pos, half, o.lures as usize, float_seed(e) + o.clock);
+                            if o.fakes.len() > 1 {
+                                sounds.write(crate::sound::PlaySound::at("phase_out", maw).pitch(0.6).volume(0.9));
+                                next = Doing::Dark(0.0);
+                            }
+                        }
                     } else if o.lure > 0.0 && o.ready[LURE_I] <= 0.0 && seen && (o.lure_range.0..o.lure_range.1).contains(&dist) {
                         sounds.write(crate::sound::PlaySound::at("cast", maw).pitch(0.3).volume(0.8));
                         next = Doing::Lure(0.0);
@@ -646,6 +762,10 @@ fn think(
                 // line by it: no skimming along the floor after.)
                 let stopped = t > 0.03 && (k.body.vel - o.aim * LUNGE.0).length() > LUNGE.0 * 0.2;
                 let rock = if o.sticks && stopped && !bit { rock_ahead(&sim, pos, o.aim, half.max_element() + 12.0 * o.scale) } else { None };
+                // (One with more of them to come skims off the ground, and
+                // only a wall holds it: get one behind you.)
+                let skims = o.lunges >= 3 && o.left > 1 && rock_ahead(&sim, pos, Vec2::X * o.aim.x.signum(), half.x + 14.0 * o.scale).is_none();
+                let rock = rock.filter(|_| !skims);
                 next = if bit && o.latch {
                     Doing::Biting(0.0)
                 } else if let Some((at, cell)) = rock {
@@ -662,7 +782,25 @@ fn think(
                     }
                     // Another (an abyssal gnasher's): after them again, a
                     // short tell, before it's spent.
-                    if o.left > 1 && tp.is_some() {
+                    if o.left > 1
+                        && o.lunges >= 3
+                        && let Some((_, tk, ..)) = target
+                    {
+                        // (Off them, the side it's come out; for the last of
+                        // three, round behind them.)
+                        o.left -= 1;
+                        let came = if pos.x < tk.body.pos.x { -1.0 } else { 1.0 };
+                        let side = if o.left > 1 {
+                            came
+                        } else if (pos.x - tk.body.pos.x).abs() > 40.0 {
+                            -came
+                        } else {
+                            -tk.loco.facing
+                        };
+                        o.hold = Vec2::new(side * ROUND.0, ROUND.1);
+                        sounds.write(crate::sound::PlaySound::at("swing", maw).pitch(0.6).volume(0.9));
+                        Doing::Round(0.0)
+                    } else if o.left > 1 && tp.is_some() {
                         o.left -= 1;
                         if let Some(tp) = tp {
                             o.aim = (tp - maw).normalize_or(o.aim);
@@ -671,7 +809,7 @@ fn think(
                         o.draw = DRAW;
                         Doing::Draw(DRAW - REDRAW)
                     } else {
-                        Doing::Spent(0.0)
+                        Doing::Spent(if o.lunges >= 3 && !bit { -WORN } else { 0.0 })
                     }
                 } else {
                     Doing::Lunge(t + DT, bit)
@@ -834,6 +972,109 @@ fn think(
                     };
                 }
             }
+            Doing::Round(t) => {
+                let to = o.after + o.hold;
+                next = if t + DT >= ROUND.3 || pos.distance(to) < 16.0 {
+                    o.aim = (o.after - maw).normalize_or(o.aim);
+                    o.draw = DRAW;
+                    sounds.write(crate::sound::PlaySound::at("chatter", maw).pitch(1.4).volume(0.8));
+                    Doing::Draw(DRAW - BEHIND_TELL)
+                } else {
+                    Doing::Round(t + DT)
+                };
+            }
+            Doing::Inhale(t) => {
+                let on_it = t >= SWELL;
+                if let Some(tp) = tp {
+                    // (Swelling, it turns after you; at it, only slowly.)
+                    let most = if on_it { INHALE.1 } else { FOLLOW } * DT;
+                    let by = o.aim.angle_to((tp - maw).normalize_or(o.aim)).clamp(-most, most);
+                    o.aim = Vec2::from_angle(by).rotate(o.aim).normalize_or(o.aim);
+                }
+                let mut stop = false;
+                if on_it {
+                    if (t / 0.24) as u32 != ((t + DT) / 0.24) as u32 {
+                        sounds.write(crate::sound::PlaySound::at("updraft", maw).pitch(0.7).volume(0.9));
+                    }
+                    let (wide, reach, pull) = o.inhale;
+                    for (who, tk, ..) in &hunted {
+                        let d = tk.body.pos - maw;
+                        if d.length() < reach && o.aim.angle_to(d).abs() < wide.to_radians() && clear(&sim, maw, tk.body.pos) {
+                            let speed = pull * (1.0 - (1.0 - FAINT) * d.length() / reach);
+                            commands.entity(who).try_insert(crate::creatures::Tugged { to: maw, speed, left: 0.05 });
+                        }
+                    }
+                    let fresh = suck(&mut sim, maw, o.aim, o.inhale, (e.to_bits(), o.clock), HOLDS - o.mouth.len().min(HOLDS));
+                    for (cell, bad) in fresh {
+                        if bad {
+                            o.sick += 1;
+                        } else {
+                            o.mouth.push(cell);
+                        }
+                    }
+                    if o.sick >= CHOKES.0 {
+                        // It chokes on it.
+                        hits.write(crate::combat::Hit { by: None, target: e, damage: o.sick as f32 * CHOKES.1, harm: Harm::Blunt, knock: -o.aim * 160.0, stun: 0.2, at: maw, dir: -o.aim, weight: 1.0, crit: false });
+                        sounds.write(crate::sound::PlaySound::at("groan", maw).pitch(2.2).volume(1.0));
+                        o.sick = 0;
+                        o.mouth.clear();
+                        next = Doing::Spent(-GUTTED);
+                        stop = true;
+                    } else if !dodging && let Some((who, tk, ..)) = target.filter(|(_, tk, ..)| on(maw, tk)) {
+                        // Dragged into its jaws.
+                        let (damage, knock, stun) = if o.latch { LATCH_BITE } else { LUNGE_BITE };
+                        hits.write(crate::combat::Hit { by: Some(e), target: who, damage: damage * hard, harm: Harm::Pierce, knock: o.aim * knock, stun, at: maw.lerp(tk.body.pos, 0.5), dir: o.aim, weight: 0.8, crit: false });
+                        sounds.write(crate::sound::PlaySound::at("chomp", maw).volume(1.0));
+                        o.mouth.clear();
+                        next = if o.latch { Doing::Biting(0.0) } else { Doing::Spent(0.0) };
+                        stop = true;
+                    }
+                }
+                if !stop {
+                    next = if t + DT < SWELL + INHALE.0 {
+                        Doing::Inhale(t + DT)
+                    } else if o.mouth.len() >= MOUTHFUL.1 {
+                        // What it swallowed, back at them.
+                        Doing::Grind(GRIND * 0.35)
+                    } else {
+                        o.mouth.clear();
+                        Doing::Spent(0.0)
+                    };
+                }
+                o.breath = (on_it && matches!(next, Doing::Inhale(_))).then_some((maw, o.aim));
+            }
+            Doing::Dark(t) => {
+                // Its own beats with its teeth; the rest glow, out of time.
+                let gone = t >= DARK.0;
+                if gone && (t / BEAT) as u32 != ((t + DT) / BEAT) as u32 {
+                    let bulb = frame_anchor(&anim, &k, "lure", "").unwrap_or(pos);
+                    sounds.write(crate::sound::PlaySound::at("chatter", bulb).pitch(0.8).volume(0.8));
+                }
+                next = if hurt && gone {
+                    // Found out.
+                    sounds.write(crate::sound::PlaySound::at("groan", maw).pitch(2.0).volume(1.0));
+                    o.fakes.clear();
+                    Doing::Spent(-GUTTED * 0.8)
+                } else if t + DT >= DARK.1 {
+                    o.fakes.clear();
+                    o.aim = (o.after - maw).normalize_or(o.aim);
+                    o.left = o.lunges.max(1);
+                    o.draw = DRAW;
+                    sounds.write(crate::sound::PlaySound::at("groan", maw).pitch(1.6).volume(0.9));
+                    Doing::Draw(0.0)
+                } else {
+                    // (Walked into, or struck at, a false one's gone.)
+                    let after = o.after;
+                    let near = |f: &Vec2| hunted.iter().any(|(_, tk, tt, _)| tt.hunted() && ((after + *f) - tk.body.pos).abs().cmplt(tk.body.half + Vec2::splat(6.0)).all());
+                    for i in (1..o.fakes.len()).rev() {
+                        if gone && near(&o.fakes[i]) {
+                            sparks.emit(&lure_motes(o.glow), 12, after + o.fakes[i], Vec2::Y, Vec2::ZERO);
+                            o.fakes.remove(i);
+                        }
+                    }
+                    Doing::Dark(t + DT)
+                };
+            }
             Doing::Spent(t) => {
                 next = if t + DT >= SPENT {
                     let resting = o.home.is_some() && !o.hunting;
@@ -846,6 +1087,30 @@ fn think(
             }
         }
         o.doing = next;
+        if !matches!(next, Doing::Inhale(_)) {
+            o.breath = None;
+        }
+        // Its light out, and it with it.
+        if o.lures > 0 {
+            let dark = matches!(next, Doing::Dark(_));
+            let want = if matches!(next, Doing::Dark(t) if t >= DARK.0) { Visibility::Hidden } else { Visibility::Inherited };
+            if *vis != want {
+                *vis = want;
+            }
+            if let Some(l) = lamp.as_deref_mut() {
+                match (dark, o.lamp) {
+                    (true, None) => {
+                        o.lamp = Some(l.color);
+                        l.color = [0.0; 3];
+                    }
+                    (false, Some(was)) => {
+                        l.color = was;
+                        o.lamp = None;
+                    }
+                    _ => {}
+                }
+            }
+        }
         // Its face: shut darting and lunging (snapped), gaping in its tells,
         // working its jaw hovering.
         let clip = match next {
@@ -860,6 +1125,10 @@ fn think(
             Doing::Stuck(_) => "ajar",
             Doing::Spent(_) => "ajar",
             Doing::Lure(_) => "ajar",
+            Doing::Inhale(t) if t < SWELL * 0.6 => "snap",
+            Doing::Inhale(_) => "gape",
+            Doing::Dark(_) => "snap",
+            Doing::Round(_) => "ajar",
             Doing::Hover => "idle",
         };
         if anim.force.as_deref() != Some(clip) {
@@ -911,6 +1180,31 @@ fn think(
                 if let Some(tp) = tp {
                     c.0.aim = tp;
                 }
+            }
+            Doing::Inhale(t) => {
+                // Still; swelling, it draws back; its maw to them.
+                // (Down to their height: what it draws in comes along the ground.)
+                let down = Vec2::Y * ((o.after.y + 6.0 - maw.y) * 3.0).clamp(-BREATH_SINKS, BREATH_SINKS);
+                k.body.vel = k.body.vel.lerp(if t < SWELL { -o.aim * 26.0 + down } else { down }, 0.15);
+                k.body.pos.x += (o.clock * 60.0).sin() * if t < SWELL { 0.35 * t / SWELL } else { 0.25 };
+                (c.0.move_x, c.0.move_y) = (0.0, 0.0);
+                c.0.aim = maw + o.aim * 60.0;
+            }
+            Doing::Dark(t) => {
+                // To its place in the dark, and with them from there.
+                let to = o.after + o.fakes.first().copied().unwrap_or(Vec2::Y * 90.0) - pos;
+                let want = if t < DARK.0 * 0.6 { Vec2::ZERO } else { (to * 6.0).clamp_length_max(SNEAKS) };
+                k.body.vel = k.body.vel.lerp(want, 0.2);
+                (c.0.move_x, c.0.move_y) = (0.0, 0.0);
+                c.0.aim = o.after;
+            }
+            Doing::Round(_) => {
+                // Up over them and round.
+                let to = o.after + o.hold - pos;
+                let over = Vec2::Y * (to.x.abs() * 0.5).min(60.0);
+                k.body.vel = k.body.vel.lerp((to + over).normalize_or_zero() * ROUND.2, 0.3);
+                (c.0.move_x, c.0.move_y) = (0.0, 0.0);
+                c.0.aim = o.after;
             }
             Doing::Gape(_) | Doing::Draw(_) => {
                 // Still, or drawing back from its line (the tell).
@@ -1013,6 +1307,98 @@ fn think(
     }
 }
 
+/// Places for its lures round who's at `tp`: its own first (the furthest
+/// from where it is), each in clear sight of them, with room for it, apart.
+fn lures(sim: &SimWorld, tp: Vec2, pos: Vec2, half: Vec2, many: usize, any: f32) -> Vec<Vec2> {
+    let roll = |n: usize| ((any * 12.99 + n as f32 * 78.23).sin() * 43758.55).rem_euclid(1.0);
+    let mut out: Vec<Vec2> = Vec::new();
+    for n in 0..24 {
+        if out.len() >= many {
+            break;
+        }
+        // (Round them, from their sides up over their head.)
+        let a = std::f32::consts::PI * (0.02 + 0.96 * roll(n));
+        let off = Vec2::from_angle(a) * (LURES_AT.0 + (LURES_AT.1 - LURES_AT.0) * roll(n + 50));
+        let p = tp + off;
+        let room = [Vec2::ZERO, Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y].iter().all(|d| !super::watcher::solid(sim, p + *d * (half + 2.0)));
+        if room && clear(sim, tp, p) && out.iter().all(|q| q.distance(off) > 45.0) {
+            out.push(off);
+        }
+    }
+    if let Some(far) = (0..out.len()).max_by(|&a, &b| (tp + out[a]).distance(pos).total_cmp(&(tp + out[b]).distance(pos))) {
+        out.swap(0, far);
+    }
+    out
+}
+
+/// What its breath takes out of the ground and off its top: the first cell
+/// along each of a few lines in the cone, if it's loose (sand, liquid, fire)
+/// and nothing kept; flown to its maw, to be seen. Each, and whether it's
+/// bad for it.
+fn suck(sim: &mut SimWorld, maw: Vec2, aim: Vec2, (wide, reach, _): (f32, f32, f32), (id, clock): (u64, f32), room: usize) -> Vec<(Cell, bool)> {
+    let mats = sim.world.materials().clone();
+    let mut got = Vec::new();
+    for i in 0..SUCKS {
+        let r = platypus_sim::rng::hash(&[id, clock.to_bits() as u64, i as u64]) % 10_000;
+        let dir = Vec2::from_angle((r as f32 / 5_000.0 - 1.0) * wide.to_radians()).rotate(aim);
+        for d in 4..reach as i32 {
+            let p = maw + dir * d as f32;
+            let at = CellPos::from_world(p.x, p.y);
+            let Some(cell) = sim.world.get(at) else { break };
+            if cell.is_air() {
+                continue;
+            }
+            let ph = mats.phys(cell.material);
+            let bad = ph.hot || matches!(mats.def(cell.material).name.as_str(), "acid" | "fire" | "blight");
+            if matches!(ph.kind, Kind::Powder | Kind::Liquid) && !ph.object && !ph.fortified && !mats.def(cell.material).counted && (bad || got.len() < room) {
+                sim.world.set(at, Cell::AIR);
+                let v = -dir * (6.0 + d as f32 / 60.0);
+                let mut fly = platypus_sim::Particle::new(p.into(), v.into(), cell, (d as f32 / 6.0).ceil().max(1.0) as u16, platypus_sim::Landing::Vanish);
+                fly.gravity = 0.0;
+                sim.world.emit(fly);
+                got.push((cell, bad));
+            }
+            // (Smoke, plants, webs: past them.)
+            if matches!(ph.kind, Kind::Static | Kind::Powder | Kind::Liquid) {
+                break;
+            }
+        }
+    }
+    got
+}
+
+/// Its breath on things: bombs, what lies about, arrows in the air turned
+/// in toward its maw.
+#[allow(clippy::type_complexity)]
+fn draw_in(
+    q: Query<&Gnasher>,
+    mut things: Query<&mut Kinematics, (Or<(With<crate::props::Bomb>, With<crate::hands::Dropped>)>, Without<Gnasher>, Without<Team>)>,
+    mut arrows: Query<(&mut crate::archery::Arrow, &Transform)>,
+) {
+    for o in &q {
+        let Some((maw, aim)) = o.breath else { continue };
+        let (wide, reach, pull) = o.inhale;
+        // (How hard it's drawn from there, if it is.)
+        let drawn = |p: Vec2| {
+            let d = maw - p;
+            (d.length() < reach && aim.angle_to(-d).abs() < wide.to_radians()).then(|| d.normalize_or_zero() * pull * (1.4 - d.length() / reach))
+        };
+        for mut k in &mut things {
+            if let Some(v) = drawn(k.body.pos) {
+                k.body.vel = k.body.vel.lerp(v, 0.15);
+            }
+        }
+        for (mut a, t) in &mut arrows {
+            if a.coming().is_some()
+                && let Some(v) = drawn(t.translation.truncate())
+            {
+                let speed = a.vel.length();
+                a.vel = (a.vel + v * DT * 12.0).normalize_or_zero() * speed;
+            }
+        }
+    }
+}
+
 /// Motes off its lure as it flares (its glow, drifting up).
 fn lure_motes((r, g, b): (u8, u8, u8)) -> crate::magic::runes::Emitter {
     let pale = |c: u8| c.saturating_add(90);
@@ -1030,6 +1416,94 @@ fn lure_motes((r, g, b): (u8, u8, u8)) -> crate::magic::runes::Emitter {
     }
 }
 
+/// Its breath and its lures: over the dark.
+#[derive(Resource)]
+pub struct LureCanvas(Canvas);
+
+impl Default for LureCanvas {
+    fn default() -> Self {
+        LureCanvas(Canvas::new("Gnashers' lures", 15.7))
+    }
+}
+
+fn draw_tricks(mut commands: Commands, mut canvas: ResMut<LureCanvas>, mut images: ResMut<Assets<Image>>, camera: Query<(&GlobalTransform, &ChunkLoader), With<MainCamera>>, q: Query<(&Gnasher, &Kinematics, &Animator)>, (time, sim): (Res<Time>, Res<SimWorld>), mut sprites: CanvasSprites) {
+    let Ok((cam, loader)) = camera.single() else { return };
+    let any = q.iter().any(|(o, ..)| matches!(o.doing, Doing::Inhale(_) | Doing::Dark(_)));
+    let Some(mut px) = canvas.0.frame(&mut commands, &mut images, &mut sprites, cam.translation().truncate(), loader.half_extent, any) else { return };
+    let now = time.elapsed_secs();
+    let roll = |n: u32, s: u32| ((n as f32 * 12.99 + s as f32 * 78.23).sin() * 43758.55).rem_euclid(1.0);
+    for (o, k, anim) in &q {
+        match o.doing {
+            // Its breath: streaks of air running in to its maw, faint as it
+            // swells (where it'll be), then hard.
+            Doing::Inhale(t) => {
+                let maw = frame_anchor(anim, k, "maw", "").unwrap_or(k.body.pos);
+                let (wide, reach, _) = o.inhale;
+                let on = t >= SWELL;
+                // (As far as the first rock, each way.)
+                let open: Vec<f32> = (0..=12).map(|s| super::watcher::trace(&sim, maw, Vec2::from_angle((s as f32 / 6.0 - 1.0) * wide.to_radians()).rotate(o.aim), reach).distance(maw)).collect();
+                let n = 64;
+                for i in 0..n {
+                    let a = (roll(i, 1) * 2.0 - 1.0) * wide.to_radians();
+                    let far = open[(roll(i, 1) * 12.0).round() as usize];
+                    let dir = Vec2::from_angle(a).rotate(o.aim);
+                    let speed = if on { 1.5 + roll(i, 2) } else { 0.35 };
+                    // (From its reach in, quicker and quicker.)
+                    let u = 1.0 - (now * speed + roll(i, 3)).fract();
+                    let d = 6.0 + reach * u.powf(0.7);
+                    let long = if on { 5.0 + 9.0 * (1.0 - u) } else { 2.0 };
+                    for s in (0..long as i32).take_while(|s| d + (*s as f32) < far) {
+                        let p = (maw + dir * (d + s as f32)).floor().as_ivec2();
+                        let f = (1.0 - s as f32 / long) * (1.0 - u * 0.6);
+                        px.put(p.x, p.y, [206, 210, 220, (if on { 170.0 } else { 70.0 } * f) as u8]);
+                    }
+                }
+                // (Its edges.)
+                for (side, far) in [(-1.0f32, open[0]), (1.0, open[12])] {
+                    let dir = Vec2::from_angle(side * wide.to_radians()).rotate(o.aim);
+                    for d in (10..far as i32).filter(|d| (*d as f32 + now * if on { 160.0 } else { 30.0 }).rem_euclid(12.0) < 4.0) {
+                        let p = (maw + dir * d as f32).floor().as_ivec2();
+                        px.put(p.x, p.y, [200, 120, 130, if on { 130 } else { 80 }]);
+                    }
+                }
+            }
+            Doing::Dark(t) => {
+                let (r, g, b) = o.glow;
+                let up = (t / DARK.0 - 0.4).clamp(0.0, 1.0);
+                for (i, off) in o.fakes.iter().enumerate() {
+                    let real = i == 0;
+                    let at = if real { frame_anchor(anim, k, "lure", "").unwrap_or(k.body.pos) } else { o.after + *off + Vec2::new((now * 1.3 + i as f32).sin(), (now * 1.7 + i as f32 * 2.0).cos()) * 4.0 };
+                    // (Its own beats, sharp, with its teeth; the rest swell
+                    // and fade, slowly, each its own.)
+                    let much = if real { 0.35 + 0.65 * (1.0 - (t.rem_euclid(BEAT) / BEAT)).powi(3) } else { 0.62 + 0.3 * (now * (2.1 + i as f32 * 0.7) + i as f32 * 2.3).sin() } * up;
+                    let n = 6;
+                    for y in -n..=n {
+                        for x in -n..=n {
+                            let d = Vec2::new(x as f32, y as f32).length();
+                            let a = if d < 1.9 { 1.0 } else { (1.0 - d / n as f32).max(0.0) * 0.45 } * much;
+                            if a > 0.02 {
+                                let p = at.floor().as_ivec2() + IVec2::new(x, y);
+                                let c = if d < 1.2 { [255, 226, 226] } else { [r, g, b] };
+                                px.put(p.x, p.y, [c[0], c[1], c[2], (a * 255.0) as u8]);
+                            }
+                        }
+                    }
+                    // Its teeth, a glint of them as it beats.
+                    if real && much > 0.72 * up {
+                        let maw = frame_anchor(anim, k, "maw", "").unwrap_or(k.body.pos);
+                        let side = o.aim.perp();
+                        for s in -4..=4 {
+                            let p = (maw + side * s as f32 * 2.0).floor().as_ivec2();
+                            px.put(p.x, p.y, [226, 220, 204, ((much - 0.6) * 380.0).clamp(0.0, 200.0) as u8]);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Its tendrils.
 #[derive(Resource)]
 pub struct GnasherCanvas(Canvas);
@@ -1044,7 +1518,7 @@ fn draw(mut commands: Commands, mut canvas: ResMut<GnasherCanvas>, mut images: R
     let Ok((cam, loader)) = camera.single() else { return };
     let any = q.iter().any(|o| o.started);
     let Some(mut px) = canvas.0.frame(&mut commands, &mut images, &mut sprites, cam.translation().truncate(), loader.half_extent, any) else { return };
-    for o in q.iter().filter(|o| o.started) {
+    for o in q.iter().filter(|o| o.started && !matches!(o.doing, Doing::Dark(t) if t >= DARK.0)) {
         // Dark and fleshy, two cells thick near the orb, a pale sea-green
         // speck at each tip.
         for l in &o.tendrils {

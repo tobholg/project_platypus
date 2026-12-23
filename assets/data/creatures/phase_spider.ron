@@ -71,7 +71,7 @@
     // you from behind (`skirmish`).
     brain: (
         kind: "hunter",
-        params: (aggro: 360, close: Crawl(pounce_range: 0, pounce_every: 1.5, keep: 26), wander: (speed: 0.4), senses: (dark: 1.0, smell: 160), tactics: (skirmish: Some((back: 80, wait: 1.3, together: 1, stay: 0.5, guard: 60, rush: 1.35)))),
+        params: (aggro: 360, close: Crawl(pounce_range: 0, pounce_every: 1.5, keep: 26), wander: (speed: 0.4), senses: (dark: 1.0, smell: 160), tactics: (skirmish: Some((back: 80, wait: 1.3, together: 1, shared: true, stay: 0.5, guard: 60, rush: 1.35)))),
     ),
     // Its own moves (moves.ron), tried in this order.
     moves: ["spider_charge", "spider_stamp", "spider_bite", "phase_net", "spider_web"],

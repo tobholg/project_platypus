@@ -7,6 +7,6 @@
     "raiders": [("zombie", 2), ("skeleton", 2), ("skeleton_archer", 1)],
     "trolls": [("troll", 2)],
     "orcs": [("orc", 4), ("orc_archer", 2), ("orc_shaman", 1)],
-    "spiders": [("spider", 2), ("spiderling", 4), ("egg_sac", 2)],
+    "spiders": [("spider", 2), ("egg_sac", 1)],
     "underground": [("skeleton", 2), ("slime", 2), ("acid_slime", 1), ("vampire_bat", 2)],
 }

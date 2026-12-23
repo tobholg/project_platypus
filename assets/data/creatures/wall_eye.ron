@@ -1,0 +1,19 @@
+// A wall eye: one of an elder watcher's, set in the rock about you: what
+// it sees, the elder sees, and its gaze can come out of it. Small and soft:
+// a blow or two, an arrow, a block laid over it. (custom/wall_eye.rs)
+(
+    name: "Wall eye",
+    // Leaves no body: it bursts.
+    corpse: false,
+    size: (9, 9),
+    health: 12,
+    team: Enemy,
+    // (An eye: it doesn't hurt by touch.)
+    touchless: true,
+    kind: "beast",
+    blood: "blood",
+    art: "wall_eye",
+    light: (color: (230, 50, 70), strength: 0.16),
+    movement: (run_speed: 0, jump_height: 0, air_jumps: 0, step_height: 0, dash_speed: 0, gravity: 0),
+    custom: (name: "wall_eye", params: ()),
+)

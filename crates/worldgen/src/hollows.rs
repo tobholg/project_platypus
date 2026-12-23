@@ -170,13 +170,15 @@ mod tests {
                 // All of them there, each put down once.
                 if nests <= 3 {
                     let k = |v: f32| (v as i32).div_euclid(platypus_sim::CHUNK);
+                    let of: usize = lair.unwrap().keepers.iter().map(|(_, n)| *n as usize).sum();
                     let mut keepers = 0;
                     for cy in k(c.y - c.ry * 1.4)..=k(c.y + c.ry * 1.4) {
                         for cx in k(c.x - c.rx * 1.4)..=k(c.x + c.rx * 1.4) {
-                            keepers += g.hollow_keepers(i, g.lair_of[i].unwrap() as usize, platypus_sim::ChunkPos::new(cx, cy)).len();
+                            let here = g.lair_spawns(platypus_sim::ChunkPos::new(cx, cy));
+                            keepers += here.iter().filter(|(at, s)| matches!(s, crate::Spawn::Keeper(who) if lair.unwrap().keepers.iter().any(|(k, _)| k == who)) && (at.x as f32 - c.x).abs() < c.rx && (at.y as f32 - c.y).abs() < c.ry * 1.4).count();
                         }
                     }
-                    assert!((8..=11).contains(&keepers), "{keepers} of 11 keepers");
+                    assert!((of - 1..=of).contains(&keepers), "{keepers} of {of} keepers");
                 }
             }
         }
@@ -208,6 +210,21 @@ mod tests {
             }
             eprintln!("great {great}: {:.3} ms a chunk, {worst:.3} the worst of {n}", all / n as f64);
         };
+        // (A nest's first chunk finds its webs, its keepers' places and its
+        // chest too.)
+        let mut first: Vec<f64> = Vec::new();
+        for (i, c) in g.plan().caves.chambers.iter().enumerate().filter(|(i, _)| g.lair_of[*i].is_some_and(|k| defs[k as usize].webs > 0)).step_by(9) {
+            let at = platypus_sim::ChunkPos::new(chunk(c.x), chunk(c.y));
+            let t = std::time::Instant::now();
+            std::hint::black_box(g.generate_with_spawns(at));
+            let a = t.elapsed().as_secs_f64() * 1000.0;
+            let t = std::time::Instant::now();
+            std::hint::black_box(g.generate_with_spawns(at));
+            first.push(a - t.elapsed().as_secs_f64() * 1000.0);
+            std::hint::black_box(i);
+        }
+        first.sort_by(f64::total_cmp);
+        eprintln!("great nests' first chunk: {:.3} ms more, {:.3} at the 95th, {:.3} the worst of {}", first[first.len() / 2], first[first.len() * 95 / 100], first[first.len() - 1], first.len());
         timed(false);
         timed(true);
         use crate::ChunkGenerator;

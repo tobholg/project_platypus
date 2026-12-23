@@ -1,5 +1,5 @@
 // A phase egg sac, in a phase nest: come near (or hit it) and it bursts
-// into phase spiderlings.
+// into a couple of phase spiderlings.
 (
     name: "Phase egg sac",
     // Leaves no body: what it had spills out.
@@ -19,6 +19,6 @@
     movement: (run_speed: 0, jump_height: 0, air_jumps: 0, step_height: 0, dash_speed: 0),
     custom: (
         name: "hatchery",
-        params: (brood: "phase_spiderling", count: 4, range: 51),
+        params: (brood: "phase_spiderling", count: 2, range: 51),
     ),
 )
