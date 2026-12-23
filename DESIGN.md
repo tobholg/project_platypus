@@ -185,30 +185,29 @@ A material can have a `pattern`: a small tile of shade indices anchored to the w
 
 ## 4.3b Backdrops and the night sky (built 2026-09-27, branch `backdrop-arc`)
 
-- **Surface:** Noita-like ranges (`crates/backdrop/src/peaks.rs`), after
-  two tries the user turned down (per-biome Noita scenes: too busy, and
-  6–50 % parallax made you seasick; Terraria-like cliffs: not it). Tall
-  sharp peaks cut into flat faces (wedges from the apex, lit on the left,
-  shade on the right), concave flanks with shoulders, snow on the tops
-  reaching down the gullies; range behind range fading into the sky's
-  haze, mist at their feet, and below the feet the ranges run on down
-  behind the ground (flanks steepening into shoulders, the gaps filled
-  with the range's body: no band under them); big cloud heaps rising
-  behind the ranges (faded bottoms hidden behind them), drifting. All of
-  it behind the weather's clouds (z -2) and the back walls.
-  A look per biome (`for_biome`): `alpine` for mountains and tundra,
-  `noita` everywhere else; `violet`, `misty`, `needles`, `broad` wait for
-  places of their own. Looks crossfade as the biomes around the camera
-  change. Ranges move at 1–4 % of the camera's motion across, far to
-  near, and hardly at all up and down (0.4–1.5 %: they sit still in the
-  view however high or low on the surface you are); the ranges' tiles are placed to whole screen pixels
-  from the camera (whole cells hopped 2 pixels: jitter). The cloud heaps,
-  drifting on their own too slowly for a pixel at a time to look like
-  motion, are scaled up 3× and sampled smoothly instead: they glide by
-  fractions of a pixel, their blocks' edges blended a pixel wide. Below a range's
-  feet, one flat colour (the skirt stretches the bottom row down). A sky
-  gradient behind, tinted by the hour's sky colour. `platypus-backdrop
-  <dir>` writes `peaks.png` and each look by day, at dusk and at night.
+- **Surface.** The game loads the biome mapping and land layers from
+  `assets/data/backdrops.ron`. Plains use `meadow`, forest uses `woodland`,
+  deep forest uses `old_growth`, and mountains and tundra share `alpine`.
+  The remaining biomes use `noita`. The first view starts in its local
+  landscape. As the player moves, nearby biomes blend over a 960-cell span.
+  Keep horizontal parallax at 1–4 % and vertical at 1–4.5 %. Earlier
+  experiments with much faster layers made traversal uncomfortable.
+  Land snaps to screen pixels while clouds drift smoothly.
+  - `crates/backdrop/src/peaks.rs` and `terrain.rs` generate each strip
+    in absolute coordinates. Each texel records the material and surface
+    normal so the shader can light it as the day passes. A meadow layer
+    with `river: true` cuts a channel at its water level. Hills can hide
+    both the water and its far bank. Layers with positive `firs` use
+    `terrain/spur.rs` for ridges with a broken conifer skyline. Water and
+    trees on these layers are distant scenery behind the editable walls.
+  - The lower banks and upper wisps drift independently. When a bank tile
+    arrives, the game sums its opacity in 16-column bins. The land shader
+    samples a blurred strip of those bins, shifted by the sun angle and
+    local relief. Shadows reduce direct light on the scenery in front of
+    the banks and fade in overcast weather and at night. They leave
+    gameplay lighting alone. Use the in-game backdrop scenario to check
+    moving shadows and sky occlusion. The offline terrain previews show
+    static lighting.
 - **The sky:** the sun crossing by day (low and golden at either end): a
   small white core in a warm bloom, the sky brightened wide about it. By
   night single-pixel twinkling stars and a big moon with seas in two tones

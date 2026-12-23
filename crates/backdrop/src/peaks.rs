@@ -31,6 +31,11 @@ pub struct Layer {
     pub snow: Rgb,
     pub snow_line: f32,
     pub water: f32,
+    #[serde(default)]
+    pub river: bool,
+    /// Treeline of conifers on a descending spur (maximum height).
+    #[serde(default)]
+    pub firs: f32,
     pub trees: f32,
     #[serde(default)]
     pub crowns: f32,
@@ -121,7 +126,7 @@ fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
 pub fn shape(look: &Look, k: usize, hf: f32, seed: u64) -> Shape {
     let l = &look.layers[k];
     let (every, size, slope) = (l.every, l.size, l.slope);
-    let (deep, tilt) = (every * 1.3, 0.06);
+    let (deep, tilt) = (every * 1.3, if l.river { 0.145 } else { 0.06 });
     // (Never past the strip's top: its tallest and its back's rise within
     // the room over its feet.)
     let amp = (size.1 * hf * 1.1).min(l.base * hf * 0.9 - deep * tilt);
@@ -134,6 +139,7 @@ pub fn shape(look: &Look, k: usize, hf: f32, seed: u64) -> Shape {
         snow: l.snow_line,
         rough: l.rough,
         water: l.water,
+        river: l.river,
         trees: l.trees,
         crowns: l.crowns,
         stand: l.stand,
@@ -159,7 +165,13 @@ pub fn mist(look: &Look, k: usize, y: f32, h: f32) -> f32 {
 /// of the shapes: 1.5 draws the same ranges 1.5x as fine.
 pub fn layer_data(look: &Look, k: usize, x0: i64, w: usize, h: usize, detail: f32, seed: u64) -> Vec<u8> {
     let hf = h as f32 / detail;
-    terrain::strip(&shape(look, k, hf, seed), x0, w, h, look.layers[k].base * hf, detail)
+    let land = shape(look, k, hf, seed);
+    let layer = &look.layers[k];
+    if layer.firs > 0.0 {
+        terrain::spur(&land, x0, w, h, layer.base * hf, detail, layer.firs)
+    } else {
+        terrain::strip(&land, x0, w, h, layer.base * hf, detail)
+    }
 }
 
 /// Layer `k` lit by `light`, RGBA (as the game shades it, before its
@@ -527,6 +539,29 @@ mod tests {
         assert!(has(&all.default), "the default, {}", all.default);
         for (biome, look) in &all.biomes {
             assert!(has(look), "{biome}'s look {look}");
+        }
+    }
+
+    #[test]
+    fn channels_copses_and_spurs_join_at_tile_edges() {
+        let all = shipped();
+        let (w, h) = (96, 570);
+        for biome in ["plains", "forest", "deep forest", "mountains"] {
+            let look = all.looks.iter().find(|l| l.name == all.for_biome(biome)).unwrap();
+            for (k, l) in look.layers.iter().enumerate() {
+                if !l.river && l.crowns == 0.0 && l.firs == 0.0 {
+                    continue;
+                }
+                let render = |x, width| layer_data(look, k, x, width, h, 1.5, 6);
+                let both = render(-(w as i64), 2 * w);
+                assert!(both[..8 * w].chunks_exact(4).all(|p| p[3] == 0), "clipped {biome} {k}");
+                for side in 0..2 {
+                    let part = render((side as i64 - 1) * w as i64, w);
+                    for (row, full) in part.chunks_exact(4 * w).zip(both.chunks_exact(8 * w)) {
+                        assert!(row == &full[side * 4 * w..(side + 1) * 4 * w], "{biome} {k}");
+                    }
+                }
+            }
         }
     }
 

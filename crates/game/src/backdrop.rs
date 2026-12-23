@@ -148,6 +148,38 @@ enum Part {
     Cirrus,
 }
 
+// The actual banks cast a broad penumbra. Collapse their density once
+// when a tile arrives, then slide a small window over it as the sun moves.
+const SHADOW_STEP: usize = 16;
+const SHADOW_BINS: usize = TILE / SHADOW_STEP;
+
+fn bank_density(alpha: &[u8]) -> Box<[f32; SHADOW_BINS]> {
+    let mut bins = [0u32; SHADOW_BINS];
+    for row in alpha.chunks_exact(TILE) {
+        for (sum, chunk) in bins.iter_mut().zip(row.chunks_exact(SHADOW_STEP)) {
+            *sum += chunk.iter().map(|&a| a as u32).sum::<u32>();
+        }
+    }
+    Box::new(bins.map(|v| (v as f32 / (255.0 * SHADOW_STEP as f32 * 42.0)).min(1.0)))
+}
+
+/// Fixed sampling grid in cloud coordinates, including a margin for
+/// slopes on both sides. Adjacent land tiles share the same filtered bins.
+fn shadow_window(x: f32, mut density: impl FnMut(i64, usize) -> f32) -> (f32, [Vec4; 8]) {
+    let first = x / SHADOW_STEP as f32 - 0.5;
+    let start = first.floor() as i64 - 4;
+    let bins = SHADOW_BINS as i64;
+    let raw: [f32; 36] = std::array::from_fn(|i| {
+        let col = start + i as i64 - 2;
+        density(col.div_euclid(bins), col.rem_euclid(bins) as usize)
+    });
+    let blurred = std::array::from_fn(|i| Vec4::from_array(std::array::from_fn(|j| {
+        let k = i * 4 + j;
+        (raw[k] + 4.0 * raw[k + 1] + 6.0 * raw[k + 2] + 4.0 * raw[k + 3] + raw[k + 4]) / 16.0
+    })));
+    (first - start as f32, blurred)
+}
+
 /// A tile: what, which look and layer, which column (`ty` unused: 0).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 struct Key {
@@ -167,6 +199,8 @@ struct Tile {
     under: Option<(Entity, Entity, Handle<CloudMaterial>)>,
     /// Its alpha (the stars hide behind it).
     alpha: Vec<u8>,
+    /// Integrated cloud opacity, one value per SHADOW_STEP columns.
+    shadow: Option<Box<[f32; SHADOW_BINS]>>,
     /// Its material (lit by the hour).
     material: Lit,
 }
@@ -201,6 +235,9 @@ struct RangeParams {
     scrub: Vec4,
     glow: Vec4,
     sun: Vec4,
+    // Start (in bins), strength, slope of the light, inverse bin width.
+    projection: Vec4,
+    shadow: [Vec4; 8],
 }
 
 impl RangeParams {
@@ -209,6 +246,8 @@ impl RangeParams {
         let pairs = [(self.to, o.to), (self.color, o.color), (self.ambient, o.ambient), (self.haze, o.haze), (self.rock, o.rock), (self.snow, o.snow), (self.scrub, o.scrub), (self.glow, o.glow)];
         // (The sun's place by the cell; its reach as it is.)
         pairs.iter().all(|(a, b)| (*a - *b).abs().max_element() < 0.003) && (self.sun - o.sun).abs().max_element() < 1.0
+            && (self.projection - o.projection).abs().max_element() < 0.015
+            && self.shadow == o.shadow
     }
 }
 
@@ -578,6 +617,7 @@ fn tiles(
     }
     let ground = if g_n > 0.0 { g_sum / g_n } else { c.y - 90.0 };
     let g_ease = 1.0 - (-time.delta_secs() / 1.1).exp();
+    let first_frame = bd.ground.is_none();
     bd.ground = Some(bd.ground.map_or(ground, |g| g + (ground - g) * g_ease));
     let g = bd.ground.unwrap_or(ground);
     bd.shown = (1.0 - (g - c.y - 60.0) / 120.0).clamp(0.0, 1.0);
@@ -591,7 +631,9 @@ fn tiles(
     }
     // Luxurious 1.6s biome crossfade on top of the wide spatial kernel!
     let target = targets(&bd, &sim, c.x);
-    let ease = 1.0 - (-time.delta_secs() / 1.6).exp();
+    // A new view starts in its local biome, without the default mountain
+    // range ghosting through it during the first few seconds.
+    let ease = if first_frame { 1.0 } else { 1.0 - (-time.delta_secs() / 1.6).exp() };
     for (w, t) in bd.weights.iter_mut().zip(&target) {
         *w += (t - *w) * ease;
         if *w < 0.008 && *t == 0.0 {
@@ -604,7 +646,8 @@ fn tiles(
     let span = |bd: &Backdrops, part: Part, v: usize, k: usize| {
         let (w, _) = Backdrops::size(part);
         let s = c.x - bd.scroll(part, v, k, c);
-        (((s - half.x - 48.0) / w as f32).floor() as i64, ((s + half.x + 48.0) / w as f32).floor() as i64)
+        let pad = if part == Part::Clouds { 224.0 } else { 48.0 };
+        (((s - half.x - pad) / w as f32).floor() as i64, ((s + half.x + pad) / w as f32).floor() as i64)
     };
     if bd.shown > 0.0 {
         for v in (0..bd.looks.len()).filter(|&v| bd.weights[v] > 0.0) {
@@ -694,7 +737,8 @@ fn tiles(
                 let mesh = if matches!(key.part, Part::Clouds | Part::Wisps) { &mut bd.cloud_mesh } else { &mut bd.cirrus_mesh };
                 let quad = mesh.get_or_insert_with(|| meshes.add(Rectangle::new(w as f32, h as f32))).clone();
                 let entity = commands.spawn((Name::new("Backdrop clouds"), Mesh2d(quad), MeshMaterial2d(material.clone()), Transform::from_xyz(0.0, 0.0, z), backdrop_layer())).id();
-                bd.tiles.insert(key, Tile { entity, skirt: None, under: None, alpha, material: Lit::Cloud(material) });
+                let shadow = (key.part == Part::Clouds).then(|| bank_density(&alpha));
+                bd.tiles.insert(key, Tile { entity, skirt: None, under: None, alpha, shadow, material: Lit::Cloud(material) });
                 continue;
             }
             // The sea: from over it, its deck stretched on down under it;
@@ -714,7 +758,7 @@ fn tiles(
             let entity = part("Backdrop sea", &quad, &material);
             let skirt = part("Backdrop sea skirt", &skirt_mesh, &material);
             let under = (part("Backdrop sea from under", &flipped, &below), part("Backdrop sea skirt from under", &skirt_mesh, &below), below);
-            bd.tiles.insert(key, Tile { entity, skirt: Some(skirt), under: Some(under), alpha, material: Lit::Cloud(material) });
+            bd.tiles.insert(key, Tile { entity, skirt: Some(skirt), under: Some(under), alpha, shadow: None, material: Lit::Cloud(material) });
             continue;
         }
         // A range: its texels (not colours: `Rgba8Unorm`, read exactly),
@@ -731,7 +775,7 @@ fn tiles(
         }).clone();
         let entity = commands.spawn((Name::new("Backdrop range"), Mesh2d(quad), MeshMaterial2d(material.clone()), Transform::from_xyz(0.0, 0.0, z), backdrop_layer())).id();
         let skirt = commands.spawn((Name::new("Backdrop skirt"), Mesh2d(skirt_mesh), MeshMaterial2d(material.clone()), Transform::from_xyz(0.0, 0.0, z), backdrop_layer())).id();
-        bd.tiles.insert(key, Tile { entity, skirt: Some(skirt), under: None, alpha, material: Lit::Range(material) });
+        bd.tiles.insert(key, Tile { entity, skirt: Some(skirt), under: None, alpha, shadow: None, material: Lit::Range(material) });
     }
 }
 
@@ -768,6 +812,9 @@ fn place(
     // pixels at once. The clouds, drifting slowly on their own, aren't:
     // their shader blends their texels.)
     let px = zoom.0.max(1.0);
+    let solar = platypus_backdrop::terrain::sun_dir(time);
+    let daylight = (-(time * std::f32::consts::TAU).cos() * 3.0).clamp(0.0, 1.0);
+    let direct = daylight * (1.0 - weather_haze(&gloom) * 1.25).max(0.0);
     for (key, tile) in &bd.tiles {
         let exact = bd.centre(*key, c);
         let at = if key.part == Part::Land { c + ((exact - c) * px).round() / px } else { exact };
@@ -809,7 +856,21 @@ fn place(
         match &tile.material {
             Lit::Range(m) => {
                 let a = albedo(look, key.k);
+                let layer = &look.layers[key.k];
+                let (_, _, feet) = layer_at(key.k, look.layers.len());
+                let distance = (look.clouds.foot + 94.0 - feet + layer.drop).clamp(0.0, 180.0);
+                let x = at.x - TILE as f32 * 0.5 - bd.scroll(Part::Clouds, key.v, 0, c) - solar[0] * distance * 0.75;
+                let (start, shadow) = if direct > 0.0 && key.k > 0 {
+                    shadow_window(x, |tx, i| {
+                        let bank = Key { part: Part::Clouds, v: key.v, k: 0, tx, ty: 0 };
+                        bd.tiles.get(&bank).and_then(|t| t.shadow.as_ref()).map_or(0.0, |s| s[i])
+                    })
+                } else {
+                    (0.0, [Vec4::ZERO; 8])
+                };
                 let params = RangeParams {
+                    projection: Vec4::new(start, direct, solar[0], 1.0 / SHADOW_STEP as f32),
+                    shadow,
                     to: v4(light.to, light.rim),
                     color: v4(light.color, alpha),
                     ambient: v4(light.ambient, a.haze),
@@ -1807,6 +1868,24 @@ fn sky(
 #[cfg(test)]
 mod cloud_tests {
     use super::*;
+
+    #[test]
+    fn cloud_shadow_windows_share_a_continuous_grid() {
+        let mut alpha = vec![0; TILE * CLOUD_HEIGHT];
+        for row in alpha.chunks_exact_mut(TILE).take(42) {
+            row[..SHADOW_STEP].fill(255);
+        }
+        let bins = bank_density(&alpha);
+        assert_eq!(bins[0], 1.0);
+        assert_eq!(bins[1], 0.0);
+        for x in [-396.0, -5.25, 18.25] {
+            let sample = |tx: i64, i: usize| ((tx + i as i64).rem_euclid(7) as f32) / 7.0;
+            let (a, left) = shadow_window(x, sample);
+            let (b, right) = shadow_window(x + TILE as f32, sample);
+            assert_eq!(a, b);
+            assert_eq!(left[6..], right[..2]);
+        }
+    }
 
     #[test]
     fn overlapping_wisps_dim_the_sky_but_a_ridge_blocks_it() {

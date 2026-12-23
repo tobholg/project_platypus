@@ -17,6 +17,8 @@
 //       snow: snow's colour, from `snow_line` of its height down (0: none;
 //       in a wood, its trunks' bark);
 //     water: below this share of its height, a lake (showing the sky);
+//     river: cut a meandering channel at the water level;
+//     firs: height of conifers on a lower spur, seen in profile (0 off);
 //     trees: how much of it is forest (0..1);
 //     crowns: a wood: tree crowns about this big (cells; 0 none), as many
 //       as `trees` says, each a dome with bunches of leaves on top, the
@@ -28,7 +30,7 @@
 //     haze: how much the sky's haze fades it; mist: mist at its feet.
 (
     // Which biome shows which look (any other: `default`).
-    biomes: {"plains": "meadow", "mountains": "alpine", "tundra": "alpine"},
+    biomes: {"plains": "meadow", "mountains": "alpine", "tundra": "alpine", "forest": "woodland", "deep forest": "old_growth"},
     default: "noita",
     looks: [
         // As the Noita screenshot: pale snowy ranges, a deep blue-violet one in front.
@@ -44,12 +46,16 @@
         // Whiter, snowier, a paler sky.
         (name: "alpine", sky: ((84, 140, 220), (178, 208, 240)), clouds: (many: 0.8, big: 1.1, lit: (250, 252, 255), shade: (166, 186, 222), foot: 49),
          layers: [
-            (every: 80, size: (0.085, 0.165), slope: (0.8, 1.4), rough: 1, base: 0.5, drop: 32,
+            (every: 80, size: (0.085, 0.165), slope: (0.8, 1.4), rough: 1, base: 0.5, drop: 68,
              ground: (182, 192, 207), growth: (131, 149, 189), snow: (204, 209, 219), snow_line: 0.55, water: 0, trees: 0, haze: 0.45, mist: 0.6),
-            (every: 120, size: (0.11, 0.235), slope: (0.7, 1.3), rough: 1, base: 0.5, drop: 32,
+            (every: 120, size: (0.11, 0.235), slope: (0.7, 1.3), rough: 1, base: 0.5, drop: 68,
              ground: (192, 199, 211), growth: (108, 128, 178), snow: (204, 209, 219), snow_line: 0.5, water: 0, trees: 0, haze: 0.12, mist: 0.5),
-            (every: 200, size: (0.07, 0.165), slope: (1, 1.8), rough: 1, base: 0.5, drop: 32,
-             ground: (95, 116, 144), growth: (58, 74, 106), snow: (204, 209, 219), snow_line: 0.25, water: 0, trees: 0, haze: 0, mist: 0.3),
+            (every: 200, size: (0.07, 0.165), slope: (1, 1.8), rough: 1, base: 0.5, drop: 76,
+             ground: (95, 116, 144), growth: (58, 74, 106), snow: (204, 209, 219), snow_line: 0.25, water: 0, trees: 0, haze: 0.16, mist: 0.58),
+            (every: 151, size: (0.034, 0.19), slope: (0.8, 1.1), rough: 1, base: 0.5, drop: 67, firs: 10,
+             ground: (84, 111, 133), growth: (62, 88, 117), snow: (163, 185, 194), snow_line: 0.29, water: 0, trees: 0.81, haze: 0.18, mist: 0.42),
+            (every: 178, size: (0.012, 0.23), slope: (0.7, 1.1), rough: 1, base: 0.5, drop: 131, firs: 20,
+             ground: (61, 91, 100), growth: (39, 67, 81), snow: (141, 163, 169), snow_line: 0.16, water: 0, trees: 0.85, haze: 0.03, mist: 0.09),
         ]),
         // Layer on layer fading into mist: four ranges, low contrast.
         (name: "misty", sky: ((92, 128, 196), (176, 196, 226)), clouds: (many: 1.2, big: 0.9, lit: (236, 240, 250), shade: (162, 178, 212), foot: 49),
@@ -93,25 +99,47 @@
             (every: 260, size: (0.04, 0.11), slope: (1.8, 3), rough: 1, base: 0.5,
              ground: (82, 100, 144), growth: (50, 63, 112), snow: (204, 209, 219), snow_line: 0, water: 0, trees: 0, haze: 0, mist: 0.3),
         ]),
-        // The plains' (the start valley's): mountains far off in the haze,
-        // a little snow on their tops; two ranges of rolling hills before
-        // them, the far one blue with distance, the near one green with
-        // woods on its slopes; a hedgerow of small crowns; and in front a
-        // meadow of rolling grass with a tree here and there, flowers and
-        // small mushrooms scattered over it (the world's own grass in
-        // front of that). A fair-weather cloud or two.
+        // A river in the middle distance, seen between stands of oak.
         (name: "meadow", sky: ((86, 150, 210), (196, 222, 236)), clouds: (many: 0.76, big: 0.93, lit: (255, 252, 249), shade: (169, 188, 217), foot: 74),
          layers: [
             (every: 150, size: (0.06, 0.15), slope: (1.0, 1.7), rough: 1, base: 0.5,
              ground: (158, 170, 202), growth: (124, 138, 178), snow: (222, 228, 238), snow_line: 0.16, water: 0, trees: 0, haze: 0.62, mist: 0.7),
-            (every: 130, size: (0.035, 0.12), slope: (1.1, 1.8), rough: 0, base: 0.5, drop: 6,
-             ground: (112, 158, 150), growth: (84, 134, 128), snow: (204, 209, 219), snow_line: 0, water: 0, trees: 0.5, haze: 0.42, mist: 0.5),
-            (every: 100, size: (0.03, 0.105), slope: (1.0, 1.7), rough: 0, base: 0.5, drop: 20,
-             ground: (126, 190, 88), growth: (58, 128, 72), snow: (204, 209, 219), snow_line: 0, water: 0, trees: 0.5, haze: 0.2, mist: 0.25),
-            (every: 90, size: (0.012, 0.03), slope: (1.5, 2.5), rough: 0, base: 0.5, crowns: 11, stand: 1.3, drop: 38,
-             ground: (36, 88, 60), growth: (84, 156, 72), snow: (104, 78, 58), snow_line: 0, water: 0, trees: 0.8, haze: 0.1, mist: 0.12),
-            (every: 110, size: (0.05, 0.1), slope: (1.4, 2.2), rough: 0, base: 0.5, decor: 1, crowns: 15, stand: 1.7, drop: 44,
-             ground: (150, 208, 80), growth: (72, 152, 62), snow: (104, 78, 58), snow_line: 0, water: 0, trees: 0.12, haze: 0, mist: 0),
+            (every: 118, size: (0.064, 0.138), slope: (1.1, 1.6), rough: 0.09, base: 0.5, drop: -6,
+             ground: (117, 157, 139), growth: (81, 121, 114), snow: (204, 209, 219), snow_line: 0, water: 0, trees: 0.49, haze: 0.34, mist: 0.47),
+            (every: 154, size: (0.032, 0.064), slope: (0.65, 1.0), rough: 0.04, base: 0.5, drop: 25, river: true,
+             ground: (145, 164, 84), growth: (49, 107, 79), snow: (204, 209, 219), snow_line: 0, water: 0.35, trees: 0, haze: 0.22, mist: 0.24),
+            (every: 99, size: (0.034, 0.08), slope: (1.0, 1.3), rough: 0, base: 0.5, crowns: 10, stand: 1.16, drop: 24,
+             ground: (137, 159, 78), growth: (62, 121, 74), snow: (89, 82, 59), snow_line: 0, water: 0, trees: 0.218, haze: 0.13, mist: 0.15),
+            (every: 129, size: (0.041, 0.104), slope: (1.0, 1.6), rough: 0, base: 0.5, decor: 0.58, crowns: 16, stand: 1.21, drop: 34,
+             ground: (177, 188, 88), growth: (83, 136, 66), snow: (92, 71, 49), snow_line: 0, water: 0, trees: 0.074, haze: 0.045, mist: 0.05),
+        ]),
+        // Grey-green folds falling away into open glades.
+        (name: "woodland", sky: ((78, 131, 188), (189, 214, 217)), clouds: (many: 0.85, big: 1.03, lit: (245, 248, 245), shade: (160, 175, 205), foot: 69),
+         layers: [
+            (every: 145, size: (0.06, 0.154), slope: (1.0, 1.5), rough: 0.93, base: 0.5, drop: 5,
+             ground: (143, 165, 183), growth: (119, 145, 162), snow: (211, 222, 234), snow_line: 0.12, water: 0, trees: 0, haze: 0.55, mist: 0.63),
+            (every: 129, size: (0.045, 0.123), slope: (0.8, 1.2), rough: 0, base: 0.5, drop: 14, firs: 9,
+             ground: (94, 137, 128), growth: (64, 112, 106), snow: (112, 138, 134), snow_line: 0, water: 0, trees: 0.87, haze: 0.33, mist: 0.47),
+            (every: 104, size: (0.025, 0.087), slope: (1, 1.5), rough: 0, base: 0.5, drop: 22, crowns: 12, stand: 1.98,
+             ground: (84, 123, 92), growth: (52, 108, 84), snow: (57, 81, 69), snow_line: 0, water: 0, trees: 0.52, haze: 0.23, mist: 0.41),
+            (every: 123, size: (0.02, 0.066), slope: (1, 1.45), rough: 0, base: 0.5, drop: 44, crowns: 19, stand: 2.36,
+             ground: (76, 115, 67), growth: (49, 101, 58), snow: (65, 71, 50), snow_line: 0, water: 0, trees: 0.39, haze: 0.13, mist: 0.24),
+            (every: 86, size: (0.037, 0.084), slope: (0.9, 1.4), rough: 0, base: 0.5, drop: 31, crowns: 10, stand: 0.42, decor: 0.48,
+             ground: (94, 134, 67), growth: (49, 102, 56), snow: (84, 67, 49), snow_line: 0, water: 0, trees: 0.29, haze: 0.055, mist: 0.16),
+        ]),
+        // High canopy, cool air between the trunks, low thickets.
+        (name: "old_growth", sky: ((66, 113, 143), (152, 189, 182)), clouds: (many: 0.86, big: 1.06, lit: (222, 233, 227), shade: (143, 164, 182), foot: 87),
+         layers: [
+            (every: 161, size: (0.075, 0.175), slope: (1.1, 1.5), rough: 0.3, base: 0.5, drop: 10, firs: 16,
+             ground: (95, 135, 133), growth: (51, 88, 95), snow: (110, 149, 154), snow_line: 0, water: 0, trees: 0.97, haze: 0.32, mist: 0.42),
+            (every: 144, size: (0.03, 0.08), slope: (0.81, 1.2), rough: 0, base: 0.5, drop: 30, crowns: 17, stand: 2.87,
+             ground: (66, 107, 91), growth: (39, 88, 77), snow: (42, 71, 74), snow_line: 0, water: 0, trees: 0.65, haze: 0.21, mist: 0.52),
+            (every: 180, size: (0.04, 0.083), slope: (0.9, 1.3), rough: 0, base: 0.5, drop: 50, crowns: 26, stand: 3.15,
+             ground: (39, 81, 62), growth: (28, 74, 61), snow: (33, 49, 47), snow_line: 0, water: 0, trees: 0.6, haze: 0.12, mist: 0.4),
+            (every: 160, size: (0.02, 0.044), slope: (0.9, 1.4), rough: 0, base: 0.5, drop: 67, crowns: 33, stand: 3.4,
+             ground: (37, 63, 41), growth: (25, 60, 42), snow: (36, 42, 31), snow_line: 0, water: 0, trees: 0.46, haze: 0.052, mist: 0.27),
+            (every: 106, size: (0.025, 0.063), slope: (1, 1.35), rough: 0, base: 0.5, drop: 41, crowns: 15, stand: 0.37,
+             ground: (45, 78, 41), growth: (29, 74, 46), snow: (57, 51, 34), snow_line: 0, water: 0, trees: 0.38, haze: 0.04, mist: 0.15),
         ]),
     ],
 )

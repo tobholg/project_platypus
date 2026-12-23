@@ -26,6 +26,8 @@ struct Range {
     glow: vec4<f32>,
     // xy the disc's world position; z how far its glow reaches.
     sun: vec4<f32>,
+    projection: vec4<f32>,
+    shadow: array<vec4<f32>, 8>,
 };
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> r: Range;
@@ -41,6 +43,18 @@ fn to_linear(c: vec3<f32>) -> vec3<f32> {
     let lo = c / 12.92;
     let hi = pow((c + 0.055) / 1.055, vec3<f32>(2.4));
     return select(hi, lo, c <= vec3<f32>(0.04045));
+}
+
+// The shadow climbs a slope toward its sunlit side. Vary its reach
+// across folds and leave the sky haze and indirect skylight intact.
+fn sunlight(x: f32, height: f32, up: f32) -> f32 {
+    if (r.projection.y <= 0.0) { return 1.0; }
+    let relief = clamp(height * 0.38 + 13.0 * up, -42.0, 42.0);
+    let u = clamp(r.projection.x + (x + r.projection.z * relief) * r.projection.w, 0.0, 30.999);
+    let i = u32(u);
+    let a = r.shadow[i / 4u][i % 4u];
+    let b = r.shadow[(i + 1u) / 4u][(i + 1u) % 4u];
+    return 1.0 - 0.42 * r.projection.y * mix(a, b, fract(u));
 }
 
 @fragment
@@ -66,24 +80,25 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let h = size.y;
     let foot = r.rock.w * h;
     let mist = smoothstep(foot - h * 0.15, foot + h * 0.1, f32(tc.y));
+    let direct = sunlight(f32(tc.x) + 0.5, foot - f32(tc.y), up);
     // A decoration (crest and stroke both: a flower, a mushroom's cap or
     // stem): its own colour, lit a little.
     if (crest && stroke) {
         var deco = array<vec3<f32>, 5>(vec3<f32>(0.95, 0.96, 0.92), vec3<f32>(0.98, 0.86, 0.36), vec3<f32>(0.78, 0.22, 0.16), vec3<f32>(0.95, 0.45, 0.32), vec3<f32>(0.9, 0.84, 0.72));
         let k = min(u32(round(up * 15.0)), 4u);
-        var dc = deco[k] * (r.ambient.rgb * 0.7 + r.color.rgb * 0.55);
+        var dc = deco[k] * (r.ambient.rgb * 0.7 + r.color.rgb * direct * 0.55);
         dc = mix(dc, r.haze.rgb, r.ambient.w);
         return vec4<f32>(to_linear(clamp(dc, vec3<f32>(0.0), vec3<f32>(1.0))), r.color.w);
     }
-    // Water: the sky's colour, a little deeper; a faint line every few rows.
+    // The river holds a dark reflection at the bank and a broken glint in open water.
     if (mat == 3u) {
-        var w = mix(r.haze.rgb * 0.92, vec3<f32>(0.2, 0.32, 0.42), 0.22);
-        if ((tc.y % 5) == 0 && d > 0.4) {
-            w = mix(w, r.haze.rgb, 0.35);
+        var w = mix(vec3<f32>(0.19, 0.33, 0.35), r.haze.rgb, 0.22 + 0.76 * up);
+        if (crest) {
+            w = mix(w, r.color.rgb, 0.54 * direct);
         }
         w = mix(w, r.haze.rgb, r.ambient.w + (1.0 - r.ambient.w) * r.haze.w * mist * 0.7);
         let far = length(in.world_position.xy - r.sun.xy) / max(r.sun.z, 1.0);
-        w = mix(w, r.glow.rgb, exp(-far * far * 2.0) * r.glow.w * 0.5);
+        w = mix(w, r.glow.rgb, exp(-far * far * 2.0) * r.glow.w * direct * 0.5);
         return vec4<f32>(to_linear(clamp(w, vec3<f32>(0.0), vec3<f32>(1.0))), r.color.w);
     }
     let facing = max(dot(n, r.to.xyz), 0.0);
@@ -96,9 +111,16 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
     // (The lower slopes darker: the light grazes up high.)
     let low = 0.62 + 0.38 * up;
-    var c = albedo * (r.ambient.rgb + r.color.rgb * lam * 0.95) * low;
-    if (crest && facing > 0.3) {
-        c = c * (1.0 - 0.35 * r.to.w) + r.color.rgb * 0.75 * r.to.w + vec3<f32>(0.02);
+    var c = albedo * (r.ambient.rgb + r.color.rgb * direct * lam * 0.95) * low;
+    if (crest) {
+        // A smooth pasture can have a whole field of upward-facing
+        // samples. Keep the bright dawn rim on its skyline alone.
+        var rim = r.to.w * smoothstep(0.2, 0.52, facing);
+        if (mat == 0u && r.snow.w < 0.5 && tc.y > 0) {
+            let above = textureLoad(data, tc - vec2<i32>(0, 1), 0);
+            rim *= 1.0 - 0.86 * above.a;
+        }
+        c = c * (1.0 - 0.35 * rim) + r.color.rgb * direct * 0.79 * rim;
     }
     if (stroke) {
         c = c * 0.55;

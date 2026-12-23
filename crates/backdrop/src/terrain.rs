@@ -12,6 +12,9 @@
 
 use crate::{Rgb, hash, mix, noise1, noise2};
 
+mod spur;
+pub use spur::spur;
+
 /// A range's shape (all in the strip's units).
 #[derive(Clone, Copy, Debug)]
 pub struct Shape {
@@ -32,6 +35,8 @@ pub struct Shape {
     pub rough: f32,
     /// Below this share of its height, a lake (flat, showing the sky).
     pub water: f32,
+    /// Carve a winding channel with banks above the waterline.
+    pub river: bool,
     /// How much of it is forest (0..1): clumps of growth on its slopes.
     pub trees: f32,
     /// A treeline: tree crowns about this big (units; 0 none), domes
@@ -159,7 +164,18 @@ impl Shape {
         // hills less: their near ones show too.)
         let front = 0.75 - 0.5 * self.rough.clamp(0.0, 1.0);
         let back = front + (1.0 - front) * smoothstep(0.0, 1.0, z / self.deep);
-        self.amp * env * r * back + self.canopy(x, z)
+        let relief = self.amp * env * r * back;
+        if self.river {
+            // Follow the bend into the picture. Part of the stream is
+            // hidden by the near hills, leaving glimpses between them.
+            let bend = x + 145.0 * (noise1(z / 95.0, self.seed ^ 0x513) - 0.5);
+            let centre = 0.16 + 0.68 * noise1(bend / 78.0, self.seed ^ 0x511);
+            let width = 0.038 + 0.078 * noise1(x / 47.0, self.seed ^ 0x512);
+            let bank = (z / self.deep - centre).abs() - width;
+            let slope = smoothstep(-0.02, if z / self.deep > centre { 0.41 } else { 0.24 }, bank);
+            return self.amp * (self.water - 0.012 + 0.025 * smoothstep(-0.01, 0.01, bank)) + slope * relief;
+        }
+        relief + self.canopy(x, z)
     }
 
     /// The tree crowns' height over the ground at (x, z) (0 where there's
@@ -253,12 +269,16 @@ impl Shape {
         let mut out = Vec::new();
         for gx in cx - 3..=cx + 3 {
             for gz in 0..=(self.deep / cell) as i64 {
-                if hash(gx, gz, s) > self.trees {
-                    continue;
-                }
                 let px = (gx as f32 + 0.15 + 0.7 * hash(gx, gz, s ^ 1)) * cell;
                 let pz = (gz as f32 + 0.15 + 0.7 * hash(gx, gz, s ^ 2)) * cell;
-                let ri = r * (0.6 + 0.8 * hash(gx, gz, s ^ 3));
+                // Select whole copses before individual trees. Denser woods
+                // retain a few stragglers across the mouths of clearings.
+                let grove = smoothstep(0.24, 0.69, noise2(px / (r * 6.5), pz / (r * 9.0), s ^ 0x50));
+                let density = self.trees * (self.trees * 0.6 + 1.1 * grove);
+                if hash(gx, gz, s) > density {
+                    continue;
+                }
+                let ri = r * (0.55 + 0.86 * hash(gx, gz, s ^ 3));
                 // (None past the band's back: there's no ground drawn there
                 // for it to stand on, and it would hang in the sky.)
                 if pz > self.deep {
@@ -325,7 +345,7 @@ impl Shape {
         // they were streaks, by height columns.)
         let row = t + z * self.tilt;
         let clump = noise2(x / 18.0, row / 5.0, self.seed ^ 0xc1) * 0.82 + noise2(x / 5.0, row / 2.0, self.seed ^ 0xc2) * 0.18;
-        let wooded = self.trees > 0.0 && steep < 0.55 && clump > 1.0 - self.trees * (1.1 - up * 0.6);
+        let wooded = !self.river && self.trees > 0.0 && steep < 0.55 && clump > 1.0 - self.trees * (1.1 - up * 0.6);
         // (A crown's leaves; under them, the wood's dark floor: its ground,
         // its undergrowth, a trunk here and there.)
         let (crowns, floor, tree) = self.crowns_at(x, z);
@@ -415,31 +435,32 @@ struct Grown {
 /// of leaves at each one's end, one along it and one over the fork (wide
 /// and lopsided, or tall); one in five is slender, a tall leaning trunk
 /// with small clumps up its top half; a few are young.
-fn grown(shape: &Shape, ri: f32, key: (i64, i64, u64)) -> Grown {
+fn grown(shape: &Shape, ri: f32, headroom: f32, key: (i64, i64, u64)) -> Grown {
     let rnd = |n: u64| hash(key.0, key.1, key.2 ^ (0x60 + n));
     let young = if rnd(1) < 0.15 { 0.55 } else { 1.0 };
     let ri = ri * young;
     let (mut limbs, mut balls) = (Vec::new(), Vec::new());
     if rnd(2) < 0.2 {
-        let trunk = ri * shape.stand * (1.3 + 0.4 * rnd(3));
+        let trunk = (ri * shape.stand * (1.18 + 0.29 * rnd(3))).min(headroom - ri * 0.68);
         let lean = ri * (rnd(4) - 0.5) * 0.7;
         for k in 0..8u64 {
-            let t = 0.48 + 0.085 * k as f32;
-            let side = if k % 2 == 0 { 1.0 } else { -1.0 } * (0.05 + 0.2 * rnd(10 + k));
-            balls.push((lean * t.min(1.0).powf(1.5) + side * ri, trunk * t, ri * (0.22 + 0.12 * rnd(20 + k)) * (1.2 - 0.6 * (t - 0.48)), rnd(30 + k)));
+            let t = 0.48 + 0.074 * k as f32;
+            let side = if k % 2 == 0 { 1.0 } else { -1.0 } * (0.03 + 0.095 * rnd(10 + k));
+            balls.push((lean * t.min(1.0).powf(1.5) + side * ri, trunk * t, ri * (0.29 + 0.10 * rnd(20 + k)) * (1.2 - 0.6 * (t - 0.48)), rnd(30 + k)));
         }
         return Grown { trunk, lean, limbs, balls };
     }
-    let trunk = ri * shape.stand * (0.55 + 0.6 * rnd(3));
-    let lean = ri * (rnd(4) - 0.5) * 0.5;
+    let trunk = (ri * shape.stand * (0.55 + 0.6 * rnd(3))).min(headroom - ri * 1.55);
+    let lean = ri * (rnd(4) - 0.5) * 0.66;
     let n = if rnd(5) < 0.45 { 2 } else { 3 };
     let turn = (rnd(6) - 0.5) * 0.5;
     for k in 0..n {
         // (From upright: fanned out, each a little off its place.)
         let a = turn + (k as f32 / (n - 1) as f32 - 0.5) * (1.3 + 0.4 * rnd(7)) + (rnd(40 + k) - 0.5) * 0.35;
         let len = ri * (0.5 + 0.4 * rnd(50 + k));
-        let from = (lean, trunk * (0.82 + 0.18 * rnd(60 + k)));
-        let to = (lean + a.sin() * len, trunk + a.cos() * len * 0.8);
+        let fork = 0.65 + 0.31 * rnd(60 + k);
+        let from = (lean * fork.powf(1.5), trunk * fork);
+        let to = (lean + a.sin() * len, trunk + a.cos() * len * 0.8 - ri * 0.33 * rnd(160 + k));
         limbs.push((from, to, 0.55));
         balls.push((to.0, to.1 + ri * 0.1, ri * (0.34 + 0.16 * rnd(70 + k)), rnd(80 + k)));
         // (And one hanging off its end, out and down.)
@@ -501,6 +522,15 @@ pub fn strip(shape: &Shape, x0: i64, w: usize, h: usize, foot: f32, detail: f32)
                         let k = noise2(xf / 6.0, row / 3.0, shape.seed ^ 0xd5);
                         let leaf = |s: u64| noise2(xf / 1.9, row / 1.6, shape.seed ^ s) - 0.5;
                         Texel { n: normalize([(k - 0.5) * 0.8 + leaf(0xe3) * 0.9, 0.45, -0.85 + leaf(0xe4) * 0.5]), mat: SCRUB, crest: false, stroke: false, up: 0.05 + 0.3 * k }
+                    } else if (shape.river || shape.stand > 0.0) && below {
+                        // Keep the valley sloping into the near side of the
+                        // picture. Fade out before the stretched last row.
+                        let row = y as f32 / detail;
+                        let reach = 1.0 - smoothstep(22.0, 94.0, row - foot);
+                        let fold = noise2(xf / 51.0, (row + 6.0 * noise1(xf / 66.0, shape.seed)) / 9.0, shape.seed ^ 0x411);
+                        let grass = noise2(xf / 5.5, row / 1.5, shape.seed ^ 0x412);
+                        let field = reach * (0.14 + fold * 0.65 + grass * 0.21);
+                        Texel { n: normalize([0.1 * field, 0.45 + 1.1 * field, -0.893]), up: 0.47 * field, mat: ROCK, ..BODY }
                     } else if shape.rough < 0.5 {
                         Texel { mat: ROCK, ..BODY }
                     } else {
@@ -529,6 +559,9 @@ pub fn strip(shape: &Shape, x0: i64, w: usize, h: usize, foot: f32, detail: f32)
             }
             z += dz;
         }
+        if shape.river {
+            riverbank(shape, &mut out, xi, xf, w, h, top, detail);
+        }
         // Trees standing apart on it, the far ones first: each a trunk up
         // from where it stands and a crown on it (a ball of leaves, a few
         // bunches round it), over whatever's behind.
@@ -539,11 +572,34 @@ pub fn strip(shape: &Shape, x0: i64, w: usize, h: usize, foot: f32, detail: f32)
             trees.sort_by(|a, b| b.1.total_cmp(&a.1));
             for (px, pz, ri, key) in trees {
                 let base = foot - (shape.height(px, pz) + pz * shape.tilt);
-                let g = grown(shape, ri, key);
+                // Never slice off the top of a tall tree at the strip edge.
+                if base < 2.0 { continue; }
+                let ri = ri.min((base - 1.0) * 0.36);
+                let g = grown(shape, ri, base - 1.0, key);
                 let trunk = g.trunk;
                 let dx = xf - px;
                 let tw = 0.5 + ri * 0.08;
-                for y in 0..h {
+                // A short contact shadow anchors each stand. Stop at
+                // adjacent crowns and any open sky beyond the hillside.
+                let spread_x = dx / (ri * 0.98);
+                if spread_x.abs() < 1.0 {
+                    let depth = (ri * 0.13 + 0.55) * (1.0 - spread_x * spread_x).sqrt();
+                    let end = (((base + depth) * detail).ceil() as usize).min(h);
+                    for y in ((base - depth) * detail) as usize..end {
+                        let j = (y * w + xi) * 4;
+                        if !treed[y] && let Some(mut t) = decode(&out[j..j + 4]) {
+                            t.n = normalize([0.0, 0.26, -1.0]);
+                            t.up *= 0.52;
+                            t.crest = false;
+                            out[j..j + 4].copy_from_slice(&encode(&t));
+                        }
+                    }
+                }
+                let first = ((base - trunk - ri * 2.2) * detail) as usize;
+                let last = ((base * detail).ceil() as usize).min(h);
+                let spread = 0.57 + 0.42 * hash(key.0, key.1, key.2 ^ 0x81);
+                let tint = hash(key.0, key.1, key.2 ^ 0x82);
+                for y in first..last {
                     // (Up from its foot, in units.)
                     let up = base - (y as f32 + 0.5) / detail;
                     if up < 0.0 || up > trunk + ri * 2.2 {
@@ -553,9 +609,11 @@ pub fn strip(shape: &Shape, x0: i64, w: usize, h: usize, foot: f32, detail: f32)
                     // those over this pixel.
                     let mut leaf: Option<[f32; 3]> = None;
                     // (Their edges ragged: leaves, not balls.)
-                    let ragged = 1.0 + 0.5 * (noise2(xf / 1.4, (y as f32 / detail) / 1.4, shape.seed ^ 0xe5) - 0.5);
+                    let row = y as f32 / detail;
+                    let clump = noise2(xf / 4.8, row / 2.7, shape.seed ^ 0xe6) - 0.5;
+                    let ragged = 1.0 + 0.76 * clump + 0.56 * (noise2(xf / 1.5, row / 1.2, shape.seed ^ 0xe5) - 0.5);
                     for &(bx, by, br, near) in &g.balls {
-                        let (ux, uy) = ((dx - bx) / br, (up - by) / (br * 0.85));
+                        let (ux, uy) = ((dx - bx) / br, (up - by) / (br * spread));
                         let d2 = (ux * ux + uy * uy) / ragged;
                         if d2 < 1.0 {
                             let z = -(1.0 - d2).sqrt() * br - near;
@@ -581,11 +639,11 @@ pub fn strip(shape: &Shape, x0: i64, w: usize, h: usize, foot: f32, detail: f32)
                     }
                     treed[y] |= leaf.is_some() || wood.is_some();
                     if let Some(n) = leaf {
-                        let row = y as f32 / detail;
                         let ruffle = |k: u64| noise2(xf / 1.9, row / 1.6, shape.seed ^ k) - 0.5;
                         let face = -(1.0 - (n[0] * n[0] + n[1] * n[1]).min(1.0)).sqrt();
-                        let rim = face > -0.3 && n[1] > 0.0;
-                        let t = Texel { n: normalize([n[0] + ruffle(0xe1) * 0.9, n[1] + 0.25, face + ruffle(0xe2) * 0.6]), mat: SCRUB, crest: rim, stroke: false, up: 0.6 };
+                        let rim = face > -0.26 && n[1] > 0.42 && clump > 0.0;
+                        let value = 0.29 + 0.31 * tint + 0.26 * n[1] + 0.31 * clump;
+                        let t = Texel { n: normalize([n[0] + ruffle(0xe1) * 0.9, n[1] + 0.21 + clump * 0.52, face + ruffle(0xe2) * 0.6]), mat: SCRUB, crest: rim, stroke: false, up: value };
                         out[i..i + 4].copy_from_slice(&encode(&t));
                     } else if let Some(u) = wood {
                         let t = Texel { n: normalize([u.clamp(-1.0, 1.0) * 0.85, 0.1, -0.6]), mat: SNOW, crest: false, stroke: noise2(xf * 2.0, y as f32 / detail / 1.5, shape.seed ^ 0xd8) > 0.78, up: 0.55 };
@@ -627,6 +685,39 @@ pub fn strip(shape: &Shape, x0: i64, w: usize, h: usize, foot: f32, detail: f32)
         }
     }
     out
+}
+
+/// Break the far shore into scattered lines of willow and reeds. Use the
+/// visible water in this column, so a bank never shows through a hill.
+fn riverbank(shape: &Shape, out: &mut [u8], xi: usize, x: f32, w: usize, h: usize, top: usize, detail: f32) {
+    let s = shape.seed;
+    let index = |y| (y * w + xi) * 4;
+    let wet = |y| out[index(y) + 2] & 3 == WATER;
+    let Some(shore) = (top..h).find(|&y| wet(y)) else { return };
+    let end = (shore..h).find(|&y| !wet(y)).unwrap_or(h);
+    let patch = smoothstep(0.27, 0.7, noise1(x / 31.0, s ^ 0x704));
+    let tuft = noise1(x / 3.4, s ^ 0x705);
+    let leaf = noise1(x / 0.94, s ^ 0x706);
+    // As the near hillside hides the stream it must also hide the
+    // willow line, otherwise one exposed water pixel grows a tall spike.
+    let visible = smoothstep(0.0, 4.5, (end - shore) as f32 / detail);
+    let tall = visible * (1.0 + patch * (2.4 + 4.9 * tuft + 1.9 * leaf));
+    for y in shore.saturating_sub((tall * detail) as usize)..shore {
+        let v = (shore - y) as f32 / (tall * detail);
+        let t = Texel {
+            mat: SCRUB, n: normalize([tuft - 0.5, 0.1 + 0.73 * v + 0.31 * leaf, -0.85]),
+            crest: false, stroke: false, up: 0.08 + 0.62 * v,
+        };
+        out[index(y)..index(y) + 4].copy_from_slice(&encode(&t));
+    }
+    for y in shore..end {
+        let mut t = Texel { mat: WATER, n: [0.0, 1.0, 0.0], crest: false, stroke: false, up: 0.0 };
+        let ripple = noise2(x / 11.0, y as f32, s ^ 0x714);
+        let depth = (y - shore) as f32 / detail;
+        t.up = smoothstep(0.0, tall * 0.5, depth + ripple) * (0.45 + 0.55 * ripple);
+        t.crest = ripple > 0.81 && depth > 1.5;
+        out[index(y)..index(y) + 4].copy_from_slice(&encode(&t));
+    }
 }
 
 /// The light of an hour, as the shading wants it (the game's overlay
@@ -673,7 +764,8 @@ pub fn lambert(t: &Texel, l: &Light, dither: f32, width: f32) -> f32 {
 pub fn shade(t: &Texel, a: &Albedo, l: &Light, dither: f32, mist: f32) -> Rgb {
     // Water: the sky's colour, a little deeper, a faint line or two.
     if t.mat == WATER {
-        let c = mix(l.haze.map(|v| v * 0.92), [0.2, 0.32, 0.42], 0.22);
+        let c = mix([0.19, 0.33, 0.35], l.haze, 0.22 + 0.76 * t.up);
+        let c = if t.crest { mix(c, l.color, 0.54) } else { c };
         return mix(c, l.haze, a.haze + (1.0 - a.haze) * a.mist * mist * 0.7);
     }
     if let Some(d) = decor_of(t) {
@@ -784,7 +876,17 @@ mod tests {
     use super::*;
 
     fn shape() -> Shape {
-        Shape { scale: 110.0, amp: 120.0, low: 0.35, deep: 150.0, tilt: 0.2, snow: 0.4, rough: 1.0, water: 0.0, trees: 0.0, crowns: 0.0, stand: 0.0, decor: 0.0, seed: 5 }
+        Shape { scale: 110.0, amp: 120.0, low: 0.35, deep: 150.0, tilt: 0.2, snow: 0.4, rough: 1.0, water: 0.0, river: false, trees: 0.0, crowns: 0.0, stand: 0.0, decor: 0.0, seed: 5 }
+    }
+
+    #[test]
+    fn a_sliver_of_water_does_not_grow_a_wall_of_trees() {
+        let mut column = [0; 48];
+        let water = encode(&Texel { mat: WATER, ..BODY });
+        column[40..44].copy_from_slice(&water);
+        riverbank(&shape(), &mut column, 0, 0.5, 1, 12, 0, 1.5);
+        assert!(column[..40].iter().all(|&v| v == 0));
+        assert_eq!(decode(&column[40..]).unwrap().mat, WATER);
     }
 
     #[test]
