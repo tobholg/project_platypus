@@ -11192,13 +11192,13 @@ fn necro_script(
 /// shortsword; dropped from high over the middle dummy again and again,
 /// striking down (S held, a fresh click) when its feet are 40, 32, 26, 20,
 /// 14, 9, 5 cells over the dummy's top: which bounce. `PLATYPUS_STRIKE=`
-/// `dash` (`PLATYPUS_WEAPON`: shortsword, longsword, fang, club): from
-/// 70 cells off the first dummy, dash at it and strike as the dash goes;
-/// three times. Logs the dummy's hurt, how high the player rose.
+/// `dash` (`PLATYPUS_WEAPON`: shortsword, longsword, broodmother_fang, club): from
+/// 40 to 160 cells off the first dummy, dash at it and strike as the dash
+/// goes, once from each. Logs the dummy's hurt, how high the player rose.
 #[allow(clippy::too_many_arguments)]
 fn strikes_script(
     s: Res<Scenario>,
-    mut player: Query<(&mut Kinematics, &mut crate::creatures::Health, &mut crate::hands::items::Inventory), With<LocalPlayer>>,
+    mut player: Query<(&mut Kinematics, &mut crate::creatures::Health, &mut crate::hands::items::Inventory, Has<crate::combat::Swing>), With<LocalPlayer>>,
     dummies: Query<(&Kinematics, &crate::creatures::custom::dummy::Tally), (With<crate::creatures::custom::dummy::Dummy>, Without<LocalPlayer>)>,
     (mut hand, items): (ResMut<crate::hands::Hand>, Option<Res<crate::hands::items::Items>>),
     (mut mouse, mut cursor, mut keys): (ResMut<ButtonInput<MouseButton>>, ResMut<CursorOverride>, ResMut<ButtonInput<KeyCode>>),
@@ -11207,7 +11207,7 @@ fn strikes_script(
     if s.name != "strikes" {
         return;
     }
-    let Ok((mut k, mut h, mut inv)) = player.single_mut() else { return };
+    let Ok((mut k, mut h, mut inv, swinging)) = player.single_mut() else { return };
     h.hp = h.max;
     let t = s.elapsed;
     let fl = platypus_worldgen::arena::FLOOR as f32;
@@ -11266,13 +11266,12 @@ fn strikes_script(
         return;
     }
     // Dash attacks.
+    const OFF: [f32; 7] = [40.0, 55.0, 70.0, 90.0, 110.0, 135.0, 160.0];
     let n = state.0;
-    if n >= 3 {
-        return;
-    }
+    let Some(off) = OFF.get(n as usize) else { return };
     if state.1 == 0.0 {
         let hy = k.body.half.y;
-        put(&mut k, Vec2::new(980.0, fl + hy));
+        put(&mut k, Vec2::new(1050.0 - off, fl + hy));
         state.1 = t;
         state.2 = hurt(1050.0);
         state.3 = 0.0;
@@ -11290,14 +11289,14 @@ fn strikes_script(
     } else {
         keys.release(KeyCode::ShiftLeft);
     }
-    if (0.38..0.42).contains(&dt) {
+    if (0.38..0.395).contains(&dt) {
         mouse.press(MouseButton::Left);
     } else {
         mouse.release(MouseButton::Left);
     }
     state.3 = state.3.max(k.body.pos.y - k.body.half.y - fl);
-    if dt > 1.6 {
-        info!("strikes: {weapon} dash attack {}: the dummy took {:.0}, the player rose {:.0}", n + 1, hurt(1050.0) - state.2, state.3);
+    if dt > 1.6 && !swinging {
+        info!("strikes: {weapon} dash attack from {off:.0} off: the dummy took {:.0}, the player rose {:.0} and came down {:.0} past it", hurt(1050.0) - state.2, state.3, k.body.pos.x - 1050.0);
         state.0 += 1;
         state.1 = 0.0;
     }

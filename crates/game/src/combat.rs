@@ -746,7 +746,7 @@ pub struct Recoil {
     pub add: Vec2,
     pub pogo: Option<Pogo>,
     /// A down-strike under way: driven down this much faster (cells/s), up
-    /// to this fast, what it has sideways kept.
+    /// to this fast, what it has sideways kept (0, 0: only that).
     pub dive: Option<(f32, f32)>,
 }
 
@@ -1068,6 +1068,8 @@ const DOWN_GRACE: f32 = 5.0;
 const POGO_GRACE: f32 = 0.2;
 /// Struck this long after a dash ends (or during it): its dash attack.
 const DASH_AFTER: f32 = 0.12;
+/// A dash attack pulls up this far (cells) short of what it's aimed at.
+const DASH_SHORT: f32 = 6.0;
 const DOWN_WINDUP: f32 = 0.04;
 const DOWN_BACK: f32 = 0.07;
 /// While it strikes, what it has sideways lasts this much longer (s).
@@ -1371,7 +1373,7 @@ pub fn guard(mut commands: Commands, mut q: Query<(Entity, &mut Invulnerable, &m
     }
 }
 
-type Swinger<'a> = (Entity, &'a mut Swing, &'a Kinematics, Option<&'a HandPos>, Option<&'a Team>, Option<&'a crate::gear::Stats>, Option<&'a crate::gear::Equipment>, Option<&'a Invulnerable>, (Option<&'a crate::gear::hook::Rope>, Option<&'a crate::magic::field::Slowed>));
+type Swinger<'a> = (Entity, &'a mut Swing, &'a Kinematics, Option<&'a HandPos>, Option<&'a Team>, Option<&'a crate::gear::Stats>, Option<&'a crate::gear::Equipment>, Option<&'a Invulnerable>, (Option<&'a crate::gear::hook::Rope>, Option<&'a crate::magic::field::Slowed>, Option<&'a crate::creatures::MoveStats>, Has<crate::creatures::player::LocalPlayer>));
 type Target<'a> = (
     Entity,
     &'a Kinematics,
@@ -1396,7 +1398,7 @@ fn swing(
     items: Option<Res<crate::hands::items::Items>>,
     coatings: Res<crate::creatures::body::elements::Coatings>,
     spells: Query<(Entity, &crate::magic::Spell)>,
-    (mut stop, mut trauma, mut sounds, ids): (ResMut<HitStop>, ResMut<crate::fx::Trauma>, MessageWriter<crate::sound::PlaySound>, Query<&crate::creatures::Stable>),
+    (mut stop, mut trauma, mut sounds, ids, tempo): (ResMut<HitStop>, ResMut<crate::fx::Trauma>, MessageWriter<crate::sound::PlaySound>, Query<&crate::creatures::Stable>, Res<crate::tempo::Tempo>),
     factions: Query<&crate::creatures::factions::Faction>,
     mut blades: ResMut<LiveBlades>,
     mut lifted: Local<std::collections::HashSet<Entity>>,
@@ -1404,7 +1406,7 @@ fn swing(
     blades.0.clear();
     let Some(weapons) = weapons else { return };
     let none = crate::gear::Stats::default();
-    for (me, mut s, k, hand, team, stats, eq, inv, (rope, slowed)) in &mut swingers {
+    for (me, mut s, k, hand, team, stats, eq, inv, (rope, slowed, moves, player)) in &mut swingers {
         // (Grappled mid-swing: a down-strike doesn't bounce.)
         let roped = rope.is_some_and(|r| r.roped());
         if roped && s.down {
@@ -1508,6 +1510,34 @@ fn swing(
             if is_blade {
                 sounds.write(crate::sound::PlaySound::at("glance", glint_at).pitch(1.42).volume(0.24));
             }
+        }
+        // A dash attack doesn't run on past what it's aimed at while it winds
+        // up. A leaping smash leaves the ground as it begins, to come down
+        // on it (nothing there: as far as it was going); a thrust, which
+        // only meets what's ahead, is up to it as the blade comes out.
+        let leaps = s.dash && mv.slam > 0.0 && !s.lunged;
+        if s.dash && s.t < mv.windup && (leaps || mv.from == mv.to) {
+            let going = if k.body.vel.x.abs() > 1.0 { k.body.vel.x.signum() } else { facing };
+            let secs = if leaps { moves.map_or(0.35, |m| tempo.apply(&m.0, player).air_time(mv.hop)) } else { (mv.windup - s.t).max(DT) };
+            let ahead = targets
+                .iter()
+                .filter(|(te, _, tteam, ..)| *te != me && !team.zip(*tteam).is_some_and(|(a, b)| a.allied(*b)))
+                .filter(|(_, tk, ..)| (tk.body.pos.y - k.body.pos.y).abs() < k.body.half.y + tk.body.half.y + 16.0)
+                .map(|(_, tk, ..)| ((tk.body.pos.x - k.body.pos.x) * going, k.body.half.x + tk.body.half.x))
+                .filter(|(dx, near)| *dx > -near)
+                .min_by(|a, b| a.0.total_cmp(&b.0));
+            let brake = ahead.map(|(dx, near)| ((dx - near - DASH_SHORT) / secs).max(0.0)).filter(|v| *v < k.body.vel.x.abs());
+            if leaps || brake.is_some() {
+                s.lunged |= leaps;
+                let across = brake.map_or(0.0, |v| v * going - k.body.vel.x);
+                let up = if leaps { (mv.hop - k.body.vel.y).max(0.0) } else { 0.0 };
+                recoil.write(Recoil { who: me, add: Vec2::new(across, up), pogo: None, dive: None });
+                commands.entity(me).insert(EndDash);
+            }
+        }
+        // (Leapt: as fast across till it's down.)
+        if s.dash && mv.slam > 0.0 && s.lunged && !s.slammed && !grounded {
+            recoil.write(Recoil { who: me, add: Vec2::ZERO, pogo: None, dive: Some((0.0, 0.0)) });
         }
         if !mv.active_at(s.t) {
             s.prev = None;

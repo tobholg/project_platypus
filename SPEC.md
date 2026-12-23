@@ -2450,6 +2450,15 @@ DESIGN §13 item 6.
   longsword missed: bounces, 101 cells along (key held); the key let go as
   it struck, the shortsword's bounce went 2 cells along: 65; out of a dash,
   4: 165.
+- **Dash attacks** don't run on past what they're aimed at. A leaping
+  smash (longsword, club: `dash` with a `slam`) leaves the ground as it
+  begins, its speed across set so it comes down 6 cells short of the
+  nearest foe ahead (never faster than the dash was going), and keeps that
+  speed till it lands. A thrust (the fang's: `from` and `to` the same) is
+  up to its foe as the blade comes out. The `strikes` scenario
+  (`PLATYPUS_STRIKE=dash`), from 40, 55, 70, 90, 110, 135 and 160 cells
+  off: the longsword hit from one of the seven, now from all but 160, the
+  club from all.
 - **Stamina** (a creature file's `stamina`; the player 100, a green bar
   under mana) comes back at 45/s half a second after it was last spent.
   **The dash is the dodge:** it costs 18 (none left: no dash) and makes

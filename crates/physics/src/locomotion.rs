@@ -401,6 +401,11 @@ impl MovementStats {
         m
     }
 
+    /// How long it's off the ground, up at `speed` and down to where it was.
+    pub fn air_time(&self, speed: f32) -> f32 {
+        speed / self.gravity.max(1.0) * (1.0 + 1.0 / self.fall_gravity.max(0.1).sqrt())
+    }
+
     /// Straight up to a full jump's height with no hold (a bounce: the
     /// pogo).
     pub fn bounce_speed(&self) -> f32 {
