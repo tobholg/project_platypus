@@ -2181,6 +2181,19 @@ DESIGN §13 item 6.
   ahead running (`lead`), click as each foot comes down (`bone_step`), and
   their eyes glow in the dark. Some wear a `burial_cowl` (not the mages'
   `cloth_hood`).
+- **Gnashers** (`custom/gnasher.rs`; each trick a setting in the creature
+  file, so the angler lurker and the cave eel, the same code, have none):
+  `feint`: the lunge's tell lasts up to 0.5 s longer, no two alike; its
+  teeth chatter till 0.25 s before it goes, then not a sound. `latch`: a
+  lunge that lands (a dash slips it) hangs on and chews, a heart a second,
+  2.4 s at most; struck, dashed out of or scraped off on a wall, it reels
+  1.4 s, low. `sticks`: into rock (hardness 50 and up; not earth, wood or
+  ice) its teeth stick 1.8 s. `spits`: it goes down for a mouthful of the
+  ground under it (radius 5; nothing built hard, living or a thing), grinds
+  it 0.85 s and lobs it where you're going: rock and earth are pelting
+  rubble (rock flies faster), sand and snow a shower that hurts nothing;
+  it lands as ground again. `swallows`: a bomb in its open mouth goes down
+  it and off in there 0.9 s on, muffled (0.4 of its reach outside).
 - **Lanky skeletons on legs** (`legs.rig`): a creature's `legs` with
   `rig: true` only add legs to a body its own art draws, animated (a
   humanoid's arms, what it holds, its swings and aims): no turned body of

@@ -11392,12 +11392,17 @@ fn watcher_script(
 /// `gnasher` (`PLATYPUS_WORLD=arena PLATYPUS_ARENA=flat`): a gnasher at
 /// 1150; the player (who can't die) stands at 950 (`PLATYPUS_GNASHER=`:
 /// `dodge`: they run back out of its line as its lunge locks; `near`: they
-/// go at it (into snapping reach); `kill`: struck till it dies at 8 s). Logs what it does,
+/// go at it (into snapping reach); `kill`: struck till it dies at 8 s;
+/// `shake` / `dash`: latched on to 0.4 s, they strike it / dash; `wall`:
+/// latched on to, they run into a wall; `bomb`: 0.5 s into its tell
+/// (`bomb0.3`: 0.3 s), they throw one at it). `PLATYPUS_GROUND`: the ground there of that, 14 deep.
+/// Logs what it does,
 /// where, and the player's health lost.
 fn gnasher_script(
     mut commands: Commands,
     s: Res<Scenario>,
-    mut player: Query<(&mut Kinematics, &mut crate::creatures::Health), With<LocalPlayer>>,
+    (mut sim, tools): (ResMut<SimWorld>, Res<crate::tools::ToolsConfig>),
+    mut player: Query<(Entity, &mut Kinematics, &mut crate::creatures::Health), With<LocalPlayer>>,
     them: Query<(Entity, &crate::creatures::Creature, &Kinematics, Option<&crate::creatures::custom::gnasher::Gnasher>), Without<LocalPlayer>>,
     mut hits: MessageWriter<crate::combat::Hit>,
     mut state: Local<(u8, f32, f32, &'static str, f32, u32)>,
@@ -11410,7 +11415,7 @@ fn gnasher_script(
     // (The dev menu shut: no god mode. `PLATYPUS_KIND`: an abyssal one.)
     menu.open = false;
     let kind = std::env::var("PLATYPUS_KIND").unwrap_or_else(|_| "gnasher".into());
-    let Ok((mut k, mut h)) = player.single_mut() else { return };
+    let Ok((me, mut k, mut h)) = player.single_mut() else { return };
     let t = s.elapsed;
     let fl = platypus_worldgen::arena::FLOOR as f32;
     let mode = std::env::var("PLATYPUS_GNASHER").unwrap_or_default();
@@ -11429,6 +11434,20 @@ fn gnasher_script(
         let x = if mode == "near" { 1110.0 } else { 950.0 };
         k.body.pos = Vec2::new(x, fl + k.body.half.y);
         k.prev_pos = k.body.pos;
+        if let Some(m) = std::env::var("PLATYPUS_GROUND").ok().and_then(|m| sim.materials().id(&m)) {
+            for x in 700..1500 {
+                for y in 1..=14 {
+                    let c = platypus_sim::Cell::new(m, ((x * 7 + y * 13) % 200) as u8);
+                    sim.world.set(CellPos::new(x, fl as i32 - y), c);
+                }
+            }
+        }
+        if mode == "wall" {
+            let stone = sim.materials().expect_id("stone");
+            for (x, y) in (0..12).flat_map(|x| (0..60).map(move |y| (x, y))) {
+                sim.world.set(CellPos::new(880 + x, fl as i32 + y), platypus_sim::Cell::new(stone, (x * y % 200) as u8));
+            }
+        }
         crate::creatures::def::spawn_creature(&mut commands, &kind, Vec2::new(1150.0, fl), |_| {});
         info!("gnasher: a {kind} at 1150 ({mode})");
         state.0 = 1;
@@ -11449,7 +11468,7 @@ fn gnasher_script(
     }
     if doing != state.3 {
         info!("gnasher: t {t:.2} {doing} at ({:.0}, {:.0} up); the player at {:.0}, lost {:.0}", gk.body.pos.x, gk.body.pos.y - gk.body.half.y - fl, k.body.pos.x, state.2);
-        if doing == "draw" {
+        if doing == "draw" || doing == "latched" {
             state.4 = t;
         }
         state.3 = doing;
@@ -11458,6 +11477,26 @@ fn gnasher_script(
     // slants down into the ground where they stood).
     if mode == "dodge" && doing == "draw" && t > state.4 + 0.7 && t < state.4 + 1.1 {
         k.body.pos.x -= 2.5;
+    }
+    if doing == "draw" && mode.starts_with("bomb") && t > state.4 + mode[4..].parse().unwrap_or(0.5) {
+        let cfg = tools.bomb.clone();
+        let to = (gk.body.pos - k.body.pos).normalize_or(Vec2::Y);
+        crate::props::spawn_bomb(&mut commands, k.body.pos + to * 10.0, to * cfg.throw_speed, cfg);
+        state.4 = t + 9.0;
+    }
+    if doing == "latched" && t > state.4 + 0.4 {
+        match mode.as_str() {
+            "shake" => {
+                hits.write(crate::combat::Hit { by: None, target: e, damage: 5.0, harm: crate::creatures::Harm::Slash, knock: Vec2::ZERO, stun: 0.0, at: gk.body.pos, dir: Vec2::X, weight: 1.0, crit: false });
+                state.4 = t + 9.0;
+            }
+            "dash" => {
+                commands.entity(me).insert(crate::combat::Invulnerable { left: 0.15, hp: h.hp, dodge: true });
+                state.4 = t + 9.0;
+            }
+            "wall" => k.body.pos.x -= 2.2,
+            _ => {}
+        }
     }
     // `near`: they go at it (into its snapping reach).
     if mode == "near" && doing == "hover" && (gk.body.pos.x - k.body.pos.x).abs() > 26.0 {
@@ -17428,6 +17467,8 @@ fn rise_script(
     if s.name != "rise" {
         return;
     }
+    // (`PLATYPUS_KIND`: another that rises, the armoured one.)
+    let kind = std::env::var("PLATYPUS_KIND").unwrap_or_else(|_| "skeleton".into());
     // `PLATYPUS_RISE_MELEE=1`: no struck blows: from 2 s the player swings
     // its longsword at the skeleton (or its heap), as a player would.
     let melee = std::env::var("PLATYPUS_RISE_MELEE").is_ok();
@@ -17436,7 +17477,7 @@ fn rise_script(
     *took += h.max - h.hp;
     h.hp = h.max;
     let fl = platypus_worldgen::arena::FLOOR as f32;
-    let skeleton = them.iter().find(|t| t.1.kind == "skeleton").map(|t| (t.0, t.2.body.pos));
+    let skeleton = them.iter().find(|t| t.1.kind == kind.as_str()).map(|t| (t.0, t.2.body.pos));
     let pile = piles.iter().next().map(|p| (p.0, p.2.key));
     let mut strike = |at: Option<(Entity, Vec2)>, harm: crate::creatures::Harm, damage: f32| {
         if let Some((e, pos)) = at {
@@ -17477,7 +17518,7 @@ fn rise_script(
                     }
                 }
             }
-            crate::creatures::def::spawn_creature(&mut commands, "skeleton", Vec2::new(990.0, fl), |_| {});
+            crate::creatures::def::spawn_creature(&mut commands, kind.as_str(), Vec2::new(990.0, fl), |_| {});
             *state = (1, s.elapsed);
         }
         1 if s.elapsed > 2.0 => {

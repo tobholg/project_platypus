@@ -40,6 +40,13 @@ pub struct Bomb {
     pub item: &'static str,
 }
 
+impl Bomb {
+    /// What kind of a bang it makes.
+    pub fn cfg(&self) -> &BombCfg {
+        &self.cfg
+    }
+}
+
 impl Plugin for PropsPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(FixedUpdate, (fly, explode_bombs, age_glowsticks).chain().in_set(TickSet::Bodies))
