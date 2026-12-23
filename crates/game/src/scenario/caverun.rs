@@ -66,6 +66,7 @@ pub(super) fn caverun_script(
     mut player: Query<(&mut Kinematics, &mut crate::creatures::Health), With<LocalPlayer>>,
     others: Query<Entity, (With<Creature>, Without<LocalPlayer>, Without<Runner>)>,
     runner: Query<(Entity, &Kinematics, &Way), (With<Runner>, Without<LocalPlayer>)>,
+    me: Query<Entity, (With<LocalPlayer>, With<crate::camera::CameraTarget>)>,
     mut r: Local<Run>,
 ) {
     if s.name != "caverun" {
@@ -143,10 +144,18 @@ pub(super) fn caverun_script(
                 return;
             }
             let (start, goal) = (r.start, r.goal);
+            let film = std::env::var("PLATYPUS_SHOTS").is_ok();
+            if let Some(me) = me.iter().next().filter(|_| film) {
+                commands.entity(me).remove::<crate::camera::CameraTarget>();
+            }
             crate::creatures::def::spawn_creature(&mut commands, &kind, start, move |e| {
                 e.insert((Runner, crate::world::ChunkLoader { half_extent: Vec2::new(400.0, 300.0) }, Alert::hunting(goal)));
                 if let Some(mut h) = e.get_mut::<Hunter>() {
                     (h.aggro, h.leash) = (4000.0, 0.0);
+                }
+                // (Pictures are of it.)
+                if film {
+                    e.insert(crate::camera::CameraTarget);
                 }
             });
             *r = Run { phase: Phase::Run, route: r.route, since: t, last: t, start, goal, planned: r.planned, tally: r.tally, ..Run::default() };

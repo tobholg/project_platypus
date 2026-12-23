@@ -1707,7 +1707,9 @@ DESIGN §13 item 4, PLAN L1 `world-events`.
   and straight into `spider_charge`, a bite made on the run (`Run` in a
   move's phase: it goes on at you through its wind-up; `closing`: only
   coming in that fast), then bites and stamps with 0.4 s between; out now
-  and then to spit; `skirmish` works for crawlers too, not off a wall or
+  and then to spit; the phase spider the same, gentler (80 / 1.3 s, stay
+  0.5, rush 1.35 (182 cells/s)): from 100 off to its blow 1.39 s: 0.32,
+  blows landed on open floor in 10 s 4.7: 6.3; `skirmish` works for crawlers too, not off a wall or
   ceiling; its spit every 2 s, from 60 off or more), spiderling (flee
   0.3), vampire bat
   (shun_light 90), scorpion (flee 0.25), orc (flee 0.2, call 250), orc
@@ -2639,6 +2641,31 @@ parts, so another is a new file, not new code:
   strider (strider.ron, art by `tools/strider_art.py`): a hull on two
   plated legs bending back at the knee, its hull 40 over its feet with no
   bob, high quick steps, each foot clanking down.
+- **Spiders' legs** (`legs`' `scuttle`, `creatures/body/legs/scuttle.rs`;
+  the cave spider and the phase spider, from the side and, on the wall
+  behind, from above). Each leg has its own `turn` in the cycle (a ripple
+  from the back forward, near and far half a cycle apart), not a gait
+  group's. A foot that's down stays where it is; lifted, it picks one spot,
+  where its hip will be by then and half a stride on (over a crack, not in
+  it; an arc over what's between), and keeps to it unless the body goes
+  another way or the spot's gone. The stride grows with speed (`stride`,
+  `run`: 24 to 46 cells). Standing, only a foot left out of place steps, and
+  now and then one shifts. Turning round, the feet stay and trade legs (the
+  hind ones are its front ones now), the body narrowing through the turn;
+  going onto the wall behind or off it, each foot steps from where the other
+  view had it. The body hangs on springs from its feet (it dips landing,
+  sits back setting off, breathes), a move's pose followed with 0.055 s of
+  weight: a leap's snap used to move it 48 cells in a frame. Knees are
+  solved with depth (`out`: how far toward you a foot stands): solved flat,
+  a knee jumped across the body each time a foot passed under its hip.
+  Measured as drawn (`PLATYPUS_GAITLOG=file` in any scenario, read by
+  `tools/gait.py`; `PLATYPUS_CLOCK=60` for even frames), before and after,
+  over slopes, stairs, real caves and a fight: steps a second each leg
+  5.1, 4.5, 5.4, 5.1: 1.9, 3.2, 1.8, 2.5; feet that are down slide 60, 58,
+  60, 43 cells/s: 4, 9, 5, 6; knees jumping over 10 cells in a frame 14, 12,
+  25, 12 a second: 0.4, 2, 2, 0.6; the body's middling jolt 0.45, 0.74,
+  0.16, 0.97: 0.29, 0.42, 0.26, 0.73 (thousands of cells/s/s; its worst are
+  much as they were, its leaps). Other creatures' legs are as they were.
 - **Chains** (`creatures/body/chains.rs`, a creature file's `legs`'
   `chains`; BE `limbs` stage 2): tails, necks, a sting. A run of `links`
   `length` long from an `anchor` on the body; at rest each link turns

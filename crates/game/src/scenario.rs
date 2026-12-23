@@ -310,6 +310,7 @@ use crate::debug::FrameStats;
 use crate::world::{SimMetrics, SimWorld};
 
 mod caverun;
+mod gait;
 mod ladder;
 mod spar;
 mod wits;
@@ -436,6 +437,8 @@ impl Plugin for ScenarioPlugin {
             .add_systems(Update, caverun::caverun_script)
             .add_systems(Update, wits::wits_script)
             .add_systems(Update, spar::spar_script)
+            .add_systems(First, gait::clock.before(bevy::time::TimeSystems))
+            .add_systems(Last, gait::gait_log)
             .add_systems(PreUpdate, goldsmash_script.after(InputSystems).before(crate::magic::well::twist_input).before(crate::camera::track_cursor))
             .add_systems(PreUpdate, devmenu_script.after(bevy::ui::UiSystems::Focus).before(crate::devmenu::clicks))
             .add_systems(PreUpdate, volume_script.after(bevy::ui::UiSystems::Focus).before(crate::pause::slide))
