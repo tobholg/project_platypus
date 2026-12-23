@@ -30,6 +30,7 @@
 //! Its hurt is all teeth: pierce.
 
 use bevy::prelude::*;
+use platypus_sim::{Cell, CellPos, Kind, WorldEdit};
 use serde::Deserialize;
 
 use super::watcher::{clear, float_height, float_seed, ground};
@@ -58,6 +59,17 @@ pub struct Gnasher {
     /// It waits in a nook of the wall near where it came (a cave eel's),
     /// going for what comes near (within `DEN_REACH`), back in after.
     pub den: bool,
+    /// Its lunge held back up to this much longer (s), no two alike: its
+    /// teeth chatter till they stop, and then it comes (`LOCK` after).
+    pub feint: f32,
+    /// A lunge that lands holds on, chewing, till it's shaken off.
+    pub latch: bool,
+    /// A lunge into rock leaves its teeth stuck in it a while.
+    pub sticks: bool,
+    /// It bites a mouthful out of the ground and spits it at you.
+    pub spits: bool,
+    /// A bomb in its open mouth it swallows.
+    pub swallows: bool,
     /// Its tendrils' lengths (links): a cave eel's barbels are short.
     pub trail: Vec<usize>,
     /// Where it waits (`den`), and the way it looks out from there; out of
@@ -78,9 +90,22 @@ pub struct Gnasher {
     /// Drawn this many times its picture's size: its tendrils with it.
     #[serde(skip)]
     scale: f32,
-    /// Its waits: snap, lunge, lure.
+    /// Its waits: snap, lunge, lure, spit.
     #[serde(skip)]
-    ready: [f32; 3],
+    ready: [f32; 4],
+    /// How long this lunge's tell is.
+    #[serde(skip)]
+    draw: f32,
+    /// Latched: where it hangs, off their middle. Stuck: where it's stuck.
+    /// Going down for a mouthful: the ground it's after.
+    #[serde(skip)]
+    hold: Vec2,
+    /// What it's bitten off to spit.
+    #[serde(skip)]
+    mouth: Vec<Cell>,
+    /// The bomb it's swallowed.
+    #[serde(skip)]
+    belly: Option<crate::tools::BombCfg>,
     /// The way it lunges.
     #[serde(skip)]
     aim: Vec2,
@@ -103,6 +128,11 @@ impl Default for Gnasher {
             glow: (130, 255, 228),
             aquatic: false,
             den: false,
+            feint: 0.0,
+            latch: false,
+            sticks: false,
+            spits: false,
+            swallows: false,
             trail: vec![8, 10, 7],
             home: None,
             hunting: false,
@@ -111,7 +141,11 @@ impl Default for Gnasher {
             doing: Doing::Hover,
             left: 0,
             scale: 1.0,
-            ready: [0.0; 3],
+            ready: [0.0; 4],
+            draw: DRAW,
+            hold: Vec2::ZERO,
+            mouth: Vec::new(),
+            belly: None,
             aim: Vec2::ZERO,
             tendrils: Vec::new(),
             clock: 0.0,
@@ -132,7 +166,18 @@ enum Doing {
     Draw(f32),
     /// Shooting along its line; whether it's bitten yet.
     Lunge(f32, bool),
-    /// Spent: drifting.
+    /// Its lunge landed: whether it bit (not a shield, not nothing).
+    Biting(f32),
+    /// Hanging on to them, chewing.
+    Latched(f32),
+    /// Its teeth stuck in rock.
+    Stuck(f32),
+    /// Down to the ground for a mouthful; grinding it (the spit's tell).
+    Scoop(f32),
+    Grind(f32),
+    /// A bomb down its throat.
+    Swallowed(f32),
+    /// Spent: drifting (from under 0: thrown off, reeling).
     Spent(f32),
     /// Its lure flaring, drawing in what sees it.
     Lure(f32),
@@ -158,6 +203,13 @@ impl Gnasher {
             Doing::Dart(..) => "dart",
             Doing::Draw(_) => "draw",
             Doing::Lunge(..) => "lunge",
+            Doing::Biting(_) => "biting",
+            Doing::Latched(_) => "latched",
+            Doing::Stuck(_) => "stuck",
+            Doing::Scoop(_) => "scoop",
+            Doing::Grind(_) => "grind",
+            Doing::Swallowed(_) => "swallowed",
+            Doing::Spent(t) if t < 0.0 => "reeling",
             Doing::Spent(_) => "spent",
             Doing::Lure(_) => "lure",
         }
@@ -197,6 +249,55 @@ const LURE_I: usize = 2;
 /// The lure: drawing in this long; then it waits this long.
 const LURE: f32 = 1.8;
 const LURE_EVERY: f32 = 7.0;
+
+/// A lunge that latches (`latch`): its bite (damage, knock, stun: they can
+/// still move); whether it took is known within this long.
+const LATCH_BITE: (f32, f32, f32) = (24.0, 90.0, 0.06);
+const TAKES: f32 = 0.08;
+/// Latched, it chews every so often (this hard), at most this long. (A
+/// heart lost is a second's grace: thrown off in that, only the first
+/// bite costs one.) Dragged this far off what it hangs on (a wall in the
+/// way), it's scraped off.
+const CHEW: (f32, f32) = (1.05, 10.0);
+const LATCH: f32 = 2.4;
+const SCRAPED: f32 = 14.0;
+/// Thrown off, it reels this much longer than a spent lunge.
+const REEL: f32 = 0.8;
+/// Its teeth stuck (`sticks`) in rock this hard (dirt, wood and ice they
+/// come out of), this long.
+const ROCK: u8 = 50;
+const STUCK: f32 = 1.8;
+/// Its spit (`spits`): at what's from this near to this far; the ground
+/// for it at most this far under it, gone down to this fast (given up
+/// after this long); the mouthful's radius, and the least it's worth.
+const SPIT_I: usize = 3;
+const SPIT_RANGE: (f32, f32) = (60.0, 210.0);
+const SCOOP: (i32, f32, f32) = (130, 270.0, 0.9);
+const MOUTHFUL: (f32, usize) = (5.0, 24);
+/// It bites off nothing harder than this (stone, not basalt or ore).
+const TOOTH: u8 = 65;
+/// Grinding it this long (the tell), its mouth open for the last of it, its
+/// aim held the last of that; then it waits.
+const GRIND: f32 = 0.85;
+const OPENS: f32 = 0.25;
+const SPIT_LOCK: f32 = 0.1;
+const SPIT_EVERY: f32 = 6.0;
+/// How fast a mouthful flies (cells a tick): rock, earth, and what's loose
+/// (sand, snow: a shower that hurts nothing); how much it falls.
+const SPIT_SPEED: (f32, f32, f32) = (7.6, 6.3, 5.7);
+const SPIT_FALL: f32 = 0.3;
+/// How much of where they're going it aims for.
+const SPIT_LEAD: f32 = 0.6;
+/// A bomb this near its open maw goes down it (`swallows`: as tall as it
+/// gapes; in front of it, it snaps at one this near); it goes off in
+/// there this long after: this share of a bomb's reach and power about it,
+/// and this share of its power to itself besides. What lives through it
+/// reels this long.
+const GULP: (f32, f32) = (13.0, 24.0);
+const BELLY: f32 = 0.9;
+const MUFFLED: (f32, f32) = (0.4, 0.5);
+const INSIDE: f32 = 0.55;
+const GUTTED: f32 = 2.0;
 
 /// Hovering, the orbit it drifts round them on: how fast it goes round
 /// (rad/s), how far off (cells), and how much that swells and shrinks.
@@ -274,6 +375,100 @@ fn den(sim: &SimWorld, pos: Vec2, half: Vec2) -> Option<(Vec2, Vec2)> {
     best.map(|(_, at, out)| (at, out))
 }
 
+/// Rock its teeth stick in, just ahead of it.
+fn rock_ahead(sim: &SimWorld, pos: Vec2, aim: Vec2, reach: f32) -> Option<(Vec2, Cell)> {
+    let mats = sim.world.materials();
+    (0..reach as i32).find_map(|d| {
+        let p = pos + aim * d as f32;
+        let c = sim.world.get(CellPos::from_world(p.x, p.y))?;
+        let ph = mats.phys(c.material);
+        (ph.kind == Kind::Static).then_some((p, c, ph.hardness))
+    }).filter(|x| x.2 >= ROCK).map(|(p, c, _)| (p, c))
+}
+
+/// The cells of a mouthful of ground at `at`: earth, sand, rock (nothing
+/// built to last, nothing that lives or is a thing).
+fn mouthful(sim: &SimWorld, at: Vec2, r: f32) -> Vec<(CellPos, Cell)> {
+    let mats = sim.world.materials();
+    let (c, n) = (CellPos::from_world(at.x, at.y), r.ceil() as i32);
+    let mut out = Vec::new();
+    for dy in -n..=n {
+        for dx in -n..=n {
+            if ((dx * dx + dy * dy) as f32) > r * r {
+                continue;
+            }
+            let p = c.offset(dx, dy);
+            let Some(cell) = sim.world.get(p).filter(|c| !c.is_air()) else { continue };
+            let ph = mats.phys(cell.material);
+            if matches!(ph.kind, Kind::Static | Kind::Powder) && ph.hardness <= TOOTH && !ph.fortified && !ph.object && !ph.living && !ph.platform && !ph.hot {
+                out.push((p, cell));
+            }
+        }
+    }
+    out
+}
+
+/// Which way to throw something at `speed` (cells a tick, slowing and
+/// falling as a particle does) from `from` to come down on `to`, which goes
+/// at `vel` (cells/s).
+fn lob(from: Vec2, to: Vec2, vel: Vec2, speed: f32) -> Vec2 {
+    let (keep, fall) = (0.985_f32, platypus_sim::particles::GRAVITY * SPIT_FALL);
+    let mut at = to;
+    for _ in 0..8 {
+        // (How many ticks to get that far, slowing; how far it falls in it.)
+        let left = (1.0 - from.distance(at) * (1.0 - keep) / speed).max(0.3);
+        let t = left.ln() / keep.ln();
+        let drop = fall / (1.0 - keep) * (t - (1.0 - left) / (1.0 - keep));
+        at = to + vel * DT * t * SPIT_LEAD + Vec2::Y * drop;
+    }
+    (at - from).normalize_or(Vec2::X)
+}
+
+/// Its mouthful spat out along `dir`: a clod that holds together; what's
+/// loose sprays, and hurts nothing.
+fn spit(sim: &mut SimWorld, mouth: Vec<Cell>, from: Vec2, dir: Vec2) {
+    let mats = sim.world.materials().clone();
+    let side = dir.perp();
+    let n = mouth.len() as f32;
+    for (i, mut cell) in mouth.into_iter().enumerate() {
+        let (speed, loose) = spat(mats.phys(cell.material));
+        // (Round the clod, evenly: a sunflower's seeds.)
+        let (a, r) = (i as f32 * 2.4, (i as f32 / n).sqrt() * 4.5);
+        let off = Vec2::from_angle(a) * r;
+        let spread = if loose { 0.16 } else { 0.02 };
+        let v = (dir + side * (a * 1.7).sin() * spread) * speed * (1.0 - 0.05 * (a * 2.3).cos().abs());
+        cell.flags = 0;
+        cell.life = 0;
+        let landing = if loose { platypus_sim::Landing::Spill } else { platypus_sim::Landing::Settle };
+        let mut p = platypus_sim::Particle::new((from + off).into(), v.into(), cell, 240, landing);
+        p.gravity = SPIT_FALL;
+        sim.world.emit(p);
+    }
+}
+
+/// How fast it spits this, and whether it's loose (sand, snow, soil).
+fn spat(ph: &platypus_sim::material::MatPhys) -> (f32, bool) {
+    if ph.kind == Kind::Powder && ph.density < 1800 || ph.hardness <= 5 {
+        (SPIT_SPEED.2, true)
+    } else if ph.hardness >= ROCK {
+        (SPIT_SPEED.0, false)
+    } else {
+        (SPIT_SPEED.1, false)
+    }
+}
+
+/// How fast most of a mouthful goes.
+fn spit_speed(sim: &SimWorld, mouth: &[Cell]) -> f32 {
+    let mats = sim.world.materials();
+    mouth.iter().map(|c| spat(mats.phys(c.material)).0).sum::<f32>() / mouth.len().max(1) as f32
+}
+
+/// What it's grinding, to the ear.
+fn grinding(sim: &SimWorld, mouth: &[Cell]) -> &'static str {
+    let speed = spit_speed(sim, mouth);
+    if speed > SPIT_SPEED.1 + 0.5 { "mine_stone" } else if speed > SPIT_SPEED.2 + 0.5 { "mine_dirt" } else { "mine_sand" }
+}
+
 fn on(maw: Vec2, k: &Kinematics) -> bool {
     ((maw - k.body.pos).abs() - k.body.half).max(Vec2::ZERO).length() <= 5.0
 }
@@ -281,18 +476,21 @@ fn on(maw: Vec2, k: &Kinematics) -> bool {
 #[allow(clippy::type_complexity)]
 fn think(
     mut commands: Commands,
-    sim: Res<SimWorld>,
+    mut sim: ResMut<SimWorld>,
     mut q: Query<(Entity, &mut Gnasher, &mut Kinematics, &mut Controls, &mut Animator, &crate::creatures::Health, Option<&mut crate::creatures::swim::Swimmer>)>,
-    hunted: Query<(Entity, &Kinematics, &Team), Without<Gnasher>>,
+    hunted: Query<(Entity, &Kinematics, &Team, Option<&crate::combat::Invulnerable>), Without<Gnasher>>,
     (mut hits, mut sounds, mut trauma): (MessageWriter<crate::combat::Hit>, MessageWriter<crate::sound::PlaySound>, ResMut<crate::fx::Trauma>),
     (mut flares, mut sparks): (MessageWriter<crate::fx::Flare>, ResMut<crate::vfx::Sparks>),
+    (bombs, mut felt, mut named): (Query<(Entity, &crate::props::Bomb, &Kinematics), Without<Gnasher>>, MessageReader<crate::combat::Felt>, ResMut<crate::death::NamedBlasts>),
 ) {
+    let felt: Vec<crate::combat::Felt> = felt.read().copied().collect();
+    let mut gulped: Vec<Entity> = Vec::new();
     for (e, mut o, mut k, mut c, mut anim, health, mut swimmer) in &mut q {
         let (pos, half) = (k.body.pos, k.body.half);
         if !o.started {
             o.started = true;
             o.scale = anim.def.scale;
-            o.ready = [1.0, 2.5, 4.0];
+            o.ready = [1.0, 2.5, 4.0, 3.5];
             o.aim = Vec2::X;
             let link = 2.6 * o.scale;
             o.tendrils = o.trail.iter().map(|&n| Links::new(n, link)).collect();
@@ -305,34 +503,58 @@ fn think(
             *r -= DT;
         }
         let maw = frame_anchor(&anim, &k, "maw", "").unwrap_or(pos);
-        let target = hunted.iter().filter(|(_, _, t)| t.hunted()).filter(|(_, tk, _)| tk.body.pos.distance(pos) < AGGRO).min_by(|a, b| a.1.body.pos.distance(pos).total_cmp(&b.1.body.pos.distance(pos)));
+        let target = hunted.iter().filter(|(_, _, t, _)| t.hunted()).filter(|(_, tk, ..)| tk.body.pos.distance(pos) < AGGRO).min_by(|a, b| a.1.body.pos.distance(pos).total_cmp(&b.1.body.pos.distance(pos)));
         // (Waiting in its nook: only what comes near it, or near the nook,
         // or hurts it; then it hunts, out after it, till it's gone a while
         // or led it far from home.)
+        let hurt = health.hp < o.last_hp - 0.01;
         if let Some((at, _)) = o.home {
-            let hurt = health.hp < o.last_hp - 0.01;
-            let near = target.is_some_and(|(_, tk, _)| tk.body.pos.distance(at) < DEN_REACH || tk.body.pos.distance(pos) < HUNT_NEAR);
+            let near = target.is_some_and(|(_, tk, ..)| tk.body.pos.distance(at) < DEN_REACH || tk.body.pos.distance(pos) < HUNT_NEAR);
             if near || (hurt && target.is_some()) {
                 o.hunting = true;
                 o.lost = 0.0;
             } else if o.hunting {
-                let held = target.is_some_and(|(_, tk, _)| tk.body.pos.distance(at) < LEASH);
+                let held = target.is_some_and(|(_, tk, ..)| tk.body.pos.distance(at) < LEASH);
                 o.lost = if held { 0.0 } else { o.lost + DT };
                 o.hunting = o.lost < HUNT_LOSE;
             }
         }
         o.last_hp = health.hp;
-        let target = target.filter(|(_, tk, _)| match o.home {
+        let target = target.filter(|(_, tk, ..)| match o.home {
             None => true,
             Some((at, _)) if o.hunting => tk.body.pos.distance(at) < LEASH,
             Some((at, _)) => tk.body.pos.distance(at) < DEN_REACH || !matches!(o.doing, Doing::Hover),
         });
-        let tp = target.map(|(_, tk, _)| tk.body.pos + Vec2::Y * CHEST);
+        let tp = target.map(|(_, tk, ..)| tk.body.pos + Vec2::Y * CHEST);
+        let dodging = target.is_some_and(|(.., safe)| safe.is_some_and(|i| i.dodge));
+        // A bomb in its open mouth: down it goes.
+        let open = match o.doing {
+            Doing::Gape(_) | Doing::Dart(_, false) | Doing::Draw(_) | Doing::Lunge(_, false) | Doing::Scoop(_) => true,
+            Doing::Grind(t) => t > GRIND - OPENS,
+            _ => false,
+        };
+        if o.swallows
+            && open
+            && let Some((be, bomb, _)) = bombs.iter().find(|(be, _, bk)| {
+                // (Come this near on the tick's way, both of them going.)
+                let (from, by) = (bk.body.pos - maw, (bk.body.vel - k.body.vel) * DT);
+                let off = from + by * (-from.dot(by) / by.length_squared().max(0.01)).clamp(0.0, 1.0);
+                let reach = if off.normalize_or_zero().dot(o.aim) > 0.4 { GULP.1 } else { GULP.0 };
+                off.length() < reach * o.scale.max(1.0) && !gulped.contains(be)
+            })
+        {
+            gulped.push(be);
+            commands.entity(be).despawn();
+            o.belly = Some(bomb.cfg().clone());
+            o.mouth.clear();
+            o.doing = Doing::Swallowed(0.0);
+            sounds.write(crate::sound::PlaySound::at("chomp", maw).pitch(0.6));
+        }
         // Bites what its maw's on (once a dart, once a lunge).
         let hard = o.bite;
         let mut bite = |o_aim: Vec2, (damage, knock, stun): (f32, f32, f32)| -> bool {
             let damage = damage * hard;
-            let Some((who, tk, _)) = target.filter(|(_, tk, _)| on(maw, tk)) else { return false };
+            let Some((who, tk, ..)) = target.filter(|(_, tk, ..)| on(maw, tk)) else { return false };
             hits.write(crate::combat::Hit { by: Some(e), target: who, damage, harm: Harm::Pierce, knock: (o_aim + Vec2::Y * 0.3).normalize_or_zero() * knock, stun, at: maw.lerp(tk.body.pos, 0.5), dir: o_aim, weight: 0.8, crit: false });
             sounds.write(crate::sound::PlaySound::at("chomp", maw).volume(1.0));
             true
@@ -350,9 +572,21 @@ fn think(
                     } else if o.lure > 0.0 && o.ready[LURE_I] <= 0.0 && seen && (o.lure_range.0..o.lure_range.1).contains(&dist) {
                         sounds.write(crate::sound::PlaySound::at("cast", maw).pitch(0.3).volume(0.8));
                         next = Doing::Lure(0.0);
+                    } else if o.spits
+                        && o.ready[SPIT_I] <= 0.0
+                        && seen
+                        && (SPIT_RANGE.0..SPIT_RANGE.1).contains(&dist)
+                        && let Some(g) = ground(&sim, pos, SCOOP.0)
+                        && mouthful(&sim, Vec2::new(pos.x, g - 2.0), MOUTHFUL.0).len() >= MOUTHFUL.1
+                    {
+                        o.hold = Vec2::new(pos.x, g);
+                        sounds.write(crate::sound::PlaySound::at("groan", maw).pitch(1.2).volume(0.8));
+                        next = Doing::Scoop(0.0);
                     } else if o.ready[LUNGE_I] <= 0.0 && seen && (LUNGE_RANGE.0..LUNGE_RANGE.1).contains(&dist) {
                         o.aim = (tp - maw).normalize_or(Vec2::X);
                         o.left = o.lunges.max(1);
+                        let any = ((o.clock * 12.99 + float_seed(e) * 78.23).sin() * 43758.55).rem_euclid(1.0);
+                        o.draw = DRAW + o.feint * any;
                         sounds.write(crate::sound::PlaySound::at("groan", maw).pitch(1.6).volume(0.8));
                         next = Doing::Draw(if o.home.is_some() { DEN_TELL } else { 0.0 });
                     }
@@ -385,18 +619,19 @@ fn think(
             Doing::Draw(t) => {
                 // Turning after them, slowly, then still.
                 if let Some(tp) = tp
-                    && t < DRAW - LOCK
+                    && t < o.draw - LOCK
                 {
                     let want = (tp - maw).normalize_or(o.aim);
                     let turn = (want.to_angle() - o.aim.to_angle() + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
                     o.aim = Vec2::from_angle(o.aim.to_angle() + turn.clamp(-FOLLOW * DT, FOLLOW * DT));
                 }
-                // Its teeth chattering, faster as it goes.
-                let every = 0.16 - 0.1 * (t / DRAW);
-                if (t / every) as u32 != ((t + DT) / every) as u32 {
+                // Its teeth chattering, faster as it goes. (One that holds
+                // back: till it's about to come, then not a sound.)
+                let every = 0.16 - 0.1 * (t / DRAW).min(1.0);
+                if (o.feint <= 0.0 || t < o.draw - LOCK) && (t / every) as u32 != ((t + DT) / every) as u32 {
                     sounds.write(crate::sound::PlaySound::at("chatter", maw).pitch(0.9 + t * 0.5).volume(0.55));
                 }
-                next = if t + DT >= DRAW {
+                next = if t + DT >= o.draw {
                     sounds.write(crate::sound::PlaySound::at("snap", maw).pitch(0.55).volume(1.0));
                     trauma.0 = (trauma.0 + 0.12).min(1.0);
                     Doing::Lunge(0.0, false)
@@ -405,11 +640,23 @@ fn think(
                 };
             }
             Doing::Lunge(t, bit) => {
-                let bit = bit || bite(o.aim, LUNGE_BITE);
+                // (A dash slips the jaws that would hold on.)
+                let bit = bit || !(o.latch && dodging) && bite(o.aim, if o.latch { LATCH_BITE } else { LUNGE_BITE });
                 // (Stopped short: struck rock or the ground, turned off its
                 // line by it: no skimming along the floor after.)
                 let stopped = t > 0.03 && (k.body.vel - o.aim * LUNGE.0).length() > LUNGE.0 * 0.2;
-                next = if bit || stopped || t + DT >= LUNGE.1 {
+                let rock = if o.sticks && stopped && !bit { rock_ahead(&sim, pos, o.aim, half.max_element() + 12.0 * o.scale) } else { None };
+                next = if bit && o.latch {
+                    Doing::Biting(0.0)
+                } else if let Some((at, cell)) = rock {
+                    // Its teeth in it: there it hangs.
+                    o.hold = pos;
+                    sim.world.puff(at.into(), cell, 14, 2.4);
+                    sounds.write(crate::sound::PlaySound::at("mine_stone", at).pitch(0.7).volume(1.0));
+                    sounds.write(crate::sound::PlaySound::at("chomp", maw).pitch(0.7));
+                    trauma.0 = (trauma.0 + 0.15).min(1.0);
+                    Doing::Stuck(0.0)
+                } else if bit || stopped || t + DT >= LUNGE.1 {
                     if !bit {
                         sounds.write(crate::sound::PlaySound::at("chomp", maw).volume(0.6).pitch(0.8));
                     }
@@ -421,12 +668,139 @@ fn think(
                             o.aim = (tp - maw).normalize_or(o.aim);
                         }
                         sounds.write(crate::sound::PlaySound::at("chatter", maw).pitch(1.3).volume(0.7));
+                        o.draw = DRAW;
                         Doing::Draw(DRAW - REDRAW)
                     } else {
                         Doing::Spent(0.0)
                     }
                 } else {
                     Doing::Lunge(t + DT, bit)
+                };
+            }
+            Doing::Biting(t) => {
+                let who = target.map(|x| x.0);
+                let took = felt.iter().any(|f| Some(f.target) == who && f.harm == Harm::Pierce && f.dealt > 0.0 && f.at.distance(maw) < 40.0);
+                next = if took && let Some((_, tk, ..)) = target {
+                    let side = if pos.x < tk.body.pos.x { -1.0 } else { 1.0 };
+                    let long = (maw - pos).length();
+                    o.hold = Vec2::new(side * (tk.body.half.x + long - 4.0), (pos.y - tk.body.pos.y).clamp(-4.0, 9.0));
+                    Doing::Latched(0.0)
+                } else if t + DT >= TAKES {
+                    Doing::Spent(0.0)
+                } else {
+                    Doing::Biting(t + DT)
+                };
+            }
+            Doing::Latched(t) => {
+                // Off: struck, dashed out of, scraped off on a wall, or
+                // left with nothing in its jaws.
+                let gap = target.map_or(f32::MAX, |(_, tk, ..)| (tk.body.pos + o.hold).distance(pos));
+                if hurt || dodging || (t > 0.2 && gap > SCRAPED) {
+                    let away = (pos - tp.unwrap_or(pos - o.aim)).normalize_or(-o.aim);
+                    k.body.vel = away * 190.0 + Vec2::Y * 60.0;
+                    sounds.write(crate::sound::PlaySound::at("groan", maw).pitch(2.0).volume(0.9));
+                    next = Doing::Spent(-REEL);
+                } else if t + DT >= LATCH {
+                    next = Doing::Spent(0.0);
+                } else {
+                    if (t / CHEW.0) as u32 != ((t + DT) / CHEW.0) as u32
+                        && let Some((who, ..)) = target
+                    {
+                        hits.write(crate::combat::Hit { by: Some(e), target: who, damage: CHEW.1 * hard, harm: Harm::Pierce, knock: Vec2::ZERO, stun: 0.0, at: maw, dir: o.aim, weight: 0.5, crit: false });
+                        sounds.write(crate::sound::PlaySound::at("chomp", maw).volume(0.9).pitch(1.1));
+                    } else if (t / 0.13) as u32 != ((t + DT) / 0.13) as u32 {
+                        sounds.write(crate::sound::PlaySound::at("chatter", maw).pitch(0.7).volume(0.5));
+                    }
+                    next = Doing::Latched(t + DT);
+                }
+            }
+            Doing::Stuck(t) => {
+                // Heaving at it.
+                if (t / 0.3) as u32 != ((t + DT) / 0.3) as u32 {
+                    sounds.write(crate::sound::PlaySound::at("chatter", maw).pitch(0.6).volume(0.7));
+                    if let Some((at, cell)) = rock_ahead(&sim, pos, o.aim, half.max_element() + 12.0 * o.scale) {
+                        sim.world.puff(at.into(), cell, 3, 1.4);
+                    }
+                }
+                next = if t + DT >= STUCK {
+                    sounds.write(crate::sound::PlaySound::at("snap", maw).pitch(0.7));
+                    k.body.vel = -o.aim * 170.0;
+                    Doing::Spent(SPENT * 0.5)
+                } else {
+                    Doing::Stuck(t + DT)
+                };
+            }
+            Doing::Scoop(t) => {
+                let down = pos.y - half.y - o.hold.y;
+                next = if down < 4.0 {
+                    let r = MOUTHFUL.0 * o.scale.max(1.0);
+                    let at = Vec2::new(maw.x.clamp(pos.x - half.x, pos.x + half.x), o.hold.y - 2.0);
+                    let took = mouthful(&sim, at, r);
+                    if took.len() >= MOUTHFUL.1 {
+                        for (p, _) in &took {
+                            sim.world.set(*p, Cell::AIR);
+                        }
+                        sim.world.loosen_fragments(CellPos::from_world(at.x, at.y), r as i32 + 2);
+                        o.mouth = took.into_iter().map(|(_, c)| c).collect();
+                        sim.world.puff(at.into(), o.mouth[0], 16, 2.6);
+                        sounds.write(crate::sound::PlaySound::at("chomp", maw).pitch(0.8));
+                        sounds.write(crate::sound::PlaySound::at(grinding(&sim, &o.mouth), at));
+                        Doing::Grind(0.0)
+                    } else {
+                        o.ready[SPIT_I] = 2.0;
+                        Doing::Hover
+                    }
+                } else if t + DT >= SCOOP.2 {
+                    o.ready[SPIT_I] = 2.0;
+                    Doing::Hover
+                } else {
+                    Doing::Scoop(t + DT)
+                };
+            }
+            Doing::Grind(t) => {
+                let speed = spit_speed(&sim, &o.mouth);
+                if t < GRIND - SPIT_LOCK
+                    && let Some((_, tk, ..)) = target
+                {
+                    o.aim = lob(maw, tk.body.pos, tk.body.vel, speed);
+                }
+                // (Grinding it, crumbs falling.)
+                if t < GRIND - OPENS && (t / 0.15) as u32 != ((t + DT) / 0.15) as u32 {
+                    sounds.write(crate::sound::PlaySound::at(grinding(&sim, &o.mouth), maw).pitch(0.8 + t * 0.3).volume(0.8));
+                    if let Some(&c) = o.mouth.first() {
+                        sim.world.puff(maw.into(), c, 4, 1.0);
+                    }
+                }
+                next = if t + DT >= GRIND {
+                    let mouth = std::mem::take(&mut o.mouth);
+                    spit(&mut sim, mouth, maw + o.aim * 5.0, o.aim);
+                    sounds.write(crate::sound::PlaySound::at("spit", maw).pitch(0.6).volume(1.0));
+                    sounds.write(crate::sound::PlaySound::at("snap", maw).pitch(0.5));
+                    k.body.vel -= o.aim * 130.0;
+                    o.ready[SPIT_I] = SPIT_EVERY;
+                    o.ready[LUNGE_I] = o.ready[LUNGE_I].max(1.0);
+                    o.ready[SNAP_I] = o.ready[SNAP_I].max(0.5);
+                    Doing::Hover
+                } else {
+                    Doing::Grind(t + DT)
+                };
+            }
+            Doing::Swallowed(t) => {
+                // The fuse, seen through it, quicker and quicker.
+                let every = 0.16 - 0.12 * (t / BELLY);
+                if (t / every) as u32 != ((t + DT) / every) as u32 {
+                    flares.write(crate::fx::Flare { at: pos, color: [1.6, 0.6, 0.15], life: 0.09 });
+                    sounds.write(crate::sound::PlaySound::at("chatter", maw).pitch(1.5).volume(0.5));
+                }
+                next = if t + DT >= BELLY {
+                    if let Some(cfg) = o.belly.take() {
+                        named.name(pos, crate::death::Cause::new("A swallowed bomb", "blown up"));
+                        sim.world.apply_edit(&WorldEdit::Explode { center: CellPos::from_world(pos.x, pos.y), radius: (cfg.radius as f32 * MUFFLED.0) as i32, power: (cfg.power as f32 * MUFFLED.1) as u8 });
+                        hits.write(crate::combat::Hit { by: None, target: e, damage: cfg.power as f32 * INSIDE, harm: Harm::Blunt, knock: Vec2::Y * 220.0, stun: 0.6, at: pos, dir: Vec2::Y, weight: 2.0, crit: false });
+                    }
+                    Doing::Spent(-GUTTED)
+                } else {
+                    Doing::Swallowed(t + DT)
                 };
             }
             Doing::Lure(t) => {
@@ -440,7 +814,7 @@ fn think(
                         sparks.emit(&lure_motes(o.glow), 3, bulb, Vec2::Y, Vec2::ZERO);
                     }
                 }
-                if let Some((who, tk, _)) = target
+                if let Some((who, tk, ..)) = target
                     && clear(&sim, maw, tk.body.pos)
                 {
                     commands.entity(who).try_insert(crate::creatures::Tugged { to: maw, speed: o.lure, left: 0.1 });
@@ -478,6 +852,12 @@ fn think(
             Doing::Gape(_) | Doing::Draw(_) => "gape",
             Doing::Dart(_, false) | Doing::Lunge(_, false) => "gape",
             Doing::Dart(_, true) | Doing::Lunge(_, true) => "snap",
+            Doing::Scoop(_) => "gape",
+            Doing::Grind(t) if t > GRIND - OPENS => "gape",
+            // (Its jaw going.)
+            Doing::Grind(t) | Doing::Latched(t) => if (t / 0.13) as u32 % 2 == 0 { "snap" } else { "ajar" },
+            Doing::Biting(_) | Doing::Swallowed(_) => "snap",
+            Doing::Stuck(_) => "ajar",
             Doing::Spent(_) => "ajar",
             Doing::Lure(_) => "ajar",
             Doing::Hover => "idle",
@@ -574,7 +954,49 @@ fn think(
                 c.0.move_y = o.aim.y;
                 c.0.aim = maw + o.aim * 60.0;
             }
-            Doing::Dart(_, true) | Doing::Lunge(_, true) | Doing::Spent(_) => {
+            Doing::Latched(t) => {
+                // On them, worrying at it.
+                if let Some((_, tk, ..)) = target {
+                    let want = tk.body.pos + o.hold + Vec2::new((t * 47.0).sin() * 1.6, (t * 31.0).sin());
+                    k.body.vel = ((want - pos) / DT * 0.6 + tk.body.vel).clamp_length_max(700.0);
+                    c.0.aim = tk.body.pos + Vec2::Y * o.hold.y;
+                }
+                c.0.move_x = 0.0;
+                c.0.move_y = 0.0;
+            }
+            Doing::Stuck(_) => {
+                k.body.vel = ((o.hold - pos) / DT * 0.4).clamp_length_max(200.0);
+                k.body.pos.x += (o.clock * 60.0).sin() * 0.4;
+                c.0.move_x = 0.0;
+                c.0.move_y = 0.0;
+                c.0.aim = maw + o.aim * 60.0;
+            }
+            Doing::Scoop(_) => {
+                let to = o.hold + Vec2::Y * (half.y + 1.0) - pos;
+                k.body.vel = k.body.vel.lerp(to.normalize_or_zero() * SCOOP.1, 0.25);
+                c.0.move_x = 0.0;
+                c.0.move_y = -1.0;
+                c.0.aim = tp.unwrap_or(maw + o.aim * 60.0);
+            }
+            Doing::Grind(_) => {
+                // Back up off the ground with it, its maw to them.
+                k.body.vel = k.body.vel.lerp(Vec2::Y * 55.0, 0.12);
+                c.0.move_x = 0.0;
+                c.0.move_y = 0.3;
+                c.0.aim = maw + o.aim * 60.0;
+            }
+            Doing::Swallowed(t) => {
+                k.body.vel = k.body.vel.lerp(Vec2::new((t * 26.0).sin() * 90.0, 40.0), 0.2);
+                c.0.move_x = 0.0;
+                c.0.move_y = 0.2;
+            }
+            Doing::Spent(t) if t < 0.0 => {
+                // Reeling: down low, in reach.
+                k.body.vel *= 0.92;
+                c.0.move_x = 0.0;
+                c.0.move_y = -0.7;
+            }
+            Doing::Biting(_) | Doing::Dart(_, true) | Doing::Lunge(_, true) | Doing::Spent(_) => {
                 // Spent: slowing, sinking a little, drifting.
                 k.body.vel *= 0.86;
                 c.0.move_x = 0.0;
@@ -641,6 +1063,31 @@ fn draw(mut commands: Commands, mut canvas: ResMut<GnasherCanvas>, mut images: R
             if let Some(tip) = pts.last() {
                 let p = tip.floor().as_ivec2();
                 px.put(p.x, p.y, [120, 230, 210, 255]);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A mouthful spat, flying as particles do, comes down on what it's at:
+    /// rock as far as it spits, earth and sand from over them, or near.
+    #[test]
+    fn a_mouthful_comes_down_on_them() {
+        let (near, far) = ([Vec2::new(70.0, -60.0), Vec2::new(-120.0, 0.0), Vec2::new(180.0, -50.0)], [Vec2::new(200.0, 0.0), Vec2::new(180.0, 40.0)]);
+        for (speed, far) in [(SPIT_SPEED.0, &far[..]), (SPIT_SPEED.1, &[]), (SPIT_SPEED.2, &[])] {
+            for &to in near.iter().chain(far) {
+                let mut v = lob(Vec2::ZERO, to, Vec2::ZERO, speed) * speed;
+                let (mut p, mut near) = (Vec2::ZERO, f32::MAX);
+                for _ in 0..90 {
+                    v.y -= platypus_sim::particles::GRAVITY * SPIT_FALL;
+                    v *= 0.985;
+                    p += v;
+                    near = near.min(p.distance(to));
+                }
+                assert!(near < 9.0, "to {to} at {speed}: {near} off");
             }
         }
     }

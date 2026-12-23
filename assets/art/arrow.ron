@@ -1,13 +1,14 @@
 // An arrow in flight, pointing right; turned to where it flies. `tip` is
-// what strikes, `grip` (its middle) where it turns about. `stuck`: one in
-// a body, its head in it out of sight (the shaft ends at `entry`, where
-// it went in).
+// what strikes, `grip` (its middle) where it turns about. One in a body,
+// its head in it out of sight, the shaft ending where it went in
+// (archery/lodged.rs): `stuck`, not far; `deep`; `stub`, snapped off.
 (
     size: (20, 5),
     feet: (10, 5),
     outline: (30, 22, 16),
     palette: {
         'a': (176, 136, 84),    // shaft
+        's': (222, 190, 138),   // its splintered end
         'h': (150, 154, 164),   // head
         'H': (206, 210, 216),   // head, the point
         'f': (204, 62, 50),     // feathers
@@ -28,7 +29,21 @@
             ".fFFf...............",
             "ffff................",
         ],
+        "deep": [
+            "ffff................",
+            ".fFFf...............",
+            "aaaaaaaaaaaa........",
+            ".fFFf...............",
+            "ffff................",
+        ],
+        "stub": [
+            "....................",
+            "......s.............",
+            ".......saaaa........",
+            "........s...........",
+            "....................",
+        ],
     },
-    clips: { "flying": (frames: ["arrow"], fps: 1), "stuck": (frames: ["stuck"], fps: 1) },
-    anchors: { "grip": { "arrow": (10, 2), "stuck": (10, 2) }, "tip": { "arrow": (19, 2) }, "entry": { "stuck": (14, 2) } },
+    clips: { "flying": (frames: ["arrow"], fps: 1), "stuck": (frames: ["stuck"], fps: 1), "deep": (frames: ["deep"], fps: 1), "stub": (frames: ["stub"], fps: 1) },
+    anchors: { "grip": { "arrow": (10, 2), "stuck": (10, 2), "deep": (10, 2), "stub": (10, 2) }, "tip": { "arrow": (19, 2) }, "entry": { "stuck": (14, 2), "deep": (12, 2), "stub": (12, 2) } },
 )

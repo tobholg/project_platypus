@@ -25,6 +25,17 @@
 //!   launcher, three rockets fired high, the cursor put on it just after (4–6.5 s); then the
 //!   skyhook harpoon fired at it (7.5 s);
 //!   logs the ammo, the shots in the air, the dummy's health
+//! - `caverun`    hunters let loose in the generated caves, a route at a time to the player
+//!   (held still, healed): `PLATYPUS_KIND` (a spider), `PLATYPUS_RUN_FROM` (the first
+//!   route), `PLATYPUS_RUN_SECS` (15 each); logs each: there or not, how long, stuck at what
+//! - `spar`       (`PLATYPUS_WORLD=arena PLATYPUS_ARENA=flat`) how a hunter fights up close:
+//!   `PLATYPUS_KIND` (a spider) at the player on open floor, under its feet, off its leash, on
+//!   a shelf, running (`PLATYPUS_SPAR`: only these); logs each blow, how long it stood idle
+//!   by the player or backed off, how it came in
+//! - `wits`       (`PLATYPUS_WORLD=arena PLATYPUS_ARENA=flat`) does a hunter look where it's
+//!   going: `PLATYPUS_KIND` (a skeleton) after the player over lava, acid, spikes, a moat, on
+//!   an island, shot at (`PLATYPUS_SHOT` cells/s), at a runner (`PLATYPUS_WITS`: only these);
+//!   logs each: there or not, what it was hurt and dealt
 //! - `burn`       sets the base of that tree alight at t = 2 s instead
 //! - `strike`     lightning onto that tree at t = 2 s instead
 //! - `acid`       pours acid into a glass basin beside the player, boils it at 2 s, lights the fumes at 3.6 s
@@ -298,9 +309,14 @@ use crate::tools::{Toolbelt, ToolsConfig};
 use crate::debug::FrameStats;
 use crate::world::{SimMetrics, SimWorld};
 
+mod caverun;
+mod gait;
 mod hollow;
-mod restless;
 mod ladder;
+mod restless;
+mod spar;
+mod swipe;
+mod wits;
 
 pub struct ScenarioPlugin;
 
@@ -408,6 +424,7 @@ impl Plugin for ScenarioPlugin {
             .add_systems(PreUpdate, (rocket_script, rocketswim_script, soak_script, pickarea_script).after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(PreUpdate, spider_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(PreUpdate, hook_script.after(InputSystems).before(crate::camera::track_cursor))
+            .add_systems(PreUpdate, swipe::swipe_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(PreUpdate, pogo_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(PreUpdate, leap_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(Update, slimecheck_script)
@@ -432,6 +449,11 @@ impl Plugin for ScenarioPlugin {
             .add_systems(PreUpdate, ropejump_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(PreUpdate, blade_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(Update, ridge_script)
+            .add_systems(Update, caverun::caverun_script)
+            .add_systems(Update, wits::wits_script)
+            .add_systems(Update, spar::spar_script)
+            .add_systems(First, gait::clock.before(bevy::time::TimeSystems))
+            .add_systems(Last, gait::gait_log)
             .add_systems(PreUpdate, goldsmash_script.after(InputSystems).before(crate::magic::well::twist_input).before(crate::camera::track_cursor))
             .add_systems(PreUpdate, devmenu_script.after(bevy::ui::UiSystems::Focus).before(crate::devmenu::clicks))
             .add_systems(PreUpdate, volume_script.after(bevy::ui::UiSystems::Focus).before(crate::pause::slide))
@@ -440,6 +462,7 @@ impl Plugin for ScenarioPlugin {
             .add_systems(PreUpdate, toad_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(PreUpdate, necro_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(PreUpdate, strikes_script.after(InputSystems).before(crate::camera::track_cursor))
+            .add_systems(Update, pierced_script)
             .add_systems(Update, (watcher_script, gnasher_script, bats_script, headshot_script, keepsake_script, rats_script, worldmap_script, ropehook_script, loadouts_script, jumps_script, stormboots_script, layers_script, crimson_script, lineup_script, sprint_script, phase_script, build_script))
             .add_systems(PreUpdate, templar_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(Update, backwall_script)
@@ -3290,7 +3313,8 @@ fn underground_script(
     }
 }
 
-/// Into the nearest spider nest, torch in hand.
+/// Into the nearest spider nest, torch in hand (`PLATYPUS_NEST`: another
+/// lair by name, a "spider hollow").
 fn nest_script(
     s: Res<Scenario>,
     sim: Res<SimWorld>,
@@ -3305,15 +3329,16 @@ fn nest_script(
     let Ok(mut k) = player.single_mut() else { return };
     if state.0 == 0 && s.elapsed > 0.3 {
         let home = sim.generator.spawn_point();
+        let what = std::env::var("PLATYPUS_NEST").unwrap_or_else(|_| "spider nest".into());
         let nest = sim
             .generator
             .landmarks()
             .into_iter()
-            .filter(|(_, n)| n == "spider nest")
+            .filter(|(_, n)| *n == what)
             .min_by_key(|(p, _)| (p.x - home.x).abs() + (p.y - home.y).abs());
         match nest {
             Some((p, _)) => {
-                info!("nest: a spider nest at {},{} ({} cells down from the start)", p.x, p.y, home.y - p.y);
+                info!("nest: a {what} at {},{} ({} cells down from the start)", p.x, p.y, home.y - p.y);
                 let at = Vec2::new(p.x as f32 - 30.0, p.y as f32);
                 k.body.pos = at;
                 k.body.vel = Vec2::ZERO;
@@ -4845,6 +4870,34 @@ fn damp_script(
     if down { keys.press(KeyCode::Space) } else { keys.release(KeyCode::Space) }
 }
 
+/// `pierced` (`PLATYPUS_WORLD=arena PLATYPUS_ARENA=flat`): arrows into the
+/// player from the right at 1, 1.6 and 2.2 s, full drawn; at 3 s they walk
+/// off left, at 4.2 s they dash (those in them snap).
+fn pierced_script(
+    mut commands: Commands,
+    s: Res<Scenario>,
+    weapons: Option<Res<crate::combat::Weapons>>,
+    mut player: Query<(&Kinematics, &mut crate::creatures::Health), With<LocalPlayer>>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut menu: ResMut<crate::devmenu::DevMenu>,
+    mut shot: Local<u32>,
+) {
+    if s.name != "pierced" {
+        return;
+    }
+    menu.open = false;
+    let (Ok((k, mut h)), Some(w)) = (player.single_mut(), weapons) else { return };
+    h.hp = h.max;
+    let t = s.elapsed;
+    if *shot < 3 && t > 1.0 + 0.6 * *shot as f32 + if *shot == 2 { 0.5 } else { 0.0 } {
+        let from = k.body.pos + Vec2::new(70.0, [4.0, -3.0, 9.0][*shot as usize]);
+        crate::archery::spawn_arrow(&mut commands, &w, from, Vec2::new(-700.0, 20.0), Entity::PLACEHOLDER, Some(crate::creatures::Team::Enemy), (8.0, false), 40.0, 0.0);
+        *shot += 1;
+    }
+    if (3.2..4.6).contains(&t) { keys.press(KeyCode::KeyA) } else { keys.release(KeyCode::KeyA) }
+    if (4.2..4.3).contains(&t) { keys.press(KeyCode::ShiftLeft) } else { keys.release(KeyCode::ShiftLeft) }
+}
+
 /// `bowshot` (`PLATYPUS_WORLD=arena PLATYPUS_ARENA=flat PLATYPUS_MODE=dev`):
 /// the bow in hand, a zombie held 70 to the right; the player fires full
 /// draws (the left button held 0.8 s, let go 0.3 s): four at its torso, then
@@ -6189,7 +6242,8 @@ fn course_script(
     }
     if *step == 1 && t >= *next {
         *next += 1.0;
-        info!("course: t {:.0}: the {kind} at {:?}, {:.0} from the player", t, fk.body.pos.round(), d);
+        let c = fk.loco.contacts;
+        info!("course: t {:.0}: the {kind} at {:?}, {:.0} from the player, going {:?} ({}, wall {} {})", t, fk.body.pos.round(), d, fk.body.vel.round(), if fk.loco.grounded() { "on its feet" } else { "off them" }, c.wall_left, c.wall_right);
     }
     if *step == 1 && t > s.duration - 1.2 {
         info!("course: the {kind} didn't get there; {:.0} away at the end", d);
@@ -9758,7 +9812,7 @@ fn backwall_script(
     }
 }
 
-type Pogoer<'a> = (&'a mut Kinematics, &'a crate::creatures::Health, Option<&'a crate::combat::Swing>);
+type Pogoer<'a> = (&'a mut Kinematics, &'a crate::creatures::Health, &'a mut crate::hands::items::Inventory);
 
 /// `dread` (`PLATYPUS_WORLD=arena PLATYPUS_ARENA=flat`): a dread knight
 /// at 1120; the player (who can't die) stands at 900 (`PLATYPUS_DREAD=near`:
@@ -11180,13 +11234,13 @@ fn necro_script(
 /// shortsword; dropped from high over the middle dummy again and again,
 /// striking down (S held, a fresh click) when its feet are 40, 32, 26, 20,
 /// 14, 9, 5 cells over the dummy's top: which bounce. `PLATYPUS_STRIKE=`
-/// `dash` (`PLATYPUS_WEAPON`: shortsword, longsword, fang, club): from
-/// 70 cells off the first dummy, dash at it and strike as the dash goes;
-/// three times. Logs the dummy's hurt, how high the player rose.
+/// `dash` (`PLATYPUS_WEAPON`: shortsword, longsword, broodmother_fang, club): from
+/// 40 to 160 cells off the first dummy, dash at it and strike as the dash
+/// goes, once from each. Logs the dummy's hurt, how high the player rose.
 #[allow(clippy::too_many_arguments)]
 fn strikes_script(
     s: Res<Scenario>,
-    mut player: Query<(&mut Kinematics, &mut crate::creatures::Health, &crate::hands::items::Inventory), With<LocalPlayer>>,
+    mut player: Query<(&mut Kinematics, &mut crate::creatures::Health, &mut crate::hands::items::Inventory, Has<crate::combat::Swing>), With<LocalPlayer>>,
     dummies: Query<(&Kinematics, &crate::creatures::custom::dummy::Tally), (With<crate::creatures::custom::dummy::Dummy>, Without<LocalPlayer>)>,
     (mut hand, items): (ResMut<crate::hands::Hand>, Option<Res<crate::hands::items::Items>>),
     (mut mouse, mut cursor, mut keys): (ResMut<ButtonInput<MouseButton>>, ResMut<CursorOverride>, ResMut<ButtonInput<KeyCode>>),
@@ -11195,7 +11249,7 @@ fn strikes_script(
     if s.name != "strikes" {
         return;
     }
-    let Ok((mut k, mut h, inv)) = player.single_mut() else { return };
+    let Ok((mut k, mut h, mut inv, swinging)) = player.single_mut() else { return };
     h.hp = h.max;
     let t = s.elapsed;
     let fl = platypus_worldgen::arena::FLOOR as f32;
@@ -11204,7 +11258,7 @@ fn strikes_script(
     if t < 0.5 {
         return;
     }
-    take_up(&mut hand, inv, items.as_deref(), if mode == "pogo" { "shortsword" } else { &weapon });
+    arm(&mut hand, &mut inv, items.as_deref(), if mode == "pogo" { "shortsword" } else { &weapon });
     let hurt = |x: f32| dummies.iter().find(|(dk, _)| (dk.body.pos.x - x).abs() < 20.0).map_or(0.0, |(_, tl)| tl.total);
     let put = |k: &mut Kinematics, at: Vec2| {
         k.body.pos = at;
@@ -11254,13 +11308,12 @@ fn strikes_script(
         return;
     }
     // Dash attacks.
+    const OFF: [f32; 7] = [40.0, 55.0, 70.0, 90.0, 110.0, 135.0, 160.0];
     let n = state.0;
-    if n >= 3 {
-        return;
-    }
+    let Some(off) = OFF.get(n as usize) else { return };
     if state.1 == 0.0 {
         let hy = k.body.half.y;
-        put(&mut k, Vec2::new(980.0, fl + hy));
+        put(&mut k, Vec2::new(1050.0 - off, fl + hy));
         state.1 = t;
         state.2 = hurt(1050.0);
         state.3 = 0.0;
@@ -11278,14 +11331,14 @@ fn strikes_script(
     } else {
         keys.release(KeyCode::ShiftLeft);
     }
-    if (0.38..0.42).contains(&dt) {
+    if (0.38..0.395).contains(&dt) {
         mouse.press(MouseButton::Left);
     } else {
         mouse.release(MouseButton::Left);
     }
     state.3 = state.3.max(k.body.pos.y - k.body.half.y - fl);
-    if dt > 1.6 {
-        info!("strikes: {weapon} dash attack {}: the dummy took {:.0}, the player rose {:.0}", n + 1, hurt(1050.0) - state.2, state.3);
+    if dt > 1.6 && !swinging {
+        info!("strikes: {weapon} dash attack from {off:.0} off: the dummy took {:.0}, the player rose {:.0} and came down {:.0} past it", hurt(1050.0) - state.2, state.3, k.body.pos.x - 1050.0);
         state.0 += 1;
         state.1 = 0.0;
     }
@@ -11381,12 +11434,17 @@ fn watcher_script(
 /// `gnasher` (`PLATYPUS_WORLD=arena PLATYPUS_ARENA=flat`): a gnasher at
 /// 1150; the player (who can't die) stands at 950 (`PLATYPUS_GNASHER=`:
 /// `dodge`: they run back out of its line as its lunge locks; `near`: they
-/// go at it (into snapping reach); `kill`: struck till it dies at 8 s). Logs what it does,
+/// go at it (into snapping reach); `kill`: struck till it dies at 8 s;
+/// `shake` / `dash`: latched on to 0.4 s, they strike it / dash; `wall`:
+/// latched on to, they run into a wall; `bomb`: 0.5 s into its tell
+/// (`bomb0.3`: 0.3 s), they throw one at it). `PLATYPUS_GROUND`: the ground there of that, 14 deep.
+/// Logs what it does,
 /// where, and the player's health lost.
 fn gnasher_script(
     mut commands: Commands,
     s: Res<Scenario>,
-    mut player: Query<(&mut Kinematics, &mut crate::creatures::Health), With<LocalPlayer>>,
+    (mut sim, tools): (ResMut<SimWorld>, Res<crate::tools::ToolsConfig>),
+    mut player: Query<(Entity, &mut Kinematics, &mut crate::creatures::Health), With<LocalPlayer>>,
     them: Query<(Entity, &crate::creatures::Creature, &Kinematics, Option<&crate::creatures::custom::gnasher::Gnasher>), Without<LocalPlayer>>,
     mut hits: MessageWriter<crate::combat::Hit>,
     mut state: Local<(u8, f32, f32, &'static str, f32, u32)>,
@@ -11399,7 +11457,7 @@ fn gnasher_script(
     // (The dev menu shut: no god mode. `PLATYPUS_KIND`: an abyssal one.)
     menu.open = false;
     let kind = std::env::var("PLATYPUS_KIND").unwrap_or_else(|_| "gnasher".into());
-    let Ok((mut k, mut h)) = player.single_mut() else { return };
+    let Ok((me, mut k, mut h)) = player.single_mut() else { return };
     let t = s.elapsed;
     let fl = platypus_worldgen::arena::FLOOR as f32;
     let mode = std::env::var("PLATYPUS_GNASHER").unwrap_or_default();
@@ -11418,6 +11476,20 @@ fn gnasher_script(
         let x = if mode == "near" { 1110.0 } else { 950.0 };
         k.body.pos = Vec2::new(x, fl + k.body.half.y);
         k.prev_pos = k.body.pos;
+        if let Some(m) = std::env::var("PLATYPUS_GROUND").ok().and_then(|m| sim.materials().id(&m)) {
+            for x in 700..1500 {
+                for y in 1..=14 {
+                    let c = platypus_sim::Cell::new(m, ((x * 7 + y * 13) % 200) as u8);
+                    sim.world.set(CellPos::new(x, fl as i32 - y), c);
+                }
+            }
+        }
+        if mode == "wall" {
+            let stone = sim.materials().expect_id("stone");
+            for (x, y) in (0..12).flat_map(|x| (0..60).map(move |y| (x, y))) {
+                sim.world.set(CellPos::new(880 + x, fl as i32 + y), platypus_sim::Cell::new(stone, (x * y % 200) as u8));
+            }
+        }
         crate::creatures::def::spawn_creature(&mut commands, &kind, Vec2::new(1150.0, fl), |_| {});
         info!("gnasher: a {kind} at 1150 ({mode})");
         state.0 = 1;
@@ -11438,7 +11510,7 @@ fn gnasher_script(
     }
     if doing != state.3 {
         info!("gnasher: t {t:.2} {doing} at ({:.0}, {:.0} up); the player at {:.0}, lost {:.0}", gk.body.pos.x, gk.body.pos.y - gk.body.half.y - fl, k.body.pos.x, state.2);
-        if doing == "draw" {
+        if doing == "draw" || doing == "latched" {
             state.4 = t;
         }
         state.3 = doing;
@@ -11447,6 +11519,26 @@ fn gnasher_script(
     // slants down into the ground where they stood).
     if mode == "dodge" && doing == "draw" && t > state.4 + 0.7 && t < state.4 + 1.1 {
         k.body.pos.x -= 2.5;
+    }
+    if doing == "draw" && mode.starts_with("bomb") && t > state.4 + mode[4..].parse().unwrap_or(0.5) {
+        let cfg = tools.bomb.clone();
+        let to = (gk.body.pos - k.body.pos).normalize_or(Vec2::Y);
+        crate::props::spawn_bomb(&mut commands, k.body.pos + to * 10.0, to * cfg.throw_speed, cfg);
+        state.4 = t + 9.0;
+    }
+    if doing == "latched" && t > state.4 + 0.4 {
+        match mode.as_str() {
+            "shake" => {
+                hits.write(crate::combat::Hit { by: None, target: e, damage: 5.0, harm: crate::creatures::Harm::Slash, knock: Vec2::ZERO, stun: 0.0, at: gk.body.pos, dir: Vec2::X, weight: 1.0, crit: false });
+                state.4 = t + 9.0;
+            }
+            "dash" => {
+                commands.entity(me).insert(crate::combat::Invulnerable { left: 0.15, hp: h.hp, dodge: true });
+                state.4 = t + 9.0;
+            }
+            "wall" => k.body.pos.x -= 2.2,
+            _ => {}
+        }
     }
     // `near`: they go at it (into its snapping reach).
     if mode == "near" && doing == "hover" && (gk.body.pos.x - k.body.pos.x).abs() > 26.0 {
@@ -14409,14 +14501,12 @@ fn leap_script(
 }
 
 
-/// The down-strike (DESIGN §8): a shortsword's down slash chained across
-/// the three dummies with S held and the cursor off level ahead; the
-/// longsword's plunges onto a dummy (the dive, the bounce, another plunge
-/// on the way down again: a click each), then off a spider's spit thrown up
-/// at it; a bounce off the lava (the sandbox's pit; a pool is made there in
-/// a layout without it); a plunge onto the floor beside a dummy (the slam).
-/// (A plunge is live for only so far of its fall, `PLUNGE_FALL`: each is
-/// begun within that of what it's to strike.)
+/// The down-strike (DESIGN §8): the shortsword's chained across the three
+/// dummies with S held and the cursor off level ahead; the longsword's on a
+/// dummy, dropped from high and again on the way down from each bounce (a
+/// click each), then off a spider's spit thrown up at it; a bounce off the
+/// lava (the sandbox's pit; a pool is made there in a layout without it).
+/// (`swipe`: how it bounces and how forgiving it is.)
 #[allow(clippy::too_many_arguments)]
 fn pogo_script(
     s: Res<Scenario>,
@@ -14429,14 +14519,18 @@ fn pogo_script(
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut mouse: ResMut<ButtonInput<MouseButton>>,
     mut sim: ResMut<SimWorld>,
+    (mut hand, items): (ResMut<crate::hands::Hand>, Option<Res<crate::hands::items::Items>>),
     // (phase, its start, bounces, the fastest fall, last vel.y, hits then)
     mut state: Local<(u8, f32, u32, f32, f32, u32)>,
 ) {
     if s.name != "pogo" {
         return;
     }
-    let Ok((mut k, h, swing)) = player.single_mut() else { return };
+    let Ok((mut k, h, mut inv)) = player.single_mut() else { return };
     let t = s.elapsed;
+    if t > 0.3 {
+        arm(&mut hand, &mut inv, items.as_deref(), if (2..=4).contains(&state.0) { "longsword" } else { "shortsword" });
+    }
     let fl = platypus_worldgen::arena::FLOOR as f32;
     let p = k.body.pos;
     let dt = t - state.1;
@@ -14449,8 +14543,6 @@ fn pogo_script(
     if k.body.vel.y > 225.0 && state.4 < 90.0 {
         state.2 += 1;
     }
-    // (Diving now, and not a moment ago.)
-    let dove = k.body.vel.y < -700.0 && state.3 >= -700.0;
     state.3 = state.3.min(k.body.vel.y);
     state.4 = k.body.vel.y;
     let mut want: Vec<KeyCode> = Vec::new();
@@ -14463,14 +14555,7 @@ fn pogo_script(
     let next = |state: &mut (u8, f32, u32, f32, f32, u32)| *state = (state.0 + 1, t, 0, 0.0, 0.0, 0);
     let all = || [1050.0, 1140.0, 1230.0].iter().map(|&x| hits(x)).sum::<u32>();
     match state.0 {
-        // The shortsword (hotbar 2, slot 8).
         0 => {
-            if (0.3..0.4).contains(&t) {
-                want.push(KeyCode::KeyX);
-            }
-            if (0.5..0.6).contains(&t) {
-                want.push(KeyCode::Digit8);
-            }
             if t > 0.8 {
                 put(&mut k, Vec2::new(1041.0, fl + 90.0));
                 next(&mut state);
@@ -14481,9 +14566,11 @@ fn pogo_script(
             want.push(KeyCode::KeyS);
             let goal = [1050.0, 1140.0, 1230.0].into_iter().find(|&x| hits(x) == 0);
             if let Some(gx) = goal.and_then(dummy_at).map(|d| d.x) {
-                // (Along the row, left to right.)
-                if p.x < 1245.0 {
+                // (Along the row, left to right, and held over the next.)
+                if p.x < gx - 6.0 {
                     want.push(KeyCode::KeyD);
+                } else if p.x > gx + 6.0 {
+                    want.push(KeyCode::KeyA);
                 }
                 click = (p.x - gx).abs() < 21.0 && !k.loco.grounded() && k.body.vel.y < 0.0 && p.y - fl < 68.0;
             }
@@ -14501,49 +14588,41 @@ fn pogo_script(
                 next(&mut state);
             }
         }
-        // The longsword (slot 9); up over the middle dummy.
+        // The longsword; up over the middle dummy.
         2 => {
-            if dt < 0.1 {
-                want.push(KeyCode::Digit9);
-            }
             if dt > 0.3 {
                 put(&mut k, Vec2::new(1140.0, fl + 165.0));
                 next(&mut state);
                 state.5 = all();
             }
         }
-        // Plunges: dropped from 165 up, S held; a click as it falls within
-        // reach of the dummy's top (its windup's fall and then 45 cells:
-        // the plunge, live for 70, meets it), and again each time it falls
-        // back after a bounce. At 2 s S let go and no more clicks: down.
+        // Dropped from 165 up, S held; a click as it comes within reach of
+        // the dummy's top, and again each time it falls back after a
+        // bounce. At 2 s S let go and no more clicks: down.
         3 => {
             cursor.0 = Some(p + Vec2::new(0.0, -45.0));
             if dt < 2.0 {
                 want.push(KeyCode::KeyS);
                 if let Some(top) = dummy_top(1140.0) {
-                    // (The windup, 0.08 s, falls on at this speed.)
-                    let gap = p.y - k.body.half.y - top + k.body.vel.y * 0.08;
-                    click = !k.loco.grounded() && k.body.vel.y < 0.0 && gap < 45.0;
+                    click = !k.loco.grounded() && k.body.vel.y < 0.0 && p.y - k.body.half.y - top < 45.0;
                 }
             }
-            if dove {
-                info!("pogo: plunging: a down-strike {}, falling at {:.0} cells/s, {:.0} above the floor", swing.is_some_and(|s| s.downward()), -k.body.vel.y, p.y - k.body.half.y - fl);
-            }
             if dt > 3.0 {
-                info!("pogo: longsword plunges, dropped from 165 up: fastest fall {:.0} cells/s, {} bounces (a click each, S held 2 s, then let go), the dummy struck {} times", -state.3, state.2, all() - state.5);
+                info!("pogo: longsword, dropped from 165 up: fastest fall {:.0} cells/s, {} bounces (a click each, S held 2 s, then let go), the dummy struck {} times", -state.3, state.2, all() - state.5);
                 next(&mut state);
             }
         }
-        // Off a spider's spit: thrown up at the player as it plunges, off
-        // to the side of the dummies (low enough that they meet while the
-        // plunge is live).
+        // Off a spider's spit: thrown up at the player as it falls, off to
+        // the side of the dummies; struck as it comes near.
         4 => {
             if dt < 0.05 {
                 put(&mut k, Vec2::new(930.0, fl + 115.0));
             }
             cursor.0 = Some(p + Vec2::new(0.0, -45.0));
             want.push(KeyCode::KeyS);
-            click = (0.1..0.15).contains(&dt);
+            let near = spells.iter().map(|sp| sp.at().distance(p)).fold(999.0, f32::min);
+            state.5 = if dt < 0.13 { 999 } else { state.5.min(near as u32) };
+            click = near < 80.0;
             if (0.12..0.14).contains(&dt)
                 && let Some(spell) = book.spells.iter().position(|x| x.id == "spider_spit")
                 && let Some((e, ..)) = dummies.iter().next()
@@ -14551,7 +14630,7 @@ fn pogo_script(
                 casts.write(crate::magic::CastRequest { caster: e, spell, from: Vec2::new(p.x, fl + 9.0), toward: p, alt: false });
             }
             if dt > 1.4 {
-                info!("pogo: plunge onto a spit thrown up at it: {} bounces, {} spells left in the air, hp {:.0}", state.2, spells.iter().count(), h.hp);
+                info!("pogo: onto a spit thrown up at it: {} bounces, the nearest it came {}, hp {:.0}", state.2, state.5, h.hp);
                 next(&mut state);
             }
         }
@@ -14559,7 +14638,6 @@ fn pogo_script(
         // without the pit, `flat`: a pool of lava sunk into the floor there.)
         5 => {
             if dt < 0.1 {
-                want.push(KeyCode::Digit8);
                 let lava = sim.materials().id("lava");
                 let at = CellPos::new(1395, fl as i32 - 12);
                 if let Some(lava) = lava
@@ -14585,30 +14663,9 @@ fn pogo_script(
                 next(&mut state);
             }
         }
-        // The longsword: a plunge onto the floor beside the last dummy.
-        6 => {
-            if dt < 0.1 {
-                want.push(KeyCode::Digit9);
-            }
-            // (Once the last swing's done and the longsword's in hand; low
-            // enough to land within the plunge's live fall.)
-            if (0.5..0.55).contains(&dt) {
-                put(&mut k, Vec2::new(1209.0, fl + 70.0));
-                state.5 = hits(1230.0);
-            }
-            if dt > 0.55 {
-                cursor.0 = Some(p + Vec2::new(0.0, -45.0));
-                want.push(KeyCode::KeyS);
-                click = dt < 0.65;
-            }
-            if dt > 2.0 {
-                info!("pogo: plunge onto the floor 21 cells from a dummy: it was struck {} times; hp {:.0}", hits(1230.0).saturating_sub(state.5), h.hp);
-                next(&mut state);
-            }
-        }
         _ => {}
     }
-    for key in [KeyCode::KeyX, KeyCode::Digit8, KeyCode::Digit9, KeyCode::KeyA, KeyCode::KeyD, KeyCode::KeyS] {
+    for key in [KeyCode::KeyA, KeyCode::KeyD, KeyCode::KeyS] {
         match (want.contains(&key), keys.pressed(key)) {
             (true, false) => keys.press(key),
             (false, true) => keys.release(key),
@@ -14804,6 +14861,15 @@ type BeamTarget<'a> = (&'a Kinematics, Option<&'a crate::creatures::custom::dumm
 /// with it: scenarios that held a slot drifted onto boots and rings.)
 fn t_before(s: &Scenario, t: f32) -> bool {
     s.elapsed < t
+}
+
+/// `take_up`, put in the first slot if it isn't in the pack.
+fn arm(hand: &mut crate::hands::Hand, inv: &mut crate::hands::items::Inventory, items: Option<&crate::hands::items::Items>, id: &str) {
+    let Some(item) = items.and_then(|i| i.id(id)) else { return };
+    if !inv.slots.iter().flatten().any(|st| st.item == item) {
+        inv.slots[0] = Some(crate::hands::items::Stack::new(item, 1));
+    }
+    take_up(hand, inv, items, id);
 }
 
 fn take_up(hand: &mut crate::hands::Hand, inv: &crate::hands::items::Inventory, items: Option<&crate::hands::items::Items>, id: &str) {
@@ -17443,6 +17509,8 @@ fn rise_script(
     if s.name != "rise" {
         return;
     }
+    // (`PLATYPUS_KIND`: another that rises, the armoured one.)
+    let kind = std::env::var("PLATYPUS_KIND").unwrap_or_else(|_| "skeleton".into());
     // `PLATYPUS_RISE_MELEE=1`: no struck blows: from 2 s the player swings
     // its longsword at the skeleton (or its heap), as a player would.
     let melee = std::env::var("PLATYPUS_RISE_MELEE").is_ok();
@@ -17451,7 +17519,7 @@ fn rise_script(
     *took += h.max - h.hp;
     h.hp = h.max;
     let fl = platypus_worldgen::arena::FLOOR as f32;
-    let skeleton = them.iter().find(|t| t.1.kind == "skeleton").map(|t| (t.0, t.2.body.pos));
+    let skeleton = them.iter().find(|t| t.1.kind == kind.as_str()).map(|t| (t.0, t.2.body.pos));
     let pile = piles.iter().next().map(|p| (p.0, p.2.key));
     let mut strike = |at: Option<(Entity, Vec2)>, harm: crate::creatures::Harm, damage: f32| {
         if let Some((e, pos)) = at {
@@ -17492,7 +17560,7 @@ fn rise_script(
                     }
                 }
             }
-            crate::creatures::def::spawn_creature(&mut commands, "skeleton", Vec2::new(990.0, fl), |_| {});
+            crate::creatures::def::spawn_creature(&mut commands, kind.as_str(), Vec2::new(990.0, fl), |_| {});
             *state = (1, s.elapsed);
         }
         1 if s.elapsed > 2.0 => {

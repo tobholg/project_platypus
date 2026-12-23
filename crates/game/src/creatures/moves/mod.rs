@@ -83,11 +83,14 @@ pub struct When {
     pub footing: bool,
     /// Nothing solid between them.
     pub line: bool,
+    /// Coming at the target at least this fast (cells/s): a move made on
+    /// the run.
+    pub closing: f32,
 }
 
 impl Default for When {
     fn default() -> Self {
-        When { range: (0.0, 1e9), footing: false, line: false }
+        When { range: (0.0, 1e9), footing: false, line: false, closing: 0.0 }
     }
 }
 
@@ -143,6 +146,9 @@ pub enum Ease {
 pub enum Act {
     /// Off at the target: `speed` cells/s, and `up` cells/s more upward.
     Lunge { speed: f32, #[serde(default)] up: f32 },
+    /// Live through the phase: it goes on at the target, on its feet, till
+    /// it's `to` cells off (every other phase it stands).
+    Run { to: f32 },
     /// What's within `reach` of a point `at` cells toward the target is hit.
     Strike(Strike),
     /// A spell (spells.ref) cast from `at` cells toward the target and `up`
@@ -207,6 +213,20 @@ pub enum Act {
     /// missed or broken free of, or the phase run out first, straight to
     /// the move's last phase.
     Web(web::Web),
+}
+
+impl Act {
+    /// One that hits what's near it, or takes it there.
+    fn reaches(&self) -> bool {
+        matches!(self, Act::Lunge { .. } | Act::Strike(_) | Act::Grab(_) | Act::Slam(_))
+    }
+}
+
+impl MoveDef {
+    /// Made up close, from as near as you like: a bite, not a spit or a web.
+    pub fn close(&self) -> bool {
+        self.when.range.0 <= 0.0 && self.phases.iter().flat_map(|p| &p.acts).any(Act::reaches)
+    }
 }
 
 /// Summoned up out of the ground: one this long after another (s).
@@ -360,6 +380,8 @@ pub struct Moves {
     ids: Vec<String>,
     ready: Vec<f32>,
     doing: Option<Doing>,
+    /// Whether the last it made was a blow from close to (not a shot).
+    pub was_close: bool,
 }
 
 impl Moves {
@@ -403,7 +425,7 @@ struct Doing {
 impl Moves {
     pub fn new(ids: Vec<String>) -> Self {
         let ready = vec![0.0; ids.len()];
-        Moves { ids, ready, doing: None }
+        Moves { ids, ready, doing: None, was_close: false }
     }
 
     /// Its moves (ids), in the order it tries them.
@@ -505,8 +527,9 @@ struct Quarry {
 }
 
 /// What may start a move: it, its moves, its body, whether it's mid-swing,
-/// its legs (a turret venting holds back what fires from it).
-type Starter<'a> = (Entity, &'a mut Moves, &'a Kinematics, Has<crate::combat::Swing>, Option<&'a crate::creatures::body::legs::Legs>, Option<&'a crate::creatures::brain::senses::Alert>);
+/// its legs (a turret venting holds back what fires from it), what it
+/// senses, and whether it's on a jump it must see through.
+type Starter<'a> = (Entity, &'a mut Moves, &'a Kinematics, Has<crate::combat::Swing>, Option<&'a crate::creatures::body::legs::Legs>, Option<&'a crate::creatures::brain::senses::Alert>, Option<&'a crate::creatures::brain::way::Way>, Option<&'a crate::creatures::brain::hunter::HunterMind>);
 
 /// Start a move when one's in reach and ready (before the brain, so it
 /// knows: its weapon waits, `Moves::busy`); not mid-swing of what it
@@ -521,7 +544,16 @@ pub fn start(
     summoned: Query<&Summoned>,
 ) {
     let now = time.elapsed_secs();
-    for (e, mut moves, k, swinging, legs, alert) in &mut movers {
+    for (e, mut moves, k, swinging, legs, alert, way, mind) in &mut movers {
+        // (Going in for a blow: nothing thrown on the way.)
+        // (On the run only over ground it can walk: not over lava.)
+        let going_in = mind.is_some_and(|m| m.going_in());
+        let straight_in = mind.is_none_or(|m| m.straight_in());
+        // (Not in the middle of a jump it's steering: a move holds it still,
+        // and a spider that spat halfway over a lava pool fell in it.)
+        if way.is_some_and(|w| w.in_flight()) || mind.is_some_and(|m| m.escaping()) {
+            continue;
+        }
         // (Not at what it doesn't sense: no bite through rock.)
         if moves.doing.is_some() || swinging || alert.is_some_and(|a| !a.engaged() || a.flanking) {
             continue;
@@ -543,8 +575,10 @@ pub fn start(
             // (A close one begun coming at it: as far further out as it
             // comes in the time before it reaches, so it lands as it gets
             // there, not after it's stopped there.)
-            let reaches = |a: &Act| matches!(a, Act::Lunge { .. } | Act::Strike(_) | Act::Grab(_) | Act::Slam(_));
-            let before: f32 = m.phases.iter().take_while(|p| !p.acts.iter().any(reaches)).map(|p| p.secs).sum();
+            let before: f32 = m.phases.iter().take_while(|p| !p.acts.iter().any(Act::reaches)).map(|p| p.secs).sum();
+            if going_in && !m.close() || m.when.closing > 0.0 && (closing < m.when.closing || !straight_in) {
+                return false;
+            }
             let lead = if m.when.range.0 <= 0.0 { (closing * before.min(MOVE_LEAD_MOST)).min(MOVE_LEAD_CELLS) } else { 0.0 };
             // (Not one that fires from a turret that's venting.)
             let venting = legs.is_some_and(|l| m.phases.iter().flat_map(|p| &p.acts).any(|a| matches!(a, Act::Cast { from: Some(name), .. } if l.venting(name))));
@@ -713,6 +747,7 @@ pub fn run(
                 a.force = None;
             }
             let which = d.which;
+            moves.was_close = m.close();
             moves.ready[which] = now + m.every;
             for r in &mut moves.ready {
                 *r = r.max(now + BREATH);
@@ -811,6 +846,19 @@ pub fn run(
         }
         for act in &p.acts {
             match act {
+                // (On its feet or whatever it holds, not off its edge.)
+                Act::Run { to } => {
+                    if let Some(pk) = &target {
+                        let to_it = pk.pos - pos;
+                        let x = if to_it.x.abs() > *to { to_it.x.signum() } else { 0.0 };
+                        match k.loco.clinging() {
+                            Some(w) if w.x != 0.0 => c.0.move_y = if to_it.y.abs() > *to { to_it.y.signum() } else { 0.0 },
+                            Some(_) => c.0.move_x = x,
+                            None if k.loco.grounded() && crate::creatures::footing(&sim.world, &k.body, pos.x + x * 8.0, k.body.step_height + 4) => c.0.move_x = x,
+                            None => {}
+                        }
+                    }
+                }
                 Act::Strike(s) if !d.struck && f >= s.from => {
                     if let Some(pk) = &target {
                         let head = match s.limb.as_deref().and_then(|name| limbs.get(e).ok().and_then(|l| l.limb_end(name))) {
@@ -969,7 +1017,7 @@ fn begin(e: Entity, p: &Phase, k: &Kinematics, dir: Vec2, vel: &mut Vec2, sounds
             Act::Sound(name) => {
                 sounds.write(crate::sound::PlaySound::at(name.clone(), k.body.pos));
             }
-            Act::Strike(_) | Act::Slam(_) | Act::Grab(_) | Act::Throw { .. } | Act::Beam { .. } | Act::Web(_) => {}
+            Act::Run { .. } | Act::Strike(_) | Act::Slam(_) | Act::Grab(_) | Act::Throw { .. } | Act::Beam { .. } | Act::Web(_) => {}
         }
     }
 }

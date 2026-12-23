@@ -153,6 +153,16 @@ impl Cut {
         self.pixels.contains(&p)
     }
 
+    /// Its pixels' middle (frame pixels).
+    pub fn middle(&self) -> Vec2 {
+        self.com
+    }
+
+    /// Its pixel nearest this.
+    pub fn nearest(&self, p: Vec2) -> IVec2 {
+        self.pixels.iter().copied().min_by(|a, b| a.as_vec2().distance_squared(p).total_cmp(&b.as_vec2().distance_squared(p))).unwrap_or(p.as_ivec2())
+    }
+
     /// The limb it is, if it's one that can be cut off: a humanoid's front
     /// arm (`Arm(0)`, its weapon hand), back arm (`Arm(1)`), head.
     pub fn limb(&self) -> Option<super::parts::Limb> {

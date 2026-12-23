@@ -75,6 +75,15 @@ SKULL = [
     "...ddGG.....",
 ]
 BLINK = [r.replace('e', 'k') for r in SKULL]
+# Its jaw dropped (its rattle, its run): the teeth's lower row and the jaw
+# two rows down, black between.
+ROAR = SKULL[:12] + [
+    ".kkkkkkkG...",
+    "..kkkkkkG...",
+    "..hkhkhHG...",
+    "..HGGGGG....",
+    "...ddGG.....",
+]
 
 SH, HIP = (27, 22), (32, 35)
 HEAD = (14, 8)
@@ -234,6 +243,16 @@ ARMS = {
     "arm_up": (150, 174),
     "arm_reach": (108, 140),
     "arm_lift": (68, 112),
+    # Stalking: the sword arm hangs back, dragging; the other lolls. Rushing:
+    # one hand out for you. Its rattle: arms spread, claws out.
+    "arm_drag": (-30, -16),
+    "arm_drag_b": (-24, -20),
+    "arm_loll": (4, 26),
+    "arm_loll_b": (12, 42),
+    "arm_claw": (74, 98),
+    "arm_claw_b": (62, 112),
+    "arm_wide": (-52, 8),
+    "arm_flare": (38, 100),
 }
 AIMS = [(-90, "aimm90"), (-60, "aimm60"), (-30, "aimm30"), (0, "aim0"), (30, "aim30"), (60, "aim60"), (90, "aim90")]
 
@@ -273,6 +292,7 @@ STAFF_GRIP = (2, 16)
 TORSO_WIN = (14, 10, 40, 46)
 HEAD_WIN = (14, 8, 25, 22)
 HOOD_WIN = (13, 7, 28, 22)
+JAW = 2  # rows more, its jaw dropped
 FRONT, BACK = (25, 23), (30, 23)
 
 
@@ -305,6 +325,8 @@ def write(path, header, torso, hooded, rags):
     lines += ["    },", "    parts: {"]
     lines += part("head", head(SKULL, hooded).rows(*head_win))
     lines += part("blink", head(BLINK, hooded).rows(*head_win))
+    roar_win = head_win[:3] + (head_win[3] + JAW,)
+    lines += part("head_roar", head(ROAR, hooded).rows(*roar_win))
     lines += part("torso", torso.rows(*TORSO_WIN), comment=["Bent forward from the hips: the neck, a narrow ribcage on the spine,", "the pelvis (the legs hang from it), what it wears."])
     for name, (a1, a2) in ARMS.items():
         rows, pivot, grip = arm(a1, a2, rags)
@@ -326,13 +348,13 @@ def write(path, header, torso, hooded, rags):
     fx, fy = MIRROR - FRONT[0], FRONT[1]
     bx, by = MIRROR - BACK[0], BACK[1]
 
-    def pose(name, back, front, head_part="head", dx=0, dy=0, comment=None, staff=(0, 0)):
+    def pose(name, back, front, head_part="head", dx=0, dy=0, comment=None, staff=(0, 0), skull=(0, 0)):
         out = [f"        // {comment}"] if comment else []
         out += [
             f'        "{name}": [',
             f'            (part: "{back}", at: ({bx + dx}, {by + dy}), shade: 0.78, tag: "back_arm"),',
             f'            (part: "torso", at: ({tx + dx}, {ty + dy})),',
-            f'            (part: "{head_part}", at: ({hx + dx}, {hy + dy})),',
+            f'            (part: "{head_part}", at: ({hx + dx + skull[0]}, {hy + dy + skull[1]})),',
         ]
         if staff_hand:
             # (The staff in its front hand, whatever the pose: that arm holds it.)
@@ -349,10 +371,32 @@ def write(path, header, torso, hooded, rags):
     lines += pose("stand", "arm", "arm", comment="Standing; breathing in (a pixel up); a blink.")
     lines += pose("breathe", "arm", "arm", dy=-1)
     lines += pose("blink", "arm", "arm", head_part="blink")
-    lines += pose("run_a", "arm_fwd", "arm_back", comment="Running: arms against the legs' stride (the legs are its creature file's).")
-    lines += pose("run_b", "arm", "arm", dy=-1)
-    lines += pose("run_c", "arm_back", "arm_fwd")
-    lines += pose("run_d", "arm", "arm", dy=-1)
+    # (Each a cycle in eight, in step with its legs (`in_step`): the near
+    # foot comes down at the first, the bad far one about the fourth.)
+    for i, (back, front, dx, dy, skull) in enumerate([
+        ("arm_claw", "arm_drag", 1, 1, (0, 0)),
+        ("arm_claw", "arm_drag", 1, 0, (0, 1)),
+        ("arm_claw_b", "arm_drag_b", 2, -1, (0, 1)),
+        ("arm_claw_b", "arm_drag_b", 2, 0, (0, 0)),
+        ("arm_claw_b", "arm_drag_b", 1, 1, (0, 0)),
+        ("arm_claw_b", "arm_drag", 1, 0, (0, 1)),
+        ("arm_claw", "arm_drag", 2, -1, (0, 1)),
+        ("arm_claw", "arm_drag", 2, 0, (0, 0)),
+    ]):
+        lines += pose(f"run_{i}", back, front, head_part="head_roar", dx=dx, dy=dy, skull=skull, comment=None if i else "Running at you: bent low into it, a hand out, the other trailing its\n        // blade, its jaw open.")
+    for i, (back, front, dx, dy, skull) in enumerate([
+        ("arm_loll", "arm_drag", 0, 0, (0, 0)),
+        ("arm_loll", "arm_drag", 0, -1, (0, 1)),
+        ("arm_loll_b", "arm_drag_b", 1, -1, (0, 1)),
+        ("arm_loll_b", "arm_drag_b", 1, 0, (0, 0)),
+        ("arm_loll_b", "arm_drag_b", 1, 1, (0, -1)),
+        ("arm_loll", "arm_drag", 1, 2, (0, -1)),
+        ("arm_loll", "arm_drag", 0, 2, (1, -1)),
+        ("arm_loll", "arm_drag", 0, 1, (0, 0)),
+    ]):
+        lines += pose(f"stalk_{i}", back, front, dx=dx, dy=dy, skull=skull, comment=None if i else "Stalking: up on its good leg, sinking over its bad one; its skull all\n        // but still, on you.")
+    lines += pose("rattle_a", "arm_flare", "arm_wide", head_part="head_roar", dx=-1, dy=-1, skull=(0, -1), comment="Its rattle: reared up, jaw dropped, arms out, shaking.")
+    lines += pose("rattle_b", "arm_flare", "arm_wide", head_part="head_roar", dx=-1, dy=-1, skull=(1, 0))
     lines += pose("rise", "arm", "arm_lift", comment="Rising: an arm thrown up. Falling: arms out.")
     lines += pose("drop", "arm_up", "arm_fwd")
     lines += pose("dash", "arm_back", "arm_back", dx=2, dy=1, comment="Dashing: further in, arms back.")
@@ -376,7 +420,9 @@ def write(path, header, torso, hooded, rags):
         "    },",
         "    clips: {",
         '        "idle": (frames: ["stand", "stand", "breathe", "breathe", "stand", "stand", "breathe", "breathe", "stand", "blink", "stand", "breathe", "breathe"], fps: 5),',
-        '        "run": (frames: ["run_a", "run_b", "run_c", "run_d"], fps: 11),',
+        '        "run": (frames: [' + ", ".join(f'"run_{i}"' for i in range(8)) + '], fps: 20),',
+        '        "stalk": (frames: [' + ", ".join(f'"stalk_{i}"' for i in range(8)) + '], fps: 10),',
+        '        "rattle": (frames: ["rattle_a", "rattle_b"], fps: 18),',
         '        "jump": (frames: ["rise"], fps: 5),',
         '        "fall": (frames: ["drop"], fps: 5),',
         '        "dash": (frames: ["dash"], fps: 5),',

@@ -294,6 +294,14 @@ mod tests {
         assert!(undead.of(Harm::Blunt) > 1.0 && undead.of(Harm::Pierce) < 1.0, "bones: blunt breaks them, points pass through");
         assert!(undead.of(Harm::Radiant) > 1.0 && undead.of(Harm::Void) < 0.0, "light hurts the dead; the void feeds them");
         assert!(undead.cant(Cant::Poison));
+        // Skeletons: dry bones, so fire, cold and lightning do little (not
+        // to an armoured one's iron), light still undoes them.
+        let all = crate::creatures::def::Creatures::load_for_tests();
+        for name in ["skeleton", "skeleton_archer", "skeleton_mage", "armored_skeleton"] {
+            let n = &all.all().find(|(id, _)| *id == name).expect(name).1.nature;
+            assert!(n.of(Harm::Fire) < 0.5 && n.of(Harm::Frost) < 0.75 && n.cant(Cant::Burn) && n.of(Harm::Radiant) > 1.5, "{name}");
+            assert_eq!(n.of(Harm::Storm) < 1.0, name != "armored_skeleton", "{name}");
+        }
         let ooze = Nature::of_kind(&kinds, Some("ooze"), &HashMap::from([(Harm::Acid, -0.5)]), &[]).unwrap();
         assert!(ooze.of(Harm::Acid) < 0.0 && ooze.of(Harm::Blunt) < 0.5, "an acid slime drinks acid; blows sink in");
         assert!(Nature::of_kind(&kinds, Some("nonsense"), &HashMap::new(), &[]).is_err());

@@ -4,8 +4,11 @@
 // glowing on a stalk over its crown (you see the light first), and a jaw of
 // needle teeth that stick out of it even shut. It keeps its distance;
 // near, it snaps; further off, it draws back gaping, chattering, turns
-// after you, holds still, and lunges along that line (step out of it).
-// Spent after, it drifts: hit it then. Out at night, and in the deep dark.
+// after you, falls silent, and lunges along that line (step out of it, or
+// dash through). Landed, it hangs on and chews: dash, strike it, or scrape
+// it off on a wall. Into rock, its teeth stick there: hit it then. It bites
+// a clod out of the ground and spits that at you (rock and earth hurt, sand
+// doesn't), and swallows a bomb thrown in its open mouth. Out at night, and in the deep dark.
 // (custom/gnasher.rs)
 (
     name: "Gnasher",
@@ -36,5 +39,5 @@
         fly_accel: 340,
     ),
     brain: (kind: "hunter", params: (aggro: 340, close: Range(near: 65, far: 130))),
-    custom: (name: "gnasher", params: ()),
+    custom: (name: "gnasher", params: (feint: 0.5, latch: true, sticks: true, spits: true, swallows: true)),
 )

@@ -196,6 +196,8 @@
             about: "An orc's: heavy hacks with a windup to read."),
         (id: "rusty_sword",    name: "Rusty sword",    color: (140, 110, 90), use: Melee("rusty_sword"), gear: (slot: Held, stats: { Damage: -10 }),
             about: "A skeleton's, pitted with rust."),
+        (id: "rusted_longsword", name: "Rusted longsword", color: (112, 94, 82), use: Melee("rusted_longsword"), gear: (slot: Held),
+            about: "An armoured skeleton's: notched, its point gone, as heavy as it ever was."),
         (id: "club",           name: "Club",           color: (120, 90, 60), use: Melee("club"), gear: (slot: Held),
             about: "A troll's: slow, and it sends things flying."),
         // Uniques: legendary, and the same every time.

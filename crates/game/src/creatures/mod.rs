@@ -25,6 +25,7 @@ pub mod moves;
 pub mod nature;
 pub mod player;
 pub mod spawn;
+pub mod stalk;
 pub mod swim;
 
 use bevy::prelude::*;
@@ -74,7 +75,7 @@ impl Plugin for CreaturesPlugin {
             .add_systems(Update, body::animation::hug.before(body::animation::animate))
             .add_systems(Update, haunt::haunt.before(crate::camera::follow))
             .add_systems(FixedUpdate, voices.in_set(TickSet::Bodies))
-            .add_systems(FixedUpdate, (spurts, bearings).chain().after(brain::BrainSet).before(move_creatures))
+            .add_systems(FixedUpdate, (spurts, bearings, stalk::stalk).chain().after(brain::BrainSet).before(move_creatures))
             // Soft elastic body separation (prevents enemies stacking on top of
             // the player or each other; dash-through & jumping over stay completely free!).
             .add_systems(FixedUpdate, separate_creatures.after(move_creatures).before(deaths).in_set(TickSet::Bodies))
@@ -1004,6 +1005,19 @@ fn combat_spacing(
     }
 }
 
+/// Whether a body has something to stand on with its middle at `x`: ground
+/// or a platform within `deep` cells under its feet.
+pub fn footing(world: &platypus_sim::World, body: &Body, x: f32, deep: i32) -> bool {
+    use platypus_physics::{Grid, Occupancy};
+    let grid = WorldGrid(world);
+    let feet = (body.pos.y - body.half.y + 0.5).floor() as i32;
+    let (lo, hi) = ((x - body.half.x + 0.5).floor() as i32, (x + body.half.x - 0.5).floor() as i32);
+    (lo..=hi).any(|x| (1..=deep).any(|d| matches!(grid.occupancy(x, feet - d), Occupancy::Solid | Occupancy::Platform)))
+}
+
+/// Pushed no further down than this (cells) off what it's on.
+const PUSHED_DOWN: i32 = 6;
+
 /// Hybrid Soft Separation + Dash-Through:
 /// - Keeps grounded hostile enemies cleanly face-to-face with the player at a
 ///   distance derived from how each enemy actually attacks (blade reach for
@@ -1012,6 +1026,9 @@ fn combat_spacing(
 /// - Never hard-pins or corner-traps: dashing (`is_dashing`), dodge i-frames,
 ///   jumping over heads, friendly NPCs, and flyers/phasing spirits pass freely,
 ///   and wall checks guarantee separation never shoves anyone into solid terrain.
+/// - Nor off a ledge: an enemy jumping up at the player from below, or on the
+///   lip of what the player stands on, isn't pushed back off it (a skeleton
+///   never got onto a ledge the player stood within its spacing of).
 #[allow(clippy::type_complexity)]
 fn separate_creatures(
     sim: Res<SimWorld>,
@@ -1052,6 +1069,14 @@ fn separate_creatures(
         player: bool,
         style: AttackStyle,
         ranged: bool,
+        /// In the air; and with nothing to stand on a little to its left,
+        /// to its right.
+        air: bool,
+        edge: [bool; 2],
+        /// Holding a wall, a ceiling or the wall behind; or a thing that
+        /// stays where it is (an egg sac): others get by.
+        climbing: bool,
+        rooted: bool,
     }
     let mut list: Vec<Entry> = Vec::new();
     for (e, k, team, stats, phasing, held, is_player, inv, (hunter, mv, has_touch)) in &q {
@@ -1087,6 +1112,10 @@ fn separate_creatures(
             player: is_player,
             style,
             ranged,
+            air: !k.loco.grounded(),
+            climbing: k.loco.clinging().is_some(),
+            rooted: !is_player && hunter.is_none() && stats.0.run_speed <= 0.0,
+            edge: [-4.0, 4.0].map(|d| !is_player && k.loco.grounded() && !footing(&sim.world, &k.body, k.body.pos.x + d, PUSHED_DOWN)),
         });
     }
     if list.len() < 2 {
@@ -1117,6 +1146,11 @@ fn separate_creatures(
             let player_vs_enemy = (a.player && b.team == Team::Enemy) || (b.player && a.team == Team::Enemy);
             let both_enemies = a.team == Team::Enemy && b.team == Team::Enemy;
             let both_friendly = !a.player && !b.player && a.team != Team::Enemy && b.team != Team::Enemy;
+            // (A nest's egg sacs were walls to its own spider: it hung 43
+            // cells short of one for good. On walls they climb by.)
+            if !player_vs_enemy && (a.climbing || b.climbing || a.rooted || b.rooted) {
+                continue;
+            }
             if !player_vs_enemy && !both_enemies && !both_friendly {
                 continue;
             }
@@ -1164,6 +1198,21 @@ fn separate_creatures(
             };
             if abs_dx >= spacing {
                 continue;
+            }
+            // (Jumping up at the player from below: over the lip first.)
+            // (And not off the lip it's on: `sign` is which way `b` goes.)
+            if player_vs_enemy && !enemy_on_player_head {
+                let (p, en, away) = if a.player { (a, b, sign) } else { (b, a, -sign) };
+                let (feet, floor) = (en.pos.y - en.half.y, p.pos.y - p.half.y);
+                let over_edge = if en.air {
+                    let body = Body::new(en.pos, en.half * 2.0);
+                    !footing(&sim.world, &body, en.pos.x + away * 4.0, (feet - floor).max(0.0) as i32 + PUSHED_DOWN)
+                } else {
+                    en.edge[(away > 0.0) as usize]
+                };
+                if en.air && feet < floor - 1.0 || over_edge {
+                    continue;
+                }
             }
             // Never separate two creatures across a solid wall or closed door!
             // (Prevents an invisible forcefield from blocking the player from
@@ -1249,6 +1298,11 @@ fn separate_creatures(
             continue;
         }
         let Ok((_, mut k, ..)) = q.get_mut(item.e) else { continue };
+        // (Nor off the edge of what it stands on.)
+        let way = if pdx.abs() >= 0.01 { pdx } else { pvx };
+        if !item.player && !item.air && !footing(&sim.world, &k.body, k.body.pos.x + pdx + way.signum() * 3.0, PUSHED_DOWN) {
+            continue;
+        }
         if block_right[idx] && k.body.vel.x > 0.0 {
             k.body.vel.x = 0.0;
         }
@@ -1271,7 +1325,7 @@ fn separate_creatures(
 }
 
 /// One movement code path for every creature.
-type Movers<'a> = (Entity, &'a mut Kinematics, &'a MoveStats, &'a Controls, (Option<&'a body::elements::Chilled>, Option<&'a body::elements::Coated>, Has<body::goo::Goo>, Has<Phasing>, Option<&'a mut Tugged>, Option<&'a crate::magic::field::Slowed>), Option<&'a mut FallTrack>, Has<WebWalker>, Option<&'a crate::gear::hook::Rope>, Option<&'a player::LocalPlayer>, Option<&'a mut StepEase>, Has<body::hurt::Faltering>);
+type Movers<'a> = (Entity, &'a mut Kinematics, &'a MoveStats, &'a Controls, (Option<&'a body::elements::Chilled>, Option<&'a body::elements::Coated>, Has<body::goo::Goo>, Has<Phasing>, Option<&'a mut Tugged>, Option<&'a crate::magic::field::Slowed>), Option<&'a mut FallTrack>, Has<WebWalker>, Option<&'a crate::gear::hook::Rope>, Option<&'a player::LocalPlayer>, Option<&'a mut StepEase>, (Has<body::hurt::Faltering>, Option<&'a brain::hunter::HunterMind>));
 
 pub(crate) fn move_creatures(
     sim: Res<SimWorld>,
@@ -1285,7 +1339,7 @@ pub(crate) fn move_creatures(
 ) {
     let grid = WorldGrid(&sim.world);
     let top = sim.generator.sky_layers().map(|s| s.top as f32);
-    for (entity, mut k, stats, controls, (chilled, coated, gooey, phasing, tug, slowed), track, web_walker, rope, local, ease, faltering) in &mut q {
+    for (entity, mut k, stats, controls, (chilled, coated, gooey, phasing, tug, slowed), track, web_walker, rope, local, ease, (faltering, mind)) in &mut q {
         // Frozen until the ground under it is loaded.
         if !sim.world.is_loaded(CellPos::from_world(k.body.pos.x, k.body.pos.y).chunk()) {
             continue;
@@ -1307,7 +1361,9 @@ pub(crate) fn move_creatures(
         }
         let slowed;
         // At the game's tempo (`tempo.rs`).
-        let paced = tempo.apply(&stats.0, player);
+        let mut paced = tempo.apply(&stats.0, player);
+        // (A hunter coming in at a rush: `tactics`' `skirmish`.)
+        paced.run_speed *= mind.map_or(1.0, |m| m.pace());
         // Chilled, wading through something sticky (cobweb), coated in
         // something that clogs (a slime's goo), or hurt badly
         // (`hurt::Faltering`): slowed.
@@ -1400,7 +1456,7 @@ pub(crate) fn move_creatures(
             let most = 2.0 * stats.step_height as f32;
             e.0 = (e.0 - contacts.stepped as f32 + contacts.snapped).clamp(-most, most);
         }
-        // (A plunge's dive lasts the tick it was given for.)
+        // (A down-strike's dive lasts the tick it was given for.)
         k.loco.dive = 0.0;
         // Slammed into a wall or a ceiling (flung by a spell, a blast): an
         // impact like a landing, by the speed it hit at. (Not on a hook's
@@ -1921,6 +1977,12 @@ fn tick_heart_pool(
     }
 }
 
+/// How solid it's drawn just after a hit (1: whole).
+pub(crate) fn blink_alpha(h: &Health) -> f32 {
+    let inv = h.hearts.as_ref().map_or(0.0, |p| p.invuln);
+    if inv > 0.0 { 0.48 + 0.52 * ((inv * 24.0).sin() * 0.5 + 0.5) } else { 1.0 }
+}
+
 /// Crisp Silksong-style translucency pulse on the player sprite during post-hit
 /// invulnerability frames so the player immediately feels their safe window.
 fn invuln_blink(
@@ -1928,13 +1990,7 @@ fn invuln_blink(
     mut sprites: Query<&mut Sprite, body::elements::BodySprites>,
 ) {
     let Ok((h, children)) = player.single() else { return };
-    let inv = h.hearts.as_ref().map_or(0.0, |p| p.invuln);
-    let alpha = if inv > 0.0 {
-        let pulse = (inv * 24.0).sin() * 0.5 + 0.5;
-        0.48 + 0.52 * pulse
-    } else {
-        1.0
-    };
+    let alpha = blink_alpha(h);
     for child in children.iter() {
         if let Ok(mut s) = sprites.get_mut(child) {
             s.color = s.color.with_alpha(alpha);

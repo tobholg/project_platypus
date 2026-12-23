@@ -94,11 +94,16 @@ pub struct LegDef {
     /// Its name, for a move to drive it (`LimbPose`) or strike from it.
     #[serde(default)]
     pub name: Option<String>,
-    /// `scuttle`: its turn in the cycle (0..1: how far ahead of the clock
-    /// it is), and how far out toward you (or away, a far one) its foot
+    /// Its turn in the cycle (0..1: how far ahead of the clock it is), and
+    /// (`scuttle`) how far out toward you (or away, a far one) its foot
     /// stands from its hip (cells): its knee's bent in that depth too.
+    /// (Side: on top of its gait group's: a limp, gone at a run.)
     #[serde(default)]
     pub turn: f32,
+    /// Side: its foot lifts this share of `lift` (a bad leg, dragged; at a
+    /// run, all of it).
+    #[serde(default = "one_f")]
+    pub lifts: f32,
     #[serde(default)]
     pub out: f32,
 }
@@ -316,6 +321,14 @@ pub struct LegsDef {
     /// clock's.
     #[serde(default)]
     pub in_step: bool,
+    /// No two limp alike: each one's `turn`s and `lean`s its own, this
+    /// share more or less.
+    #[serde(default)]
+    pub vary: f32,
+    /// Side: its feet are put down this much further ahead: as far as it
+    /// goes in this long (seconds; a runner's legs reach, not trail).
+    #[serde(default)]
+    pub lead: f32,
     /// Its pixels of this colour glow (eyes): drawn over the dark, at full
     /// brightness however dark it is.
     #[serde(default)]
@@ -945,7 +958,6 @@ impl Legs {
 
     /// Each leg as it's drawn (the world): its hip, knee and foot, and
     /// whether the foot's down and holds (`PLATYPUS_GAITLOG`'s).
-    #[allow(dead_code)]
     pub fn limbs(&self, sim: &SimWorld) -> Vec<(Vec2, Vec2, Vec2, bool)> {
         let held: Vec<Vec2> = self.feet.iter().filter(|f| f.grips).map(|f| f.shown).collect();
         let side = self.def.view == View::Side;
@@ -1186,10 +1198,19 @@ fn grow_legs(
     mut images: ResMut<Assets<Image>>,
     mut layouts: ResMut<Assets<TextureAtlasLayout>>,
     sim: Res<SimWorld>,
-    new: Query<(Entity, &Animator, &Kinematics, Option<&scuttle::Carried>), Without<Legs>>,
+    new: Query<(Entity, &Animator, &Kinematics, Option<&scuttle::Carried>, Option<&crate::creatures::Stable>), Without<Legs>>,
 ) {
-    for (e, anim, k, carried) in &new {
-        let Some(def) = anim.def.legs.clone() else { continue };
+    for (e, anim, k, carried, stable) in &new {
+        let Some(mut def) = anim.def.legs.clone() else { continue };
+        if def.vary > 0.0 {
+            let (n, vary) = (stable.map_or(e.to_bits(), |s| s.0), def.vary);
+            for (i, l) in def.each.iter_mut().enumerate() {
+                let own = |salt: u64| 1.0 + vary * ((platypus_sim::rng::hash(&[n, i as u64, salt]) % 1000) as f32 / 500.0 - 1.0);
+                l.turn *= own(1);
+                l.lean *= own(2);
+                l.lifts = (l.lifts * own(3)).min(1.0);
+            }
+        }
         // (On the wall behind: its view from there, if it has one.)
         let on_back = def.back.is_some() && k.loco.clinging() == Some(Vec2::ZERO);
         let def = match (on_back, def.back.clone()) {
@@ -1675,12 +1696,14 @@ fn walk(
             let (stride, lift, lean) = legs.def.gait(speed);
             let groups = legs.def.each.iter().map(|l| l.gait).max().unwrap_or(0) as f32 + 1.0;
             let duty = 0.68 - 0.26 * (speed / 150.0).min(1.0);
+            // (A limp: whole at a walk, gone at a run.)
+            let walks = ((100.0 - speed) / 40.0).clamp(0.0, 1.0);
             let cycle = (stride / duty).max(1.0);
             let dir = if speed > 5.0 { going.signum() } else { legs.facing };
             // (Where along the surface from its hip each foot's wanted.)
             let target = |legs: &Legs, i: usize| {
                 let hip = legs.hip(i, c);
-                (hip, legs.def.each[i].lean * lean * legs.facing + dir * stride * 0.5)
+                (hip, legs.def.each[i].lean * lean * legs.facing + dir * stride * 0.5 + going * legs.def.lead)
             };
             let behind = (0..n).any(|i| {
                 let (hip, ahead) = target(&legs, i);
@@ -1694,7 +1717,9 @@ fn walk(
             legs.phase = (legs.phase + rate * dt).fract();
             let footfall = legs.def.footfall.clone();
             for i in 0..n {
-                let p = (legs.phase + legs.def.each[i].gait as f32 / groups).fract();
+                let leg = &legs.def.each[i];
+                let p = (legs.phase + leg.gait as f32 / groups + leg.turn * walks).fract();
+                let lift = lift * (1.0 + (leg.lifts - 1.0) * walks);
                 let (hip, x) = target(&legs, i);
                 let foot = &mut legs.feet[i];
                 if p < duty {

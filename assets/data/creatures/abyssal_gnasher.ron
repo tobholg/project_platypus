@@ -34,5 +34,5 @@
         fly_accel: 360,
     ),
     brain: (kind: "hunter", params: (aggro: 380, close: Range(near: 70, far: 150))),
-    custom: (name: "gnasher", params: (lunges: 2, lure: 110, lure_range: (50, 220), bite: 1.4, glow: (255, 90, 120))),
+    custom: (name: "gnasher", params: (lunges: 2, lure: 110, lure_range: (50, 220), bite: 1.4, glow: (255, 90, 120), feint: 0.5, latch: true, sticks: true, spits: true, swallows: true)),
 )

@@ -90,7 +90,7 @@
         // ---- cloth (Light): mages ----
         (id: "cloth_hood", name: "Cloth hood", color: (96, 82, 150),
             gear: (slot: Head, weight: Light, stats: { Armor: 2, Mana: 15 },
-            look: (palette: { 'o': (96, 82, 150), 'O': (70, 58, 112), 'i': (126, 112, 182) }, over: [(parts: ["head", "blink"], at: (-1, -2), rows: [
+            look: (palette: { 'o': (96, 82, 150), 'O': (70, 58, 112), 'i': (126, 112, 182) }, over: [(parts: ["head", "blink", "head_roar"], at: (-1, -2), rows: [
                 ".....ooooooo.....",
                 "..ooiiiiiioooo...",
                 ".ooiioooooooooo..",
@@ -106,6 +106,52 @@
                 ".OOOoo...........",
                 "..OOOo...........",
                 "....OO...........",
+            ]),
+                // (The player's head, its hair under it.)
+                (parts: ["hero_head*"], at: (0, 0), rows: [
+                "..ooooooo...",
+                ".oiiiooooo..",
+                ".oooooooooo.",
+                "Oooooooooooo",
+                "Oooooooooooo",
+                "Oooooooooooo",
+                "Oooooooooooo",
+                "OooooOOOOOOO",
+                "OooO........",
+                "OoO.........",
+                "OoO.........",
+                "Oo..........",
+                ".O..........",
+                ".O..........",
+                "............",
+            ])]))),
+        // (What the dead were buried in: the skeletons'. Torn, its edge in
+        // rags on the shoulders, the face in its shadow.)
+        (id: "burial_cowl", name: "Burial cowl", color: (92, 84, 72),
+            gear: (slot: Head, weight: Light, stats: { Armor: 2, Mana: 15 },
+            look: (palette: { 'o': (92, 84, 72), 'O': (58, 52, 46), 'i': (120, 110, 92), 'k': (24, 20, 22) }, over: [(parts: ["head", "blink", "head_roar"], at: (-5, -3), rows: [
+                ".......ooo............",
+                ".....ooiiooo..........",
+                "....oiiioooooo........",
+                "...oiiooooooooOo......",
+                "...oioooooooooooO.....",
+                "..oioooooOOOOOOOOO....",
+                "..oioooOkkkkkkkkkO....",
+                "..oioooOkk.kkkkkk.....",
+                "..OiooOkk.............",
+                "..OoooOk..............",
+                "..OoooOk..............",
+                "..OoooOk..............",
+                "..OooooO..............",
+                ".OoioooO..............",
+                ".OoiooooO.............",
+                "OoooioooooO...........",
+                "OooOoioooooO..........",
+                "OoO.OoooOoooO.........",
+                "Oo..OooO.OooO.........",
+                ".O..OoO...Oo..........",
+                "....Oo.....O..........",
+                ".....O................",
             ]),
                 // (The player's head, its hair under it.)
                 (parts: ["hero_head*"], at: (0, 0), rows: [
@@ -148,7 +194,7 @@
         (id: "leather_cap", name: "Leather cap", color: (132, 92, 58),
             gear: (slot: Head, weight: Medium, stats: { Armor: 4 },
             look: (palette: { 'a': (26, 20, 12), 'b': (46, 29, 13), 'e': (80, 47, 19), 'h': (114, 67, 28), 'k': (156, 95, 35), 'n': (199, 125, 51), 'p': (232, 156, 74) },
-            over: [(parts: ["head", "blink"], at: (-1, 3), clip: true, rows: [
+            over: [(parts: ["head", "blink", "head_roar"], at: (-1, 3), clip: true, rows: [
                 "eekkkkkkkkkkkkkkkkee",
                 "bbeeeeeeeeeeeeeeeebb",
             ]),
@@ -561,7 +607,7 @@
         (id: "mining_helmet", name: "Mining helmet", color: (214, 176, 60), light: Headlamp,
             about: "A hard hat with a lamp: a narrow beam where you look.",
             gear: (slot: Head, weight: Medium, stats: { Armor: 4 },
-            look: (palette: { 'y': (214, 176, 60), 'Y': (164, 128, 40), 'h': (244, 214, 110), 'g': (90, 92, 100), 'L': (255, 246, 200) }, over: [(parts: ["head", "blink"], at: (-1, -2), rows: [
+            look: (palette: { 'y': (214, 176, 60), 'Y': (164, 128, 40), 'h': (244, 214, 110), 'g': (90, 92, 100), 'L': (255, 246, 200) }, over: [(parts: ["head", "blink", "head_roar"], at: (-1, -2), rows: [
                 "......yyyyyy......",
                 "....yyhhhyyyyyggL.",
                 "..yyhyyyyyyyyggL..",
@@ -608,7 +654,7 @@
             // iron temple horns, angular ridged crown, flat dark-steel faceplate
             // framing BOTH burning eyes in a deep recessed T-visor above the grin!
             look: (palette: { 'w': (176, 184, 198), 'm': (120, 126, 140), 'M': (82, 88, 100), 'n': (50, 54, 64), 'd': (14, 16, 22), 'y': (98, 104, 122), 'g': (136, 144, 162) },
-            over: [(parts: ["head", "blink"], at: (-1, -4), rows: [
+            over: [(parts: ["head", "blink", "head_roar"], at: (-1, -4), rows: [
                 ".w..........w....",
                 "..m...nw...m.....",
                 "..Mm.nMwm.mM.....",
@@ -752,7 +798,7 @@
             gear: (slot: Head, weight: Medium, stats: { Armor: 4 },
             // Conical riveted dark-age spangenhelm with sharp pointed peak & steep nasal guard.
             look: (palette: { 'w': (236, 178, 126), 'm': (196, 128, 66), 'M': (152, 92, 42), 'n': (108, 60, 26), 'd': (38, 20, 10) },
-            over: [(parts: ["head", "blink"], at: (-1, -3), rows: [
+            over: [(parts: ["head", "blink", "head_roar"], at: (-1, -3), rows: [
                 ".......n.........",
                 "......nwm........",
                 ".....nMwwm.......",
@@ -783,7 +829,7 @@
         (id: "diving_helmet", name: "Diving helmet", color: (196, 150, 60), light: DiveLamp,
             about: "A brass dome with a glass porthole, a little air of its own and a broad lamp over the glass: four minutes under water on a breath, a wide bright beam where you look.",
             gear: (slot: Head, weight: Heavy, stats: { Armor: 3, Breath: 1233 },
-            look: (palette: { 'b': (112, 78, 28), 'B': (196, 150, 60), 'h': (240, 208, 124), 'g': (84, 60, 24), 'G': (96, 156, 176), 'w': (220, 246, 255), 'r': (236, 196, 108), 'c': (82, 70, 56) }, over: [(parts: ["head", "blink"], at: (-1, -2), rows: [
+            look: (palette: { 'b': (112, 78, 28), 'B': (196, 150, 60), 'h': (240, 208, 124), 'g': (84, 60, 24), 'G': (96, 156, 176), 'w': (220, 246, 255), 'r': (236, 196, 108), 'c': (82, 70, 56) }, over: [(parts: ["head", "blink", "head_roar"], at: (-1, -2), rows: [
                 "......bbbbbb......",
                 "...bbBBBBBBBbb....",
                 "..bBhBBBBBBBBBb...",
@@ -818,7 +864,7 @@
         (id: "void_helm", name: "Void helm", color: (230, 234, 242),
             about: "A glass dome on a starmetal collar, a silver band over it, sealed with a rune: air for ever, in the void, the thin air and under water.",
             gear: (slot: Head, weight: Heavy, stats: { Armor: 5, Sealed: 1 },
-            look: (palette: { 'b': (176, 200, 226), 'B': (140, 190, 230), 'h': (255, 255, 255), 's': (214, 220, 234), 'c': (40, 44, 62), 'r': (214, 220, 234) }, over: [(parts: ["head", "blink"], at: (-1, -2), rows: [
+            look: (palette: { 'b': (176, 200, 226), 'B': (140, 190, 230), 'h': (255, 255, 255), 's': (214, 220, 234), 'c': (40, 44, 62), 'r': (214, 220, 234) }, over: [(parts: ["head", "blink", "head_roar"], at: (-1, -2), rows: [
                 "......bbbbbb......",
                 "...bbsssssssbb....",
                 "..bBhB.....BBBb...",
@@ -982,7 +1028,7 @@
             gear: (slot: Head, weight: Heavy, stats: { Armor: 10, Poise: 6 },
             // Sleek pointed gothic armet / knightly war-helm with angled crest & T-visor.
             look: (palette: { 'w': (252, 253, 255), 'm': (214, 220, 232), 'M': (164, 172, 190), 'n': (118, 126, 146), 'd': (40, 44, 58), 'y': (246, 248, 252), 'g': (80, 140, 255) },
-            over: [(parts: ["head", "blink"], at: (-1, -3), rows: [
+            over: [(parts: ["head", "blink", "head_roar"], at: (-1, -3), rows: [
                 "......nw.........",
                 ".....nMwm........",
                 "....nMMmwwm......",
@@ -1123,7 +1169,7 @@
             gear: (slot: Head, weight: Heavy, stats: { Armor: 12, Poise: 7 },
             // Crowned dark-fantasy great-helm with sharp royal tines & brooding T-visor.
             look: (palette: { 'w': (255, 242, 176), 'm': (236, 200, 96), 'M': (190, 146, 52), 'n': (138, 98, 30), 'd': (48, 30, 10), 'y': (255, 236, 150), 'g': (236, 56, 84) },
-            over: [(parts: ["head", "blink"], at: (-1, -3), rows: [
+            over: [(parts: ["head", "blink", "head_roar"], at: (-1, -3), rows: [
                 "...w..w..w..w....",
                 "...m..w..w..m....",
                 "...mmwmwwmwmm....",
@@ -1266,7 +1312,7 @@
             look: (palette: { 'w': (215, 252, 253), 'm': (110, 200, 212), 'M': (58, 140, 158), 'n': (36, 98, 116), 'y': (150, 236, 242), 'g': (235, 255, 255), 'G': (110, 236, 255) },
             // (A circlet: a thin band round the brow, a gem at the front,
             // the hair left showing, as in the user's figure 4.)
-            over: [(parts: ["head", "blink"], at: (1, 4), rows: [
+            over: [(parts: ["head", "blink", "head_roar"], at: (1, 4), rows: [
                 "...........g..",
                 "nMmmyyyyyyyGy.",
                 "...........n..",

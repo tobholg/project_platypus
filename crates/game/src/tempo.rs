@@ -77,6 +77,14 @@ impl Tempo {
         Tempo { presets: file.presets, active, base, watch: Watched::new(path) }
     }
 
+    /// The default tempo, whatever was last picked.
+    #[cfg(test)]
+    pub fn load_for_tests() -> Self {
+        let mut t = Self::load();
+        t.active = t.presets.iter().position(|p| p.name == "Experimental").unwrap_or(0);
+        t
+    }
+
     pub fn name(&self) -> &str {
         self.presets.get(self.active).map_or("", |p| &p.name)
     }

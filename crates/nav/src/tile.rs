@@ -52,6 +52,9 @@ pub struct Tile {
     wet: [u16; TILE as usize],
     hold: [u16; TILE as usize],
     wall: [u16; TILE as usize],
+    /// Where a body there touches what hurts (`crate::harm`'s bits, a node
+    /// each), if there's any of it here.
+    harm: Option<Box<[u8; (TILE * TILE) as usize]>>,
 }
 
 impl Tile {
@@ -75,9 +78,15 @@ impl Tile {
         let mut under = vec![false; cols * rows];
         let cap = h.clamp(1, 255) as u8;
         let mut column = vec![Occupancy::Empty; rows];
+        let mut hurts: Vec<u8> = Vec::new();
+        let mut harms = vec![0u8; rows];
         for c in 0..cols {
             let x = cx0 + c as i32;
             world.column(x, ry0, &mut column);
+            if world.harms(x, ry0, &mut harms) {
+                hurts.resize(cols * rows, 0);
+                hurts[c * rows..(c + 1) * rows].copy_from_slice(&harms);
+            }
             let mut above = cap;
             for r in (0..rows).rev() {
                 let o = column[r];
@@ -97,7 +106,7 @@ impl Tile {
                 open[(y * TILE_CELLS + x) as usize] = up[at(x0 + x, y0 + y)];
             }
         }
-        let mut t = Tile { open, floor: [-1; (TILE * TILE) as usize], fits: [0; TILE as usize], wet: [0; TILE as usize], hold: [0; TILE as usize], wall: [0; TILE as usize] };
+        let mut t = Tile { open, floor: [-1; (TILE * TILE) as usize], fits: [0; TILE as usize], wet: [0; TILE as usize], hold: [0; TILE as usize], wall: [0; TILE as usize], harm: (!hurts.is_empty()).then(|| Box::new([0; (TILE * TILE) as usize])) };
         for ny in 0..TILE {
             for nx in 0..TILE {
                 let xc = x0 + nx * NODE + NODE / 2;
@@ -108,6 +117,12 @@ impl Tile {
                         t.floor[(ny * TILE + nx) as usize] = oy as i8;
                         break;
                     }
+                }
+                // (As it's hurt: its box and the ring of cells round it, on
+                // its feet if there's a floor.)
+                if let Some(harm) = &mut t.harm {
+                    let feet = yb + t.floor[(ny * TILE + nx) as usize].max(0) as i32;
+                    harm[(ny * TILE + nx) as usize] = (xc - half - 1..=xc + half).flat_map(|x| (feet - 1..=feet + h).map(move |y| (x, y))).fold(0, |a, (x, y)| a | hurts[at(x, y)]);
                 }
                 if !fits(xc, yb) {
                     continue;
@@ -138,6 +153,9 @@ impl Tile {
         rows[l.y as usize] & (1 << l.x) != 0
     }
 }
+
+/// Seconds a node costs one that's in what it would never go into.
+const DREADFUL: f32 = 5.0;
 
 /// A tile's nodes' moves, for one profile, with what each costs besides
 /// its own time (digging) (none: not worked out yet).
@@ -325,6 +343,18 @@ impl<W: NavWorld> View<'_, W> {
         self.with(n, |t, l| Tile::bit(&t.hold, l))
     }
 
+    /// What a body at a node touches that hurts it (`crate::harm`).
+    #[inline]
+    pub fn harm(&mut self, n: NodePos) -> u8 {
+        self.with(n, |t, l| t.harm.as_ref().map_or(0, |h| h[(l.y * TILE + l.x) as usize]))
+    }
+
+    /// How a body that moves as `p` minds being at a node (`Dread`).
+    #[inline]
+    pub fn dread(&mut self, p: &Profile, n: NodePos) -> f32 {
+        crate::dreaded(&p.dread, self.harm(n))
+    }
+
     /// Whether a body that moves as `p` holds on at a node: a climber
     /// anywhere it can (`hold`), a wall climber only by a wall or the
     /// ground (`wall`).
@@ -440,6 +470,17 @@ impl<W: NavWorld> View<'_, W> {
         let mut e: Vec<(u16, f32)> = p.moves.iter().enumerate().filter(|(_, m)| may(m)).filter_map(|(k, m)| cost(self, p, n, m).map(|c| (k as u16, c))).collect();
         if stands || holds {
             crate::moves::jumps(self, p, n, &mut e);
+        }
+        // (Into what hurts it: dearer, by how it minds; into what it won't
+        // go in, not at all, unless it's in it already: then out, by the
+        // shortest way.)
+        if p.dread != [0.0; 3] {
+            let inside = self.dread(p, n).is_infinite();
+            e.retain_mut(|(k, c)| {
+                let d = self.dread(p, n + p.moves[*k as usize].d);
+                *c += if d.is_infinite() { DREADFUL } else { d };
+                d.is_finite() || inside
+            });
         }
         let e: Box<[(u16, f32)]> = e.into();
         let out = f(&e);

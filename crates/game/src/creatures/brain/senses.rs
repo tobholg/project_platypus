@@ -243,6 +243,20 @@ pub struct Exposure {
     pub crouched: bool,
 }
 
+/// Too far from its home for it to bother with: off its leash, unless it's
+/// right by it (it was stood on, and struck, and paid no heed), and that
+/// not for ever.
+fn beyond(home: Vec2, leash: f32, pos: Vec2, at: Vec2) -> bool {
+    let d = at.distance(pos);
+    at.distance(home) > leash && d > LEASH_TOUCH && (d > LEASH_NEAR || pos.distance(home) > leash + LEASH_PAST)
+}
+
+/// Off its leash it still goes for what's this near, till it's this far
+/// past it itself; and for what's all but touching it, wherever (cells).
+const LEASH_NEAR: f32 = 120.0;
+const LEASH_PAST: f32 = 100.0;
+const LEASH_TOUCH: f32 = 50.0;
+
 /// Each hunter senses what's about it and grows more or less wary.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn perceive(
@@ -331,7 +345,7 @@ pub fn perceive(
         // (Its quarry: the player and the villagers; what its faction hunts.)
         let quarry_of = |q: Entity, ours: bool, their: Option<crate::creatures::factions::Faction>| q != e && (ours || faction.zip(their).is_some_and(|(f, t)| f.hunts(&t)));
         for (&(q, at, share, _, _, ours, their), &light) in hunted.iter().zip(&light) {
-            if !quarry_of(q, ours, their) || home.is_some_and(|hm| at.distance(hm) > h.leash) {
+            if !quarry_of(q, ours, their) || home.is_some_and(|hm| beyond(hm, h.leash, pos, at)) {
                 continue;
             }
             let d = at.distance(pos);
@@ -539,5 +553,23 @@ fn mark_color(w: Wary) -> Color {
     match w {
         Wary::Hunting => Color::srgb(1.0, 0.25, 0.2),
         _ => Color::srgb(1.0, 0.9, 0.35),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A lair's keeper off its leash still minds who's by it: standing on
+    /// one 241 cells from its nest, it never stirred.
+    #[test]
+    fn off_its_leash_it_minds_who_is_by_it() {
+        let home = Vec2::ZERO;
+        let far = |pos: f32, at: f32| beyond(home, 240.0, Vec2::X * pos, Vec2::X * at);
+        assert!(!far(200.0, 230.0), "within it");
+        assert!(far(100.0, 250.0), "past it, well off");
+        assert!(!far(200.0, 300.0), "past it, near");
+        assert!(far(345.0, 420.0), "not chased for ever");
+        assert!(!far(500.0, 520.0), "all but touching it, anywhere");
     }
 }

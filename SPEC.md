@@ -290,6 +290,14 @@ checksums.
     other, made every shaft an easy climb), each out from its wall to
     halfway across or to 27 (`ROOM_PAST`) from the far wall, whichever's
     shorter: a cave spider (24 wide) climbs past;
+  - great hollows (`hollows.rs`): in the underground, one to about every
+    1 500 cells across (132 in a large world), a planned chamber opened out
+    to 350–600 × 250–450 once its tunnels are laid (they come in wherever
+    its walls are now; nothing else of the world moves), with rock ledges
+    out from either side and its back wall whole, so a crawler can take to
+    it. Only dry, with 260 of rock over it, over the caverns, none within
+    1 100 of another. `HOLLOWS`, `WIDE`, `TALL`, `APART` set them. A chunk
+    of one takes 1.5 ms, of the ordinary caves there 1.3;
   - crevices: a fifth of the extra links (never the tree) are cracks 4.5–10.5
     wide, too thin to pass: throw a glow stick in; and from about a third
     of the chambers (dry ones) a dead-end fissure 3–8 wide, 80–220 long;
@@ -505,6 +513,12 @@ DESIGN.md §3.2 step 6, stage 5 of the world arc (`worldgen/src/minerals.rs`).
   (creature, how many) and a `min_size`. `TerrainGen::with_lairs` takes
   them; which chambers they take (never a pool's) is decided from the seed
   with the plan, so every peer agrees.
+- Great hollows (above, with the caves) take only lairs marked `great`, and nothing else
+  does: a third are spiders' (900 or more under the ground, a chest; the
+  upper caves' only nests), about a third bats', the rest empty. Their
+  keepers are spread across them, on the ledges and the floor, each
+  reported by the chunk it's in. `PLATYPUS_NEST="spider hollow"` takes the
+  `nest` scenario to one.
 - A lair's chamber is lined as its chunks generate: the lining on air cells
   within three of rock, in clumps (`density`), and threads of it hanging from
   the roof. Its keepers are reported (as `Spawn::Keeper`) by the chunk of
@@ -1684,15 +1698,33 @@ DESIGN §13 item 4, PLAN L1 `world-events`.
   `skirmish: Some((back, wait, together))` (it waits `back` off you on
   its side, starting no move; when its turn comes, a pack's `together` at
   a time, it comes in, makes its move and goes back out, waiting `wait` s
-  ±40 % before its next; in for 2.5 s at most).
+  ±40 % before its next; in for 2.5 s at most). Its `stay`: the chance it
+  stays in after a blow; `guard`: who's this near while it's out (after
+  0.5 s) it goes for at once; `rush`: it comes in at so many times its run
+  speed where it's straight there. Only a blow from close ends its going
+  in, not a shot, and going in it throws nothing (while it can get there).
   A pack (`Pack { id, rank }`): what spawned together as a `life.ron`
   `group`; with no one about the rest follow the leader (its lowest rank
   living) within 60; one starting to hunt calls the rest within 600.
+  A lair's keeper off its `leash` still goes for who's within 120 of it,
+  till it's 100 past it, and for who's within 50 anywhere (it let itself
+  be stood on). Enemies don't hold each other off (`separate_creatures`)
+  while either climbs, nor a thing that stays put (an egg sac) anyone: a
+  nest's spider hung 43 cells short of its own egg sac for good.
+  Measured: the `spar` scenario (a spider, 10 s a go), before and after:
+  from 100 off to its blow 1.13 s, 0.97 of it standing: 0.31 s, none;
+  blows landed on open floor 4.0: 6–7; by a keeper past its leash 0: 8. At
+  a real nest (seed 1, 28 s, four places) 0–4 blows: 8–17.
   Given: raptor (flank, skirmish 52 / 1.4 s / one at a time, flee 0.25), cave centipede (ambush), cave spider
-  (no longer kept off by light: it made them too easy; skirmish 80 / 2 s:
-  it hangs back spitting and darts in to bite or stamp, its moves made
-  while it waits; `skirmish` works for crawlers too, not off a wall or
-  ceiling; its spit every 2.5 s), spiderling (flee
+  (no longer kept off by light: it made them too easy; skirmish 70 / 1 s,
+  stay 0.7, guard 60, rush 1.6 (197 cells/s; you run 143): in at a rush
+  and straight into `spider_charge`, a bite made on the run (`Run` in a
+  move's phase: it goes on at you through its wind-up; `closing`: only
+  coming in that fast), then bites and stamps with 0.4 s between; out now
+  and then to spit; the phase spider the same, gentler (80 / 1.3 s, stay
+  0.5, rush 1.35 (182 cells/s)): from 100 off to its blow 1.39 s: 0.32,
+  blows landed on open floor in 10 s 4.7: 6.3; `skirmish` works for crawlers too, not off a wall or
+  ceiling; its spit every 2 s, from 60 off or more), spiderling (flee
   0.3), vampire bat
   (shun_light 90), scorpion (flee 0.25), orc (flee 0.2, call 250), orc
   archer (flee 0.35, call 250); the undead and the big ones never flee.
@@ -1928,14 +1960,17 @@ DESIGN §13 item 6.
   (up what it steps), drop (no further than is safe), jump, climb (round a
   corner by its open side), fly, swim (everyone; non-swimmers slowly),
   dig. **Jumps are the real physics**, run once per profile in an empty
-  room: standing and at a run, the key held three ways (to its
-  `jump_hold`, half, a tap); each way's whole arc kept (`Arc`), and on it
+  room: standing and at a run, the key held several ways (to its
+  `jump_hold`, half, a tap; without one, up to all the way up: its full
+  height); each way's whole arc kept (`Arc`), and on it
   where it can come down (quickest and highest to each) and, for a
   climber, what it can catch hold of. From a node each arc is played over
   the cells once a way, a tick at a time: stopped across by a wall it goes
   on up; the first floor it comes down onto is where it lands (not onto
   an edge: the ground goes on a node past it); a climber catches what it
-  passes. A jump costs 0.2 s more than its time (0.5 at a run): walking
+  passes. A running jump needs ground behind it to run on (3 nodes); one
+  that holds walls only (a rat) can't climb out round what's over its
+  head. A jump costs 0.2 s more than its time (0.5 at a run): walking
   where it can. Each node's moves are worked out once and kept (by
   profile), forgotten with the tiles round them; moves a node rules out
   (no jumps from inside the ground or from the air) aren't tried.
@@ -1949,15 +1984,68 @@ DESIGN §13 item 6.
   jump's take-off (the node's middle; a standing jump stops first) jump,
   the key held as the arc was; climbers press into their wall, steer by
   the next few steps and go over a lip; flyers make for the nearest step.
+  Everything's aimed at the floor in a node, to the cell, not the node's
+  bottom (a climber stopped up to three cells short of a lip, for good).
+  A jump begun is seen through to its landing, whatever's straight ahead
+  by then; caught short of it, it plans again.
   Planned again when what it's after moves 3+ nodes, the way's off its
-  route, it's made no headway for 75 ticks (not while digging), or every
-  60 ticks if the way doesn't get there; a way that doesn't get there is
+  route, it's come no nearer its next step for 45 ticks (not while
+  digging, frozen or in a swing), or every 60 ticks if the way doesn't
+  get there. **A step that failed it costs more** the next time (1.5 s,
+  doubling to 24, for 15 s): it tries another way, not the same one for
+  ever. Out of `BUDGET`, the next search looks twice as far (up to 8
+  times). It digs only when burrowing, or when there's no way without; a way that doesn't get there is
   cut before a drop it couldn't come back up from. A tick spends no more
   than 2 ms planning (everyone's); a search cut short goes on next tick,
   the old way followed meanwhile. `PLATYPUS_NONAV=1`: no planning (as
   before, to compare); `PLATYPUS_WAYLOG=1`: each way and jump logged; the
   arena's overlays (Y) draw every way (walking white, jumps gold, drops
   blue, climbing green, flying and swimming cyan).
+- **Leaps**: a climber's jump flies past a cave's back wall, and takes hold
+  of it only when it steers up or down (`Locomotion::leaping`); it used to
+  take hold the tick after, so in a cave no spider's jump or pounce left
+  the ground by more than a few cells.
+- **What hurts** (`Profile::dread`, `NavWorld::harm`; from the creature's
+  nature, `CreatureDef::dread`): a node where the body would touch lava or
+  molten metal it won't go into (in it already, out by the shortest way);
+  fire, rock hot enough to burn and acid cost it seconds a node, as much as
+  its kind minds them (acid nothing to a spider). A way that can't get
+  there ends short of it. What's `heedless` (zombies, rats, slimes) minds
+  none of it. Going straight at you (`way::straight`) is only for ground
+  it can walk: no lip higher than its step, no pit, nothing it minds.
+- **Looking ahead** (`brain/ahead.rs`): off its way (circling, backing
+  off, chasing you across open floor), a hunter plays what it's about to
+  press through its own physics over the cells as they are: may it press
+  this six ticks more and still stop safely; a jump, to its landing. If
+  not, it tries standing, then every other way it could go, and does the
+  best, nearest what it meant; a jump out of trouble is seen through. So it
+  stops at a brink instead of backing into lava or off a cliff. On open
+  ground a glance at the next 26 cells does (1.5 µs); a play's 40–70 µs,
+  trouble 0.1 ms; every 4th tick, and whenever it turns.
+- **Dodging** (`tactics`' `dodge`, a chance each shot; `react`, 0.18 s): an
+  arrow or a spell it's seen coming is played with the rest, and it gets
+  out of its way if it can. From close up nothing can. Skeletons 0.3, orcs
+  0.25 (arrows at a skeleton running in from 480 off: 84 of 84 hit before,
+  70 of 84 now); not the big spider (its legs are hit all the same).
+- No move of its own (a spit, a bite) starts in the middle of a jump it's
+  steering: it held still, and a spider fell in the lava it was over.
+- **Measured**: the `wits` scenario (strips of lava, acid and spikes, a
+  moat, an island, arrows, a runner). Hurt crossing a strip of lava 24
+  wide, before and after: spiderling 700, 0–3; spider 67, 0–1; orc 24–108,
+  0–3; skeleton 19–29, 0–4; as quick, or quicker.
+- **Out of reach**: a walker that's jumped up at you twice from the same
+  place and got nowhere backs off about 48 cells, watching you, and tries
+  again in 3–5 s. The spacing kept between fighters never pushes one off
+  the edge it's on, or back down as it jumps up at you.
+- **Measured**: `cargo test --release -p platypus way_course -- --ignored
+  --nocapture` follows a few hundred routes through generated caves a
+  kind, in seconds (`way_bench.rs`; `WAY_KIND`, `WAY_SEED`,
+  `WAY_REGIONS`, `WAY_MAP=1`: the ground and the last ticks where each
+  one stuck). Of the routes the planner finds, followed to the end
+  (2026-12-22; before that day's fixes): spider 98 % (44), spiderling 99
+  (28), rat 77 (52), skeleton 97 (86), orc 99 (79), zombie 98 (81). A few
+  are run as a test. The `caverun` scenario does it with the whole
+  hunter, in the game.
 - **Digging** (a creature file's `dig`: `claws: (hardness, rate)`, `acid:
   (hardness, rate, every, material)`): `Digging::secs` is one cell's time
   (claws for what's no harder than they take, `hardness/20/rate` s; acid
@@ -2077,6 +2165,35 @@ DESIGN §13 item 6.
   carry): the light on you and your noise, as hunters sense them
   (`senses::Exposure`). Nothing about creatures (that waits for the
   bestiary). The `cursor` scenario shows each look a second.
+- **Stalking** (`stalk` in a creature file, `creatures/stalk.rs`: the
+  skeleton, the armoured one). Hunting what it can walk straight to, it
+  comes on at 0.45 of its run, its blade dragged behind it (`drag`: sparks
+  off stone); within 125 cells (a fifth more or less), after 2 to 4.5 s, or
+  struck, it stops and rattles, its jaw dropped (0.45 s: the tell; a blow
+  or a shove ends it), then runs at you at 1.3 of its run till it's struck,
+  1.8 s at most. You 165 cells off for a second, it stalks again. Where it
+  has a way to find it goes at its plain run (its jumps are planned at
+  that). Getting round lava, acid, spikes and a moat (`wits`), it's there
+  as often as before, up to 0.4 s later.
+  All four skeletons limp (`legs`: `turn`, `lifts`, `vary`: a far leg that
+  drags and comes down early, no two alike, gone at a run), their bodies in
+  step with their feet (clips `stalk`, `run`, eight frames each), reach
+  ahead running (`lead`), click as each foot comes down (`bone_step`), and
+  their eyes glow in the dark. Some wear a `burial_cowl` (not the mages'
+  `cloth_hood`).
+- **Gnashers** (`custom/gnasher.rs`; each trick a setting in the creature
+  file, so the angler lurker and the cave eel, the same code, have none):
+  `feint`: the lunge's tell lasts up to 0.5 s longer, no two alike; its
+  teeth chatter till 0.25 s before it goes, then not a sound. `latch`: a
+  lunge that lands (a dash slips it) hangs on and chews, a heart a second,
+  2.4 s at most; struck, dashed out of or scraped off on a wall, it reels
+  1.4 s, low. `sticks`: into rock (hardness 50 and up; not earth, wood or
+  ice) its teeth stick 1.8 s. `spits`: it goes down for a mouthful of the
+  ground under it (radius 5; nothing built hard, living or a thing), grinds
+  it 0.85 s and lobs it where you're going: rock and earth are pelting
+  rubble (rock flies faster), sand and snow a shower that hurts nothing;
+  it lands as ground again. `swallows`: a bomb in its open mouth goes down
+  it and off in there 0.9 s on, muffled (0.4 of its reach outside).
 - **Lanky skeletons on legs** (`legs.rig`): a creature's `legs` with
   `rig: true` only add legs to a body its own art draws, animated (a
   humanoid's arms, what it holds, its swings and aims): no turned body of
@@ -2170,8 +2287,10 @@ DESIGN §13 item 6.
   first, the skull last (0.6 s), its eyes catching light last. A heap isn't
   a kill and isn't anyone's quarry. Skeletons also have 70 health (were
   55), fall from 180 cells unhurt (were 105, then 0.3 a cell), and their
-  bones neither burn nor take extra from fire (fire 0.75; the undead's
-  weakness to fire is dead flesh's). The `rise` scenario: killed (a heap,
+  bones don't burn, and fire, cold and lightning do little to them (fire
+  0.35, frost 0.6, storm 0.7; the undead's weakness to fire is dead
+  flesh's; an armoured one's iron carries lightning: storm 1). Blunt blows
+  and light are what undo them. The `rise` scenario: killed (a heap,
   up at 7.5 s), killed again, its sword taken from the heap, the heap
   chipped by a sword (up again without a sword), killed a third time, a
   hammer on the heap (dead, a body); with `PLATYPUS_RISE_MELEE=1` the
@@ -2340,9 +2459,35 @@ DESIGN §13 item 6.
 - **Every hit is one `Hit` message**; `apply_hits` does what hits do:
   damage, knockback (away, and up a little) and stun, sparks, hit-stop
   (virtual time at 3 % for ~55 ms, longer for heavier hits), a shake.
-  Striking downward in the air (aimed more than 30° below level), a hit
-  bounces the swinger up by `pogo` (a share of its own jump's height) and
-  gives back its air jumps and air dash.
+- **The down-strike** (in the air, S held or aimed more than 20° below
+  level; a weapon's `down` move): a swipe from ahead of you round under your
+  feet, live 0.15 s, quickest at its start so it's under you however fast
+  you fall. While it sweeps it drives you down faster (`drop`: 2 000
+  cells/s² more, the longsword 1.2 times that, to 720 cells/s at most) and
+  what speed you have sideways lasts, key held or not (`Locomotion::coast`);
+  struck out of a dash, it ends the dash and carries on down from it. What
+  it meets bounces you off the way you came in (`bounce_off`): the way in
+  mirrored, 0.6 of its slant kept and 30° at most, never slower sideways
+  than you came (to twice your run speed), its speed that of a jump `pogo`
+  of yours high; off something's side, tipped up to 12° away from it,
+  unless you were going the other way. That lasts 0.55 s unless you steer
+  back. It gives back your air jumps and air dash.
+  The longsword's was a plunge (point down at 780 cells/s, live for 70 cells
+  of fall, slamming where it landed). The `swipe` scenario, before and
+  after: struck from a grid of 119 places over a dummy, the longsword
+  bounced from 30: 100, the shortsword 77: 76; running over it, the
+  longsword missed: bounces, 101 cells along (key held); the key let go as
+  it struck, the shortsword's bounce went 2 cells along: 65; out of a dash,
+  4: 165.
+- **Dash attacks** don't run on past what they're aimed at. A leaping
+  smash (longsword, club: `dash` with a `slam`) leaves the ground as it
+  begins, its speed across set so it comes down 6 cells short of the
+  nearest foe ahead (never faster than the dash was going), and keeps that
+  speed till it lands. A thrust (the fang's: `from` and `to` the same) is
+  up to its foe as the blade comes out. The `strikes` scenario
+  (`PLATYPUS_STRIKE=dash`), from 40, 55, 70, 90, 110, 135 and 160 cells
+  off: the longsword hit from one of the seven, now from all but 160, the
+  club from all.
 - **Stamina** (a creature file's `stamina`; the player 100, a green bar
   under mana) comes back at 45/s half a second after it was last spent.
   **The dash is the dodge:** it costs 18 (none left: no dash) and makes
@@ -2393,6 +2538,16 @@ DESIGN §13 item 6.
   within `pickup` cells of the player a stuck one comes back as an item.
   Through fire or lava one catches (burning `burn` s: a flame and a light
   at it; water puts it out and slows it) and sets alight where it strikes.
+- **Arrows in bodies** (`archery/lodged.rs`): one goes in 7 to 12 cells by
+  its speed (less into shell, bone, metal), its shaft ending in the wound;
+  what's under 7 thick it goes through, its point out the far side. It
+  hangs in what it struck (a humanoid's layer, at that pixel, so an arm's
+  swing takes it along; a leg or segment, turning with it; the body), a
+  few cells and degrees off the others in it, turns about its wound
+  (quivering, jolted with the body, its tail sagging), and the wound drips
+  six times. A dash snaps those in you off short. Out of a body, off a
+  shield or plate or batted away, one falls end over end and lies along
+  the ground.
 - **The orc archer** (`archer` brain: `near`, `far`, `draw`, `every`,
   `wobble`): backs off within `near`, closes beyond `far`, stands to draw,
   and looses at where you'll be (leading you and allowing for the drop),
@@ -2403,8 +2558,7 @@ DESIGN §13 item 6.
 - The shortsword (12 damage: slash, backslash, thrust) and the longsword
   (24: cleave, sweep, drive; slower, heavier on stamina). In the `melee`
   scenario: the shortsword lands 4 hits (53) in 0.7 s; the longsword
-  empties the stamina bar in 1.5 s; striking down from above bounces
-  (389 cells/s); a blast mid-dodge costs 0 hp against ~12 standing.
+  empties the stamina bar in 1.5 s; striking down from above bounces; a blast mid-dodge costs 0 hp against ~12 standing.
 
 ### 6.3 Underground enemies (`creatures/brain/hunter.rs`, `assets/data/creatures/`)
 
@@ -2567,6 +2721,31 @@ parts, so another is a new file, not new code:
   strider (strider.ron, art by `tools/strider_art.py`): a hull on two
   plated legs bending back at the knee, its hull 40 over its feet with no
   bob, high quick steps, each foot clanking down.
+- **Spiders' legs** (`legs`' `scuttle`, `creatures/body/legs/scuttle.rs`;
+  the cave spider and the phase spider, from the side and, on the wall
+  behind, from above). Each leg has its own `turn` in the cycle (a ripple
+  from the back forward, near and far half a cycle apart), not a gait
+  group's. A foot that's down stays where it is; lifted, it picks one spot,
+  where its hip will be by then and half a stride on (over a crack, not in
+  it; an arc over what's between), and keeps to it unless the body goes
+  another way or the spot's gone. The stride grows with speed (`stride`,
+  `run`: 24 to 46 cells). Standing, only a foot left out of place steps, and
+  now and then one shifts. Turning round, the feet stay and trade legs (the
+  hind ones are its front ones now), the body narrowing through the turn;
+  going onto the wall behind or off it, each foot steps from where the other
+  view had it. The body hangs on springs from its feet (it dips landing,
+  sits back setting off, breathes), a move's pose followed with 0.055 s of
+  weight: a leap's snap used to move it 48 cells in a frame. Knees are
+  solved with depth (`out`: how far toward you a foot stands): solved flat,
+  a knee jumped across the body each time a foot passed under its hip.
+  Measured as drawn (`PLATYPUS_GAITLOG=file` in any scenario, read by
+  `tools/gait.py`; `PLATYPUS_CLOCK=60` for even frames), before and after,
+  over slopes, stairs, real caves and a fight: steps a second each leg
+  5.1, 4.5, 5.4, 5.1: 1.9, 3.2, 1.8, 2.5; feet that are down slide 60, 58,
+  60, 43 cells/s: 4, 9, 5, 6; knees jumping over 10 cells in a frame 14, 12,
+  25, 12 a second: 0.4, 2, 2, 0.6; the body's middling jolt 0.45, 0.74,
+  0.16, 0.97: 0.29, 0.42, 0.26, 0.73 (thousands of cells/s/s; its worst are
+  much as they were, its leaps). Other creatures' legs are as they were.
 - **Chains** (`creatures/body/chains.rs`, a creature file's `legs`'
   `chains`; BE `limbs` stage 2): tails, necks, a sting. A run of `links`
   `length` long from an `anchor` on the body; at rest each link turns

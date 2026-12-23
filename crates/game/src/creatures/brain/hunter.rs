@@ -47,7 +47,8 @@ impl Plugin for HunterPlugin {
         app.register_brain::<Hunter>("hunter")
             .add_message::<super::senses::SoundAlert>()
             .init_resource::<super::senses::Exposure>()
-            .add_systems(FixedUpdate, (super::senses::perceive, crate::creatures::moves::start, hunt, crate::creatures::moves::run).chain().in_set(super::BrainSet));
+            .init_resource::<super::ahead::Threats>()
+            .add_systems(FixedUpdate, (super::senses::perceive, super::ahead::look_out, crate::creatures::moves::start, hunt, crate::creatures::moves::run).chain().in_set(super::BrainSet));
     }
 }
 
@@ -196,7 +197,14 @@ pub struct HunterMind {
     /// quarry), kept for the ticks it doesn't think.
     crowd: Option<u64>,
     charge_since: u64,
+    /// Coming in with nothing in its way, so many times as fast as it runs
+    /// (0: it isn't); and whether straight at it, not by a way.
+    rush: f32,
+    direct: bool,
+    /// Its gait's share of its run (`stalk.rs`; 0: none, its run).
+    pub gait: f32,
     wait_until: u64,
+    out_since: u64,
     was_busy: bool,
     /// Headway: the nearest it's come to what it hunts (cells), when, and
     /// where it was then; burrowing (its way dug through if that's the
@@ -212,9 +220,47 @@ pub struct HunterMind {
     /// Burrowing and still getting nowhere: digging straight at what it
     /// hunts till then, its way set aside (a smart cursor's dig).
     straight_until: u64,
+    /// Jumping up at what it can't get to: where from last, how often from
+    /// there, and no more of it till.
+    reach_at: Vec2,
+    reach_tries: u8,
+    reach_rest: u64,
+    reaching: bool,
     /// A crawler on the ground wanting up with nothing to climb: since
     /// when (a tick; 0: it isn't).
     up_since: u64,
+    /// Looked ahead (`ahead.rs`) and thought better of it: what it presses
+    /// instead, since when, till when.
+    instead: Option<(super::ahead::Press, u64, u64)>,
+    /// Which way it was going when it last looked.
+    looked: (f32, f32),
+}
+
+impl HunterMind {
+    /// Skirmishing, on its way in to strike, and it can get there.
+    pub fn going_in(&self) -> bool {
+        self.rush > 0.0
+    }
+
+    /// And straight at it, over ground it can walk.
+    pub fn straight_in(&self) -> bool {
+        self.rush > 0.0 && self.direct
+    }
+
+    /// How many times its run speed it goes.
+    pub fn pace(&self) -> f32 {
+        (if self.rush > 0.0 { self.rush } else { 1.0 }) * if self.gait > 0.0 { self.gait } else { 1.0 }
+    }
+
+    /// No way to find: straight at what it's after.
+    pub fn straight(&self) -> bool {
+        self.direct
+    }
+
+    /// In the air on a jump it made to get out of trouble (`ahead.rs`).
+    pub fn escaping(&self) -> bool {
+        self.instead.is_some_and(|(p, ..)| p.jump > 0)
+    }
 }
 
 /// What hunters go after (a villager hiding at home is let be).
@@ -265,6 +311,7 @@ fn hunt(
     ids: Query<&crate::creatures::Stable>,
     (mut ways, creatures, tempo, mut load): (ResMut<super::way::Ways>, Res<crate::creatures::def::Creatures>, Res<crate::tempo::Tempo>, ResMut<crate::load::Load>),
     packs: Query<(&super::tactics::Pack, &Kinematics)>,
+    (threats, teams): (Res<super::ahead::Threats>, Query<&Team>),
     mut sounds: MessageWriter<crate::sound::PlaySound>,
     // Skirmishers coming in, per pack (or per kind and quarry: `shared`):
     // last tick's count, this tick's.
@@ -388,8 +435,10 @@ fn hunt(
         // The way to it, where it can't be gone at straight (`way.rs`):
         // what to press, if a way's known.
         let feet = pos - Vec2::Y * k.body.half.y;
-        let route = |ways: &mut super::way::Ways, way: &mut super::way::Way, goal: Vec2| ways.steer(&sim.world, &creatures, &tempo, kind, k, way, goal, tick);
-        let walkable = |t: Vec2, th: Vec2| super::way::straight(&sim.world, feet, t - Vec2::Y * th.y, k.body.half, k.body.step_height as f32);
+        let route = |ways: &mut super::way::Ways, way: &mut super::way::Way, goal: Vec2| ways.steer(&sim.world, &creatures, &tempo, kind, k, way, goal, burrowing, tick);
+        let def = creatures.get(&kind.kind);
+        let dread = def.map_or([0.0; 3], |d| d.dread());
+        let walkable = |t: Vec2, th: Vec2| super::way::straight(&sim.world, feet, t - Vec2::Y * th.y, k.body.half, k.body.step_height as f32, &dread);
         let mut steer: Option<super::way::Steer> = None;
         let contacts = k.loco.contacts;
         let grounded = k.loco.grounded();
@@ -398,6 +447,7 @@ fn hunt(
         c.0.aim = target.map_or(Vec2::ZERO, |t| t.0);
         let mut jump = false;
         let mut move_y = 0.0;
+        let mut rushing = 0.0;
         // (A flanker on its way round: no move started till it's there.)
         let mut en_route = false;
         // (Skirmishing: waiting `back` off, coming in when its turn
@@ -407,8 +457,15 @@ fn hunt(
             _ if target.is_none() => None,
             Some(sk) if !blind => {
                 let busy = moves.is_some_and(|mv| mv.busy());
-                if m.charging && (m.was_busy && !busy || tick > m.charge_since + ticks(CHARGE_MOST)) {
+                // (Its blow made, or it couldn't get there. A shot on the way
+                // isn't a blow: a spider that spat as it came in turned
+                // straight round again.)
+                let struck = m.was_busy && !busy && moves.is_some_and(|mv| mv.was_close);
+                if m.charging && struck && unit(&sim, id, 0x57A9) < sk.stay {
+                    m.charge_since = tick;
+                } else if m.charging && (struck || !busy && tick > m.charge_since + ticks(CHARGE_MOST)) {
                     m.charging = false;
+                    m.out_since = tick;
                     m.wait_until = tick + ticks(sk.wait * (0.6 + 0.8 * unit(&sim, id, 0x5C1)));
                 }
                 m.was_busy = busy;
@@ -420,7 +477,8 @@ fn hunt(
                     pack.map(|p| p.id)
                 };
                 let room = crowd.is_none_or(|c| charging_then.get(&c).copied().unwrap_or(0).max(charging_now.get(&c).copied().unwrap_or(0)) < sk.together);
-                if !m.charging && tick >= m.wait_until && room {
+                let crowded = target.is_some_and(|t| t.0.distance(pos) < sk.guard) && tick >= m.out_since + ticks(OUT_LEAST);
+                if !m.charging && (tick >= m.wait_until || crowded) && room {
                     m.charging = true;
                     m.charge_since = tick;
                 }
@@ -456,7 +514,10 @@ fn hunt(
                 };
                 // (Far across, or out of reach above or below, and not a
                 // straight walk: the way there.)
-                if (d.x.abs() > ideal_keep || d.y.abs() > *jump_to_reach) && (!walkable(t, th) || burrowing) {
+                // (And a jump of its way's, begun, is seen through: up level with
+                // you and near, it let go of it, and fell back down off every
+                // ledge it jumped at.)
+                if way.in_flight() || (d.x.abs() > ideal_keep || d.y.abs() > *jump_to_reach) && (!walkable(t, th) || burrowing) {
                     steer = route(&mut ways, &mut way, t - Vec2::Y * th.y);
                 }
                 // (Up at you when you're above and near; following a way,
@@ -479,7 +540,10 @@ fn hunt(
                             .is_some_and(|cell| cell.material == did)
                     })
                 });
-                let reaching = !door_ahead && steer.is_none() && d.y > *jump_to_reach && d.x.abs() < keep + JUMP_ACROSS;
+                // (Jumped up at you and got nowhere (`REACH_TRIES`): it backs
+                // off a while, eyes on you, and tries again later.)
+                let resting = tick < m.reach_rest && steer.is_none() && d.y > *jump_to_reach;
+                let reaching = !door_ahead && !resting && steer.is_none() && d.y > *jump_to_reach && d.x.abs() < keep + JUMP_ACROSS;
                 let open = |x: f32| {
                     let head = pos.y + k.body.half.y;
                     let up = (t.y - th.y + k.body.half.y * 2.0 - head).max(2.0) as i32;
@@ -490,6 +554,9 @@ fn hunt(
                     out = (1..=OUT_FROM_UNDER / 2).map(|i| i as f32 * 2.0).find_map(|dx| [d.x.signum(), -d.x.signum()].into_iter().find(|&side| side != 0.0 && open(pos.x + side * (dx + k.body.half.x))));
                 }
                 jump = reaching && grounded && out.is_none();
+                // (Up at you: toward you till it's down again, over the lip
+                // of what you stand on, a blow under way or not.)
+                m.reaching = if grounded { jump } else { m.reaching && steer.is_none() };
                 // Never jump frantically against a closed door via pathfinder steer either!
                 if door_ahead && let Some(s) = &mut steer {
                     s.jump = false;
@@ -533,12 +600,19 @@ fn hunt(
                 let backed_to_wall = (d.x > 0.0 && contacts.wall_left) || (d.x < 0.0 && contacts.wall_right);
                 let crowd_dist = (ideal_keep - 3.0).max(min_stance);
                 match (steer, far, hold) {
+                    (Some(s), ..) if way.in_flight() => s.move_x,
+                    _ if m.reaching && !grounded => if d.x.abs() < 3.0 { 0.0 } else { d.x.signum() },
                     // (Swinging, it comes on in to `ideal_keep`, then stands
                     // its ground so its blade/claws land at proper reach.)
                     _ if swinging => if d.x.abs() > ideal_keep && d.y.abs() < *jump_to_reach { d.x.signum() * SWING_CLOSING } else { 0.0 },
                     // Merely suspicious/searching near a closed door: hold poised
                     // inside the room rather than pressing into the door wood.
                     _ if door_ahead && blind => 0.0,
+                    _ if resting => {
+                        let side = if pos.x >= t.x { 1.0 } else { -1.0 };
+                        let gx = t.x + side * REACH_BACK - pos.x;
+                        if gx.abs() < 6.0 || gx * side > 0.0 && backed_to_wall { 0.0 } else { gx.signum() * 0.6 }
+                    }
                     (Some(s), ..) => s.move_x,
                     (None, Some(f), _) => {
                         let gx = t.x + f * hold.unwrap_or(ideal_keep + FLANK_PAST) - pos.x;
@@ -562,7 +636,8 @@ fn hunt(
                     // proper fighting stance (unless backed against a wall).
                     (None, None, None) if !backed_to_wall && d.x.abs() < crowd_dist && d.y.abs() < *jump_to_reach => {
                         let away = if d.x.abs() > 0.25 { -d.x.signum() } else { -k.loco.facing };
-                        away * 0.78
+                        // (Not back off the ledge it's on.)
+                        if !grounded || crate::creatures::footing(&sim.world, &k.body, pos.x + away * 4.0, k.body.step_height + 4) { away * 0.78 } else { 0.0 }
                     }
                     (None, None, None) if d.x.abs() <= ideal_keep => 0.0,
                     (None, None, None) => d.x.signum(),
@@ -572,7 +647,7 @@ fn hunt(
             (Close::Range { near, far }, Some((t, tv, th))) => {
                 let d = t - pos;
                 // (Too far, and not straight there: the way round.)
-                if d.x.abs() > *far && (!walkable(t, th) || burrowing) {
+                if way.in_flight() || d.x.abs() > *far && (!walkable(t, th) || burrowing) {
                     steer = route(&mut ways, &mut way, t - Vec2::Y * th.y);
                 }
                 let bow = match (&h.attack, &weapons) {
@@ -777,12 +852,23 @@ fn hunt(
                 // down one side and up the other; straight at it, it paced
                 // the near edge for ever.
                 let across = d.length() > keep.max(12.0) + 4.0 && !walkable(t, th);
-                if !crate::creatures::moves::clear(&sim, pos, t) || burrowing || across {
+                let clear = crate::creatures::moves::clear(&sim, pos, t);
+                if way.in_flight() || !clear || burrowing || across {
                     steer = route(&mut ways, &mut way, t - Vec2::Y * th.y);
                     if let Some(s) = steer {
                         move_y = s.move_y;
                     }
                 }
+                // (Coming in: at a rush where it's straight there; a way's
+                // jumps are timed for its run.)
+                let rush = match &h.tactics.skirmish {
+                    Some(sk) if m.charging && (steer.is_none() && !across && clear || steer.is_some() && way.whole) => if steer.is_none() { sk.rush } else { 1.0 },
+                    _ => 0.0,
+                };
+                if rush > 1.0 && m.rush <= 1.0 && d.length() > RUSH_HEARD && !moves.is_some_and(|mv| mv.busy()) {
+                    sounds.write(crate::sound::PlaySound::at("spider_hiss", pos).pitch(1.15));
+                }
+                rushing = rush;
                 let ideal_keep = if touch_only {
                     keep.max((k.body.half.x + th.x - 1.5).max(3.0))
                 } else {
@@ -796,8 +882,10 @@ fn hunt(
                 // rats pounce cleanly from just outside body contact!).
                 let min_pounce = if touch_only { k.body.half.x + th.x + 1.0 } else { ideal_keep * 0.85 };
                 let near = d.length() < *pounce_range && d.x.abs() >= min_pounce;
-                if tick >= m.next && (over_you || (near && (grounded || clinging.is_some()))) {
+                if tick >= m.next && !way.in_flight() && (over_you || (near && clear && (grounded || clinging.is_some()))) {
                     jump = true;
+                    steer = None;
+                    way.leave();
                     m.next = tick + ticks(pounce_every * (0.7 + 0.6 * unit(&sim, id, 1)));
                 }
                 let backed_to_wall = (d.x > 0.0 && contacts.wall_left) || (d.x < 0.0 && contacts.wall_right);
@@ -828,7 +916,7 @@ fn hunt(
                         m.still_until = tick + ticks(rest * (0.7 + 0.6 * unit(&sim, id, 7)));
                         m.dart_until = m.still_until + ticks(go * (0.7 + 0.6 * unit(&sim, id, 8)));
                     }
-                    if tick < m.still_until {
+                    if tick < m.still_until && !way.in_flight() {
                         mx = 0.0;
                         move_y = 0.0;
                     }
@@ -836,6 +924,8 @@ fn hunt(
                 // (Digging, its way's next step: none of the climbing below;
                 // the face it digs into isn't a wall to go up.)
                 let digging = way.dig.is_some();
+                // (Nor one on its way: the way says how each step's climbed.)
+                let led = steer.is_some() && !digging;
                 // (Unless what it holds is a lip, clear above a step over its
                 // feet: off the ground (its acid's pitted the floor) it
                 // can't step, and a dig takes nothing under its feet, so it
@@ -848,7 +938,8 @@ fn hunt(
                 // (Holding a wall it's going into, with nowhere up or down to
                 // go: it climbs it, over (its own acid's crater, a step too
                 // high), not pressing on it for ever.)
-                if (!digging || lip)
+                if !led
+                    && (!digging || lip)
                     && move_y == 0.0
                     && let Some(wall) = clinging
                     && wall.x != 0.0
@@ -861,7 +952,8 @@ fn hunt(
                 // corner first, so it touches the ceiling and takes hold. The
                 // way finder's grid may have it a little under the ceiling,
                 // a little down: up all the same.)
-                if !digging
+                if !led
+                    && !digging
                     && move_y <= 0.0
                     && let Some(wall) = clinging
                     && wall.x != 0.0
@@ -876,7 +968,7 @@ fn hunt(
                 // (On the ceiling, its way on up (round the ceiling's edge,
                 // onto the face over it): along to the edge first, the side
                 // that's open over it.)
-                if !digging && clinging == Some(Vec2::Y) && move_y > 0.0 && mx == 0.0 {
+                if !led && !digging && clinging == Some(Vec2::Y) && move_y > 0.0 && mx == 0.0 {
                     let top = pos.y + k.body.half.y;
                     let open = |x: f32| !(2..=8).any(|d| sim.world.is_solid(platypus_sim::CellPos::from_world(x, top + d as f32)));
                     let (left, right) = (open(pos.x - k.body.half.x - 2.0), open(pos.x + k.body.half.x + 2.0));
@@ -890,7 +982,7 @@ fn hunt(
                 // climb (a ledge over a hole's mouth, its lip out of reach):
                 // a moment pressing at nothing, then a leap, up and toward
                 // what it's after. It stood there pressing up for ever.)
-                let pressing = grounded && clinging.is_none() && move_y > 0.0 && mx == 0.0 && k.body.vel.length() < 10.0 && !digging;
+                let pressing = grounded && clinging.is_none() && move_y > 0.0 && mx == 0.0 && k.body.vel.length() < 10.0 && !digging && !led;
                 if !pressing {
                     m.up_since = 0;
                 } else if m.up_since == 0 {
@@ -900,6 +992,11 @@ fn hunt(
                     mx = if d.x.abs() > 2.0 { d.x.signum() } else { 0.0 };
                     m.up_since = 0;
                     m.next = tick + ticks(0.6);
+                }
+                // (In the air off nothing's way, a pounce: it flies, and takes
+                // hold of the wall behind only where it comes to rest.)
+                if steer.is_none() && !grounded && clinging.is_none() {
+                    move_y = 0.0;
                 }
                 // (An ambusher on a ceiling stays up there: still till what
                 // it's after comes near under it, then along the ceiling over
@@ -1035,6 +1132,8 @@ fn hunt(
                 }
             }
         };
+        m.rush = if fleeing || shy { 0.0 } else { rushing };
+        m.direct = steer.is_none();
         // Digging straight at it (burrowing and getting nowhere): a round
         // hole its way, at its own height (up or down if it's well above or
         // under), whatever its way says.
@@ -1080,6 +1179,22 @@ fn hunt(
         if steer.is_none() && matches!(h.close, Close::Walk { .. } | Close::Range { .. }) && ((move_x > 0.0 && contacts.wall_right) || (move_x < 0.0 && contacts.wall_left)) {
             jump = grounded;
         }
+        // (Jumping where it stands and coming down where it was, over and
+        // over: a few times, then not for a while.)
+        if jump && grounded && steer.is_none() && !c.0.jump && matches!(h.close, Close::Walk { .. } | Close::Range { .. }) {
+            if tick < m.reach_rest {
+                jump = false;
+            } else {
+                let same = (pos - m.reach_at).abs().cmplt(Vec2::new(REACH_SAME, 5.0)).all();
+                m.reach_tries = if same { m.reach_tries + 1 } else { 1 };
+                m.reach_at = pos;
+                if m.reach_tries > REACH_TRIES {
+                    m.reach_tries = 0;
+                    m.reach_rest = tick + ticks(REACH_REST * (0.7 + 0.6 * unit(&sim, id, 0x2EAC)));
+                    jump = false;
+                }
+            }
+        }
         let hold = steer.is_some_and(|s| s.hold);
         if let Some(s) = steer
             && !matches!(h.close, Close::Hop { .. })
@@ -1096,17 +1211,102 @@ fn hunt(
             }
         }
         c.0.move_y = move_y;
+        c.0.down = steer.is_some_and(|s| s.down);
+        // (Told where to go, and not going (a swing, a freeze, its turn to
+        // wait): that's not being stuck.)
+        if c.0.move_x == 0.0 && steer.is_some_and(|s| s.move_x != 0.0) {
+            way.pause(tick);
+        }
         // Brains hold buttons; release after a press so the next press
         // registers (a way's jump is held as its arc was; a jump up at what
         // it's after is held as long as it's rising toward it: let go at
         // once, a jump was cut to a hop, and a skeleton under a ledge it
         // could jump onto never got up).
-        let reaching = target.is_some_and(|t| t.0.y > pos.y - k.body.half.y) && k.body.vel.y > 0.0 && !grounded;
+        let reaching = target.is_some_and(|t| t.0.y > pos.y - k.body.half.y) && k.body.vel.y > 0.0 && !grounded && !way.in_flight();
         // (A hopper holds its hop as long as it means to: its own height.)
         let reaching = if matches!(h.close, Close::Hop { .. }) { tick < m.hop_until } else { reaching };
         c.0.jump = if (hold || reaching) && c.0.jump { true } else { jump && !c.0.jump };
+        // Looking ahead (`ahead.rs`): what it's about to press played
+        // forward, and, if that ends in lava, or an arrow, something else.
+        // (On its way the planner's kept it out of what hurts: only what's
+        // flying at it. A jump of its way's is seen through.)
+        let Some(def) = def else { continue };
+        let flies = def.movement.fly_speed > 0.0;
+        if k.loco.state == platypus_physics::MoveState::Stunned || moves.is_some_and(|m| m.busy()) || way.in_flight() || flies {
+            m.instead = None;
+            continue;
+        }
+        if let Some((p, since, until)) = m.instead {
+            // (A jump's seen through to its landing.)
+            let flying = p.jump > 0 && !grounded && tick < since + super::ahead::LANDING as u64;
+            if tick < until || flying {
+                let i = p.intent((tick - since) as u32);
+                (c.0.move_x, c.0.move_y, c.0.down, c.0.jump) = (i.move_x, i.move_y, i.down, i.jump);
+                continue;
+            }
+            m.instead = None;
+            m.looked = (f32::NAN, 0.0);
+        }
+        let dodges = h.tactics.dodge > 0.0 && !threats.0.is_empty();
+        let coming: Vec<super::ahead::Flying> = if dodges {
+            let team = teams.get(e).ok().copied();
+            let by_chance = |f: &super::ahead::Flying| (platypus_sim::rng::hash(&[f.born(tick), f.by.to_bits(), id, 0xD0D6]) % 1000) as f32 / 1000.0 < h.tactics.dodge;
+            threats.0.iter().filter(|f| f.pos.distance(pos) < DODGE_FROM && f.seen(e, team, h.tactics.react) && by_chance(f)).copied().take(8).collect()
+        } else {
+            Vec::new()
+        };
+        let led = steer.is_some();
+        let idle = grounded && c.0.move_x == 0.0 && !c.0.jump;
+        if def.heedless || coming.is_empty() && (led || way.dig.is_some()) {
+            continue;
+        }
+        // (Its tick to look; or just off on a jump, or going another way
+        // than it looked.)
+        let leaping = c.0.jump && grounded;
+        let going = (c.0.move_x.signum() * (c.0.move_x != 0.0) as u8 as f32, c.0.move_y.signum() * (c.0.move_y != 0.0) as u8 as f32);
+        let turned = std::mem::replace(&mut m.looked, going) != going;
+        if coming.is_empty() && !leaping && !turned && !(tick.wrapping_add(id)).is_multiple_of(super::ahead::LOOKS as u64) {
+            continue;
+        }
+        let mut base = tempo.apply(&def.movement, false);
+        base.run_speed *= m.pace();
+        let g = sim.world.gravity(pos.y);
+        let stats = if g < 1.0 { crate::zerog::lighter(&base, g) } else { base };
+        let ahead = super::ahead::Ahead { world: &sim.world, k, stats: &stats, dread, safe: def.fall_damage.map(|f| f.safe_height) };
+        if coming.is_empty() && idle && !ahead.in_it() {
+            continue;
+        }
+        let held = match h.close {
+            Close::Hop { .. } => m.hop_until.saturating_sub(tick) as u32,
+            _ => 20,
+        };
+        let wish = super::ahead::Press { move_x: c.0.move_x, move_y: c.0.move_y, down: c.0.down, jump: if c.0.jump { held.max(1) } else { 0 } };
+        if coming.is_empty() && ahead.plain(&wish) && !ahead.in_it() {
+            continue;
+        }
+        if let Some(p) = ahead.instead(&wish, &coming) {
+            if led {
+                way.leave();
+            }
+            if std::env::var("PLATYPUS_AHEADLOG").is_ok() {
+                info!("ahead: {} at {:?} not {wish:?} but {p:?} ({} coming)", kind.kind, pos.round(), coming.len());
+            }
+            m.instead = Some((p, tick, tick + p.jump.max(super::ahead::INSTEAD) as u64));
+            let i = p.intent(0);
+            (c.0.move_x, c.0.move_y, c.0.down, c.0.jump) = (i.move_x, i.move_y, i.down, i.jump);
+        }
     }
 }
+
+/// It looks out for what's flying within this of it (cells).
+const DODGE_FROM: f32 = 400.0;
+
+/// So many jumps from the same place (cells across) that came to nothing,
+/// and it lets it be so long (s, ±30 %), standing off so far (cells).
+const REACH_TRIES: u8 = 2;
+const REACH_SAME: f32 = 14.0;
+const REACH_REST: f32 = 4.0;
+const REACH_BACK: f32 = 48.0;
 
 /// A crawler pressing up at nothing this long (seconds) leaps.
 const UP_LEAP_AFTER: f32 = 0.35;
@@ -1157,6 +1357,10 @@ const OUT_FROM_UNDER: i32 = 60;
 /// A skirmisher coming in goes back out after this long, its move made or
 /// not (s).
 const CHARGE_MOST: f32 = 2.5;
+/// Out again, it goes this long before it minds who's near (s): `guard`.
+const OUT_LEAST: f32 = 0.5;
+/// Coming in at a rush from further off than this, it's heard (cells).
+const RUSH_HEARD: f32 = 55.0;
 
 /// An ambusher on a ceiling comes along it for what's within this across
 /// (cells); further, it waits.

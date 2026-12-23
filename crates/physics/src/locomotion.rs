@@ -160,6 +160,9 @@ const ROCKET_WATER: (f32, f32) = (0.75, 0.72);
 
 /// Rocket boots steer sideways this many times as hard as air control.
 const ROCKET_STEER: f32 = 1.5;
+/// Coasting (`coast`), what it has sideways past where it steers slows by
+/// this share of its air control.
+const COAST_SLOWS: f32 = 0.04;
 /// Extra braking thrust multiplier while rocket boots fire during a fall
 /// (`vel.y < 0`), giving weighty yet responsive fall-arrest and crisp hover
 /// precision without raising top climb speed.
@@ -398,6 +401,11 @@ impl MovementStats {
         m
     }
 
+    /// How long it's off the ground, up at `speed` and down to where it was.
+    pub fn air_time(&self, speed: f32) -> f32 {
+        speed / self.gravity.max(1.0) * (1.0 + 1.0 / self.fall_gravity.max(0.1).sqrt())
+    }
+
     /// Straight up to a full jump's height with no hold (a bounce: the
     /// pogo).
     pub fn bounce_speed(&self) -> f32 {
@@ -452,6 +460,9 @@ pub struct Locomotion {
     /// Leapt off a wall (seconds left): it doesn't take hold again till
     /// it's away from it.
     leap: f32,
+    /// A climber in a jump's arc: it flies past the wall behind, and takes
+    /// hold of it only when it reaches for it (steers up or down).
+    leaping: bool,
     /// Seconds to the next swim stroke, while jump is held in water.
     stroke_left: f32,
     /// Seconds since its last swim stroke.
@@ -490,9 +501,11 @@ pub struct Locomotion {
     /// it, left, right, over it): it can take hold of that as of what it
     /// touches.
     pub reach: [bool; 4],
-    /// A plunge (set for the next `steer`, then spent): it may fall this
-    /// fast, past `max_fall`.
+    /// A down-strike (set for the next `steer`, then spent): it may fall
+    /// this fast, past `max_fall`.
     pub dive: f32,
+    /// `coast`: this long yet.
+    coasting: f32,
     /// Last tick's contacts, so brains and animation can read them.
     pub contacts: Contacts,
     /// Crouched on the ground this tick (animation, and what sees it).
@@ -539,11 +552,13 @@ impl Default for Locomotion {
             backed: false,
             reach: [false; 4],
             dive: 0.0,
+            coasting: 0.0,
             sprinting: false,
             cling: None,
             held: None,
             wrap: None,
             leap: 0.0,
+            leaping: false,
             contacts: Contacts::default(),
             crouching: false,
         }
@@ -613,6 +628,12 @@ impl Locomotion {
         self.hold_left = 0.0;
     }
 
+    /// For this long yet (s) in the air, what it has sideways lasts unless
+    /// it steers against it (a down-strike, the bounce off one).
+    pub fn coast(&mut self, secs: f32) {
+        self.coasting = self.coasting.max(secs);
+    }
+
     /// Air jumps and the air dash back, as if it had landed (a pogo off
     /// something struck below).
     pub fn refresh_air(&mut self, s: &MovementStats) {
@@ -675,10 +696,12 @@ impl Locomotion {
         let on_wall = (s.cling || s.climb_walls) && self.cling.is_some_and(|d| d.y == 0.0);
         let wall_held = self.cling.map_or(0.0, |d| d.x);
         self.leap = (self.leap - dt).max(0.0);
+        self.leaping &= !grounded;
         self.coyote = if grounded || on_wall { s.coyote_time } else { (self.coyote - dt).max(0.0) };
         self.buffer = if jump_pressed { s.jump_buffer } else { (self.buffer - dt).max(0.0) };
         self.dash_cooldown = (self.dash_cooldown - dt).max(0.0);
         self.wall_lock = (self.wall_lock - dt).max(0.0);
+        self.coasting = if grounded { 0.0 } else { (self.coasting - dt).max(0.0) };
         // (Recharging in the air.)
         if self.air_dash_used && s.air_dash_recharge > 0.0 {
             self.air_dash_wait -= dt;
@@ -787,10 +810,13 @@ impl Locomotion {
             let (mx, my) = (intent.move_x.clamp(-1.0, 1.0), intent.move_y.clamp(-1.0, 1.0));
             // (On the ground, touching a ceiling too (a tunnel its own
             // height), it walks on unless it wants up.)
-            let on_ceiling = s.cling && c.ceiling && !(wall != 0.0 && my < 0.0) && (!grounded || my > 0.0);
+            // (With a wall beside it, or behind it, to go down by, it comes
+            // down off the ceiling: pressed up to it, it never could.)
+            let on_ceiling = s.cling && c.ceiling && !((wall != 0.0 || self.backed) && my < 0.0) && (!grounded || my > 0.0);
             // (On the ground, walking into a wall, it only climbs if it wants up.)
-            // (A wall climber steered away from its wall lets go of it.)
-            let on_wall = wall != 0.0 && (!grounded || my > 0.0) && !(!s.cling && mx * wall < 0.0);
+            // (A wall climber steered away from its wall lets go of it; so
+            // does any climber with the wall behind to hold instead.)
+            let on_wall = wall != 0.0 && (!grounded || my > 0.0) && !((!s.cling || self.backed) && mx * wall < 0.0);
             if on_ceiling {
                 body.vel = Vec2::new(mx * s.run_speed, CLING_PRESS);
                 self.cling = Some(Vec2::Y);
@@ -801,7 +827,7 @@ impl Locomotion {
                 self.cling = Some(Vec2::new(wall, 0.0));
                 self.held = Some((Vec2::new(wall, 0.0), body.vel));
                 self.wrap = None;
-            } else if s.cling && self.backed && (!grounded || my > 0.0) {
+            } else if s.cling && self.backed && (!grounded || my > 0.0) && !(self.leaping && my == 0.0) {
                 // On the wall behind: every way it steers (its feet point
                 // into the picture: no side).
                 body.vel = Vec2::new(mx, my).clamp_length_max(1.0) * s.run_speed;
@@ -834,6 +860,7 @@ impl Locomotion {
                 self.wrap = None;
             }
             if self.cling.is_some() {
+                self.leaping = false;
                 self.state = MoveState::Ground;
                 self.air_jumps_left = s.air_jumps;
                 self.rising_from_jump = false;
@@ -898,6 +925,8 @@ impl Locomotion {
             s.air_accel * 0.25
         } else if self.rocketing && rocket_run {
             s.air_accel * ROCKET_STEER
+        } else if self.coasting > 0.0 && target * body.vel.x >= 0.0 && body.vel.x.abs() > target.abs() {
+            s.air_accel * COAST_SLOWS
         } else {
             s.air_accel
         };
@@ -1038,6 +1067,7 @@ impl Locomotion {
                 self.buffer = 0.0;
                 self.coyote = 0.0;
                 self.rising_from_jump = true;
+                self.leaping = s.cling;
                 self.hold_left = s.jump_hold;
                 self.state = MoveState::Air;
             }
@@ -1875,6 +1905,26 @@ mod tests {
     }
 
     #[test]
+    fn coasting_keeps_what_it_has_sideways_until_it_steers_back_or_it_runs_out() {
+        let g = room();
+        let after = |coast: f32, steer: f32, ticks: usize| {
+            let (s, mut l, mut b) = player();
+            settle(&g, &s, &mut l, &mut b);
+            b.vel = Vec2::new(130.0, 400.0);
+            l.contacts.ground = false;
+            l.coast(coast);
+            for _ in 0..ticks {
+                l.steer(&s, &Intent { move_x: steer, ..default_intent() }, &mut b, 1.0 / 60.0);
+            }
+            b.vel.x
+        };
+        assert!(after(0.0, 0.0, 9) < 1.0, "no coasting: stopped at once");
+        assert!(after(0.3, 0.0, 9) > 95.0, "coasting, no key held: still going");
+        assert!(after(0.3, -1.0, 9) < 0.0, "steering back turns it as ever");
+        assert!(after(0.1, 0.0, 18) < 1.0, "run out: it stops");
+    }
+
+    #[test]
     fn knockback_removes_control_temporarily() {
         let g = room();
         let (s, mut l, mut b) = player();
@@ -2090,6 +2140,31 @@ mod tests {
             }
         }
         assert!(onto.is_some_and(|p| (10.0..15.0).contains(&p.y)), "over the top of the wall, onto it: {onto:?}");
+    }
+
+    /// In front of a cave's back wall a climber's jump flies as anyone's
+    /// (it took hold of the wall behind the tick after, and never left the
+    /// ground); reaching up or down, it takes hold.
+    #[test]
+    fn a_climber_leaps_past_the_wall_behind_it_and_catches_it_when_it_reaches() {
+        let g = room();
+        let s = MovementStats { cling: true, ..Default::default() };
+        let fly = |reach: f32| {
+            let mut b = Body::new(Vec2::new(40.0, 10.0), Vec2::new(24.0, 18.0));
+            let mut l = Locomotion::default();
+            settle(&g, &s, &mut l, &mut b);
+            let y = b.pos.y;
+            let mut top: f32 = 0.0;
+            for i in 0..30 {
+                l.backed = true;
+                tick(&g, &s, &mut l, &mut b, Intent { move_x: 1.0, jump: i < 15, move_y: if i > 10 { reach } else { 0.0 }, ..Default::default() });
+                top = top.max(b.pos.y - y);
+            }
+            (top, l.clinging())
+        };
+        let (top, held) = fly(0.0);
+        assert!(top > s.jump_height * 0.7 && held.is_none(), "flew {top}, holding {held:?}");
+        assert_eq!(fly(1.0).1, Some(Vec2::ZERO), "reaching, it takes hold");
     }
 
     /// A wall behind (the background): a climber crawls over it every way,

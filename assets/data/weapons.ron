@@ -20,17 +20,19 @@
 //   stamina: its cost (none left: no swing). lunge: cells/s forward as
 //     it starts (on the ground). damage, knock: multipliers.
 // down: the down-strike, in the air with S held (or aimed well below you):
-//   a move whose angles are from straight down. What it hits bounces you up
-//   (`pogo`: that share of your own jump's height, at the game's tempo) and
-//   gives back your air jumps and dash: a creature, a hostile spell (cut
-//   out of the air), a hazard (lava, fire, acid, web). A slash bounces
-//   once; with `dive` it's a plunge: point down, falling at least `dive`
-//   cells/s, live till it lands, bounces off something, or has fallen 70
-//   cells (then it's over), and a landing slams what's within `slam` cells.
-//   Any other down-strike is quick, however long its move: a windup of
-//   0.04 s at most, live 0.15 s (its whole sweep), back in 0.07 s, reaching
-//   5 cells further down and striking what's within 3 cells of a body's
-//   box; while it's live over what it strikes, and a moment after a bounce,
+//   a swipe under you, its angles from straight down. While it sweeps it
+//   drives you down faster (`drop`, below: this much more a second, up to
+//   this fast; the move's own `drop` times the first), and you keep what
+//   speed you have sideways, key held or not. What it hits bounces you off
+//   (`pogo`: up to that share of your own jump's height, at the game's
+//   tempo) the way you came in: straight down, straight up; at a slant, on
+//   the way you were going, the shallower the further and lower; off
+//   something's side, tipped away from it. It gives back your air jumps and
+//   dash. It bounces once, off a creature, a hostile spell (cut out of the
+//   air), a hazard (lava, fire, acid, web). It's quick, however long its
+//   move: a windup of 0.04 s at most, live 0.15 s (its whole sweep), back
+//   in 0.07 s, reaching 5 cells further and striking what's within 5 cells
+//   of a body's box; while it's live over what it strikes, and a moment after a bounce,
 //   that can't hurt you by touch. A pogo's to be timed. Only a fresh click
 //   strikes down: holding it doesn't.
 //   None: the first move, turned down.
@@ -44,6 +46,7 @@
 (
     combo_gap: 0.35,
     pogo: 1.0,
+    drop: (2000, 720),
     // Sparks where a blade bites flesh, and where it rings off stone; the
     // smear the outer part of the blade leaves as it sweeps (`trail`: motes
     // for every fourth pixel of it, each turn of the sweep).
@@ -62,7 +65,7 @@
                 (name: "backslash", from: -75, to: 100, windup: 0.04, active: 0.09, recovery: 0.1, stamina: 8, lunge: 60),
                 (name: "thrust", harm: pierce, from: 0, to: 0, thrust: 10, windup: 0.07, active: 0.08, recovery: 0.13, stamina: 11, lunge: 195, damage: 1.4, knock: 1.3, crit: 5),
             ],
-            down: (name: "down slash", from: 55, to: -55, thrust: 7, windup: 0.02, active: 0.14, recovery: 0.08, stamina: 8),
+            down: (name: "down slash", from: 60, to: -75, thrust: 7, windup: 0.02, active: 0.14, recovery: 0.08, stamina: 8),
             dash: (name: "rising slash", from: -95, to: 115, windup: 0.04, active: 0.12, recovery: 0.22, stamina: 14, lunge: 110, hop: 230, damage: 1.35, knock: 1.2, launch: 0.9),
         ),
         (
@@ -73,7 +76,7 @@
                 (name: "sweep", from: -95, to: 115, windup: 0.09, active: 0.15, recovery: 0.2, stamina: 16, lunge: 45),
                 (name: "drive", harm: pierce, from: 5, to: -5, thrust: 13, windup: 0.15, active: 0.1, recovery: 0.24, stamina: 22, lunge: 255, damage: 1.6, knock: 1.5),
             ],
-            down: (name: "plunge", harm: pierce, from: 0, to: 0, thrust: 6, windup: 0.08, active: 4, recovery: 0.22, stamina: 14, dive: 780, slam: 25, damage: 1.2),
+            down: (name: "down cleave", from: 60, to: -75, thrust: 4, windup: 0.03, active: 0.15, recovery: 0.07, stamina: 14, damage: 1.2, drop: 1.2),
             dash: (name: "leaping smash", from: 130, to: -70, windup: 0.1, active: 0.2, recovery: 0.3, stamina: 24, lunge: 90, hop: 260, damage: 1.5, knock: 1.4, slam: 19),
         ),
         // Enemies' weapons: slower, with windups to read.
@@ -104,7 +107,7 @@
                 (name: "slash", from: 80, to: -60, windup: 0.03, active: 0.07, recovery: 0.06, stamina: 5, lunge: 60),
                 (name: "stab", from: -5, to: 5, thrust: 10, windup: 0.04, active: 0.06, recovery: 0.1, stamina: 7, lunge: 165, damage: 1.5),
             ],
-            down: (name: "down slash", from: 50, to: -50, thrust: 7, windup: 0.02, active: 0.11, recovery: 0.06, stamina: 5),
+            down: (name: "down slash", from: 60, to: -70, thrust: 7, windup: 0.02, active: 0.11, recovery: 0.06, stamina: 5),
             dash: (name: "dash thrust", from: 0, to: 0, thrust: 14, windup: 0.03, active: 0.12, recovery: 0.2, stamina: 12, lunge: 340, damage: 1.6, knock: 1.4),
         ),
         // Bare bony fists: quick, weak jabs (a skeleton without its sword).
@@ -156,8 +159,10 @@
     // to the second by how far it was drawn. (It shows only while drawn.)
     // The metals' blades: each a shortsword's or a longsword's moves (and
     // crit), its own picture and damage. (`longsword` itself, as written,
-    // is the armoured skeleton's; the player's iron one is a tier.)
+    // is only what the others are like; the player's iron one is a tier.
+    // The armoured skeleton's is the old one, as heavy as it ever was.)
     tiers: [
+        (id: "rusted_longsword", like: "longsword", art: "rusted_longsword", damage: 24),
         (id: "copper_shortsword", like: "shortsword", art: "copper_shortsword", damage: 15),
         (id: "iron_shortsword", like: "shortsword", art: "shortsword", damage: 19),
         (id: "silver_shortsword", like: "shortsword", art: "silver_shortsword", damage: 23),

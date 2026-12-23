@@ -13,9 +13,10 @@
     // Its kind (kinds.ron): how it takes each kind of hurt.
     strike: ArmoredBone,
     kind: "undead",
-    // (Bones don't burn; iron armour already cuts physical blows, so slash/pierce
-    // resist stays moderate while blunt hits dramatically harder.)
-    profile: {fire: 0.75, slash: 0.72, pierce: 0.72, blunt: 1.6},
+    // (Bones, as the skeleton's, but its iron carries lightning. Iron armour
+    // already cuts physical blows, so slash/pierce resist stays moderate
+    // while blunt hits dramatically harder.)
+    profile: {fire: 0.35, frost: 0.6, slash: 0.72, pierce: 0.72, blunt: 1.6},
     cant: [burn],
     rises: Some((after: 8.5, waking: 4.0, health: 0.5, breaks: [blunt], anchor: true, remains: Rubble, glow: (90, 255, 190))),
     // (Its head off, it fights on blind: it hears.)
@@ -33,6 +34,8 @@
         step_height: 5,
         dash_speed: 0,
     ),
+    // (Its eyes, alight in the dark.)
+    eyes: (160, 255, 220),
     art: "skeleton",
     // Lanky: its upper body is its art (animated: its arms, its sword); its
     // legs are two long bone legs (legs.rs, `rig`) from its pelvis's lower
@@ -40,16 +43,23 @@
     // small bony foot forward; they step on whatever's under them, one
     // then the other, and can be cut off one at a time.
     // (Its hips placed from an 11 x 29 box's middle.)
-    legs: (view: Side, rig: true, reach: 17, upper: 0.5, step: 0.12, lift: 3.2, stride: 10,
+    // (A bad far leg: it drags behind, hardly lifted, and comes down early,
+    // a limp no two have alike; running, all that's gone.)
+    legs: (view: Side, rig: true, in_step: true, vary: 0.5, lead: 0.022, reach: 19, upper: 0.5, step: 0.16, lift: 3.2, stride: 9, run: (15, 5, 0.4),
+           footfall: Some((sound: Some("bone_step"), volume: 0.5)),
            color: (196, 188, 170), joint: (226, 220, 202), outline: (22, 18, 20), width: [2.3, 2.1, 1.9], toes: 3.6,
            body: "skeleton",
            each: [
                (hip: (1.5, 0.5), lean: 2.5, gait: 0, knee: Forward),
-               (hip: (-2.5, 0.5), lean: -3, gait: 1, knee: Forward, far: true),
+               (hip: (-2.5, 0.5), lean: -5.5, gait: 1, turn: 0.12, lifts: 0.25, knee: Forward, far: true),
            ]),
-    weapon: "longsword",
+    weapon: "rusted_longsword",
     // (Its sword taken from its heap, it gets up and punches.)
     unarmed: "bony_fists",
+    // It comes on slowly, limping, its blade dragged behind it; near (or
+    // out of patience, or struck), it stops and rattles, its jaw dropped:
+    // then it runs at you (stalk.rs).
+    stalk: Some((pace: 0.4, rush: 1.15, from: 105, patience: (2.5, 5.0), rattle: 0.55, sound: "bone_threat", run: 1.8, lose: 165, drag: (-154, 40))),
     stamina: 60,
     poise: 30,
     brain: (

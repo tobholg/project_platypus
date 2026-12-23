@@ -1,0 +1,35 @@
+// An old longsword, out of a grave: the longsword's drawing, dull and brown
+// with rust, its edges notched, its point broken off short, its crossguard
+// bent and its wrap in rags (the armoured skeleton's).
+(
+    size: (40, 9),
+    feet: (20, 9),
+    outline: (26, 22, 24),
+    palette: {
+        'L': (142, 126, 112),   // iron, the lit edge, dull
+        'M': (112, 94, 82),     // iron, pitted
+        'D': (78, 60, 52),      // iron, the shaded edge
+        'f': (92, 74, 64),      // fuller
+        'r': (134, 78, 44),     // rust
+        'R': (98, 54, 34),      // rust, deep
+        'y': (92, 76, 56),      // crossguard, gone dark
+        'w': (62, 52, 46),      // wrap, rotten
+        'W': (42, 34, 32),      // wrap, shaded
+        'b': (84, 70, 54),      // pommel
+    },
+    frames: {
+        "sword": [
+            "........y...............................",
+            ".........y..............................",
+            ".b.......yLLrLLLLL.LLLLLrLLLLL.LL.......",
+            "bbwW.wWwwyMMrRMMMMMrMMMMRrMMMMMMMM......",
+            "bbWwwWwwWyMfffRfffffrRfffffffMrRMMMr....",
+            "bbwWwwW.wyMMMMMMMrRMMMMMMMMrMMMMM.......",
+            ".b.......yDDDD.DDDrDDDDDD.DDDrDD........",
+            ".........yy.............................",
+            ".........y..............................",
+        ],
+    },
+    clips: { "held": (frames: ["sword"], fps: 1) },
+    anchors: { "grip": { "sword": (4, 4) } },
+)

@@ -301,6 +301,12 @@ impl Spell {
         self.pos
     }
 
+    /// Who cast it, how long it's flown, how fast it falls (cells/s²), if
+    /// it hurts what it hits and isn't held still.
+    pub fn coming(&self) -> Option<(Entity, f32, f32)> {
+        (!self.held && !self.cast.payloads.is_empty()).then_some((self.caster, self.age, self.fall * GRAVITY))
+    }
+
     /// Where it was last tick.
     pub fn was(&self) -> Vec2 {
         self.prev

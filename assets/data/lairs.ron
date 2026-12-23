@@ -11,6 +11,8 @@
 //   start: one of the start valley's shallow caverns' (only those): Any
 //     side, the Dark wood's or the Light forest's; each cavern takes one
 //     of its side's in turn, so they differ
+//   great: one of the underground's great hollows' (only those: the big
+//     chasms among the small upper caves, hollows.rs)
 //   chest: a chest on its floor
 //   litter: what lies heaped on its floor (a roost's guano), litter_density
 //     how much of it (0..1)
@@ -52,4 +54,12 @@
      lining: "cobweb", density: 0.04, keepers: [("centipede", 2)]),
     (name: "bone pit", depth: (600, 150000), bands: ["caverns", "deep"], zones: [], chance: 0.06,
      lining: "cobweb", density: 0.2, keepers: [("skeleton", 3), ("vampire_bat", 2)]),
+    // The upper caves' only spiders: in a third of their great hollows, well
+    // under the ground, webs down the walls and ledges, a chest for whoever
+    // gets past them.
+    (name: "spider hollow", depth: (900, 150000), great: true, chance: 0.34, chest: true,
+     lining: "cobweb", density: 0.45, keepers: [("spider", 1), ("egg_sac", 3), ("spiderling", 3), ("cocoon", 4)]),
+    // Most of the rest: bats, a lot of them.
+    (name: "bat hollow", depth: (250, 150000), great: true, chance: 0.4,
+     lining: "cobweb", density: 0.0, litter: "guano", litter_density: 0.5, keepers: [("cave_bat", 8)]),
 ]

@@ -196,7 +196,9 @@ pub struct CreatureDef {
     #[serde(default = "one_f")]
     pub catches: f32,
     /// Mindless: it walks into a painted wall of fire (`brush::wary`) where
-    /// others stop at its edge (a zombie, a rat, a slime).
+    /// others stop at its edge (a zombie, a rat, a slime); and into lava,
+    /// flames and acid, and off a cliff, where others look where they're
+    /// going (`dread`, `brain/ahead.rs`).
     #[serde(default)]
     pub heedless: bool,
     /// Each one its own pace: its run speed this much (a share) faster or
@@ -264,6 +266,10 @@ pub struct CreatureDef {
     /// zombie's spurt: suddenly fast, for a couple of seconds).
     #[serde(default)]
     pub spurt: Option<SpurtDef>,
+    /// It stalks what it hunts, rattles, then runs at it (`stalk.rs`: a
+    /// skeleton).
+    #[serde(default)]
+    pub stalk: Option<super::stalk::StalkDef>,
     /// It bounces when it lands: back up at this share of how hard it came
     /// down (a blue slime).
     #[serde(default)]
@@ -309,6 +315,21 @@ pub struct CreatureDef {
 }
 
 impl CreatureDef {
+    /// How it minds lava, fire and acid, as its nature takes them (seconds
+    /// a node of each is worth going round; lava it won't go into at all).
+    pub fn dread(&self) -> platypus_nav::Dread {
+        use crate::creatures::nature::Harm;
+        if self.heedless {
+            return [0.0; 3];
+        }
+        let minds = |kind| match self.nature.of(kind) {
+            m if m < 0.15 => 0.0,
+            m => m,
+        };
+        let (fire, acid) = (minds(Harm::Fire), minds(Harm::Acid));
+        [if fire > 0.0 { f32::INFINITY } else { 0.0 }, fire, acid * 1.5]
+    }
+
     /// How it hurts by touch: its file's, or (a foe) by its build.
     pub fn touch_now(&self) -> Option<crate::combat::Touch> {
         self.touch.or_else(|| (self.team == Team::Enemy && !self.touchless).then(|| crate::combat::Touch::of(self.health, self.heft)))
@@ -828,7 +849,7 @@ mod tests {
                 assert!(moves.has(m), "{id}: no move `{m}` in moves.ron");
             }
         }
-        assert_eq!(defs["spider"].moves, ["spider_stamp", "spider_bite", "spider_web", "spider_spit"]);
+        assert_eq!(defs["spider"].moves, ["spider_charge", "spider_stamp", "spider_bite", "spider_web", "spider_spit"]);
         // Their natures as designed.
         let of = |id: &str, h: Harm| defs[id].nature.of(h);
         assert!(of("skeleton", Harm::Blunt) > 1.0 && of("skeleton", Harm::Pierce) < 1.0);
@@ -836,6 +857,18 @@ mod tests {
         assert!(of("star_wisp", Harm::Fire) < 0.0 && of("star_wisp", Harm::Frost) > 1.0);
         assert!(defs["troll"].regen.as_ref().is_some_and(|r| r.stopped_by.contains(&Harm::Fire)));
         assert_eq!(of("dummy", Harm::Slash), 1.0, "practice dummies take hits as anyone (readouts stay honest)");
+        // What stalks has the clips for it.
+        for (id, def) in defs.iter().filter(|(_, d)| d.stalk.is_some()) {
+            for clip in ["stalk", super::super::stalk::RATTLE] {
+                assert!(def.animations.contains_key(clip), "{id}: no `{clip}` clip");
+            }
+        }
+        // The dead carry what they were buried with: no bright steel.
+        for (id, def) in defs.iter().filter(|(id, _)| id.contains("skeleton")) {
+            if let Some(w) = def.weapon.as_deref().filter(|w| w.contains("sword")) {
+                assert!(w.starts_with("rust"), "{id}: a shiny `{w}`");
+            }
+        }
         // Eyes glow by their colour: its art must have that colour, exactly
         // (the zombie's redrawn eye was a shade off, and never glowed).
         for (id, def) in &defs {
