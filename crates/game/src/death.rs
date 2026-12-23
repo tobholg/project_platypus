@@ -402,7 +402,7 @@ fn wake(
     // (Whole again: what the death took off it, the bleeding, put right.)
     commands
         .entity(e)
-        .remove::<(crate::creatures::brain::villager::Hiding, crate::creatures::body::elements::Burning, crate::creatures::body::elements::Coated, crate::creatures::body::elements::Chilled)>()
+        .remove::<(crate::creatures::brain::villager::Hiding, crate::creatures::body::elements::Burning, crate::creatures::body::elements::Coated, crate::creatures::body::elements::Chilled, crate::creatures::body::stone::Stony)>()
         .remove::<(crate::creatures::body::parts::Severed, crate::creatures::body::wounds::Bleeding, crate::creatures::Gibbed)>()
         .remove::<SleepingHealth>()
         .insert((h.0.clone(), Visibility::Inherited));

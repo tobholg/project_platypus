@@ -2181,6 +2181,19 @@ DESIGN §13 item 6.
   ahead running (`lead`), click as each foot comes down (`bone_step`), and
   their eyes glow in the dark. Some wear a `burial_cowl` (not the mages'
   `cloth_hood`).
+- **Watchers** (`custom/watcher.rs`; the elder's own in its creature
+  file): an eye, so it's about being seen. It turns its look after you at
+  1.5 rad/s and does nothing to what's out of it. *Gaze*: 0.65 s opening
+  (harmless), 3.4 s on, a cone 12 degrees to each side, 210 cells long,
+  turning 0.55 rad/s: near it you outrun it, and rock (a block you lay)
+  stops it. A second in it, slower and slower, and you're stone for 1.4 s
+  (`body/stone.rs`: each press cracks 0.16 s off; a blow shatters it; no
+  gaze takes for 2.5 s after). Its middle resting on ice, it's stone
+  itself for 3.2 s, and falls. *Charge*: 0.8 s winding up, its path and
+  first bounce shown, set for the last 0.35 s; then a ball, falling,
+  bouncing (4 times; the elder 7) as fast as it began; struck by hand it's
+  batted off, harmless, and dizzy 2.4 s (else 1.3 s). *Spit*: at what it's
+  looking at. A lamp by it, no gaze or charge; a flash blinds it.
 - **Gnashers** (`custom/gnasher.rs`; each trick a setting in the creature
   file, so the angler lurker and the cave eel, the same code, have none):
   `feint`: the lunge's tell lasts up to 0.5 s longer, no two alike; its

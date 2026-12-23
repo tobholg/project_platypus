@@ -2,11 +2,14 @@
 // hanging high in the dark, out of reach, keeping its distance, its iris
 // following you; now and then it comes down beside you a while (as
 // Terraria's eyes do), then up again.
-// It squints and spits blight (glowing purple sludge: it poisons, withers
-// what grows, gives off a toxic mist); its iris kindles and a thin line
-// reaches out from it, following you slowly, then holding still: then the
-// beam, along it, burning what it meets, scorching where it ends. A lamp
-// near makes it squint and back off (no beam); a flash or a radiant blow
+// It turns its look after you only so fast. It gazes: a cone of sight,
+// in which you grow heavy, then turn to stone a moment (outrun it, get
+// behind something; ice throws it back, and it's stone itself). It winds
+// its nerves about itself and charges, bouncing off rock like a ball
+// (strike it: it's batted off). It squints and spits blight at what it's
+// looking at (glowing purple sludge: it poisons, withers what grows, gives
+// off a toxic mist). A lamp near makes it squint and back off (no gaze);
+// a flash or a radiant blow
 // blinds it, a while: it reels, open to you. Dead, it bursts into blight.
 // Found in the deep dark. (custom/watcher.rs)
 (
@@ -17,7 +20,7 @@
     heft: 2,
     poise: 20,
     team: Enemy,
-    // (An eye: it hurts by its spit and its beam, not by bumping.)
+    // (An eye: it hurts by its spit and its charge, not by bumping.)
     touchless: true,
     kind: "beast",
     blood: "blood",

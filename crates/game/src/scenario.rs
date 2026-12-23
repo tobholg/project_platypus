@@ -11348,15 +11348,19 @@ fn strikes_script(
 /// 1150; the player (who can't die) stands at 950 (`PLATYPUS_WATCHER=`:
 /// `flash`: a bright flash beside it at 5 s; `radiant`: a radiant blow at
 /// 5 s (both blind it); `kill`: struck till it dies at 8 s (it bursts);
-/// `lamp`: a light put beside it at 3 s (it squints, backs off, won't beam)).
-/// Logs what it does, the player's health lost, the blight and its mist.
+/// `lamp`: a light put beside it at 3 s (it squints, backs off, won't
+/// gaze); `cover` / `ice`: as its gaze opens, a wall of stone / ice between;
+/// `bat`: its charge struck as it comes; `away`: they run from its look;
+/// `mash`: stone, they struggle).
+/// Logs what it does, them turning to stone (and it), the player's health lost, the blight and its mist.
 fn watcher_script(
     mut commands: Commands,
     s: Res<Scenario>,
-    sim: Res<SimWorld>,
-    mut player: Query<(&mut Kinematics, &mut crate::creatures::Health), With<LocalPlayer>>,
-    them: Query<(Entity, &crate::creatures::Creature, &Kinematics, Option<&crate::creatures::custom::watcher::Watcher>), Without<LocalPlayer>>,
+    mut sim: ResMut<SimWorld>,
+    mut player: Query<(Entity, &mut Kinematics, &mut crate::creatures::Health, Option<&crate::creatures::body::stone::Stony>), With<LocalPlayer>>,
+    them: Query<(Entity, &crate::creatures::Creature, &Kinematics, Option<&crate::creatures::custom::watcher::Watcher>, Option<&crate::creatures::body::stone::Stony>), Without<LocalPlayer>>,
     mut hits: MessageWriter<crate::combat::Hit>,
+    (mut keys, mut stones): (ResMut<ButtonInput<KeyCode>>, Local<(bool, bool, f32)>),
     mut flares: MessageWriter<crate::fx::Flare>,
     mut state: Local<(u8, f32, f32, &'static str)>,
     mut second: Local<u32>,
@@ -11368,13 +11372,13 @@ fn watcher_script(
     // (The dev menu shut: no god mode. `PLATYPUS_KIND`: an elder.)
     menu.open = false;
     let kind = std::env::var("PLATYPUS_KIND").unwrap_or_else(|_| "watcher".into());
-    let Ok((mut k, mut h)) = player.single_mut() else { return };
+    let Ok((me, mut k, mut h, mine)) = player.single_mut() else { return };
     let t = s.elapsed;
     let fl = platypus_worldgen::arena::FLOOR as f32;
     let mode = std::env::var("PLATYPUS_WATCHER").unwrap_or_default();
     state.2 += h.max - h.hp;
     h.hp = h.max;
-    let count = |name: &str| sim.materials().id(name).map_or(0, |m| (850..1300).flat_map(|x| (fl as i32 - 5..fl as i32 + 120).map(move |y| (x, y))).filter(|&(x, y)| sim.world.get(CellPos::new(x, y)).is_some_and(|c| c.material == m)).count());
+    let count = |sim: &SimWorld, name: &str| sim.materials().id(name).map_or(0, |m| (850..1300).flat_map(|x| (fl as i32 - 5..fl as i32 + 120).map(move |y| (x, y))).filter(|&(x, y)| sim.world.get(CellPos::new(x, y)).is_some_and(|c| c.material == m)).count());
     if state.0 == 0 && t > 0.5 {
         for (e, c, ..) in &them {
             if c.kind == "dummy" || c.kind == "sandbag" {
@@ -11388,13 +11392,13 @@ fn watcher_script(
         state.0 = 1;
         return;
     }
-    let Some((e, _, wk, o)) = them.iter().find(|x| x.1.kind == kind) else {
+    let Some((e, _, wk, o, its)) = them.iter().find(|x| x.1.kind == kind) else {
         if state.0 == 1 && t > 1.0 {
             state.0 = 2;
             state.1 = t;
         }
         if state.0 == 2 && t > state.1 + 1.5 {
-            info!("watcher: t {t:.1} dead: blight {} cells, its mist {}", count("blight"), count("blight_mist"));
+            info!("watcher: t {t:.1} dead: blight {} cells, its mist {}", count(&sim, "blight"), count(&sim, "blight_mist"));
             state.0 = 3;
         }
         return;
@@ -11404,8 +11408,33 @@ fn watcher_script(
         *second = t as u32;
         info!("watcher: t {t:.0} {:.0} up, {:.0} off", wk.body.pos.y - wk.body.half.y - fl, (wk.body.pos.x - k.body.pos.x).abs());
     }
+    let now = (mine.is_some_and(|s| s.stone()), its.is_some_and(|s| s.stone()));
+    if now != (stones.0, stones.1) {
+        info!("watcher: t {t:.2} stone: the player {}, the eye {}, {:.0} up", now.0, now.1, wk.body.pos.y - wk.body.half.y - fl);
+        (stones.0, stones.1) = now;
+    }
+    if doing == "opening" && state.3 != "opening" && (mode == "cover" || mode == "ice") {
+        let m = sim.materials().id(if mode == "ice" { "ice" } else { "stone" }).unwrap();
+        let x = (k.body.pos.x + (wk.body.pos.x - k.body.pos.x).signum() * 22.0) as i32;
+        for y in 0..9 {
+            sim.queue(platypus_sim::WorldEdit::Paint { center: CellPos::new(x, fl as i32 + y * 5), radius: 3, material: m, overwrite: true });
+        }
+    }
+    if mode == "bat" && doing == "roll" && wk.body.pos.distance(k.body.pos) < 34.0 && t > stones.2 {
+        stones.2 = t + 1.0;
+        let dir = (wk.body.pos - k.body.pos).normalize();
+        hits.write(crate::combat::Hit { by: Some(me), target: e, damage: 8.0, harm: crate::creatures::Harm::Slash, knock: dir * 100.0, stun: 0.1, at: wk.body.pos, dir, weight: 1.0, crit: false });
+        info!("watcher: t {t:.2} struck, {dir:.1}");
+    }
+    if mode == "away" {
+        let run = doing == "gaze" || doing == "opening";
+        if run { keys.press(KeyCode::KeyD) } else { keys.release(KeyCode::KeyD) }
+    }
+    if mode == "mash" && now.0 {
+        if (t * 12.0) as u32 % 2 == 0 { keys.press(KeyCode::Space) } else { keys.release(KeyCode::Space) }
+    }
     if doing != state.3 {
-        info!("watcher: t {t:.2} {doing} at ({:.0}, {:.0} up); the player lost {:.0}; blight {}, mist {}, fog {}", wk.body.pos.x, wk.body.pos.y - wk.body.half.y - fl, state.2, count("blight"), count("blight_mist"), count("blight_fog"));
+        info!("watcher: t {t:.2} {doing} at ({:.0}, {:.0} up); the player lost {:.0}; blight {}, mist {}, fog {}", wk.body.pos.x, wk.body.pos.y - wk.body.half.y - fl, state.2, count(&sim, "blight"), count(&sim, "blight_mist"), count(&sim, "blight_fog"));
         state.3 = doing;
     }
     // `lamp`: a light put beside it at 3 s (it squints and backs off).
