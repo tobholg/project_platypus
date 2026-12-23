@@ -1977,6 +1977,12 @@ fn tick_heart_pool(
     }
 }
 
+/// How solid it's drawn just after a hit (1: whole).
+pub(crate) fn blink_alpha(h: &Health) -> f32 {
+    let inv = h.hearts.as_ref().map_or(0.0, |p| p.invuln);
+    if inv > 0.0 { 0.48 + 0.52 * ((inv * 24.0).sin() * 0.5 + 0.5) } else { 1.0 }
+}
+
 /// Crisp Silksong-style translucency pulse on the player sprite during post-hit
 /// invulnerability frames so the player immediately feels their safe window.
 fn invuln_blink(
@@ -1984,13 +1990,7 @@ fn invuln_blink(
     mut sprites: Query<&mut Sprite, body::elements::BodySprites>,
 ) {
     let Ok((h, children)) = player.single() else { return };
-    let inv = h.hearts.as_ref().map_or(0.0, |p| p.invuln);
-    let alpha = if inv > 0.0 {
-        let pulse = (inv * 24.0).sin() * 0.5 + 0.5;
-        0.48 + 0.52 * pulse
-    } else {
-        1.0
-    };
+    let alpha = blink_alpha(h);
     for child in children.iter() {
         if let Ok(mut s) = sprites.get_mut(child) {
             s.color = s.color.with_alpha(alpha);

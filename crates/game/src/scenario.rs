@@ -449,6 +449,7 @@ impl Plugin for ScenarioPlugin {
             .add_systems(PreUpdate, toad_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(PreUpdate, necro_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(PreUpdate, strikes_script.after(InputSystems).before(crate::camera::track_cursor))
+            .add_systems(Update, pierced_script)
             .add_systems(Update, (watcher_script, gnasher_script, bats_script, headshot_script, keepsake_script, rats_script, worldmap_script, ropehook_script, loadouts_script, jumps_script, stormboots_script, layers_script, crimson_script, lineup_script, sprint_script, phase_script, build_script))
             .add_systems(PreUpdate, templar_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(Update, backwall_script)
@@ -4854,6 +4855,34 @@ fn damp_script(
     let rocket = std::env::var("PLATYPUS_ROCKET").is_ok();
     let down = t > 1.5 && (phase < 0.25 || (rocket && (0.35..1.2).contains(&phase)));
     if down { keys.press(KeyCode::Space) } else { keys.release(KeyCode::Space) }
+}
+
+/// `pierced` (`PLATYPUS_WORLD=arena PLATYPUS_ARENA=flat`): arrows into the
+/// player from the right at 1, 1.6 and 2.2 s, full drawn; at 3 s they walk
+/// off left, at 4.2 s they dash (those in them snap).
+fn pierced_script(
+    mut commands: Commands,
+    s: Res<Scenario>,
+    weapons: Option<Res<crate::combat::Weapons>>,
+    mut player: Query<(&Kinematics, &mut crate::creatures::Health), With<LocalPlayer>>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut menu: ResMut<crate::devmenu::DevMenu>,
+    mut shot: Local<u32>,
+) {
+    if s.name != "pierced" {
+        return;
+    }
+    menu.open = false;
+    let (Ok((k, mut h)), Some(w)) = (player.single_mut(), weapons) else { return };
+    h.hp = h.max;
+    let t = s.elapsed;
+    if *shot < 3 && t > 1.0 + 0.6 * *shot as f32 + if *shot == 2 { 0.5 } else { 0.0 } {
+        let from = k.body.pos + Vec2::new(70.0, [4.0, -3.0, 9.0][*shot as usize]);
+        crate::archery::spawn_arrow(&mut commands, &w, from, Vec2::new(-700.0, 20.0), Entity::PLACEHOLDER, Some(crate::creatures::Team::Enemy), (8.0, false), 40.0, 0.0);
+        *shot += 1;
+    }
+    if (3.2..4.6).contains(&t) { keys.press(KeyCode::KeyA) } else { keys.release(KeyCode::KeyA) }
+    if (4.2..4.3).contains(&t) { keys.press(KeyCode::ShiftLeft) } else { keys.release(KeyCode::ShiftLeft) }
 }
 
 /// `bowshot` (`PLATYPUS_WORLD=arena PLATYPUS_ARENA=flat PLATYPUS_MODE=dev`):

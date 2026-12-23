@@ -529,7 +529,8 @@ struct Built {
     turned: Vec<Turned>,
     bows: Vec<[Turned; 2]>,
     arrow: Option<Turned>,
-    arrow_stuck: Option<Turned>,
+    /// One in a body: shallow, deep, snapped off.
+    arrow_in: Vec<Turned>,
 }
 
 #[derive(Resource)]
@@ -542,7 +543,7 @@ pub struct Weapons {
     pub(crate) bows: Vec<[Turned; 2]>,
     pub(crate) arrow: Option<Turned>,
     /// An arrow in a body: its head out of sight (`arrow.ron`'s `stuck`).
-    pub(crate) arrow_stuck: Option<Turned>,
+    pub(crate) arrow_in: Vec<Turned>,
     watch: Watched,
     art_watch: Watched,
 }
@@ -624,11 +625,11 @@ impl Weapons {
             Some(a) => Some(Turned::build(turn_art(&a.art, Some("arrow"))?, images, layouts)),
             None => None,
         };
-        let arrow_stuck = match &file.arrow {
-            Some(a) => turn_art(&a.art, Some("stuck")).ok().map(|f| Turned::build(f, images, layouts)),
-            None => None,
-        };
-        Ok(Built { blades, pointers, turned, bows, arrow, arrow_stuck })
+        let mut arrow_in = Vec::new();
+        for (a, frame) in file.arrow.iter().flat_map(|a| ["stuck", "deep", "stub"].map(|f| (a, f))) {
+            arrow_in.push(Turned::build(turn_art(&a.art, Some(frame))?, images, layouts));
+        }
+        Ok(Built { blades, pointers, turned, bows, arrow, arrow_in })
     }
 }
 
@@ -643,7 +644,7 @@ fn load(mut commands: Commands, mut images: ResMut<Assets<Image>>, mut layouts: 
         turned: b.turned,
         bows: b.bows,
         arrow: b.arrow,
-        arrow_stuck: b.arrow_stuck,
+        arrow_in: b.arrow_in,
         watch: Watched::new(path),
         art_watch: Watched::new(assets_dir().join("art")),
     });
@@ -669,7 +670,7 @@ fn reload(weapons: Option<ResMut<Weapons>>, mut images: ResMut<Assets<Image>>, m
             w.turned = b.turned;
             w.bows = b.bows;
             w.arrow = b.arrow;
-            w.arrow_stuck = b.arrow_stuck;
+            w.arrow_in = b.arrow_in;
             info!("weapons reloaded");
         }
         Err(e) => warn!("weapons not reloaded: {e}"),

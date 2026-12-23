@@ -2538,6 +2538,16 @@ DESIGN §13 item 6.
   within `pickup` cells of the player a stuck one comes back as an item.
   Through fire or lava one catches (burning `burn` s: a flame and a light
   at it; water puts it out and slows it) and sets alight where it strikes.
+- **Arrows in bodies** (`archery/lodged.rs`): one goes in 7 to 12 cells by
+  its speed (less into shell, bone, metal), its shaft ending in the wound;
+  what's under 7 thick it goes through, its point out the far side. It
+  hangs in what it struck (a humanoid's layer, at that pixel, so an arm's
+  swing takes it along; a leg or segment, turning with it; the body), a
+  few cells and degrees off the others in it, turns about its wound
+  (quivering, jolted with the body, its tail sagging), and the wound drips
+  six times. A dash snaps those in you off short. Out of a body, off a
+  shield or plate or batted away, one falls end over end and lies along
+  the ground.
 - **The orc archer** (`archer` brain: `near`, `far`, `draw`, `every`,
   `wobble`): backs off within `near`, closes beyond `far`, stands to draw,
   and looses at where you'll be (leading you and allowing for the drop),

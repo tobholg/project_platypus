@@ -10,11 +10,11 @@
 //! and burns (it lights its way and sets alight what it strikes); water
 //! puts it out and slows it.
 //!
-//! An arrow that strikes a body stays in it (`Lodged`): its tip buried
-//! where it struck (drawn without its head, the shaft standing out of the
-//! wound), at the angle it came in, quivering a
-//! moment; it goes where the body goes, turned as it turns. When the body's gone (dead, a
-//! corpse of its own), it falls out, to be picked up as any stuck arrow.
+//! An arrow that strikes a body stays in it (`lodged`). Spent (out of a
+//! body, off a shield, batted away), it falls end over end and lies where
+//! it lands, to be picked up as any stuck arrow.
+
+mod lodged;
 
 use bevy::prelude::*;
 use platypus_sim::{CellPos, Kind, WorldEdit};
@@ -35,9 +35,10 @@ impl Plugin for ArcheryPlugin {
         app.add_message::<DrawBow>()
             .add_systems(FixedUpdate, nock.after(TickSet::Intent).before(TickSet::Bodies))
             .add_systems(FixedUpdate, fly.after(crate::combat::Hits).before(TickSet::Cells))
-            .add_systems(Update, (take_back, show).after(crate::creatures::body::animation::animate))
+            .add_systems(Update, (take_back, show, lodged::snap).after(crate::creatures::body::animation::animate))
+            .add_systems(FixedUpdate, lodged::drip.after(fly).before(TickSet::Cells))
             // (Where the body's drawn this frame, not last: fast, they trailed.)
-            .add_systems(PostUpdate, lodged.after(crate::creatures::interpolate).before(bevy::transform::TransformSystems::Propagate));
+            .add_systems(PostUpdate, lodged::hang.after(crate::creatures::interpolate).before(bevy::transform::TransformSystems::Propagate));
     }
 }
 
@@ -116,33 +117,6 @@ impl Nocked {
     }
 }
 
-/// An arrow struck into a body: where on it (from its middle, as it faces
-/// right) and at what angle (likewise), how long since, which one it was
-/// of those in it (the oldest go when there are too many).
-#[derive(Component, Debug)]
-pub struct Lodged {
-    target: Entity,
-    offset: Vec2,
-    angle: f32,
-    age: f32,
-    shooter: Entity,
-    team: Option<Team>,
-}
-
-/// How deep a tip goes in (cells), how many arrows a body holds at most,
-/// and the quiver of one striking home (degrees, how fast, how soon it
-/// dies away). (Its head out of sight: drawn without it, `arrow.ron`'s
-/// `stuck`, the shaft ending where it went in, a cell further in.)
-const DEPTH: f32 = 1.0;
-/// From its turning point to where its shaft ends (`stuck`'s `entry`).
-const SHAFT_AHEAD: f32 = 4.5;
-const MOST_IN: usize = 10;
-/// Arrows in the player fade away after this long (seconds), over the last
-/// `FADE` of it. (In anything else they stay: yours come back when it dies.)
-const IN_PLAYER: f32 = 15.0;
-const FADE: f32 = 1.5;
-const QUIVER: (f32, f32, f32) = (14.0, 46.0, 7.0);
-
 /// An arrow: flying (`stuck` none) or stuck in something for `stuck` s.
 #[derive(Component, Debug)]
 pub struct Arrow {
@@ -157,6 +131,10 @@ pub struct Arrow {
     burning: f32,
     age: f32,
     stuck: Option<f32>,
+    /// Lying on the ground (not stuck in it).
+    lying: bool,
+    /// Spent, it turns over and over as it falls (degrees/s; 0: it flies).
+    spin: f32,
     /// Which way it points (stuck, it keeps it).
     angle: f32,
     /// The share of time it flies at (a slow field's: `magic::field`).
@@ -166,6 +144,12 @@ pub struct Arrow {
 }
 
 impl Arrow {
+    /// One that hurts nothing any more, pointing `angle`, in the air for
+    /// `age` s already.
+    fn spent(shooter: Entity, team: Option<Team>, angle: f32, age: f32) -> Self {
+        Arrow { vel: Vec2::ZERO, shooter, team, damage: 0.0, crit: false, knock: 0.0, stun: 0.0, burning: 0.0, age, stuck: None, lying: false, spin: 0.0, angle, slow: 1.0, back: false }
+    }
+
     /// Who shot it, whose side, how long it's flown (s), while it can hurt.
     pub fn coming(&self) -> Option<(Entity, Option<Team>, f32)> {
         (self.stuck.is_none() && self.damage > 0.0).then_some((self.shooter, self.team, self.age))
@@ -277,13 +261,13 @@ pub(crate) fn spawn_arrow(commands: &mut Commands, weapons: &Weapons, at: Vec2, 
     let angle = vel.y.atan2(vel.x).to_degrees();
     commands.spawn((
         Name::new("Arrow"),
-        Arrow { vel, shooter, team, damage, crit, knock, stun, burning: 0.0, age: 0.0, stuck: None, angle, slow: 1.0, back: false },
+        Arrow { vel, damage, crit, knock, stun, ..Arrow::spent(shooter, team, angle, 0.0) },
         turned.sprite(angle),
         Transform::from_translation(at.extend(12.0)),
     ));
 }
 
-type Target<'a> = (Entity, &'a Kinematics, &'a Health, Option<&'a Team>, Option<&'a Animator>, Has<Invulnerable>, Option<&'a crate::creatures::body::parts::Parts>);
+type Target<'a> = (Entity, &'a Kinematics, &'a Health, Option<&'a Team>, Option<&'a Animator>, Has<Invulnerable>, Option<&'a crate::creatures::body::parts::Parts>, Option<&'a crate::creatures::body::tumble::Tumble>);
 
 /// Arrows fly a cell at a time: fall, catch fire, wade, stick, strike.
 #[allow(clippy::too_many_arguments)]
@@ -293,14 +277,14 @@ fn fly(
     mut sim: ResMut<SimWorld>,
     mut hits: MessageWriter<Hit>,
     mut arrows: Query<(Entity, &mut Arrow, &mut Transform)>,
-    targets: Query<Target>,
+    (targets, already): (Query<Target>, Query<&lodged::Lodged>),
     factions: Query<&crate::creatures::factions::Faction>,
     mut guards: Query<(&mut crate::gear::shield::Guard, &mut Stamina, &crate::gear::Equipment)>,
     items: Option<Res<Items>>,
     mut sparks: ResMut<crate::vfx::Sparks>,
     mut sounds: MessageWriter<crate::sound::PlaySound>,
     (blades, mut stop): (Res<crate::combat::LiveBlades>, ResMut<crate::combat::HitStop>),
-    (mut murks, mut caves): (ResMut<crate::murk::Murks>, ResMut<crate::cave_murk::CaveMurks>),
+    (mut murks, mut caves, mut masks): (ResMut<crate::murk::Murks>, ResMut<crate::cave_murk::CaveMurks>, ResMut<crate::creatures::body::wounds::LayerMasks>),
 ) {
     let Some(def) = weapons.as_ref().and_then(|w| w.arrow_def().cloned()) else { return };
     for (e, mut a, mut tf) in &mut arrows {
@@ -309,7 +293,7 @@ fn fly(
         if let Some(left) = a.stuck {
             let left = left - DT;
             a.stuck = Some(left);
-            let tip = tf.translation.truncate() + Vec2::from_angle(a.angle.to_radians()) * 6.0;
+            let tip = tf.translation.truncate() + if a.lying { Vec2::NEG_Y * 2.8 } else { Vec2::from_angle(a.angle.to_radians()) * 6.0 };
             let held = sim.world.get(CellPos::from_world(tip.x, tip.y)).is_some_and(|c| matches!(sim.world.materials().phys(c.material).kind, Kind::Static | Kind::Powder));
             if left <= 0.0 {
                 commands.entity(e).despawn();
@@ -317,6 +301,11 @@ fn fly(
                 // What held it is gone: it falls.
                 a.stuck = None;
                 a.vel = Vec2::ZERO;
+                if a.lying {
+                    a.lying = false;
+                    a.spin = 90.0;
+                    a.age = 0.0;
+                }
             }
             if was_burning != (a.burning > 0.0) {
                 commands.entity(e).remove::<(Flame, LightSource)>();
@@ -330,6 +319,12 @@ fn fly(
             continue;
         }
         a.vel.y -= def.gravity * sim.world.gravity(tf.translation.y) * dt;
+        if a.spin != 0.0 {
+            if !tumble(&sim, &mut a, &mut tf, dt, def.stuck) {
+                commands.entity(e).despawn();
+            }
+            continue;
+        }
         let step = a.vel * dt;
         let n = step.length().ceil().max(1.0) as usize;
         let mut pos = tf.translation.truncate();
@@ -354,6 +349,7 @@ fn fly(
                 let nv = Vec2::new(-dir.x * 78.0 + bdir.x * 52.0, 96.0 + bdir.y * 42.0);
                 a.vel = nv;
                 a.damage = 0.0;
+                a.spin = if nv.x < 0.0 { 900.0 } else { -900.0 };
                 a.angle = nv.y.atan2(nv.x).to_degrees();
                 pos = hit_at + nv.normalize_or(Vec2::Y) * 3.0;
                 stop.hit(0.022);
@@ -426,7 +422,7 @@ fn fly(
                 commands.entity(e).despawn();
                 break 'flight;
             }
-            for (te, tk, health, tteam, anim, safe, parts) in &targets {
+            for (te, tk, health, tteam, anim, safe, parts, tumble) in &targets {
                 // (One fallen out of a body strikes nothing on its way down.)
                 // (Not who shot it, unless it came back at them.)
                 if (te == a.shooter && !a.back) || safe || a.damage <= 0.0 {
@@ -452,15 +448,17 @@ fn fly(
                 if !on_part && !near_box && !in_frame {
                     continue;
                 }
-                let struck = on_part
-                    || match anim.and_then(|an| an.def.rig.as_ref().map(|r| (an, r))) {
-                        Some((an, rig)) => {
-                            let (px, py) = pixel_at(&an.def, tk, tip);
-                            rig.frames.get(an.shown).is_some_and(|f| f.opaque(px, py))
+                let solid = |p: Vec2| {
+                    parts.is_some_and(|q| q.touch(p, 0.0).is_some())
+                        || match anim.and_then(|an| an.def.rig.as_ref().map(|r| (an, r))) {
+                            Some((an, rig)) => {
+                                let (px, py) = pixel_at(&an.def, tk, p);
+                                rig.frames.get(an.shown).is_some_and(|f| f.opaque(px, py))
+                            }
+                            None => (p - tk.body.pos).abs().cmple(tk.body.half).all(),
                         }
-                        None => (tip - tk.body.pos).abs().cmple(tk.body.half).all(),
-                    };
-                if !struck {
+                };
+                if !solid(tip) {
                     continue;
                 }
                 // Guarding or timed-parrying an incoming arrow strictly from the front!
@@ -501,6 +499,7 @@ fn fly(
                             crate::gear::shield::break_guard(&mut g);
                         }
                         a.vel = Vec2::new(-dir.x * 55.0, 48.0);
+                        a.spin = if dir.x > 0.0 { 700.0 } else { -700.0 };
                         a.damage = 0.0;
                         sounds.write(crate::sound::PlaySound::at("clang", tip).pitch(1.15));
                         break 'flight;
@@ -517,18 +516,14 @@ fn fly(
                 if !a.crit && health.hearts.is_none() && health.ward.armor >= crate::creatures::ARMOR_HALF
                     && health.ward.through(pierce) * health.nature.of(pierce) <= 0.5 {
                     a.vel = Vec2::new(-dir.x * 70.0, 52.0);
+                    a.spin = if dir.x > 0.0 { 700.0 } else { -700.0 };
                     a.damage = 0.0;
                     break 'flight;
                 }
-                // It stays in it: its head in where it struck (out of sight),
-                // the shaft standing out of the wound.
-                let facing = tk.loco.facing;
-                let middle = tip + dir * DEPTH - dir * SHAFT_AHEAD - tk.body.pos;
-                let angle = if facing < 0.0 { 180.0 - a.angle } else { a.angle };
-                let mut lodge = commands.entity(e);
-                lodge.remove::<(Arrow, Flame, LightSource)>().insert(Lodged { target: te, offset: Vec2::new(middle.x * facing, middle.y), angle, age: 0.0, shooter: a.shooter, team: a.team });
-                if let Some(stuck) = weapons.as_ref().and_then(|w| w.arrow_stuck.as_ref()) {
-                    lodge.insert(stuck.sprite(a.angle));
+                // It stays in it.
+                if let Some(w) = weapons.as_ref() {
+                    let others: Vec<Vec2> = already.iter().filter_map(|l| l.wound_in(te)).collect();
+                    lodged::lodge(&mut commands, w, e, &a, te, lodged::Flesh { k: tk, anim, parts, tumble }, tip, &mut masks, &others, solid);
                 }
                 break 'flight;
             }
@@ -548,6 +543,49 @@ fn fly(
             _ => {}
         }
     }
+}
+
+/// A spent arrow turning over as it falls: off walls, slowed in water, to
+/// lie where it lands, along the ground there. False: it's off the world.
+fn tumble(sim: &SimWorld, a: &mut Arrow, tf: &mut Transform, dt: f32, keep: f32) -> bool {
+    let kind = |p: Vec2| sim.world.get(CellPos::from_world(p.x, p.y)).map(|c| sim.world.materials().phys(c.material).kind);
+    let solid = |p: Vec2| matches!(kind(p), Some(Kind::Static | Kind::Powder));
+    a.angle += a.spin * dt;
+    let mut pos = tf.translation.truncate();
+    match kind(pos) {
+        None => return false,
+        Some(Kind::Liquid) => {
+            a.vel *= WADE;
+            a.spin *= WADE;
+            a.burning = 0.0;
+        }
+        _ => {}
+    }
+    let step = a.vel * dt;
+    let n = step.length().ceil().max(1.0);
+    for _ in 0..n as usize {
+        let side = Vec2::new(step.x / n, 0.0);
+        if side.x != 0.0 && solid(pos + side + Vec2::X * side.x.signum()) {
+            a.vel.x *= -0.3;
+            break;
+        }
+        pos += step / n;
+        if step.y <= 0.0 && solid(pos - Vec2::Y * 1.5) {
+            // Down: along the slope of the ground there, not quite flat.
+            let top = |x: f32| (-6..=8).rev().map(|d| pos.y + d as f32).find(|&y| solid(Vec2::new(x, y))).unwrap_or(pos.y - 2.0);
+            let slope = ((top(pos.x + 6.0) - top(pos.x - 6.0)) / 12.0).atan().to_degrees().clamp(-40.0, 40.0);
+            let lean = (platypus_sim::rng::hash(&[pos.x.to_bits() as u64, a.angle.to_bits() as u64]) % 13) as f32 - 6.0;
+            a.angle = slope + lean + if a.angle.to_radians().cos() < 0.0 { 180.0 } else { 0.0 };
+            a.stuck = Some(keep);
+            a.lying = true;
+            a.spin = 0.0;
+            a.vel = Vec2::ZERO;
+            pos.y = top(pos.x).floor() + 2.0;
+            break;
+        }
+    }
+    tf.translation = pos.extend(tf.translation.z);
+    true
 }
 
 /// A stuck arrow near the player comes back to it (as an item, picked up
@@ -570,68 +608,6 @@ fn take_back(
     }
 }
 
-/// Arrows in bodies go where they go, turned as they turn, quivering a
-/// moment as they strike; too many in one, the oldest go; the body gone,
-/// they fall out (arrows again, falling, to be picked up where they land).
-/// In the player, they fade away in time.
-#[allow(clippy::type_complexity)]
-fn lodged(
-    mut commands: Commands,
-    time: Res<Time>,
-    weapons: Option<Res<Weapons>>,
-    mut arrows: Query<(Entity, &mut Lodged, &mut Transform, &mut Sprite), Without<Kinematics>>,
-    bodies: Query<(&Kinematics, &Transform, Has<crate::creatures::player::LocalPlayer>)>,
-) {
-    let Some(weapons) = weapons else { return };
-    let dt = time.delta_secs();
-    let mut count: std::collections::HashMap<Entity, Vec<(f32, Entity)>> = Default::default();
-    for (e, mut l, mut tf, mut sp) in &mut arrows {
-        l.age += dt;
-        let Ok((k, body, player)) = bodies.get(l.target) else {
-            // Its body's gone: it falls out.
-            let angle = tf_angle(&sp);
-            // (Its head again: it's out.)
-            if let Some(whole) = weapons.arrow.as_ref() {
-                commands.entity(e).insert(whole.sprite(angle));
-            }
-            commands.entity(e).remove::<Lodged>().insert(Arrow { vel: Vec2::ZERO, shooter: l.shooter, team: l.team, damage: 0.0, crit: false, knock: 0.0, stun: 0.0, burning: 0.0, age: FLIGHT - 3.0, stuck: None, angle, slow: 1.0, back: false });
-            continue;
-        };
-        if player {
-            if l.age >= IN_PLAYER {
-                commands.entity(e).despawn();
-                continue;
-            }
-            sp.color = sp.color.with_alpha(((IN_PLAYER - l.age) / FADE).min(1.0));
-        }
-        count.entry(l.target).or_default().push((l.age, e));
-        let facing = k.loco.facing;
-        let at = body.translation.truncate() + Vec2::new(l.offset.x * facing, l.offset.y);
-        let (amp, rate, die) = QUIVER;
-        let quiver = amp * (l.age * rate).sin() * (-l.age * die).exp();
-        let angle = if facing < 0.0 { 180.0 - l.angle } else { l.angle } + quiver;
-        tf.translation = at.extend(body.translation.z + 0.05);
-        if weapons.arrow.is_some()
-            && let Some(atlas) = sp.texture_atlas.as_mut()
-        {
-            atlas.index = Turned::index(angle);
-        }
-    }
-    for (_, mut v) in count {
-        if v.len() > MOST_IN {
-            v.sort_by(|a, b| b.0.total_cmp(&a.0));
-            for (_, e) in v.drain(..v.len() - MOST_IN) {
-                commands.entity(e).despawn();
-            }
-        }
-    }
-}
-
-/// What angle a turned sprite shows (an arrow falling out keeps it).
-fn tf_angle(sp: &Sprite) -> f32 {
-    sp.texture_atlas.as_ref().map_or(0.0, |a| Turned::angle_of(a.index))
-}
-
 /// Arrows turned to where they point.
 fn show(weapons: Option<Res<Weapons>>, mut arrows: Query<(&Arrow, &mut Sprite)>) {
     let Some(weapons) = weapons else { return };
@@ -640,7 +616,7 @@ fn show(weapons: Option<Res<Weapons>>, mut arrows: Query<(&Arrow, &mut Sprite)>)
     }
     for (a, mut sp) in &mut arrows {
         if let Some(atlas) = sp.texture_atlas.as_mut() {
-            atlas.index = Turned::index(a.angle);
+            atlas.index = Turned::index((a.angle + 180.0).rem_euclid(360.0) - 180.0);
         }
     }
 }
