@@ -4,11 +4,10 @@
 //! - `stand` (the default): they go up to her and stand there.
 //! - `fight`: they fight as someone who's learnt her does: dash through her
 //!   nails, get behind a column from her scream (or strike her out of it),
-//!   jump her train, run from her arms, cut her flowers down; strike when
+//!   jump her train, run from her arms, cut her lances down; strike when
 //!   she's open.
 //! - `hide`: as `fight`, but from every scream they go behind a column.
 //! - `strike`: they only ever strike.
-//! - `burn`: as `stand`, her portraits set alight, one every 6 s.
 //! - `held`: as `stand`, but fight her hold.
 //! - `mortal`: as `stand`, two hearts left and not mended: they die of it, and she's to be
 //!   whole again and waiting (with `PLATYPUS_RESPAWN=1`: else they're
@@ -33,7 +32,6 @@ pub(super) struct Run {
     struck: Vec<(&'static str, u32)>,
     dealt: f32,
     verse: u8,
-    holds: usize,
     clicked: f32,
     leapt: f32,
     begun: bool,
@@ -46,12 +44,9 @@ pub(super) struct Run {
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub(super) fn bride_script(
     s: Res<Scenario>,
-    mut sim: ResMut<SimWorld>,
     mut player: Query<(Entity, &Kinematics, &mut Health, &mut Inventory), With<LocalPlayer>>,
     items: Option<Res<Items>>,
     mut her: Query<(Entity, &mut Bride, &Kinematics, &mut Health, &Creature), Without<LocalPlayer>>,
-    hung: Query<(&crate::craft::Station, &Kinematics), Without<LocalPlayer>>,
-    crafting: Res<crate::craft::Crafting>,
     mut felt: MessageReader<Felt>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut mouse: ResMut<ButtonInput<MouseButton>>,
@@ -99,7 +94,7 @@ pub(super) fn bride_script(
         if f.target == me {
             // (What's flying is told by its harm.)
             let what = match f.harm {
-                crate::creatures::Harm::Pierce => "flower",
+                crate::creatures::Harm::Pierce => "lance",
                 crate::creatures::Harm::Frost if f.meant < 40.0 => "guest",
                 crate::creatures::Harm::Frost => "kiss",
                 crate::creatures::Harm::Slash => "nails",
@@ -121,15 +116,9 @@ pub(super) fn bride_script(
         run.doing = doing;
         run.since = t;
     }
-    if (b.verse(), b.holds()) != (run.verse, run.holds) {
-        (run.verse, run.holds) = (b.verse(), b.holds());
-        info!("bride: t {t:.2} verse {}, {} portraits hold her, {:.0} dealt so far; struck them: {}", run.verse, run.holds, run.dealt, tally(run));
-    }
-    if mode == "burn" && t > 6.0 && (t / 6.0) as u32 != ((t - 0.02) / 6.0) as u32 {
-        let lady = crafting.station("lady_portrait");
-        if let Some((_, pk)) = hung.iter().find(|(s, _)| Some(s.kind) == lady) {
-            sim.queue(WorldEdit::Heat { center: CellPos::from_world(pk.body.pos.x, pk.body.pos.y), radius: 10, amount: 600 });
-        }
+    if b.verse() != run.verse {
+        run.verse = b.verse();
+        info!("bride: t {t:.2} verse {}, {:.0} dealt so far; struck them: {}", run.verse, run.dealt, tally(run));
     }
     let (px, bx) = (k.body.pos.x, bk.body.pos.x);
     let (off, side) = ((bx - px).abs(), (bx - px).signum());
@@ -173,7 +162,7 @@ pub(super) fn bride_script(
                     }
                     _ => {}
                 }
-                if let Some(f) = b.flower_near(k.body.pos).filter(|f| f.distance(k.body.pos) < 62.0) {
+                if let Some(f) = b.lance_near(k.body.pos).filter(|f| f.distance(k.body.pos) < 62.0) {
                     aim = f;
                     strike = true;
                     if go == 0.0 {

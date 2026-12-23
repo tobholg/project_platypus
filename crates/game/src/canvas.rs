@@ -58,6 +58,27 @@ impl Pixels<'_> {
     }
 }
 
+impl Pixels<'_> {
+    /// Lay a colour over what's on the cell already (its alpha 0..1): for
+    /// things seen through, one before another.
+    #[inline]
+    pub fn over(&mut self, x: i32, y: i32, c: [u8; 3], a: f32) {
+        let (px, py) = (x - self.origin.x, y - self.origin.y);
+        if px < 0 || py < 0 || px >= self.w || py >= self.h || a <= 0.004 {
+            return;
+        }
+        let i = (((self.h - 1 - py) * self.w + px) * 4) as usize;
+        if let Some(d) = self.image.data.as_mut() {
+            let (a, under) = (a.min(1.0), d[i + 3] as f32 / 255.0);
+            let whole = a + under * (1.0 - a);
+            for (n, ch) in c.into_iter().enumerate() {
+                d[i + n] = ((ch as f32 * a + d[i + n] as f32 * under * (1.0 - a)) / whole) as u8;
+            }
+            d[i + 3] = (whole * 255.0) as u8;
+        }
+    }
+}
+
 fn blank(size: UVec2) -> Image {
     Image::new(
         Extent3d { width: size.x, height: size.y, depth_or_array_layers: 1 },

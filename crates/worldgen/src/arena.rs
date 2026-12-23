@@ -12,7 +12,7 @@
 //! long floor), `Cave` (a low tunnel, its roof and floor uneven, pillars),
 //! `Slopes` (rolling hills), `Stairs` (flights up and down, ledges), and
 //! `Chapel` (a hall with a roof, broken columns in it: the ghost bride
-//! waiting at its far end, her portraits on its walls), and `Real` (the real world's terrain, copied whole from a seed and a place:
+//! waiting at its far end), and `Real` (the real world's terrain, copied whole from a seed and a place:
 //! "fight it here").
 
 use platypus_sim::{CHUNK, CellPos, Cell, Chunk, ChunkPos, MaterialId, MaterialTable};
@@ -103,19 +103,14 @@ const COURSE_STEP_W: i32 = 24;
 
 /// The chapel's inside (its left wall, its right, how high its roof is);
 /// its broken columns (their middles; this wide, this high: over a man's
-/// head, under a jump); the ledges to its higher portraits (x, over the
-/// floor); and what's in it.
+/// head, under a jump); its ledges (x, over the floor); and what's in it.
 const CHAPEL: (i32, i32, i32) = (520, 1400, 210);
 pub const COLUMNS: [i32; 2] = [800, 1130];
 const COLUMN: (i32, i32) = (14, 37);
 const LEDGES: [(i32, i32, i32); 2] = [(560, 660, 62), (1260, 1360, 62)];
 const CHAPEL_START: i32 = 640;
-const IN_CHAPEL: [(i32, i32, Spawn); 13] = [
+const IN_CHAPEL: [(i32, i32, Spawn); 9] = [
     (1070, 0, Spawn::Creature("ghost_bride")),
-    (890, 60, Spawn::Station("lady_portrait")),
-    (1030, 60, Spawn::Station("lady_portrait")),
-    (620, 84, Spawn::Station("lady_portrait")),
-    (1300, 84, Spawn::Station("lady_portrait")),
     (700, 0, Spawn::Station("brazier")),
     (740, 0, Spawn::Station("vigil_table")),
     (850, 0, Spawn::Station("brazier")),

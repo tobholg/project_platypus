@@ -1,5 +1,6 @@
-//! Hauntings: what a ghost (`CreatureDef::haunt`: the chain wraith, the
-//! frost wraith) does to the world round it, whatever else it does.
+//! Hauntings: what a ghost does to the world round it, whatever else it
+//! does: every spirit (`kinds.ron`), as `CreatureDef::haunt` says or, saying
+//! nothing, as `HauntDef::default`.
 //!
 //! - **Cold**: the air round it chills (`WorldEdit::Heat`, below zero, a
 //!   few times a second): water near it freezes over, and stays frozen a
@@ -9,6 +10,10 @@
 //!   the grave caught them (`Haunts::flame`).
 //! - **Lamps fail**: a flashlight's beam, a mining helmet's lamp stutter,
 //!   brown out, black out for a moment and come back (`Haunts::electric`).
+//!
+//! What a ghost does can put them out altogether, a moment (`Haunting::out`:
+//! the bride's scream), and what it sends about haunts as it does
+//! (`Haunting::also`: her guests).
 //!
 //! Both fade with distance (`HauntDef::reach`): the dark closes in before
 //! you see what's coming. The light pass reads `Haunts` (`light::compute_light`).
@@ -37,10 +42,25 @@ impl Default for HauntDef {
     }
 }
 
+/// How this creature haunts, if it does (every spirit does).
+pub fn haunting(def: &super::def::CreatureDef) -> Option<HauntDef> {
+    def.haunt.or_else(|| (def.kind.as_deref() == Some("spirit")).then(HauntDef::default))
+}
+
+/// More that a ghost does, just now, than be there: how far out every light
+/// round it is (0..1); what else of its haunts (where, how far).
+#[derive(Component, Default, Clone, Debug)]
+pub struct Haunting {
+    pub out: f32,
+    pub also: Vec<(Vec2, f32)>,
+}
+
 /// Where the ghosts are this frame, and how far each haunts.
 #[derive(Resource, Default, Clone)]
 pub struct Haunts {
     pub at: Vec<(Vec2, f32)>,
+    /// Where lights are being put out: how far round, how far out (0..1).
+    pub out: Vec<(Vec2, f32, f32)>,
 }
 
 /// How often a ghost chills the air round it (s).
@@ -51,6 +71,11 @@ impl Haunts {
     /// it comes on gently, then hard).
     pub fn at(&self, p: Vec2) -> f32 {
         self.at.iter().map(|&(g, r)| (1.0 - g.distance(p) / r).clamp(0.0, 1.0)).fold(0.0, f32::max).powf(1.6)
+    }
+
+    /// How far out a light at a point is being put (0..1).
+    fn put_out(&self, p: Vec2) -> f32 {
+        self.out.iter().map(|&(g, r, k)| (1.4 * (1.0 - g.distance(p) / r)).clamp(0.0, 1.0) * k).fold(0.0, f32::max)
     }
 
     /// A flame's light near a ghost (times its own): shrunk, and guttering
@@ -66,7 +91,7 @@ impl Haunts {
         let sway = 0.5 + 0.5 * (t * 1.7 + s).sin() * (t * 0.61 + s * 1.9).sin();
         let gutter = (0.5 + 0.5 * (t * 6.3 + s * 3.1).sin() + 0.35 * (t * 13.7 + s).sin()).clamp(0.0, 1.0);
         let dip = (gutter * gutter * gutter) * h;
-        (1.0 - h * (0.45 + 0.25 * sway) - dip * 0.35).clamp(0.06, 1.0)
+        ((1.0 - h * (0.45 + 0.25 * sway) - dip * 0.35) * (1.0 - self.put_out(p))).clamp(0.05, 1.0)
     }
 
     /// An electric lamp near a ghost (times its own): mostly on, then
@@ -76,6 +101,12 @@ impl Haunts {
         let h = self.at(p);
         if h <= 0.0 {
             return 1.0;
+        }
+        // (Put out: it strains, and goes.)
+        let left = 1.0 - self.put_out(p);
+        if left < 0.98 {
+            let spit = (platypus_sim::rng::hash(&[salt, 9, (t * 22.0) as u64]) % 100) as f32 / 100.0;
+            return if spit < left { left } else { 0.03 };
         }
         let roll = |a: u64, b: u64| (platypus_sim::rng::hash(&[salt, a, b]) % 10_000) as f32 / 10_000.0;
         // A fault now and then (a stretch of a second or so), likelier near
@@ -212,9 +243,10 @@ pub fn haunt(
     mut last: Local<f32>,
     mut breath_t: Local<f32>,
     player: Query<&Kinematics, With<super::player::LocalPlayer>>,
-    ghosts: Query<(Entity, &Animator, &Kinematics), Without<super::Dormant>>,
+    ghosts: Query<(Entity, &Animator, &Kinematics, Option<&Haunting>), Without<super::Dormant>>,
 ) {
     haunts.at.clear();
+    haunts.out.clear();
     let now = time.elapsed_secs();
     let chill = now - *last >= CHILL_EVERY;
     if chill {
@@ -233,9 +265,15 @@ pub fn haunt(
         glow: false,
     };
     let tick = (now * 4.0) as u64;
-    for (e, anim, k) in &ghosts {
-        let Some(h) = anim.def.haunt else { continue };
+    for (e, anim, k, more) in &ghosts {
+        let Some(h) = haunting(&anim.def) else { continue };
         haunts.at.push((k.body.pos, h.reach));
+        if let Some(m) = more {
+            haunts.at.extend(&m.also);
+            if m.out > 0.01 {
+                haunts.out.push((k.body.pos, h.reach, m.out));
+            }
+        }
         if chill && h.chill.0 > 0 {
             creep_surface_frost(&mut sim, &mut sparks, &mut sounds, k.body.pos, k.body.vel, h.chill.0 as f32, h.chill.1, e.to_bits(), tick);
             sparks.emit(&mist, 2, k.body.pos, Vec2::Y, k.body.vel * 0.25);
@@ -270,7 +308,7 @@ mod tests {
 
     #[test]
     fn lights_fail_near_a_ghost_and_not_far_off() {
-        let h = Haunts { at: vec![(Vec2::ZERO, 200.0)] };
+        let h = Haunts { at: vec![(Vec2::ZERO, 200.0)], ..default() };
         let far = Vec2::new(500.0, 0.0);
         assert_eq!(h.flame(far, 1.0, 1), 1.0);
         assert_eq!(h.electric(far, 1.0, 1), 1.0);
@@ -280,5 +318,9 @@ mod tests {
         assert!(flame < 0.6, "a flame near a ghost averages {flame}");
         let out = (0..2000).filter(|&i| h.electric(near, i as f32 * 0.011, 3) < 0.1).count();
         assert!((200..1600).contains(&out), "a lamp near a ghost out {out} of 2000 moments");
+        // Put out, they're out; a room away, they're not.
+        let h = Haunts { at: vec![(Vec2::ZERO, 200.0)], out: vec![(Vec2::ZERO, 200.0, 1.0)] };
+        assert!((0..500).all(|i| h.electric(near, i as f32 * 0.013, 3) < 0.1 && h.flame(near, i as f32 * 0.013, 3) < 0.1));
+        assert_eq!(h.electric(far, 1.0, 1), 1.0);
     }
 }

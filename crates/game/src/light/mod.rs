@@ -1170,11 +1170,13 @@ fn compute_light(
         }
     }
     // Flashlights put down or thrown: their beams (and a glow at the lens).
-    for (tf, b) in &beams {
+    // (Near a ghost they fail as any lamp does.)
+    for (n, (tf, b)) in beams.iter().enumerate() {
         let at = tf.translation();
+        let lamps = haunts.electric(at.truncate(), now, n as u64 + 31);
         let f = if b.big { settings.flashlight } else { settings.flashlight_small };
         let sp = settings.spill;
-        let col = [f.color.0 as f32 / 255.0 * f.strength, f.color.1 as f32 / 255.0 * f.strength, f.color.2 as f32 / 255.0 * f.strength];
+        let col = [f.color.0, f.color.1, f.color.2].map(|v| v as f32 / 255.0 * f.strength * lamps);
         g.seed_beam([at.x, at.y], [b.dir.x, b.dir.y], f.angle.to_radians() / 2.0, f.range, col);
         g.seed_beam([at.x, at.y], [b.dir.x, b.dir.y], sp.angle.to_radians() / 2.0, sp.range, col.map(|v| v * sp.share));
         g.seed_point([at.x, at.y], col.map(|v| v * sp.glow));
@@ -1191,8 +1193,9 @@ fn compute_light(
     }
     for (i, (tf, src, glowing, haze)) in sources.iter().enumerate() {
         let p = tf.translation();
+        let gutter = if src.flicker > 0.05 { haunts.flame(Vec2::new(p.x, p.y), now, i as u64 + 11) } else { 1.0 };
         if let Some(&Haze(k)) = haze {
-            g.seed_emit([p.x, p.y], src.color.map(|c| c * k));
+            g.seed_emit([p.x, p.y], src.color.map(|c| c * k * gutter));
         }
         // Glowing creatures glow as glowing cells do: a haze over the dark.
         if glowing {
@@ -1201,7 +1204,6 @@ fn compute_light(
         }
         // Fire: brighter and dimmer, and redder as it dims (and near a
         // ghost guttering, shrunk: what flickers is a flame).
-        let gutter = if src.flicker > 0.05 { haunts.flame(Vec2::new(p.x, p.y), now, i as u64 + 11) } else { 1.0 };
         let f = (1.0 - src.flicker * (1.0 - fire_flicker(time.elapsed_secs(), i as u64 + 7))) * gutter;
         g.seed_point([p.x, p.y], [src.color[0] * f, src.color[1] * f.powf(1.5), src.color[2] * f * f]);
     }

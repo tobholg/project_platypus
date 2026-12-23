@@ -78,11 +78,17 @@ pub struct Shock {
     pub radius: f32,
     /// How far out its front was a frame ago (cells).
     pub was: f32,
+    /// Not a blast's, slowing as it goes, but one that keeps its pace (cells
+    /// a second) as far as this (cells): a scream.
+    pub steady: Option<(f32, f32)>,
 }
 
 impl Shock {
     /// How far out its front is (cells): fast at first, slowing.
     pub fn front(&self) -> f32 {
+        if let Some((pace, _)) = self.steady {
+            return self.age * pace;
+        }
         let out = 1.0 - (1.0 - (self.age / SHOCK_LIFE).clamp(0.0, 1.0)).powi(3);
         self.radius * (0.5 + (SHOCK_REACH - 0.5) * out)
     }
@@ -90,8 +96,17 @@ impl Shock {
     /// How hard it is now (0..1): a bigger blast's harder, and it dies away
     /// as it goes.
     pub fn strength(&self) -> f32 {
+        if let Some((_, far)) = self.steady {
+            return 1.0 - (self.front() / far).clamp(0.0, 1.0).powi(2);
+        }
         let left = 1.0 - (self.age / SHOCK_LIFE).clamp(0.0, 1.0);
         (self.radius / 36.0).clamp(0.3, 1.0) * left.powf(1.5)
+    }
+}
+
+impl Shock {
+    fn over(&self) -> bool {
+        self.steady.map_or(self.age >= SHOCK_LIFE, |(_, far)| self.front() >= far)
     }
 }
 
@@ -182,7 +197,7 @@ fn on_explosion(
             Transform::from_translation(e.at.extend(16.0)).with_scale(Vec3::splat(e.radius * 0.6 * FLASH_SOFT)),
         ));
         if e.radius >= SHOCK_FROM {
-            shocks.0.push(Shock { at: e.at, age: 0.0, radius: e.radius, was: 0.0 });
+            shocks.0.push(Shock { at: e.at, age: 0.0, radius: e.radius, was: 0.0, steady: None });
         }
         // A big one: a hot core that lingers (two flashes, the second
         // smaller and whiter).
@@ -242,7 +257,7 @@ pub fn shocks(time: Res<Time>, mut shocks: ResMut<Shocks>, mut camera: Query<(&C
         s.was = s.front();
         s.age += dt;
     }
-    shocks.0.retain(|s| s.age < SHOCK_LIFE);
+    shocks.0.retain(|s| !s.over());
     let size = cam.logical_viewport_size().unwrap_or(Vec2::ONE);
     let mid = cam_tf.translation().truncate();
     let uv = |p: Vec2| cam.world_to_viewport(cam_tf, p.extend(0.0)).ok().map(|v| v / size);

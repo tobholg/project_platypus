@@ -32,6 +32,7 @@
 //! (or a brain) that doesn't exist is reported at start, loudly.
 
 pub mod bride;
+pub mod souls;
 pub mod cave_bat;
 pub mod dread;
 pub mod dummy;
