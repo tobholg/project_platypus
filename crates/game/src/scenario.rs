@@ -11587,7 +11587,9 @@ fn gnasher_script(
 /// in under them (someone near wakes one; its screech the rest);
 /// `mine`: the player stands at 1030 (near, not near enough) and at 5 s a
 /// pick strikes stone there; `still`: nothing (they should sleep on);
-/// `flash`: as (none), and at 12 s a flash among the swarm (they drop).
+/// `flash`: as (none), and at 12 s a flash among the swarm (they drop);
+/// `kill`: as (none), and from 11 s one struck dead every third of a second.
+/// `PLATYPUS_KIND`: another bat (`vampire_bat`, `ember_bat`).
 /// `PLATYPUS_BAT_ROOF`: the roof this high (80; 40 is a tunnel).
 /// Logs, a second at a time, what the bats are doing and what the player's
 /// lost.
@@ -11597,8 +11599,8 @@ fn bats_script(
     mut sim: ResMut<SimWorld>,
     mut player: Query<(&mut Kinematics, &mut crate::creatures::Health), With<LocalPlayer>>,
     them: Query<(Entity, &crate::creatures::Creature, &Kinematics, Option<&crate::creatures::custom::cave_bat::CaveBat>), Without<LocalPlayer>>,
-    (mut sounds, mut flares): (MessageWriter<crate::sound::PlaySound>, MessageWriter<crate::fx::Flare>),
-    mut state: Local<(u8, f32, u32)>,
+    (mut sounds, mut flares, mut hits): (MessageWriter<crate::sound::PlaySound>, MessageWriter<crate::fx::Flare>, MessageWriter<crate::combat::Hit>),
+    mut state: Local<(u8, f32, u32, f32)>,
 ) {
     if s.name != "bats" {
         return;
@@ -11630,7 +11632,7 @@ fn bats_script(
         let many: u32 = std::env::var("PLATYPUS_BAT_COUNT").ok().and_then(|v| v.parse().ok()).unwrap_or(7);
         let roof: f32 = std::env::var("PLATYPUS_BAT_ROOF").ok().and_then(|v| v.parse().ok()).unwrap_or(80.0);
         for n in 0..many {
-            crate::creatures::def::spawn_creature(&mut commands, "cave_bat", Vec2::new(1080.0 + n as f32 * 20.0, fl + (roof - 35.0).clamp(12.0, 45.0)), |_| {});
+            crate::creatures::def::spawn_creature(&mut commands, &std::env::var("PLATYPUS_KIND").unwrap_or_else(|_| "cave_bat".into()), Vec2::new(1080.0 + n as f32 * 20.0, fl + (roof - 35.0).clamp(12.0, 45.0)), |_| {});
         }
         info!("bats: seven cave bats under the roof ({mode})");
         state.0 = 2;
@@ -11640,14 +11642,22 @@ fn bats_script(
         return;
     }
     // (The player walks in under them, a little at a time.)
-    if (mode.is_empty() || mode == "flash") && t > 6.0 && k.body.pos.x < 1120.0 {
+    if (mode.is_empty() || mode == "flash" || mode == "kill") && t > 6.0 && k.body.pos.x < 1120.0 {
         k.body.pos.x += 1.2;
     }
     if mode == "mine" && (5.0..5.02).contains(&t) {
         sounds.write(crate::sound::PlaySound::at("mine_stone", k.body.pos + Vec2::new(8.0, 0.0)));
         info!("bats: t {t:.2} a pick strikes stone at {:.0}", k.body.pos.x);
     }
-    let bats: Vec<_> = them.iter().filter(|x| x.1.kind == "cave_bat").collect();
+    let kind = std::env::var("PLATYPUS_KIND").unwrap_or_else(|_| "cave_bat".into());
+    let bats: Vec<_> = them.iter().filter(|x| x.1.kind == kind).collect();
+    // (Struck dead, one every third of a second.)
+    if mode == "kill" && t > 11.0 && t > state.3 {
+        state.3 = t + 0.33;
+        if let Some((e, _, bk, _)) = bats.first() {
+            hits.write(crate::combat::Hit { by: None, target: *e, damage: 200.0, harm: crate::creatures::Harm::Slash, knock: Vec2::new(90.0, 60.0), stun: 0.0, at: bk.body.pos, dir: Vec2::X, weight: 1.0, crit: false });
+        }
+    }
     if mode == "flash" && (12.0..12.02).contains(&t) {
         let mid = bats.iter().map(|x| x.2.body.pos).sum::<Vec2>() / bats.len().max(1) as f32;
         flares.write(crate::fx::Flare { at: mid, color: [2.0, 2.0, 1.8], life: 0.3 });

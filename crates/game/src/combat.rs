@@ -403,6 +403,7 @@ fn compile_art(art: &str, colors: Option<&HashMap<char, (u8, u8, u8)>>) -> Resul
     let dir = path.parent().expect("assets/art").to_path_buf();
     let read = |base: &str| std::fs::read_to_string(dir.join(format!("{base}.ron"))).map_err(|e| format!("{base}.ron: {e}"));
     let mut file = platypus_art::parse_based(&text, &read)?;
+    platypus_art::clay::prepare(art, &mut file);
     for (c, &(r, g, b)) in colors.into_iter().flatten() {
         if let Some(slot) = file.palette.get_mut(c) {
             *slot = platypus_art::Color::Rgb(r, g, b);

@@ -252,8 +252,8 @@
         // thrown at you, the venom claws closing (venom on you); it stops on
         // you.
         (id: "centipede_bite", every: 0.25, when: (range: (0, 34), footing: true), phases: [
-            (name: "windup", secs: 0.14, pose: Some((lift: 2, back: 6))),
-            (name: "strike", secs: 0.1, ease: Snap, pose: Some((lift: 0, back: -6)), acts: [
+            (name: "windup", secs: 0.18, pose: Some((lift: 9, back: 7, pitch: -16, face: Some("open")))),
+            (name: "strike", secs: 0.1, ease: Snap, pose: Some((lift: 0, back: -7, pitch: 8, face: Some("shut"))), acts: [
                 Lunge(speed: 320, up: 20),
                 Strike((at: 5, reach: 11, damage: 11, harm: pierce, knock: 220, up: 0.2, stun: 0.2, from: 0.0, coat: Some("venom"))),
                 Sound("snap"),
@@ -263,8 +263,8 @@
         // A venom centipede's bite: the cave centipede's, harder, its venom
         // thicker (it stays in you longer: two coats).
         (id: "venom_centipede_bite", every: 1.3, when: (range: (0, 28), footing: true), phases: [
-            (name: "windup", secs: 0.2, pose: Some((lift: 2, back: 6))),
-            (name: "strike", secs: 0.1, ease: Snap, pose: Some((lift: 0, back: -6)), acts: [
+            (name: "windup", secs: 0.2, pose: Some((lift: 9, back: 7, pitch: -16, face: Some("open")))),
+            (name: "strike", secs: 0.1, ease: Snap, pose: Some((lift: 0, back: -7, pitch: 8, face: Some("shut"))), acts: [
                 Lunge(speed: 280, up: 20),
                 Strike((at: 10, reach: 8, damage: 15, harm: pierce, knock: 240, up: 0.2, stun: 0.25, from: 0.0, coat: Some("venom"))),
                 Sound("snap"),

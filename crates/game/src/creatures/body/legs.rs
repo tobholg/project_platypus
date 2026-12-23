@@ -456,8 +456,25 @@ pub struct SegmentsDef {
     /// The last segments smaller, down to this share at the end.
     #[serde(default = "full")]
     pub taper: f32,
+    /// How far its body snakes off its way as it goes (cells), and how many
+    /// segments to a wave. The wave stays where it is in the world, and the
+    /// body runs through it; still, it only breathes.
+    #[serde(default)]
+    pub sway: f32,
+    #[serde(default = "seg_waves")]
+    pub waves: f32,
+    /// How many of its first segments go with its head as a move rears it
+    /// up (less and less).
+    #[serde(default = "seg_rears")]
+    pub rears: f32,
 }
 
+fn seg_waves() -> f32 {
+    6.0
+}
+fn seg_rears() -> f32 {
+    4.0
+}
 fn seg_lean() -> f32 {
     3.0
 }
@@ -786,6 +803,10 @@ pub struct Legs {
     segs: Vec<Seg>,
     trail: std::collections::VecDeque<(Vec2, f32)>,
     seg_phase: f32,
+    /// Its segments' snaking (`SegmentsDef::sway`): how far through the wave
+    /// it is, how far it snakes now.
+    snake: f32,
+    swaying: f32,
     /// Seconds its head has held something since it was put down (till
     /// it's settled, 0.3 s, its body is laid out afresh each frame: it
     /// doesn't trail its fall, or its body easing down onto its feet).
@@ -1266,7 +1287,7 @@ fn grow_legs(
             commands.entity(e).add_child(s);
         }
         let facing = if k.loco.facing < 0.0 { -1.0 } else { 1.0 };
-        let mut legs = Legs { feet: Vec::new(), heading: 0.0, body, eyes, stinger, offset: Vec2::ZERO, facing, turn_wait: 0.0, tilt: 0.0, ride: None, surface: 0.0, slope: 0.0, arms: Vec::new(), claws: Vec::new(), hold: Vec::new(), air: 0.0, strain: 0.0, last: None, phase: 0.0, chains: Vec::new(), aim: None, snaps: (0, 0, 0), before: Vec::new(), before_body: None, on_back, other: 0.0, segs: Vec::new(), trail: std::collections::VecDeque::new(), seg_phase: 0.0, settled: 0.0, backing: 0.0, piled: (0, 0), aloft: 0.0, dangle: 0.0, grip: Vec2::ZERO, turrets: Vec::new(), lock: None, face: None, drawn: None, gait: default(), def };
+        let mut legs = Legs { feet: Vec::new(), heading: 0.0, body, eyes, stinger, offset: Vec2::ZERO, facing, turn_wait: 0.0, tilt: 0.0, ride: None, surface: 0.0, slope: 0.0, arms: Vec::new(), claws: Vec::new(), hold: Vec::new(), air: 0.0, strain: 0.0, last: None, phase: 0.0, chains: Vec::new(), aim: None, snaps: (0, 0, 0), before: Vec::new(), before_body: None, on_back, other: 0.0, segs: Vec::new(), trail: std::collections::VecDeque::new(), seg_phase: 0.0, snake: 0.0, swaying: 0.0, settled: 0.0, backing: 0.0, piled: (0, 0), aloft: 0.0, dangle: 0.0, grip: Vec2::ZERO, turrets: Vec::new(), lock: None, face: None, drawn: None, gait: default(), def };
         // Its arms' claws: turned sprites at their wrists.
         for arm in legs.def.arms.clone() {
             let claw = arm.claw.and_then(|name| {
@@ -2288,9 +2309,18 @@ fn segments(legs: &mut Legs, sd: &SegmentsDef, sim: &SimWorld, c: Vec2, pose: Ve
     // (The head's pose, a bite's rearing back, carried down its first few
     // segments, less and less: its front draws back with it.)
     let mut ahead = c + pose;
+    // (Snaking: a wave it runs through, stronger the faster it goes, hardly
+    // any by its head; never down into what it's on.)
+    let speed = v.length();
+    let wave = sd.waves.max(1.0) * sd.spacing;
+    legs.snake = (legs.snake + (speed / wave + 0.4) * dt).fract();
+    let want = sd.sway * (0.5 + 0.5 * (speed / 120.0).min(1.0));
+    legs.swaying += (want - legs.swaying) * (dt * 6.0).min(1.0);
+    let (clock, sway) = (legs.snake, legs.swaying);
+    let snakes = |s: usize| sway * (((clock - (s as f32 + 1.0) / sd.waves.max(1.0)) * std::f32::consts::TAU).sin() + 0.45) * ((s as f32 + 1.0) / 4.0).min(1.0);
     for s in 0..count {
         let (at, surf) = place(sd.spacing * (s as f32 + 1.0));
-        let at = at + pose * (1.0 - s as f32 / 4.0).max(0.0);
+        let at = at + pose * (1.0 - s as f32 / sd.rears).max(0.0) + Vec2::from_angle(surf).perp() * snakes(s);
         let seg = &mut legs.segs[s];
         seg.dir = (ahead - at).normalize_or(seg.dir);
         seg.at = at;
@@ -3041,6 +3071,7 @@ fn draw(
             let (near, far) = (rgb(legs.def.color), rgb(legs.def.far.unwrap_or(dark(legs.def.color))));
             let knob = rgb(legs.def.joint.unwrap_or(legs.def.color));
             let bones = (sd.reach * 0.5, sd.reach * 0.5);
+            let glint = lit.map(|c| c.saturating_add(44));
             let [behind, front] = quads;
             for (s, seg) in legs.segs.iter().enumerate().rev() {
                 let scale = sd.scale(s);
@@ -3065,6 +3096,12 @@ fn draw(
                 let inset = seg.dir * r * 0.6;
                 plate(pa + inset, pb - inset, r, fill, Some(belly), behind, up);
                 plate(pa + inset, pb - inset, r, fill, Some(lit), behind, -up);
+                // (Each plate's hind edge a dark seam, over the next one's
+                // front; a glint on its back.)
+                let across = seg.dir.perp() * r;
+                stroke(pa + seg.dir * 0.5 - across, pa + seg.dir * 0.5 + across, 0.5, 0.5, line, behind);
+                let back = at + up * (r - 0.6) + seg.dir * len * 0.18;
+                stroke(back - seg.dir * 0.8, back + seg.dir * 0.8, 0.5, 0.5, glint, behind);
                 if s + 1 == legs.segs.len() && sd.tail > 0.0 {
                     for lift in [0.3, -0.1] {
                         let tip = pa - seg.dir * sd.tail + up * sd.tail * lift;

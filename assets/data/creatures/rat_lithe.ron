@@ -28,8 +28,8 @@
     art: "rat_lithe",
     // Its body: the art's columns 7 (its rump) to 24 (where its head
     // begins) cut in eight slices about row 9; its tail from the rump.
-    spine: (from: 7, head: 24, slices: 8, row: 9,
-            tail: (root: (8, 12), length: 22, links: 8, width: (2.2, 0.8), color: (178, 136, 128), shade: (146, 108, 104))),
+    spine: (from: 6, head: 24, slices: 9, row: 14,
+            tail: (root: (10, 16), length: 22, links: 8, width: (2.2, 0.8), color: (178, 136, 128), shade: (146, 108, 104))),
     // A red glint of an eye in the dark.
     eyes: (230, 40, 40),
     // (It lies along the ground under it, tilted with its slopes.)

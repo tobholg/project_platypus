@@ -1,114 +1,29 @@
-// A cave rat, big as a dog (a skeever): hunched, mangy grey-brown fur,
-// a long pink tail sagging behind, pink ears, a red eye, whiskers,
-// yellow teeth. It scurries (two frames of legs), nibbles (its head
-// down, `nibble`). Facing right; the game mirrors it.
+// A cave rat, big as a dog: hunched, mangy, yellow in the tooth.
+// Its frames aren't here: it's a small model, drawn in these colours as it's
+// loaded, every step of its bound (crates/art/src/clay/rat.rs). See them all:
+// `platypus-art sheet
+// assets/art/rat.ron`.
 (
-    size: (42, 18),
-    feet: (22, 18),
-    outline: (22, 16, 14),
+    size: (60, 28),
+    feet: (30, 23),
+    outline: (20, 14, 13),
     palette: {
-        'f': (92, 80, 72),
-        'F': (120, 106, 96),
-        'd': (62, 54, 50),
-        'm': (74, 64, 58),
-        't': (178, 136, 128),
-        'T': (146, 108, 104),
-        'e': (172, 114, 114),
-        'E': (130, 80, 82),
-        'n': (210, 150, 150),
-        'k': (230, 40, 40),
-        'w': (232, 214, 150),
-        'p': (160, 118, 108),
-        'x': (40, 34, 32),
+        'a': (40, 32, 30),   // fur, darkest
+        'b': (60, 49, 45),   // fur
+        'c': (82, 69, 62),   // fur
+        'd': (106, 91, 81),   // fur
+        'f': (132, 115, 102),   // fur, lit
+        'p': (112, 74, 70),   // bare skin, dark
+        't': (150, 106, 98),   // bare skin
+        'P': (190, 142, 130),   // bare skin, lit; its nose
+        'e': (142, 88, 86),   // its ears
+        'E': (178, 120, 116),   // its ears, lit
+        's': (110, 40, 38),   // a sore
+        'S': (146, 62, 56),   // a sore, wet
+        'r': (84, 20, 24),   // its mouth
+        'w': (232, 206, 128),   // its teeth
+        'k': (230, 40, 40),   // its eyes
     },
-    frames: {
-        "stand": [
-            "..........................................",
-            "..........................................",
-            "...........FFFF...........................",
-            ".........FFFFFFFFFFFFF....................",
-            "........FFFFFFFFFFFFFFFFF...e.............",
-            ".......FFFFFFFFFFFFFFFFFFFFee.............",
-            ".......fffffffffmfffffffffFeEe............",
-            ".......fffffffffffffffffFFFFEF............",
-            ".......ffffffffmfffffffFFFFFFFFFFF........",
-            ".......fffffffffffffffffmffFFFFFffF.......",
-            ".......fffffffmffffffffffffffffffkkff...xx",
-            "t.......dddddddddddddddmffffffffffffffnn..",
-            ".tt......dddddffddddddddddffddddfffffffn..",
-            "...tt...tttdddffdddddd....ffdddddd.ww...xx",
-            ".....ttttTT...ffddd.......ffddd.....w.....",
-            ".............ff..dd.......ff.dd...........",
-            ".............ff..dd.......ff.dd...........",
-            ".............ppp.ppp......pppppp..........",
-        ],
-        "run1": [
-            "..........................................",
-            "..........................................",
-            "...........FFFF...........................",
-            ".........FFFFFFFFFFFFF....................",
-            "........FFFFFFFFFFFFFFFFF...e.............",
-            ".......FFFFFFFFFFFFFFFFFFFFee.............",
-            ".......fffffffffmfffffffffFeEe............",
-            ".......fffffffffffffffffFFFFEF............",
-            ".......ffffffffmfffffffFFFFFFFFFFF........",
-            ".......fffffffffffffffffmffFFFFFffF.......",
-            ".......fffffffmffffffffffffffffffkkff...xx",
-            "tt......dddddddddddddddmffffffffffffffnn..",
-            "..tt.....dddddffddddddddddffddddfffffffn..",
-            "....tt...ttddff.dddddd....dffddddd.ww...xx",
-            ".....tttttT.ff...ddd.......fff......w.....",
-            ".........T.ff.....dd......ddfff...........",
-            "...........f......d.d.....d..f.f..........",
-            "..........ppp......ppp...ppp..ppp.........",
-        ],
-        "run2": [
-            "..........................................",
-            "...........FFFF...........................",
-            ".........FFFFFFFFFFFFF....................",
-            "........FFFFFFFFFFFFFFFFF...e.............",
-            ".......FFFFFFFFFFFFFFFFFFFFee.............",
-            ".......mffffffffffffffffffFeEe............",
-            ".......fffffffffmfffffffFFFFEF............",
-            ".......ffffffffffffffffFFFFFFFFFFF........",
-            ".......ffffffffmfffffffffffFFFFFffF.......",
-            ".......fffffffffffffffffmffffffffkkff...xx",
-            "........dddddddddddddddfffffffffffffffnn..",
-            "t........dddddddddddddddddddddddfffffffn..",
-            "tt.......ttdddffdddddd....ffdddddd.ww...xx",
-            "..tt...tttTT...ff........ff..dd.....w.....",
-            "....tttt.T....dfff.......ff..ddd..........",
-            ".............dd.ff......ff....dd..........",
-            ".............d..f.f.....f.....d.d.........",
-            "............ppp..ppp...ppp.....ppp........",
-        ],
-        "nibble": [
-            "..........................................",
-            "..........................................",
-            "...........FFFF...........................",
-            ".........FFFFFFFFFFFFF....................",
-            "........FFFFFFFFFFFFFFFFF.................",
-            ".......FFFFFFFFFFFFFFFFFFFF...............",
-            ".......fffffffffmfffffffffff..............",
-            ".......ffffffffffffffffffmffe.............",
-            ".......ffffffffmfffffffffffee.............",
-            ".......fffffffffffffffffmfFeEe............",
-            ".......fffffffmfffffffffFFFFEF............",
-            "t.......dddddddddddddddFFFFFFFFFFF........",
-            ".tt......dddddffdddddddfffffFFFFffF.......",
-            "...tt...tttdddffdddddd.ffffffffffkkff...xx",
-            ".....ttttTT...ffddd....ffffffffmffffffnn..",
-            ".............ff..dd.....dddffdddfffffffn..",
-            ".............ff..dd.......dffddddd.ww...xx",
-            ".............ppp.ppp.......ppppp....w.....",
-        ],
-    },
-    clips: {
-        "idle": (frames: ["stand"], fps: 1),
-        "run": (frames: ["run1", "run2"], fps: 12),
-        "jump": (frames: ["run2"], fps: 1),
-        "fall": (frames: ["run1"], fps: 1),
-        "hurt": (frames: ["run2"], fps: 1),
-        "nibble": (frames: ["nibble", "stand"], fps: 5),
-    },
+    frames: { "none": ["............................................................", "............................................................", "............................................................", "............................................................", "............................................................", "............................................................", "............................................................", "............................................................", "............................................................", "............................................................", "............................................................", "............................................................", "............................................................", "............................................................", "............................................................", "............................................................", "............................................................", "............................................................", "............................................................", "............................................................", "............................................................", "............................................................", "............................................................", "............................................................", "............................................................", "............................................................", "............................................................", "............................................................"] },
+    clips: { "idle": (frames: ["none"], fps: 1) },
 )

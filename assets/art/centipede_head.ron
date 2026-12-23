@@ -1,47 +1,25 @@
-// A cave centipede's head seen from the side, pointing right: a flat
-// armoured head, lit along its top, two long antennae swept forward, the
-// venom claws curled under its face, a small eye. Made by
-// tools/centipede_art.py, kept as text. Its body is its creature file's
-// `segments` (legs.rs draws them, a plate a segment); `grip` is the middle
-// of its head.
+// A cave centipede's head, facing right: dark red plates, amber venom claws.
+// Its frames aren't here: it's modelled as it's loaded, its claws half open,
+// flung wide (`open`) and shut (crates/art/src/clay/centipede.rs). Its body
+// is its creature file's `segments`, its antennae its `chains`; `grip` is
+// the middle of its head.
 (
-    size: (26, 19),
-    feet: (8, 18),
-    outline: (30, 14, 10),
+    size: (36, 28),
+    feet: (13, 19),
+    outline: (24, 10, 9),
     palette: {
-        'H': (196, 104, 52),   // head, lit
-        'h': (150, 70, 36),   // head
-        'd': (92, 40, 22),   // head, shade
-        'a': (132, 76, 46),   // antennae
-        'c': (110, 48, 26),   // venom claws
-        'k': (34, 18, 12),   // their black tips
-        'e': (244, 208, 110),   // its eye (it glows a little)
+        'L': (232, 140, 84),   // its plates, glinting
+        'H': (184, 82, 44),   // plate, lit
+        'h': (136, 50, 30),   // plate
+        'd': (92, 32, 22),   // plate, shade
+        'z': (52, 18, 15),   // its seams
+        'B': (238, 176, 84),   // venom claws, lit
+        'C': (204, 126, 52),   // venom claws
+        'c': (140, 74, 34),   // venom claws, shade
+        'k': (30, 14, 12),   // their points; its mouth
+        'v': (214, 232, 120),   // venom at their points
+        'e': (244, 208, 110),   // its eyes (they glow a little)
     },
-    frames: {
-        "body": [
-            "..........................",
-            "...................aa.....",
-            ".................aa.......",
-            "................a.........",
-            "...............a...aaaaaa.",
-            "..............aa.aa.......",
-            ".............aa.aa........",
-            ".............aaa..........",
-            "....HHdHHHHHaaa...........",
-            "..HHHHdHHHHHHH............",
-            ".HHHhhdhhhhheHH...........",
-            ".hhhhhdhhhhhhhh...........",
-            ".hhhhhdhhhhhhhh...........",
-            ".dddddddddddddd...........",
-            "..ddddddddddddc...........",
-            ".............ccck.........",
-            "...............ck.........",
-            "..............cckk........",
-            "..........................",
-        ],
-    },
-    clips: {
-        "idle": (frames: ["body"], fps: 1),
-    },
-    anchors: { "grip": { "body": (8, 13) } },
+    frames: { "none": ["....................................", "....................................", "....................................", "....................................", "....................................", "....................................", "....................................", "....................................", "....................................", "....................................", "....................................", "....................................", "....................................", "....................................", "....................................", "....................................", "....................................", "....................................", "....................................", "....................................", "....................................", "....................................", "....................................", "....................................", "....................................", "....................................", "....................................", "...................................."] },
+    clips: { "idle": (frames: ["none"], fps: 1) },
 )

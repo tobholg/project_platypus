@@ -25,7 +25,8 @@ use serde::Deserialize;
 
 use super::watcher::{clear, trace};
 use super::{CustomCreature, CustomSet};
-use crate::creatures::body::animation::Animator;
+use crate::creatures::body::animation::{Animator, Hug};
+use crate::creatures::brain::hunter::HunterMind;
 use crate::creatures::{Controls, Harm, Kinematics, Team};
 use crate::world::SimWorld;
 
@@ -76,11 +77,18 @@ enum Doing {
     Pull(f32),
 }
 
+/// How a bat (any kind: `clay::bat`) holds itself as it flies.
+#[derive(Component, Default)]
+pub struct Wings {
+    gliding: bool,
+}
+
 impl CustomCreature for CaveBat {
     const NAME: &'static str = "cave_bat";
 
     fn build(app: &mut App) {
-        app.add_systems(FixedUpdate, (wake, think).chain().in_set(CustomSet::Think));
+        app.add_systems(FixedUpdate, (wake, think).chain().in_set(CustomSet::Think))
+            .add_systems(Update, wings.before(crate::creatures::body::animation::animate));
     }
 }
 
@@ -146,6 +154,67 @@ const FLASH: (f32, f32, f32) = (80.0, 1.0, 1.4);
 
 fn between(seed: f32, (lo, hi): (f32, f32)) -> f32 {
     lo + (hi - lo) * seed
+}
+
+type Winged<'a> = (Entity, &'a mut Animator, &'a Kinematics, Option<&'a CaveBat>, Option<&'a HunterMind>, Option<&'a mut Wings>, Option<&'a mut Hug>);
+
+/// The kinds drawn as `clay::bat` draws them.
+const KINDS: [&str; 3] = ["cave_bat", "vampire_bat", "ember_bat"];
+/// Sinking faster than this it glides, till slower than that; rising faster
+/// than the last it beats hard (cells/s).
+const GLIDES: (f32, f32) = (32.0, 6.0);
+const CLIMBS: f32 = 55.0;
+/// It turns the way it dives this fast (1/s), else this fast; at most this
+/// steep (rad).
+const TILTS: (f32, f32) = (26.0, 9.0);
+const STEEP: f32 = 1.35;
+
+/// Every bat's picture: beating, gliding down, rearing up to dive, diving
+/// along its line, biting, limp as it drops, asleep on a roof; leaning the
+/// way it goes.
+fn wings(mut commands: Commands, time: Res<Time>, sim: Res<SimWorld>, mut q: Query<Winged, Without<crate::creatures::Dormant>>) {
+    let (dt, tick) = (time.delta_secs(), sim.world.tick());
+    for (e, mut anim, k, cave, mind, wings, hug) in &mut q {
+        if !anim.def.art.as_deref().is_some_and(|a| KINDS.contains(&a)) {
+            continue;
+        }
+        let (Some(mut wings), Some(mut hug)) = (wings, hug) else {
+            commands.entity(e).insert((Wings::default(), Hug::default()));
+            continue;
+        };
+        let v = k.body.vel;
+        wings.gliding = v.y < -if wings.gliding { GLIDES.1 } else { GLIDES.0 };
+        let air = if wings.gliding { "glide" } else if v.y > CLIMBS { "climb" } else { "fly" };
+        let swoop = mind.and_then(|m| m.swooping(tick));
+        let clip = match cave.map(|c| c.doing) {
+            _ if k.loco.state == platypus_physics::MoveState::Stunned => "limp",
+            Some(Doing::Roost) => "hang",
+            Some(Doing::Stir(_)) => "stir",
+            Some(Doing::Tell(_)) => "tell",
+            Some(Doing::Dive(..)) => "dive",
+            Some(Doing::Pull(t)) if t < 0.16 => "bite",
+            Some(Doing::Pull(_) | Doing::Settle) => "climb",
+            Some(Doing::Swarm) => air,
+            None => match swoop {
+                Some(false) => "tell",
+                Some(true) => "dive",
+                None if k.loco.contacts.ceiling && v.length() < 14.0 => "hang",
+                None => air,
+            },
+        };
+        if anim.force.as_deref() != Some(clip) {
+            anim.play(clip);
+        }
+        // Leaning: along its dive; else a little the way it goes.
+        let along = v.y.atan2(v.x.abs().max(1.0)) * k.loco.facing;
+        let (want, fast) = match clip {
+            "hang" | "stir" => (0.0, 60.0),
+            "dive" => (along.clamp(-STEEP, STEEP), TILTS.0),
+            "tell" | "bite" => (0.0, TILTS.1),
+            _ => ((v.y * 0.0022 - v.x.abs() * 0.0016).clamp(-0.4, 0.4) * k.loco.facing, TILTS.1),
+        };
+        hug.0 += (want - hug.0) * (fast * dt).min(1.0);
+    }
 }
 
 /// What wakes the sleepers (sounds, someone near, a lamp, a blow, a flash),
@@ -218,7 +287,7 @@ fn wake(
 #[allow(clippy::type_complexity)]
 fn think(
     sim: Res<SimWorld>,
-    mut q: Query<(Entity, &mut CaveBat, &mut Kinematics, &mut Controls, &mut Animator), Without<crate::creatures::Dormant>>,
+    mut q: Query<(Entity, &mut CaveBat, &mut Kinematics, &mut Controls), Without<crate::creatures::Dormant>>,
     hunted: Query<(Entity, &Kinematics, &Team), Without<CaveBat>>,
     (mut hits, mut sounds, mut flares): (MessageWriter<crate::combat::Hit>, MessageWriter<crate::sound::PlaySound>, MessageWriter<crate::fx::Flare>),
 ) {
@@ -228,7 +297,7 @@ fn think(
     // (Who there is to hunt, found once, in the order they were found in
     // for every bat before.)
     let hunted: Vec<(Entity, &Kinematics, &Team)> = hunted.iter().filter(|(_, _, t)| t.hunted()).collect();
-    for (e, mut o, mut k, mut c, mut anim) in &mut q {
+    for (e, mut o, mut k, mut c) in &mut q {
         let pos = k.body.pos;
         if !o.started {
             o.started = true;
@@ -319,16 +388,6 @@ fn think(
             }
         }
         o.doing = next;
-        // Its picture: hanging asleep, eyes open stirring, wings beating.
-        let clip = match next {
-            Doing::Roost => "hang",
-            Doing::Stir(_) | Doing::Tell(_) => "stir",
-            Doing::Dive(..) => "dive",
-            _ => "fly",
-        };
-        if anim.force.as_deref() != Some(clip) {
-            anim.play(clip);
-        }
         // Its flight.
         c.0.jump = false;
         c.0.aim = Vec2::ZERO;

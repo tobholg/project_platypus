@@ -14,13 +14,18 @@
     blood: "ichor",
     art: "centipede_head",
     legs: (view: Side, reach: 12, upper: 0.5, step: 0.05, lift: 3, ride: 8, stride: 9, tilt: 15,
-           color: (170, 92, 52), joint: (214, 140, 84), far: (82, 40, 24), outline: (30, 14, 10), thick: 2,
+           color: (214, 142, 62), joint: (244, 190, 104), far: (112, 62, 32), outline: (24, 10, 9), thick: 2,
            body: "centipede_head", eyes: (244, 208, 110),
            each: [
                (hip: (2, -1), lean: 6, gait: 0),
                (hip: (3, 0), lean: 5, gait: 1, far: true),
            ],
-           segments: (count: 14, spacing: 7, size: (8, 5), color: (140, 62, 32), lit: (188, 98, 50), belly: (78, 34, 20),
+           // Its antennae, never still: long, whipping about ahead of it.
+           chains: [
+               (anchor: (4, 2), links: 9, length: 2.6, rest: 38, curl: -8, stiff: 0.3, sag: 20, width: [1.2, 0.5], color: Some((204, 126, 52)), far: true),
+               (anchor: (5, 2), links: 10, length: 2.6, rest: 62, curl: -9, stiff: 0.3, sag: 20, width: [1.4, 0.5], color: Some((204, 126, 52))),
+           ],
+           segments: (count: 14, spacing: 7, size: (8, 6), color: (126, 46, 28), lit: (172, 74, 40), belly: (64, 24, 18), sway: 2.7, waves: 7, rears: 6,
                       reach: 13, lean: 5, wave: 0.12, tail: 10, taper: 0.6)),
     // (Its eye: the faintest glow.)
     light: (color: (244, 208, 110), strength: 0.02),

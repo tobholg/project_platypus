@@ -253,6 +253,11 @@ impl HunterMind {
     }
 
     /// No way to find: straight at what it's after.
+    /// Swooping (`Close::Swoop`): about to dive (false), diving (true).
+    pub fn swooping(&self, tick: u64) -> Option<bool> {
+        (tick < self.dive_until).then_some(tick >= self.windup_until)
+    }
+
     pub fn straight(&self) -> bool {
         self.direct
     }

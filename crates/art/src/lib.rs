@@ -38,6 +38,7 @@
 //!     },
 //! ```
 
+pub mod clay;
 pub mod dress;
 pub mod edit;
 pub mod rotate;
@@ -894,7 +895,8 @@ mod tests {
                 continue;
             }
             let read = |base: &str| std::fs::read_to_string(dir.join(format!("{base}.ron"))).map_err(|e| e.to_string());
-            let file = parse_based(&std::fs::read_to_string(&path).unwrap(), &read).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            let mut file = parse_based(&std::fs::read_to_string(&path).unwrap(), &read).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            clay::prepare(&path.file_stem().unwrap().to_string_lossy(), &mut file);
             let art = compile(&file).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
             assert_eq!(check(&file, &art), Vec::<String>::new(), "{}", path.display());
             n += 1;

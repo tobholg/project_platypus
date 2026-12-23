@@ -1564,6 +1564,31 @@ DESIGN §13 item 4, PLAN L1 `world-events`.
   atlas once); editing the art file reloads every live creature drawn from
   it.
 
+
+### 5.1a Modelled art, and motion sampled at load
+
+- **Modelled** (`platypus_art::clay`): some creatures' files hold only a
+  palette and a size. Their frames are small models in three dimensions
+  (capsules, skins of triangles, nearest first, shaded in a few flat tones
+  of the palette), posed and drawn as the art's loaded, by the game, by
+  `platypus-art` and by the tests alike. Bats (`clay/bat.rs`: cave,
+  vampire, ember): a furred body, a snout, tall ears, wings that are hands
+  (upper arm, forearm, three fingers, skin between); 18 frames a beat, the
+  hand after the arm, the wing folded on the way up; climbing, gliding,
+  rearing up to dive (`tell`), diving, biting, limp, hanging wrapped in its
+  wings, stirring. `custom::cave_bat::wings` picks the clip from what each
+  is doing and turns it along its dive. Rats (`clay/rat.rs`: rat, lithe,
+  plague): a bound of 15 frames (hands, back bowed, feet past them, thrown
+  out long), a creep, a sniffing idle, a leap, a gnaw. Centipedes' heads.
+  A test holds every frame off its frame's edge.
+- **Sampled** (`creatures::body::motion`): a drawn creature's parts, posed
+  finely from joint motion as its art's loaded: the player, zombies, and
+  skeletons (`motion/skeleton.rs`: all four kinds). A skeleton's drawn
+  stride in eight is read as keys; its spine gives as the bad leg takes
+  its weight, its skull stays on you, its arms come after; still, it hangs
+  off its spine till its head snaps up; its rattle rears back shaking, then
+  drops forward into the run; its aim turns every 5 degrees.
+
 ### 5.2 Critters (`creatures/brain/critters.rs`)
 
 - The `critter` brain (params: `flee_range`, `calm_after`, `hops`, `flies`,
@@ -2842,10 +2867,14 @@ parts, so another is a new file, not new code:
   tempo), starting and stopping hard (3200/4000 cells/s²), in darts of
   ~0.6 s with ~0.12 s freezes between (`Crawl`'s `dart`) till it's near;
   it stops 16 cells off and bites from there: a flat armoured head with long feelers, venom
-  claws and a faint eye, `centipede_head` by `tools/centipede_art.py`; 14
+  claws and a faint eye, `centipede_head`, modelled (5.1a) with its claws
+  half open, flung wide and shut; its antennae two `chains`; 14
   segments 7 apart; climbs, drops from ceilings, bites with venom,
-  `centipede_bite`: its head drawn back 0.22 s, thrown at you in 0.1 s,
-  9 pierce and venom, braked on you). In the `overhang` scenario
+  `centipede_bite`: its front six segments reared up with its head, claws
+  wide, 0.18 s, then thrown down at you in 0.1 s, pierce and venom, braked
+  on you). Its body snakes (`sway`, `waves`): a wave that stays where it is
+  in the world as the body runs through it, slower and shallower stood
+  still. In the `overhang` scenario
   (`PLATYPUS_KIND=centipede`) it takes the stem at 1.8 s, the ceiling at
   2.5, is on top at 3.3, its body after it all the way; in the `legs`
   scenario its bite lands 0.3 s after it starts. Holding a wall, its way
