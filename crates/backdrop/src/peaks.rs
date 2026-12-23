@@ -12,12 +12,27 @@ use crate::{Rgb, bayer, fbm1, hash, mix, noise1, noise2, rgb};
 use serde::Deserialize;
 
 mod clouds;
+mod landforms;
 pub use clouds::{cloud_data, wisps};
+
+/// Side-on forms share the terrain material and lighting pipeline.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+pub enum Profile {
+    #[default]
+    Terrain,
+    Headland,
+    Sea,
+    Stack,
+    Mesa,
+    Dune,
+}
 
 /// A layer of land: terrain, a band of it seen from the front
 /// (`assets/data/backdrops.ron` says what each field means).
 #[derive(Clone, Copy, Debug, Deserialize)]
 pub struct Layer {
+    #[serde(default)]
+    pub profile: Profile,
     pub every: f32,
     pub size: (f32, f32),
     pub slope: (f32, f32),
@@ -167,7 +182,9 @@ pub fn layer_data(look: &Look, k: usize, x0: i64, w: usize, h: usize, detail: f3
     let hf = h as f32 / detail;
     let land = shape(look, k, hf, seed);
     let layer = &look.layers[k];
-    if layer.firs > 0.0 {
+    if layer.profile != Profile::Terrain {
+        landforms::strip(layer.profile, &land, x0, w, h, layer.base * hf, detail)
+    } else if layer.firs > 0.0 {
         terrain::spur(&land, x0, w, h, layer.base * hf, detail, layer.firs)
     } else {
         terrain::strip(&land, x0, w, h, layer.base * hf, detail)
@@ -543,13 +560,14 @@ mod tests {
     }
 
     #[test]
-    fn channels_copses_and_spurs_join_at_tile_edges() {
+    fn landscape_profiles_join_at_tile_edges() {
         let all = shipped();
         let (w, h) = (96, 570);
-        for biome in ["plains", "forest", "deep forest", "mountains"] {
+        for biome in ["plains", "forest", "deep forest", "mountains", "ocean", "desert", "swamp", "jungle"] {
+            assert_ne!(all.for_biome(biome), all.default);
             let look = all.looks.iter().find(|l| l.name == all.for_biome(biome)).unwrap();
             for (k, l) in look.layers.iter().enumerate() {
-                if !l.river && l.crowns == 0.0 && l.firs == 0.0 {
+                if l.profile == Profile::Terrain && !l.river && l.crowns == 0.0 && l.firs == 0.0 {
                     continue;
                 }
                 let render = |x, width| layer_data(look, k, x, width, h, 1.5, 6);
@@ -562,6 +580,19 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn open_sea_has_a_continuous_horizon_and_solid_water_below() {
+        let all = shipped();
+        let coast = all.looks.iter().find(|l| l.name == all.for_biome("ocean")).unwrap();
+        let k = coast.layers.iter().position(|l| l.profile == Profile::Sea).unwrap();
+        let sea = layer_data(coast, k, -192, 384, 570, 1.5, 1);
+        let horizon = (570.0 * coast.layers[k].base) as usize;
+        for (y, row) in sea.chunks_exact(384 * 4).enumerate() {
+            let alpha = if y < horizon { 0 } else { 255 };
+            assert!(row.chunks_exact(4).all(|p| p[3] == alpha));
         }
     }
 

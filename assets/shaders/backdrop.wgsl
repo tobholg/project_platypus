@@ -25,6 +25,7 @@ struct Range {
     // rgb the sun's (or moon's) glow; w its strength.
     glow: vec4<f32>,
     // xy the disc's world position; z how far its glow reaches.
+    // w is zero on land, 1..256 for the open sea's reflection phase.
     sun: vec4<f32>,
     projection: vec4<f32>,
     shadow: array<vec4<f32>, 8>,
@@ -112,6 +113,15 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // (The lower slopes darker: the light grazes up high.)
     let low = 0.62 + 0.38 * up;
     var c = albedo * (r.ambient.rgb + r.color.rgb * direct * lam * 0.95) * low;
+    if (r.sun.w > 0.0 && mat == 1u) {
+        // Ocean foam. Stagger the broken glints by row so adjacent
+        // strips meet, and concentrate the reflection beneath the disc.
+        let across = (in.world_position.x - r.sun.x) / max(r.sun.z, 1.0);
+        let phase = (r.sun.w - 1.0) * 0.39269908 + f32(tc.y) * 5.34;
+        let gleam = smoothstep(-0.3, 0.92, sin(phase + across * 13.0));
+        let path = exp(-across * across * 8.0);
+        c = mix(c * (0.76 + 0.18 * gleam), r.color.rgb, direct * path * gleam * 0.8);
+    }
     if (crest) {
         // A smooth pasture can have a whole field of upward-facing
         // samples. Keep the bright dawn rim on its skyline alone.

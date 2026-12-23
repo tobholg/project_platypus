@@ -188,8 +188,17 @@ A material can have a `pattern`: a small tile of shade indices anchored to the w
 - **Surface.** The game loads the biome mapping and land layers from
   `assets/data/backdrops.ron`. Plains use `meadow`, forest uses `woodland`,
   deep forest uses `old_growth`, and mountains and tundra share `alpine`.
-  The remaining biomes use `noita`. The first view starts in its local
-  landscape. As the player moves, nearby biomes blend over a 960-cell span.
+  Ocean, desert, swamp and jungle each have their own look. Unknown
+  biomes use `noita`. The first frame and long teleports select the local
+  landscape immediately. For travel, preload the next look 176 cells out
+  and blend across the 80 cells centred on the border, with 90 ms of
+  easing. The ocean extends 64 cells inland so it covers both beaches.
+  This only affects scenery. World generation and gameplay biome boundaries
+  stay the same.
+  The horizon follows a rolling average of surface heights, using sea
+  level offshore. The cave fade instead uses the lowest of five samples
+  within ten cells of the camera. It starts 60 cells below local ground
+  and ends at 180. This keeps deep, open valleys in daylight.
   Keep horizontal parallax at 1–4 % and vertical at 1–4.5 %. Earlier
   experiments with much faster layers made traversal uncomfortable.
   Land snaps to screen pixels while clouds drift smoothly.
@@ -200,6 +209,10 @@ A material can have a `pattern`: a small tile of shade indices anchored to the w
     both the water and its far bank. Layers with positive `firs` use
     `terrain/spur.rs` for ridges with a broken conifer skyline. Water and
     trees on these layers are distant scenery behind the editable walls.
+  - `peaks/landforms.rs` draws the ocean and desert profiles. The sea
+    layer fills the view below the horizon. The shader picks out glints
+    under the sun or moon. Headlands and sea stacks move independently.
+    Desert mesas and dunes use the same material and light pipeline.
   - The lower banks and upper wisps drift independently. When a bank tile
     arrives, the game sums its opacity in 16-column bins. The land shader
     samples a blurred strip of those bins, shifted by the sun angle and

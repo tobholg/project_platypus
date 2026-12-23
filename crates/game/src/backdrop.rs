@@ -29,7 +29,7 @@ use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, poll_once};
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::ShaderRef;
 use bevy::sprite_render::{AlphaMode2d, Material2d, Material2dPlugin};
-use platypus_backdrop::peaks::{Look, Looks, albedo, cloud_data, cloud_sea_data, layer_data};
+use platypus_backdrop::peaks::{Look, Looks, Profile, albedo, cloud_data, cloud_sea_data, layer_data};
 use platypus_sim::{CellPos, Kind};
 
 use crate::camera::MainCamera;
@@ -359,6 +359,9 @@ pub struct Backdrops {
     making: HashMap<Key, Task<Vec<u8>>>,
     /// The ground's height where the camera is (eased), the layers' foot.
     ground: Option<f32>,
+    /// The nearby ground for the cave fade, independent of the distant horizon.
+    local_ground: Option<f32>,
+    last_view: Option<Vec2>,
     /// The surface's showing (1) or the underground's (0).
     shown: f32,
     /// How far the clouds have drifted (cells).
@@ -383,9 +386,9 @@ pub struct Backdrops {
 
 impl Backdrops {
     /// Wait for the sky to fade out before backlighting the far cavern.
-    /// Use the same smoothed horizon as the surface layers.
+    /// Use the same local surface as the cave fade.
     pub(crate) fn cave_exposure(&self, y: f32) -> f32 {
-        self.ground.map_or(0.0, |g| ((g - y - 180.0) / 65.0).clamp(0.0, 1.0))
+        self.local_ground.map_or(0.0, |g| ((g - y - 180.0) / 65.0).clamp(0.0, 1.0))
     }
 
     fn new() -> Self {
@@ -397,7 +400,7 @@ impl Backdrops {
         let looks = Arc::new(all.looks.clone());
         let weights = looks.iter().map(|v| if v.name == all.default { 1.0 } else { 0.0 }).collect();
         let biomes = Arc::new(all);
-        Backdrops { looks, biomes, weights, tiles: HashMap::new(), making: HashMap::new(), ground: None, shown: 1.0, drift: 0.0, sea: None, sky: None, half: Vec2::new(380.0, 230.0), meshes: None, cloud_mesh: None, cirrus_mesh: None, cirrus: 0.0, sea_meshes: None }
+        Backdrops { looks, biomes, weights, tiles: HashMap::new(), making: HashMap::new(), ground: None, local_ground: None, last_view: None, shown: 1.0, drift: 0.0, sea: None, sky: None, half: Vec2::new(380.0, 230.0), meshes: None, cloud_mesh: None, cirrus_mesh: None, cirrus: 0.0, sea_meshes: None }
     }
 
     /// A tile's size in cells.
@@ -427,11 +430,17 @@ impl Backdrops {
         let (w, h) = Self::size(key.part);
         let (w, h) = (w as f32, h as f32);
         let x = (key.tx as f32 + 0.5) * w + self.scroll(key.part, key.v, key.k, cam);
+        // Keep offshore rocks above swimmers. Limit the offset in the
+        // depths so the blue skirt still covers the bottom of the view.
+        let offshore = self.looks[key.v].layers.iter().any(|l| l.profile == Profile::Sea);
         let ground = self.ground.unwrap_or(cam.y);
+        let ground = if offshore { ground.min(cam.y + 240.0) } else { ground };
         // (How far over the ground they keep up with you, smoothly easing into
         // the `FOLLOW_UP` cap when climbing up into the sky islands.)
         let raw_up = cam.y - ground;
-        let up = if raw_up <= FOLLOW_UP - FOLLOW_KNEE {
+        let up = if offshore && raw_up < 0.0 {
+            0.0
+        } else if raw_up <= FOLLOW_UP - FOLLOW_KNEE {
             raw_up
         } else if raw_up >= FOLLOW_UP + FOLLOW_KNEE {
             FOLLOW_UP
@@ -566,26 +575,43 @@ fn weather_haze(gloom: &crate::light::Gloom) -> f32 {
     gloom.rain * 0.55 + gloom.cover * 0.25
 }
 
-/// Spatial multi-sample biome blending: samples a wide 7-point Gaussian window
-/// (±480 cells around the camera) so biome backdrops gently begin crossfading
-/// long before you step across the border, eliminating abrupt popping!
-fn targets(bd: &Backdrops, sim: &SimWorld, x: f32) -> Vec<f32> {
-    let mut out = vec![0.0f32; bd.looks.len()];
-    const SAMPLES: [(f32, f32); 7] = [
-        (-480.0, 0.06),
-        (-320.0, 0.12),
-        (-160.0, 0.18),
-        (0.0, 0.28),
-        (160.0, 0.18),
-        (320.0, 0.12),
-        (480.0, 0.06),
-    ];
-    for &(dx, weight) in &SAMPLES {
-        let name = bd.biomes.for_biome(sim.generator.biome_hint((x + dx) as i32).unwrap_or("forest"));
-        let i = bd.looks.iter().position(|v| v.name == name).unwrap_or(0);
-        out[i] += weight;
+// A short continuous dissolve centred on the biome cut. The generated
+// regions are much wider than the blend, so at most one border is in it.
+const BLEND_RADIUS: f32 = 40.0;
+const PRELOAD: i32 = 176;
+
+fn border_mix(x: f32, at: impl Fn(i32) -> usize) -> (usize, usize, f32) {
+    let mut lo = (x - BLEND_RADIUS).floor() as i32;
+    let mut hi = (x + BLEND_RADIUS).floor() as i32;
+    let (left, right) = (at(lo), at(hi));
+    if left == right {
+        return (left, right, 0.0);
     }
-    out
+    while hi - lo > 1 {
+        let mid = lo + (hi - lo) / 2;
+        if at(mid) == left { lo = mid; } else { hi = mid; }
+    }
+    (left, right, smooth((0.5 + (x - hi as f32) / (2.0 * BLEND_RADIUS)).clamp(0.0, 1.0)))
+}
+
+// Finish the change on the approach to the beach. This is a visual
+// margin only, and works on either side of the wrapped world.
+fn scenery(biome: impl Fn(i32) -> Option<&'static str>, x: i32) -> Option<&'static str> {
+    if biome(x - 64) == Some("ocean") || biome(x + 64) == Some("ocean") {
+        Some("ocean")
+    } else {
+        biome(x)
+    }
+}
+
+// A high ridge beside a valley, or the last hill before a fast descent,
+// must never count as a roof. Allow a little horizontal camera shake.
+fn local_surface(x: i32, surface: impl Fn(i32) -> Option<i32>) -> Option<f32> {
+    [-10, -5, 0, 5, 10].into_iter().filter_map(|dx| surface(x + dx)).min().map(|y| y as f32)
+}
+
+fn surface_opacity(ground: Option<f32>, y: f32) -> f32 {
+    ground.map_or(1.0, |g| 1.0 - smooth(((g - y - 60.0) / 120.0).clamp(0.0, 1.0)))
 }
 
 /// Tiles in view made, far ones dropped; the surface's (the looks
@@ -605,22 +631,24 @@ fn tiles(
     let (tf, loader) = *cam;
     let c = tf.translation.truncate();
     let half = loader.half_extent;
-    // Wide rolling ground average (±160 cells) with time-based smoothing so small
-    // hills, ditches, and cliffs never make the backdrop horizon lurch vertically!
-    let mut g_sum = 0.0f32;
-    let mut g_n = 0.0f32;
+    let x = c.x.floor() as i32;
+    let cut = bd.last_view.replace(c).is_none_or(|prev| (c - prev).abs().max_element() > 320.0);
+    // Ease only the distant horizon. Offshore the reference is sea level,
+    // not the trench thousands of cells below the boat or swimmer.
+    let mut ground = 0.0;
+    let mut count = 0;
     for dx in [-160, -80, 0, 80, 160] {
-        if let Some(s) = sim.generator.surface_hint(c.x as i32 + dx) {
-            g_sum += s as f32;
-            g_n += 1.0;
+        if let Some(s) = sim.generator.surface_hint(x + dx) {
+            let ocean = sim.generator.biome_hint(x + dx) == Some("ocean");
+            ground += if ocean { s.max(sim.world.climate().sea_level) } else { s } as f32;
+            count += 1;
         }
     }
-    let ground = if g_n > 0.0 { g_sum / g_n } else { c.y - 90.0 };
-    let g_ease = 1.0 - (-time.delta_secs() / 1.1).exp();
-    let first_frame = bd.ground.is_none();
-    bd.ground = Some(bd.ground.map_or(ground, |g| g + (ground - g) * g_ease));
-    let g = bd.ground.unwrap_or(ground);
-    bd.shown = (1.0 - (g - c.y - 60.0) / 120.0).clamp(0.0, 1.0);
+    let horizon = if count > 0 { ground / count as f32 } else { c.y - 90.0 };
+    let g_ease = if cut { 1.0 } else { 1.0 - (-time.delta_secs() / 1.1).exp() };
+    bd.ground = Some(bd.ground.map_or(horizon, |g| g + (horizon - g) * g_ease));
+    bd.local_ground = local_surface(x, |col| sim.generator.surface_hint(col));
+    bd.shown = surface_opacity(bd.local_ground, c.y);
     bd.sea = sim.generator.cloud_sea();
     bd.sky = sim.generator.sky_layers();
     bd.half = half;
@@ -629,16 +657,18 @@ fn tiles(
     if let Some(sky) = bd.sky {
         bd.cirrus += time.delta_secs() * CIRRUS_SPEED * crate::sky::jet_at(&sim, c.x, (sky.jet.0 + sky.jet.1) as f32 / 2.0);
     }
-    // Luxurious 1.6s biome crossfade on top of the wide spatial kernel!
-    let target = targets(&bd, &sim, c.x);
-    // A new view starts in its local biome, without the default mountain
-    // range ghosting through it during the first few seconds.
-    let ease = if first_frame { 1.0 } else { 1.0 - (-time.delta_secs() / 1.6).exp() };
-    for (w, t) in bd.weights.iter_mut().zip(&target) {
+    let at = |col| {
+        let biome = scenery(|x| sim.generator.biome_hint(x), col);
+        let name = biome.map_or(bd.biomes.default.as_str(), |b| bd.biomes.for_biome(b));
+        bd.looks.iter().position(|v| v.name == name).unwrap_or(0)
+    };
+    let (left, right, mix) = border_mix(c.x, at);
+    let upcoming = [at(x - PRELOAD), at(x + PRELOAD)];
+    let ease = if cut { 1.0 } else { 1.0 - (-time.delta_secs() / 0.09).exp() };
+    for (i, w) in bd.weights.iter_mut().enumerate() {
+        let t = if i == left { 1.0 - mix } else if i == right { mix } else { 0.0 };
         *w += (t - *w) * ease;
-        if *w < 0.008 && *t == 0.0 {
-            *w = 0.0;
-        }
+        if *w < 0.005 && t == 0.0 { *w = 0.0; }
     }
     let seed = sim.world.seed();
     let pool = AsyncComputeTaskPool::get();
@@ -650,7 +680,10 @@ fn tiles(
         (((s - half.x - pad) / w as f32).floor() as i64, ((s + half.x + pad) / w as f32).floor() as i64)
     };
     if bd.shown > 0.0 {
-        for v in (0..bd.looks.len()).filter(|&v| bd.weights[v] > 0.0) {
+        // Keep neighbouring tiles ready, but prioritise what is visible.
+        let visible = (0..bd.looks.len()).filter(|&v| bd.weights[v] > 0.0);
+        let pending = (0..bd.looks.len()).filter(|&v| bd.weights[v] == 0.0 && upcoming.contains(&v));
+        for v in visible.chain(pending) {
             for k in 0..bd.looks[v].layers.len() {
                 let (lo, hi) = span(&bd, Part::Land, v, k);
                 want.extend((lo..=hi).map(|tx| Key { part: Part::Land, v, k, tx, ty: 0 }));
@@ -719,7 +752,7 @@ fn tiles(
         let alpha: Vec<u8> = px.chunks(4).map(|p| p[3]).collect();
         let clouds = matches!(key.part, Part::Clouds | Part::Wisps | Part::Sea | Part::Cirrus);
         // The farthest range, the clouds, the nearer ranges.
-        let z = Z + key.v as f32 * 0.002
+        let z = Z + key.v as f32 * 0.0005
             + match key.part {
                 Part::Land => key.k as f32 * 0.03,
                 Part::Clouds => 0.015,
@@ -847,7 +880,7 @@ fn place(
             if let Ok((mut tf, mut vis)) = places.get_mut(e) {
                 tf.translation.x = p.x;
                 tf.translation.y = p.y;
-                vis.set_if_neq(if shown { Visibility::Inherited } else { Visibility::Hidden });
+                vis.set_if_neq(if shown && alpha > 0.0 { Visibility::Inherited } else { Visibility::Hidden });
             }
         }
         let look = &bd.looks[key.v];
@@ -868,6 +901,8 @@ fn place(
                 } else {
                     (0.0, [Vec4::ZERO; 8])
                 };
+                // Advance the broken reflection in small pixel-art steps.
+                let glint = if layer.profile == Profile::Sea { 1.0 + (bd.drift * 6.0).floor() % 256.0 } else { 0.0 };
                 let params = RangeParams {
                     projection: Vec4::new(start, direct, solar[0], 1.0 / SHADOW_STEP as f32),
                     shadow,
@@ -881,7 +916,7 @@ fn place(
                     // (Over the ranges mostly when it's low and golden; at
                     // noon it bleached them.)
                     glow: v4(heavens.glow, heavens.glow_strength * (0.2 + 0.8 * light.golden)),
-                    sun: Vec4::new(sun.x, sun.y, half.y * 1.2, 0.0),
+                    sun: Vec4::new(sun.x, sun.y, half.y * 1.2, glint),
                 };
                 if ranges.get(m).is_some_and(|mat| !mat.params.near(&params))
                     && let Some(mut mat) = ranges.get_mut(m)
@@ -1868,6 +1903,52 @@ fn sky(
 #[cfg(test)]
 mod cloud_tests {
     use super::*;
+
+    #[test]
+    fn short_fade_is_symmetric_across_negative_and_positive_borders() {
+        for edge in [-101, 101] {
+            let sample = |dx| border_mix(edge as f32 + dx, |x| if x < edge { 2 } else { 5 });
+            assert_eq!(sample(-41.0), (2, 2, 0.0));
+            assert_eq!(sample(0.0), (2, 5, 0.5));
+            assert_eq!(sample(41.0), (5, 5, 0.0));
+            for dx in 1..40 {
+                assert!((sample(dx as f32).2 + sample(-(dx as f32)).2 - 1.0).abs() < 1e-5);
+            }
+        }
+    }
+
+    #[test]
+    fn both_beaches_and_the_wrapped_seam_show_ocean() {
+        let biome = |x: i32| Some(if (300..1700).contains(&x.rem_euclid(2000)) { "forest" } else { "ocean" });
+        for x in [-1, 0, 300, 1699, 2000, 2001] {
+            assert_eq!(scenery(biome, x), Some("ocean"));
+        }
+        assert_eq!(scenery(biome, 420), Some("forest"));
+        assert_eq!(scenery(biome, 1580), Some("forest"));
+    }
+
+    #[test]
+    fn generated_beaches_and_steep_overworld_valleys_stay_outside() {
+        use platypus_worldgen::{Preset, WorldPlan};
+        let plan = WorldPlan::new(1, Preset::Large);
+        let biome = |x| Some(plan.biome_at(x).name());
+        for x in 0..plan.width {
+            let ground = local_surface(x, |col| Some(plan.surface_at(col)));
+            assert_eq!(surface_opacity(ground, plan.surface_at(x) as f32), 1.0, "column {x}");
+            if biome(x) == Some("ocean") {
+                assert_eq!(scenery(biome, x), Some("ocean"));
+            }
+        }
+    }
+
+    #[test]
+    fn descending_into_a_valley_stays_outside_until_below_the_floor() {
+        let floor = local_surface(10, |x| Some(if x == 10 { 300 } else { 600 }));
+        assert_eq!(surface_opacity(floor, 310.0), 1.0);
+        assert_eq!(surface_opacity(floor, 180.0), 0.5);
+        assert_eq!(surface_opacity(floor, 120.0), 0.0);
+        assert_eq!(surface_opacity(None, -1000.0), 1.0);
+    }
 
     #[test]
     fn cloud_shadow_windows_share_a_continuous_grid() {

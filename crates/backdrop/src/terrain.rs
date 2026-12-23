@@ -164,6 +164,10 @@ impl Shape {
         // hills less: their near ones show too.)
         let front = 0.75 - 0.5 * self.rough.clamp(0.0, 1.0);
         let back = front + (1.0 - front) * smoothstep(0.0, 1.0, z / self.deep);
+        // Break up the smooth saddles between the larger ridges.
+        let r = if self.rough >= 0.9 {
+            r * (0.90 + 0.19 * noise2(x / 9.0, z / 12.0, self.seed ^ 0xa4))
+        } else { r };
         let relief = self.amp * env * r * back;
         if self.river {
             // Follow the bend into the picture. Part of the stream is
@@ -328,8 +332,9 @@ impl Shape {
 
     /// What the land is at (x, z), its height `t` there.
     fn texel(&self, x: f32, z: f32, t: f32) -> Texel {
-        // (Its face over a few units: broad calm faces, not every bump's.)
-        let e = 1.6;
+        // Resolve the edge of a rock facet more tightly than the broad
+        // faces of rolling hills and meadows.
+        let e = 1.6 - 0.88 * self.rough.clamp(0.0, 1.0);
         let hx = (self.height(x + e, z) - self.height(x - e, z)) / (2.0 * e);
         let hz = (self.height(x, z + e) - self.height(x, z - e)) / (2.0 * e);
         let len = (hx * hx + 1.0 + hz * hz).sqrt();

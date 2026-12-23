@@ -8,6 +8,10 @@
 //   clouds: how many, how big, their lit and shaded colours, how far above
 //     the ground their bottoms sit (cells).
 //   A layer is terrain, a band of land seen from the front:
+//     profile: Terrain (default), Headland, Sea, Stack, Mesa or Dune.
+//       For the sea, size sets the falloff of reflections, ground and
+//       growth are the water colours, snow is foam. For cliffs and dunes
+//       these are the face, darker stone or sand, and the sunlit ledges.
 //     every: about how far apart its summits; size: its heights where it
 //       sinks and where it rises highest (shares of its strip); slope: how
 //       broad (wider, gentler); rough: 0 smooth rolling hills .. 1 sharp
@@ -30,7 +34,11 @@
 //     haze: how much the sky's haze fades it; mist: mist at its feet.
 (
     // Which biome shows which look (any other: `default`).
-    biomes: {"plains": "meadow", "mountains": "alpine", "tundra": "alpine", "forest": "woodland", "deep forest": "old_growth"},
+    biomes: {
+        "ocean": "ocean", "desert": "desert",
+        "swamp": "swamp", "jungle": "jungle",
+        "plains": "meadow", "mountains": "alpine", "tundra": "alpine", "forest": "woodland", "deep forest": "old_growth",
+    },
     default: "noita",
     looks: [
         // As the Noita screenshot: pale snowy ranges, a deep blue-violet one in front.
@@ -42,6 +50,54 @@
              ground: (175, 187, 206), growth: (94, 113, 171), snow: (204, 209, 219), snow_line: 0.3, water: 0, trees: 0, haze: 0.12, mist: 0.5),
             (every: 220, size: (0.085, 0.235), slope: (0.9, 1.7), rough: 1, base: 0.5, drop: 16,
              ground: (99, 109, 167), growth: (52, 59, 122), snow: (204, 209, 219), snow_line: 0, water: 0, trees: 0, haze: 0, mist: 0.25),
+        ]),
+        // The plane meets the islands 68 cells above the waterline.
+        (name: "ocean", sky: ((62, 122, 178), (186, 217, 225)), clouds: (many: 0.76, big: 1.19, lit: (247, 251, 252), shade: (137, 166, 194), foot: 81),
+         layers: [
+            (profile: Headland, every: 72, size: (0.01, 0.122), slope: (0.8, 1.2), rough: 1, base: 0.5, drop: -32,
+             ground: (92, 131, 154), growth: (92, 131, 154), snow: (203, 218, 225), snow_line: 0, water: 0, trees: 0, haze: 0.51, mist: 0.51),
+            (profile: Sea, every: 80, size: (0.01, 0.25), slope: (1, 1), rough: 0, base: 0.5, drop: -50,
+             ground: (82, 147, 174), growth: (49, 113, 143), snow: (175, 211, 219), snow_line: 0, water: 0, trees: 0, haze: 0.13, mist: 0),
+            (profile: Stack, every: 253, size: (0.055, 0.164), slope: (0.8, 1.2), rough: 0.92, base: 0.5, drop: -34,
+             ground: (70, 92, 104), growth: (105, 130, 91), snow: (201, 226, 221), snow_line: 0, water: 0, trees: 0, haze: 0.25, mist: 0.28),
+        ]),
+        // Broken sandstone shelves and the sharp crests of drifting sand.
+        (name: "desert", sky: ((84, 136, 182), (243, 203, 158)), clouds: (many: 0.48, big: 0.81, lit: (250, 242, 217), shade: (181, 169, 166), foot: 91),
+         layers: [
+            (every: 73, size: (0.06, 0.15), slope: (0.78, 1.1), rough: 1, base: 0.5, drop: 8,
+             ground: (164, 122, 120), growth: (140, 106, 113), snow: (224, 173, 137), snow_line: 0, water: 0, trees: 0, haze: 0.54, mist: 0.65),
+            (profile: Mesa, every: 173, size: (0.071, 0.178), slope: (0.78, 1.0), rough: 0.95, base: 0.5, drop: 23,
+             ground: (197, 118, 84), growth: (156, 89, 74), snow: (225, 158, 102), snow_line: 0, water: 0, trees: 0, haze: 0.35, mist: 0.68),
+            (profile: Mesa, every: 257, size: (0.059, 0.226), slope: (0.83, 1.15), rough: 0.72, base: 0.5, drop: 39,
+             ground: (186, 99, 61), growth: (154, 75, 56), snow: (228, 147, 79), snow_line: 0, water: 0, trees: 0, haze: 0.22, mist: 0.56),
+            (profile: Dune, every: 139, size: (0.039, 0.093), slope: (0.95, 1.2), rough: 0, base: 0.5, drop: 22,
+             ground: (222, 152, 87), growth: (205, 119, 67), snow: (248, 201, 123), snow_line: 0, water: 0, trees: 0, haze: 0.14, mist: 0.48),
+            (profile: Dune, every: 226, size: (0.04, 0.104), slope: (0.8, 1.1), rough: 0, base: 0.5, drop: 31,
+             ground: (200, 131, 69), growth: (186, 99, 52), snow: (241, 181, 90), snow_line: 0, water: 0, trees: 0, haze: 0.06, mist: 0.22),
+        ]),
+        // Mist over low islands, open water between the tree lines.
+        (name: "swamp", sky: ((83, 122, 138), (184, 200, 179)), clouds: (many: 1.06, big: 1.08, lit: (221, 230, 215), shade: (139, 163, 169), foot: 54),
+         layers: [
+            (every: 137, size: (0.041, 0.096), slope: (1, 1.5), rough: 0.22, base: 0.5, drop: 2, firs: 10,
+             ground: (107, 135, 120), growth: (67, 109, 101), snow: (139, 154, 140), snow_line: 0, water: 0, trees: 0.97, haze: 0.53, mist: 0.84),
+            (every: 120, size: (0.02, 0.058), slope: (1, 1.4), rough: 0, base: 0.5, drop: 30, crowns: 12, stand: 2.2,
+             ground: (74, 110, 90), growth: (60, 95, 79), snow: (60, 81, 71), snow_line: 0, water: 0, trees: 0.44, haze: 0.31, mist: 0.73),
+            (every: 136, size: (0.014, 0.049), slope: (1, 1.3), rough: 0, base: 0.5, drop: 20, river: true,
+             ground: (89, 121, 73), growth: (77, 106, 63), snow: (72, 83, 61), snow_line: 0, water: 0.52, trees: 0, haze: 0.19, mist: 0.43),
+            (every: 97, size: (0.018, 0.056), slope: (1, 1.2), rough: 0, base: 0.5, drop: 35, crowns: 17, stand: 2.35,
+             ground: (79, 109, 66), growth: (56, 91, 57), snow: (52, 62, 49), snow_line: 0, water: 0, trees: 0.18, haze: 0.1, mist: 0.35),
+        ]),
+        // High ridges beyond a sunlit canopy.
+        (name: "jungle", sky: ((59, 136, 161), (192, 220, 196)), clouds: (many: 0.94, big: 1.24, lit: (239, 248, 231), shade: (134, 172, 172), foot: 92),
+         layers: [
+            (every: 96, size: (0.085, 0.212), slope: (0.68, 1.06), rough: 0.62, base: 0.5, drop: 7,
+             ground: (92, 146, 140), growth: (53, 116, 99), snow: (142, 169, 139), snow_line: 0, water: 0, trees: 1, haze: 0.48, mist: 0.6),
+            (every: 121, size: (0.048, 0.156), slope: (0.85, 1.08), rough: 0, base: 0.5, drop: 22, crowns: 15,
+             ground: (62, 111, 78), growth: (50, 116, 76), snow: (62, 79, 53), snow_line: 0, water: 0, trees: 0.91, haze: 0.27, mist: 0.5),
+            (every: 135, size: (0.032, 0.091), slope: (0.92, 1.12), rough: 0, base: 0.5, drop: 50, crowns: 24, stand: 3.4,
+             ground: (56, 93, 49), growth: (47, 106, 54), snow: (55, 69, 44), snow_line: 0, water: 0, trees: 0.49, haze: 0.13, mist: 0.5),
+            (every: 113, size: (0.027, 0.067), slope: (0.8, 1.2), rough: 0, base: 0.5, drop: 36, crowns: 21, stand: 0.53,
+             ground: (49, 83, 38), growth: (56, 99, 38), snow: (64, 67, 37), snow_line: 0, water: 0, trees: 0.72, haze: 0.06, mist: 0.16),
         ]),
         // Whiter, snowier, a paler sky.
         (name: "alpine", sky: ((84, 140, 220), (178, 208, 240)), clouds: (many: 0.8, big: 1.1, lit: (250, 252, 255), shade: (166, 186, 222), foot: 49),
