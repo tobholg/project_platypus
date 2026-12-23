@@ -67,7 +67,7 @@
     // foot is.
     // Running at you it lopes (`run`): long strides, the feet lifted
     // higher, the bad leg swung through, not dragged.
-    legs: (view: Side, rig: true, in_step: true, reach: 13.6, upper: 0.5, step: 0.26, lift: 1.7, stride: 6.38, run: (17, 4.5, 0.2),
+    legs: (view: Side, rig: true, in_step: true, reach: 15.8, upper: 0.5, step: 0.26, lift: 1.7, stride: 8.8, run: (19, 5.5, 0.2),
            color: (65, 60, 72), joint: (82, 76, 90), shin: (104, 112, 110), outline: (16, 13, 14), width: [3.06, 2.63, 2.04], toes: 3.4,
            body: "zombie",
            each: [

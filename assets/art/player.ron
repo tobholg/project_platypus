@@ -264,6 +264,21 @@
             "aaaaaaaXMmWsssS",
             ".TTTTTTXmmsSSS.",
         ]),
+        // Articulated legs. The knee and ankle are separate pivots so a
+        // sole can stay flat during contact, then roll through toe-off.
+        "legs_thigh": (pivot: (2, 1), rows: [
+            ".pPP.", "ppPPP", "ppPPP", "ppPPP", "ppPPP", "ppPP.", "ppPP.", ".pPP.", ".pPP.", ".ppP.",
+        ]),
+        "legs_shin": (pivot: (2, 1), rows: [
+            ".pPP.", ".pPP.", ".pPP.", ".pPP.", "BUUU.", "BBBB.", "BBBB.", "BBBB.", ".BBB.", ".BBB.",
+        ]),
+        "legs_sole_near": (pivot: (2, 0), points: { "foot_near": (3, 2) }, rows: [
+            ".BBBB..", "BBBBBBU", "ooooooo",
+        ]),
+        "legs_sole_far": (pivot: (2, 0), points: { "foot_far": (3, 2) }, rows: [
+            ".BBBB..", "BBBBBBU", "ooooooo",
+        ]),
+        "legs_waist": (pivot: (4, 0), rows: ["ppppPPPP", ".pppPPP."]),
         // Legs from the hips, standing: the near leg in front (lit), the far
         // one behind it, apart; tall boots, the cuffs turned down.
         "legs_stand": (points: { "foot_near": (2, 12), "foot_far": (10, 12) }, rows: [

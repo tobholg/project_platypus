@@ -15,6 +15,7 @@ pub mod goo;
 pub mod hurt;
 pub mod legs;
 pub mod marks;
+pub(crate) mod motion;
 pub mod parts;
 pub mod ragdoll;
 pub mod rise;

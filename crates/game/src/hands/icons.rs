@@ -207,7 +207,14 @@ pub fn make_icons(mut commands: Commands, items: Option<Res<Items>>, icons: Opti
 
 /// What gear is shown on: the player as drawn.
 fn mannequin(creatures: &Creatures) -> Option<std::sync::Arc<platypus_art::ArtFile>> {
-    creatures.get("player")?.art_file.clone()
+    // An icon is just the standing pose. Rebuilding every animation twice
+    // per item would put the entire cost of motion on the first frame.
+    let mut file = creatures.get("player")?.art_file.as_deref()?.clone();
+    file.poses.retain(|name, _| name == "stand");
+    file.fans.clear();
+    file.clips.clear();
+    file.derived.clear();
+    Some(std::sync::Arc::new(file))
 }
 
 pub fn reload_icons(icons: Option<ResMut<Icons>>, items: Option<Res<Items>>, sim: Res<SimWorld>, creatures: Res<Creatures>, mut images: ResMut<Assets<Image>>) {

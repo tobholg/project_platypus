@@ -95,13 +95,17 @@ pub struct Animator {
     running: bool,
     /// A clip that doesn't loop has played to its end.
     done: bool,
+    /// A short visual compression on landing. Never holds input.
+    settle: f32,
+    /// Travel through the current stride (kept when shifting gears).
+    stride: f32,
     /// The body frame drawn now (what a blade hits: `pixel_at`).
     pub shown: usize,
 }
 
 impl Animator {
     pub fn new(def: Arc<CreatureDef>) -> Self {
-        Animator { def, clip: String::new(), frame: 0, timer: 0.0, force: None, air: 0.0, running: false, done: false, shown: 0 }
+        Animator { def, clip: String::new(), frame: 0, timer: 0.0, force: None, air: 0.0, running: false, done: false, settle: 0., stride: 0.0, shown: 0 }
     }
 
     /// Pick the clip (and its image) again next frame (the art changed).
@@ -231,6 +235,14 @@ pub fn animate(
             _ => want.iter().find(|n| def.animations.contains_key(**n)).map(|n| n.to_string()).unwrap_or_default(),
         };
         let Some(clip) = def.animations.get(&name) else { continue };
+        anim.settle = (anim.settle - dt).max(0.);
+        if def.art.as_deref() == Some("player") && k.loco.grounded() && anim.clip == "fall" && anim.air == 0. {
+            if name == "run" || name == "sprint" {
+                anim.stride = if anim.stride < 0.5 { 0. } else { 0.5 };
+            } else if name == "idle" {
+                anim.settle = 0.105;
+            }
+        }
         let changed = name != anim.clip;
         if changed {
             debug!("clip {} -> {} (state {:?}, vel {:.0},{:.0})", anim.clip, name, k.loco.state, k.body.vel.x, k.body.vel.y);
@@ -270,7 +282,11 @@ pub fn animate(
         }
         // A swim's frame is where its stroke is: the pull, gathered, the
         // kick, the glide.
-        if anim.clip == "swim" {
+        if def.art.as_deref() == Some("player")
+            && let Some(frame) = super::motion::player::frame(&anim.clip, k.body.vel, k.loco.facing, dt, &mut anim.stride, k.loco.stroke_phase(), clip.frames.len())
+        {
+            anim.frame = frame;
+        } else if anim.clip == "swim" {
             let at = k.loco.stroke_phase().map_or(0, |ph| SWIM_FRAMES.iter().filter(|&&from| ph >= from).count() % SWIM_FRAMES.len());
             anim.frame = at.min(clip.frames.len().saturating_sub(1));
         }
@@ -288,6 +304,25 @@ pub fn animate(
         // The frame's `feet` pixel under the centre of the collision box.
         let body_at = body_at(&def, k).extend(0.0);
         let mut index = clip.frames.get(anim.frame).copied().unwrap_or(0);
+        // A stationary landing sinks onto both soles. On the move, carry
+        // straight through into a planted stride to avoid sliding.
+        if anim.settle > 0. && anim.clip == "idle" && let Some(land) = def.animations.get("land") {
+            let p = 1. - anim.settle / 0.105;
+            index = land.frames.get((p * land.frames.len() as f32) as usize).copied().unwrap_or(index);
+        }
+        if anim.clip == "run" && matches!(def.art.as_deref(), Some("zombie" | "zombie_crimson")) {
+            use super::parts::Limb;
+            let crawling = severed.is_some_and(|s| s.has(Limb::Leg(0)) && s.has(Limb::Leg(1)));
+            if crawling {
+                // The leg clock can stop after both feet are lost.
+                anim.stride = (anim.stride + dt * k.body.vel.x.abs() / 19.).fract();
+                if let Some(drag) = def.animations.get("drag") {
+                    index = drag.frames.get((anim.stride * drag.frames.len() as f32) as usize).copied().unwrap_or(index);
+                }
+            } else if k.body.vel.x.abs() > 120. && let Some(rush) = def.animations.get("rush") {
+                index = rush.frames.get(anim.frame).copied().unwrap_or(index);
+            }
+        }
         // Aiming: the pose without its front arm, and the arm drawn at the
         // angle nearest the aim, its pivot at the pose's shoulder.
         if let Some(a) = aiming.as_deref_mut() {

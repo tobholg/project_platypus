@@ -468,7 +468,8 @@ fn with_art(mut def: CreatureDef) -> Result<CreatureDef, String> {
     let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let dir = path.parent().expect("assets/art").to_path_buf();
     let read = |base: &str| std::fs::read_to_string(dir.join(format!("{base}.ron"))).map_err(|e| format!("{base}.ron: {e}"));
-    let file = platypus_art::parse_based(&text, &read).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut file = platypus_art::parse_based(&text, &read).map_err(|e| format!("{}: {e}", path.display()))?;
+    super::body::motion::prepare(&name, &mut file);
     let art = platypus_art::compile(&file).map_err(|e| format!("{}: {e}", path.display()))?;
     def.art_file = Some(Arc::new(file));
     set_art(&mut def, &name, art);

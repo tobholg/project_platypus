@@ -262,6 +262,9 @@
             over: [
             // (Knee-high on the legs of every pose: up from the ankle a strap,
             // the shaft, a guard over the knee; lit on the side ahead.)
+            (parts: ["legs_shin"], at: (0, 0), rows: [
+                ".knn.", "hkkn.", "hknn.", "ehkk.", "beeh.", "ehhk.", ".ehk.", ".ehh.",
+            ]),
             (parts: ["legs_stand"], at: (1, 7), rows: [
                 "hnpn...hkkhe",
                 "hknk...ehkhe",
@@ -1321,6 +1324,15 @@
             ]),
             // (Below the hips it hangs on the legs of every pose and moves
             // with them: the front of it with the front thigh.)
+            (parts: ["legs_waist"], at: (-3, 1), rows: [
+                ".eCcCyCgCyCcCe.",
+                ".eCcCyCCCyCcCCe",
+                "eCcCCyCCCyCCcCe",
+                "eCcCyCCCCCyCcCe",
+                "eCcCyCCCCCyCcCe",
+                "eCccyCCCCCyccCe",
+                "eeyyyyeeeyyyyee",
+            ]),
             (parts: ["legs_stand"], at: (0, 0), rows: [
                 ".eCcCyCgCyCcCe.",
                 ".eCcCyCCCyCcCCe",
