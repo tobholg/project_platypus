@@ -1732,6 +1732,12 @@
         (id: "rope_hook", name: "Rope hook", color: (150, 118, 74),
             gear: (slot: Hook, hook: (length: 450, throw: 170, speed: 560, gravity: 1100, pull: false, climb: 90, pay: 160, reel: 150, damage: 0, rope: (150, 118, 74))),
             about: "Hold E: its arc shows; let go: tossed. It holds; W: climb, S: rappel down (a long rope). A/D: swing. Jump to let go."),
+        // The next: the same rope and hook, shot from a gun: half as far again
+        // and more, faster, on a longer rope, and quicker up and down it.
+        // Still an arc, still aimed (hold E), still yours to climb.
+        (id: "hook_gun", name: "Hook gun", color: (120, 132, 110),
+            gear: (slot: Hook, hook: (length: 640, throw: 270, speed: 820, gravity: 1100, pull: false, climb: 135, pay: 230, reel: 220, damage: 4, rope: (138, 150, 118), gun: true)),
+            about: "Hold E: its arc shows; let go: it's shot, further and faster than a toss. It holds; W: climb, S: rappel down. A/D: swing. Jump to let go."),
         (id: "grappling_hook", name: "Grappling hook", color: (176, 140, 90),
             gear: (slot: Hook, hook: (length: 180, reel: 360, speed: 1200, rope: (176, 140, 90))),
             about: "E: throw it; it reels you to what it grabs. S: pay out, W: climb, A/D: swing. Jump to let go."),

@@ -1782,6 +1782,8 @@
         (makes: "storm_boots", needs: [("feather_boots", 1), ("storm_ring", 1), ("silver_bar", 4)], at: "anvil"),
         // Zephyr treads: feather boots, made better.
         (makes: "cloud_boots", needs: [("feather_boots", 1), ("silver_bar", 6), ("gold_bar", 2)], at: "anvil"),
+        // The hook gun: the rope hook, and something to shoot it.
+        (makes: "hook_gun", needs: [("rope_hook", 1), ("iron_bar", 4), ("block:planks", 2)], at: "anvil"),
         (makes: "grappling_hook", needs: [("iron_bar", 3), ("block:planks", 2)], at: "anvil"),
         (makes: "chain_hook", needs: [("iron_bar", 6), ("silver_bar", 4)], at: "anvil"),
         (makes: "silk_line", needs: [("silver_bar", 6), ("gold_bar", 2)], at: "anvil", locked: true),

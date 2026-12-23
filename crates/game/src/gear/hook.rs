@@ -57,7 +57,9 @@ const DT: f32 = (1.0 / TICK_HZ) as f32;
 /// far as it goes); `throw` is how much rope flies out with it, short of
 /// the rope's `length` (it throws short and pays out long: rappelling);
 /// `pull: false` it doesn't reel you in when it bites (it holds, you
-/// climb); `climb` and `pay`: W's and S's rope (cells/s).
+/// climb); `climb` and `pay`: W's and S's rope (cells/s). `gun`: it's shot
+/// from a gun (seen in the hand; aimed and let go as a toss is, the arc
+/// flatter and longer).
 #[derive(Clone, Debug, Deserialize)]
 #[serde(default)]
 pub struct HookDef {
@@ -72,11 +74,12 @@ pub struct HookDef {
     pub pull: bool,
     pub climb: f32,
     pub pay: f32,
+    pub gun: bool,
 }
 
 impl Default for HookDef {
     fn default() -> Self {
-        HookDef { length: 180.0, reel: 360.0, speed: 1200.0, damage: 4.0, rope: (176, 140, 90), links: false, gravity: 0.0, throw: 0.0, pull: true, climb: CLIMB, pay: CLIMB }
+        HookDef { length: 180.0, reel: 360.0, speed: 1200.0, damage: 4.0, rope: (176, 140, 90), links: false, gravity: 0.0, throw: 0.0, pull: true, climb: CLIMB, pay: CLIMB, gun: false }
     }
 }
 
@@ -210,6 +213,10 @@ pub struct Rope {
     look: HookDef,
     /// A tossed hook readied (E held: its arc shown; let go, thrown).
     aiming: bool,
+    /// A gun's barrel: which way it points; how lately it went off (1:
+    /// just now).
+    barrel: Vec2,
+    kicked: f32,
 }
 
 /// Dying, or waking somewhere else, the player lets go: the hook's gone,
@@ -235,6 +242,11 @@ impl Rope {
 
     pub fn tether(&self) -> Option<(Vec2, f32)> {
         self.tether
+    }
+
+    /// A hook gun in the hand: aimed, its rope out, or on it.
+    fn gun_out(&self) -> bool {
+        self.look.gun && (self.aiming || self.line != Line::Stowed || self.kicked > 0.0)
     }
 
     /// Hanging on it: hooked to something (no down-strikes, no pogo).
@@ -509,6 +521,10 @@ pub fn rope(
         // (At the game's tempo: hooks are the players'.)
         let stats = tempo.apply(&my_stats.map(|s| s.0.clone()).unwrap_or_default(), true);
         let hand = hand_of(me);
+        rope.kicked = (rope.kicked - DT / 0.16).max(0.0);
+        if def.gun && rope.aiming {
+            rope.barrel = def.launch(hand, if intent.aim != Vec2::ZERO { intent.aim } else { hand + Vec2::new(facing, 1.0) }).normalize_or(Vec2::X);
+        }
         if throw {
             let aim = if intent.aim != Vec2::ZERO { intent.aim } else { hand + Vec2::new(facing, 1.0) };
             let vel = def.launch(hand, aim);
@@ -517,6 +533,11 @@ pub fn rope(
             rope.prev_tip = hand;
             rope.last = None;
             sparks.emit(&THROW, THROW.count as usize, hand, dir, Vec2::ZERO);
+            if def.gun {
+                (rope.barrel, rope.kicked) = (dir, 1.0);
+                sparks.emit(&PUFF, PUFF.count as usize, hand + dir * 11.0, dir, Vec2::ZERO);
+                sounds.write(crate::sound::PlaySound::at("hook_gun", hand));
+            }
             sounds.write(crate::sound::PlaySound::at("hook_throw", hand));
         }
         match rope.line.clone() {
@@ -842,7 +863,11 @@ pub fn draw(
     for (rope, tf, k) in &ropes {
         let def = &rope.look;
         let me = tf.translation.truncate();
-        let hand = me + Vec2::new(k.loco.facing * 3.0, k.body.half.y * 0.3);
+        let mut hand = me + Vec2::new(k.loco.facing * 3.0, k.body.half.y * 0.3);
+        if rope.gun_out() {
+            let held = held_gun(rope, k, hand);
+            hand = held.0 + held.1 * 9.0 + held.2 * 0.5;
+        }
         let (tip, length, pivots): (Vec2, Option<f32>, &[Pivot]) = match &rope.line {
             Line::Stowed => continue,
             Line::Out { tip, .. } | Line::Back { tip } => (rope.prev_tip.lerp(*tip, a), None, &[]),
@@ -897,6 +922,112 @@ pub fn draw(
     }
 }
 
+/// A hook gun in the hand: its stock and grip, the drum of rope under it,
+/// the barrel (and the hook in it, till it's shot); kicked back as it goes
+/// off. Where the rope leaves it.
+fn gun(px: &mut crate::canvas::Pixels, rope: &Rope, k: &Kinematics, hand: Vec2) {
+    let (at, along, up) = held_gun(rope, k, hand);
+    let (steel, dark, wood) = ([188, 192, 202, 255], [92, 96, 110, 255], [122, 80, 46, 255]);
+    let (r, g, b) = rope.look.rope;
+    let mut cells: Vec<(IVec2, [u8; 4])> = Vec::with_capacity(80);
+    let mut put = |x: f32, y: f32, c: [u8; 4]| cells.push(((at + along * x + up * y).floor().as_ivec2(), c));
+    // (Half a cell at a time: whole at any slant.)
+    for i in -6..=18 {
+        let x = i as f32 * 0.5;
+        put(x, 1.0, if i > 14 { dark } else { steel });
+        put(x, 0.0, dark);
+    }
+    for i in 0..=6 {
+        let d = i as f32 * 0.5;
+        put(-2.0 - d * 0.5, -d, wood);
+        put(-1.0 - d * 0.5, -d, wood);
+    }
+    for (x, y) in [(2.0, -1.0), (3.0, -1.0), (4.0, -1.0), (2.0, -2.0), (4.0, -2.0), (2.0, -3.0), (3.0, -3.0), (4.0, -3.0)] {
+        put(x, y, [r, g, b, 255]);
+    }
+    put(3.0, -2.0, dark);
+    if rope.line == Line::Stowed {
+        for (x, y) in [(10.0, 0.5), (11.0, 0.5), (12.0, 0.5), (10.0, 2.0), (10.0, -1.0), (9.0, 2.5), (9.0, -1.5)] {
+            put(x, y, [216, 218, 226, 255]);
+        }
+    }
+    // (Outlined, as all that's drawn is.)
+    for (p, _) in &cells {
+        for o in [IVec2::X, IVec2::NEG_X, IVec2::Y, IVec2::NEG_Y] {
+            px.put(p.x + o.x, p.y + o.y, [20, 18, 22, 255]);
+        }
+    }
+    for (p, c) in cells {
+        px.put(p.x, p.y, c);
+    }
+}
+
+/// How a hook gun's held: where, which way it points, which way's its top.
+fn held_gun(rope: &Rope, k: &Kinematics, hand: Vec2) -> (Vec2, Vec2, Vec2) {
+    // (On its rope, it points up it.)
+    let along = match &rope.line {
+        Line::Held(h) => {
+            let to = h.pivots.last().map(|p| p.at).unwrap_or(match h.anchor {
+                Anchor::Cell { at, .. } => at,
+                Anchor::Body { .. } => rope.prev_tip,
+            });
+            (to - hand).normalize_or(rope.barrel)
+        }
+        _ => rope.barrel,
+    }
+    .normalize_or(Vec2::X);
+    // (On the rope, held out toward it; steeply up, out at the side it
+    // faces, clear of its face, and up in its raised hand hanging.)
+    let hand = match &rope.line {
+        Line::Held(_) if along.y > 0.75 => hand + Vec2::new(k.loco.facing * 5.0, if k.loco.grounded() { 1.0 } else { 11.0 }),
+        Line::Held(_) => hand + along * 4.0,
+        _ => hand,
+    };
+    // (Its grip's under it, whichever way it points.)
+    let up = if along.x < 0.0 { -along.perp() } else { along.perp() };
+    (hand - along * (3.0 * rope.kicked) + up * rope.kicked, along, up)
+}
+
+/// Hook guns, in the hand, over the body.
+#[derive(Resource)]
+pub struct GunCanvas(Canvas);
+
+impl Default for GunCanvas {
+    fn default() -> Self {
+        GunCanvas(Canvas::new("Hook guns", 11.24))
+    }
+}
+
+pub fn draw_guns(
+    mut commands: Commands,
+    mut canvas: ResMut<GunCanvas>,
+    mut images: ResMut<Assets<Image>>,
+    camera: Query<(&GlobalTransform, &ChunkLoader), With<MainCamera>>,
+    ropes: Query<(&Rope, &Transform, &Kinematics), Without<CanvasSprite>>,
+    mut sprites: CanvasSprites,
+) {
+    let Ok((cam, loader)) = camera.single() else { return };
+    let any = ropes.iter().any(|(r, ..)| r.gun_out());
+    let Some(mut px) = canvas.0.frame(&mut commands, &mut images, &mut sprites, cam.translation().truncate(), loader.half_extent, any) else { return };
+    for (rope, tf, k) in ropes.iter().filter(|r| r.0.gun_out()) {
+        gun(&mut px, rope, k, tf.translation.truncate() + Vec2::new(k.loco.facing * 3.0, k.body.half.y * 0.3));
+    }
+}
+
+/// A hook gun going off: a puff of smoke at its muzzle.
+static PUFF: std::sync::LazyLock<Emitter> = std::sync::LazyLock::new(|| Emitter {
+    count: 9.0,
+    life: (0.12, 0.4),
+    colors: vec![(226, 222, 212), (170, 168, 164), (255, 214, 140)],
+    speed: 120.0,
+    spread: 0.7,
+    gravity: -40.0,
+    drag: 6.0,
+    size: 1.2,
+    jitter: 1.0,
+    glow: false,
+});
+
 /// The throw's whoosh (and a kick's, a mantle's).
 static THROW: std::sync::LazyLock<Emitter> = std::sync::LazyLock::new(|| Emitter {
     count: 3.0,
@@ -930,6 +1061,34 @@ mod tests {
     use super::*;
     use platypus_sim::{Cell, Chunk, ChunkPos, MaterialTable, World};
     use std::sync::Arc;
+
+    /// The hook gun is the rope hook, further and faster: still an arc, held
+    /// by the same rules, and it lands where it's pointed.
+    #[test]
+    fn the_hook_gun_is_the_rope_hook_only_more() {
+        let gear = include_str!("../../../../assets/data/gear.ron");
+        let hook = |id: &str| -> HookDef {
+            let line = gear.split(&format!("id: \"{id}\"")).nth(1).unwrap();
+            let from = line.find("hook: (").unwrap() + 6;
+            let mut deep = 0;
+            let to = line[from..].char_indices().find(|(_, c)| { deep += (*c == '(') as i32 - (*c == ')') as i32; deep == 0 }).unwrap().0;
+            ron::from_str(&line[from..=from + to]).unwrap()
+        };
+        let (rope, gun) = (hook("rope_hook"), hook("hook_gun"));
+        assert!(gun.gun && !rope.gun);
+        assert!(gun.gravity == rope.gravity && !gun.pull && !rope.pull, "it feels the same");
+        assert!(gun.thrown() > rope.thrown() * 1.4 && gun.speed > rope.speed * 1.3 && gun.length > rope.length && gun.climb > rope.climb && gun.pay > rope.pay);
+        // (Lobbed at a point near the end of its reach, it comes down on it.)
+        for to in [Vec2::new(200.0, 120.0), Vec2::new(-230.0, 40.0)] {
+            let (mut p, mut v, mut near) = (Vec2::ZERO, gun.launch(Vec2::ZERO, to), f32::MAX);
+            for _ in 0..90 {
+                v.y -= gun.gravity * DT;
+                p += v * DT;
+                near = near.min(p.distance(to));
+            }
+            assert!(near < 16.0, "{near} off");
+        }
+    }
 
     #[test]
     fn a_high_toss_lands_behind_the_lip_and_leaves_a_clear_rope_on_either_side() {

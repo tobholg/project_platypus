@@ -69,7 +69,8 @@
             (item: "frost_wand", weight: 2, count: (1, 1)),
             (item: "storm_wand", weight: 2, count: (1, 1)),
             (item: "acid_wand", weight: 2, count: (1, 1)),
-            (item: "grappling_hook", weight: 3, count: (1, 1)),
+            (item: "grappling_hook", weight: 2, count: (1, 1)),
+            (item: "hook_gun", weight: 2, count: (1, 1)),
             (item: "radiant_wand", weight: 2, count: (1, 1)),
         ]),
         (name: "caverns", deeper_than: 3750, rolls: (3, 5), gold: (40, 90), entries: [

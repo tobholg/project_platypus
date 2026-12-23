@@ -324,13 +324,14 @@ impl Plugin for GearPlugin {
             .init_resource::<look::Wardrobe>()
             .add_systems(Update, (outfit, apply, look::dress).chain().after(crate::creatures::def::hot_reload_creatures))
             .init_resource::<hook::RopeCanvas>()
+            .init_resource::<hook::GunCanvas>()
             .add_systems(Update, (shield::raise, shield::ward, shield::draw).chain())
             .add_systems(PostUpdate, boots::lean.after(crate::zerog::turn).before(bevy::transform::TransformSystems::Propagate))
 .init_resource::<hook::HarpoonInHand>()
             .add_systems(FixedUpdate, boots::refuel.before(crate::creatures::move_creatures).in_set(crate::world::TickSet::Bodies))
             .add_systems(FixedUpdate, (boots::exhaust.in_set(crate::world::TickSet::Bodies), hook::rope.in_set(crate::world::TickSet::Bodies).before(crate::creatures::move_creatures)))
             .add_systems(Update, hook::let_go.after(crate::death::DeathSet))
-            .add_systems(PostUpdate, hook::draw.after(crate::creatures::interpolate).before(bevy::transform::TransformSystems::Propagate));
+            .add_systems(PostUpdate, (hook::draw, hook::draw_guns).after(crate::creatures::interpolate).before(bevy::transform::TransformSystems::Propagate));
     }
 }
 
