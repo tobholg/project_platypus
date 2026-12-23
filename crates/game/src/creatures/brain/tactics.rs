@@ -17,7 +17,11 @@
 //!   move (a bite) and out again, waiting `wait` s (±40 %) between; of a
 //!   pack, only `together` at a time come in (`shared`: of all its kind
 //!   going for the same one, whatever pack they came in: rats, two at a
-//!   time, the rest circling).
+//!   time, the rest circling). `stay`: the chance that, its blow made, it
+//!   stays in for another; `guard`: anyone this near while it waits, it
+//!   goes for at once; `rush`: it comes in at so many times its run speed,
+//!   where the way's straight. Going in, it throws nothing (a spit, a
+//!   web): that's for while it waits, or can't get there.
 //! - `dodge`: the chance it dodges a shot (an arrow, a spell) it sees
 //!   coming, if there's a way to (`ahead.rs`); `react`: how long the shot's
 //!   in the air before it sees it (s).
@@ -58,11 +62,14 @@ pub struct SkirmishDef {
     pub wait: f32,
     pub together: u32,
     pub shared: bool,
+    pub stay: f32,
+    pub guard: f32,
+    pub rush: f32,
 }
 
 impl Default for SkirmishDef {
     fn default() -> Self {
-        SkirmishDef { back: 50.0, wait: 1.5, together: 1, shared: false }
+        SkirmishDef { back: 50.0, wait: 1.5, together: 1, shared: false, stay: 0.0, guard: 0.0, rush: 1.0 }
     }
 }
 

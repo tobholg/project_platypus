@@ -197,7 +197,12 @@ pub struct HunterMind {
     /// quarry), kept for the ticks it doesn't think.
     crowd: Option<u64>,
     charge_since: u64,
+    /// Coming in with nothing in its way, so many times as fast as it runs
+    /// (0: it isn't); and whether straight at it, not by a way.
+    rush: f32,
+    direct: bool,
     wait_until: u64,
+    out_since: u64,
     was_busy: bool,
     /// Headway: the nearest it's come to what it hunts (cells), when, and
     /// where it was then; burrowing (its way dug through if that's the
@@ -230,6 +235,21 @@ pub struct HunterMind {
 }
 
 impl HunterMind {
+    /// Skirmishing, on its way in to strike, and it can get there.
+    pub fn going_in(&self) -> bool {
+        self.rush > 0.0
+    }
+
+    /// And straight at it, over ground it can walk.
+    pub fn straight_in(&self) -> bool {
+        self.rush > 0.0 && self.direct
+    }
+
+    /// How many times its run speed it goes.
+    pub fn pace(&self) -> f32 {
+        if self.rush > 0.0 { self.rush } else { 1.0 }
+    }
+
     /// In the air on a jump it made to get out of trouble (`ahead.rs`).
     pub fn escaping(&self) -> bool {
         self.instead.is_some_and(|(p, ..)| p.jump > 0)
@@ -420,6 +440,7 @@ fn hunt(
         c.0.aim = target.map_or(Vec2::ZERO, |t| t.0);
         let mut jump = false;
         let mut move_y = 0.0;
+        let mut rushing = 0.0;
         // (A flanker on its way round: no move started till it's there.)
         let mut en_route = false;
         // (Skirmishing: waiting `back` off, coming in when its turn
@@ -429,8 +450,15 @@ fn hunt(
             _ if target.is_none() => None,
             Some(sk) if !blind => {
                 let busy = moves.is_some_and(|mv| mv.busy());
-                if m.charging && (m.was_busy && !busy || tick > m.charge_since + ticks(CHARGE_MOST)) {
+                // (Its blow made, or it couldn't get there. A shot on the way
+                // isn't a blow: a spider that spat as it came in turned
+                // straight round again.)
+                let struck = m.was_busy && !busy && moves.is_some_and(|mv| mv.was_close);
+                if m.charging && struck && unit(&sim, id, 0x57A9) < sk.stay {
+                    m.charge_since = tick;
+                } else if m.charging && (struck || !busy && tick > m.charge_since + ticks(CHARGE_MOST)) {
                     m.charging = false;
+                    m.out_since = tick;
                     m.wait_until = tick + ticks(sk.wait * (0.6 + 0.8 * unit(&sim, id, 0x5C1)));
                 }
                 m.was_busy = busy;
@@ -442,7 +470,8 @@ fn hunt(
                     pack.map(|p| p.id)
                 };
                 let room = crowd.is_none_or(|c| charging_then.get(&c).copied().unwrap_or(0).max(charging_now.get(&c).copied().unwrap_or(0)) < sk.together);
-                if !m.charging && tick >= m.wait_until && room {
+                let crowded = target.is_some_and(|t| t.0.distance(pos) < sk.guard) && tick >= m.out_since + ticks(OUT_LEAST);
+                if !m.charging && (tick >= m.wait_until || crowded) && room {
                     m.charging = true;
                     m.charge_since = tick;
                 }
@@ -823,6 +852,16 @@ fn hunt(
                         move_y = s.move_y;
                     }
                 }
+                // (Coming in: at a rush where it's straight there; a way's
+                // jumps are timed for its run.)
+                let rush = match &h.tactics.skirmish {
+                    Some(sk) if m.charging && (steer.is_none() && !across && clear || steer.is_some() && way.whole) => if steer.is_none() { sk.rush } else { 1.0 },
+                    _ => 0.0,
+                };
+                if rush > 1.0 && m.rush <= 1.0 && d.length() > RUSH_HEARD && !moves.is_some_and(|mv| mv.busy()) {
+                    sounds.write(crate::sound::PlaySound::at("spider_hiss", pos).pitch(1.15));
+                }
+                rushing = rush;
                 let ideal_keep = if touch_only {
                     keep.max((k.body.half.x + th.x - 1.5).max(3.0))
                 } else {
@@ -1086,6 +1125,8 @@ fn hunt(
                 }
             }
         };
+        m.rush = if fleeing || shy { 0.0 } else { rushing };
+        m.direct = steer.is_none();
         // Digging straight at it (burrowing and getting nowhere): a round
         // hole its way, at its own height (up or down if it's well above or
         // under), whatever its way says.
@@ -1220,7 +1261,8 @@ fn hunt(
         if coming.is_empty() && !leaping && !turned && !(tick.wrapping_add(id)).is_multiple_of(super::ahead::LOOKS as u64) {
             continue;
         }
-        let base = tempo.apply(&def.movement, false);
+        let mut base = tempo.apply(&def.movement, false);
+        base.run_speed *= m.pace();
         let g = sim.world.gravity(pos.y);
         let stats = if g < 1.0 { crate::zerog::lighter(&base, g) } else { base };
         let ahead = super::ahead::Ahead { world: &sim.world, k, stats: &stats, dread, safe: def.fall_damage.map(|f| f.safe_height) };
@@ -1308,6 +1350,10 @@ const OUT_FROM_UNDER: i32 = 60;
 /// A skirmisher coming in goes back out after this long, its move made or
 /// not (s).
 const CHARGE_MOST: f32 = 2.5;
+/// Out again, it goes this long before it minds who's near (s): `guard`.
+const OUT_LEAST: f32 = 0.5;
+/// Coming in at a rush from further off than this, it's heard (cells).
+const RUSH_HEARD: f32 = 55.0;
 
 /// An ambusher on a ceiling comes along it for what's within this across
 /// (cells); further, it waits.

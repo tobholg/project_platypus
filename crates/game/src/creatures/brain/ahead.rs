@@ -169,7 +169,10 @@ impl Ahead<'_> {
     pub fn plain(&self, wish: &Press) -> bool {
         let b = &self.k.body;
         let feet = b.pos - Vec2::Y * b.half.y;
-        let on = wish.move_x.signum() * (b.half.x + GLANCE);
+        // (At a rush, as far as it takes to look again and stop.)
+        let v = self.stats.run_speed;
+        let stop = v * BRIEF as f32 * DT + v * v / (2.0 * self.stats.ground_decel.max(1.0)) + 4.0;
+        let on = wish.move_x.signum() * (b.half.x + GLANCE.max(stop));
         self.k.loco.grounded() && wish.jump == 0 && !wish.down && super::way::straight(self.world, feet, feet + Vec2::X * on, b.half, b.step_height as f32, &self.dread)
     }
 

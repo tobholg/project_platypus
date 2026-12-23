@@ -1684,15 +1684,31 @@ DESIGN §13 item 4, PLAN L1 `world-events`.
   `skirmish: Some((back, wait, together))` (it waits `back` off you on
   its side, starting no move; when its turn comes, a pack's `together` at
   a time, it comes in, makes its move and goes back out, waiting `wait` s
-  ±40 % before its next; in for 2.5 s at most).
+  ±40 % before its next; in for 2.5 s at most). Its `stay`: the chance it
+  stays in after a blow; `guard`: who's this near while it's out (after
+  0.5 s) it goes for at once; `rush`: it comes in at so many times its run
+  speed where it's straight there. Only a blow from close ends its going
+  in, not a shot, and going in it throws nothing (while it can get there).
   A pack (`Pack { id, rank }`): what spawned together as a `life.ron`
   `group`; with no one about the rest follow the leader (its lowest rank
   living) within 60; one starting to hunt calls the rest within 600.
+  A lair's keeper off its `leash` still goes for who's within 120 of it,
+  till it's 100 past it, and for who's within 50 anywhere (it let itself
+  be stood on). Enemies don't hold each other off (`separate_creatures`)
+  while either climbs, nor a thing that stays put (an egg sac) anyone: a
+  nest's spider hung 43 cells short of its own egg sac for good.
+  Measured: the `spar` scenario (a spider, 10 s a go), before and after:
+  from 100 off to its blow 1.13 s, 0.97 of it standing: 0.31 s, none;
+  blows landed on open floor 4.0: 6–7; by a keeper past its leash 0: 8. At
+  a real nest (seed 1, 28 s, four places) 0–4 blows: 8–17.
   Given: raptor (flank, skirmish 52 / 1.4 s / one at a time, flee 0.25), cave centipede (ambush), cave spider
-  (no longer kept off by light: it made them too easy; skirmish 80 / 2 s:
-  it hangs back spitting and darts in to bite or stamp, its moves made
-  while it waits; `skirmish` works for crawlers too, not off a wall or
-  ceiling; its spit every 2.5 s), spiderling (flee
+  (no longer kept off by light: it made them too easy; skirmish 70 / 1 s,
+  stay 0.7, guard 60, rush 1.6 (197 cells/s; you run 143): in at a rush
+  and straight into `spider_charge`, a bite made on the run (`Run` in a
+  move's phase: it goes on at you through its wind-up; `closing`: only
+  coming in that fast), then bites and stamps with 0.4 s between; out now
+  and then to spit; `skirmish` works for crawlers too, not off a wall or
+  ceiling; its spit every 2 s, from 60 off or more), spiderling (flee
   0.3), vampire bat
   (shun_light 90), scorpion (flee 0.25), orc (flee 0.2, call 250), orc
   archer (flee 0.35, call 250); the undead and the big ones never flee.

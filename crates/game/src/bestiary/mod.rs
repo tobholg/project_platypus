@@ -221,6 +221,9 @@ fn move_line(m: &MoveDef) -> MoveLine {
     if m.when.line {
         needs.push("in sight".into());
     }
+    if m.when.closing > 0.0 {
+        needs.push("on the run".into());
+    }
     let phases = m.phases.iter().map(|p| format!("{} {:.2}", if p.name.is_empty() { "-" } else { &p.name }, p.secs)).collect::<Vec<_>>().join(" > ");
     let does = m
         .phases
@@ -236,6 +239,7 @@ fn move_line(m: &MoveDef) -> MoveLine {
             Act::Throw { .. } => Some("throw".into()),
             Act::Beam { spell, .. } => Some(format!("beam {spell}")),
             Act::Web(w) => Some(format!("web out to {:.0}, reeled in", w.reach)),
+            Act::Run { .. } => Some("run on".into()),
             Act::Sound(_) => None,
         })
         .collect::<Vec<_>>()

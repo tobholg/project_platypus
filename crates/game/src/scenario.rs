@@ -28,6 +28,10 @@
 //! - `caverun`    hunters let loose in the generated caves, a route at a time to the player
 //!   (held still, healed): `PLATYPUS_KIND` (a spider), `PLATYPUS_RUN_FROM` (the first
 //!   route), `PLATYPUS_RUN_SECS` (15 each); logs each: there or not, how long, stuck at what
+//! - `spar`       (`PLATYPUS_WORLD=arena PLATYPUS_ARENA=flat`) how a hunter fights up close:
+//!   `PLATYPUS_KIND` (a spider) at the player on open floor, under its feet, off its leash, on
+//!   a shelf, running (`PLATYPUS_SPAR`: only these); logs each blow, how long it stood idle
+//!   by the player or backed off, how it came in
 //! - `wits`       (`PLATYPUS_WORLD=arena PLATYPUS_ARENA=flat`) does a hunter look where it's
 //!   going: `PLATYPUS_KIND` (a skeleton) after the player over lava, acid, spikes, a moat, on
 //!   an island, shot at (`PLATYPUS_SHOT` cells/s), at a runner (`PLATYPUS_WITS`: only these);
@@ -307,6 +311,7 @@ use crate::world::{SimMetrics, SimWorld};
 
 mod caverun;
 mod ladder;
+mod spar;
 mod wits;
 
 pub struct ScenarioPlugin;
@@ -430,6 +435,7 @@ impl Plugin for ScenarioPlugin {
             .add_systems(Update, ridge_script)
             .add_systems(Update, caverun::caverun_script)
             .add_systems(Update, wits::wits_script)
+            .add_systems(Update, spar::spar_script)
             .add_systems(PreUpdate, goldsmash_script.after(InputSystems).before(crate::magic::well::twist_input).before(crate::camera::track_cursor))
             .add_systems(PreUpdate, devmenu_script.after(bevy::ui::UiSystems::Focus).before(crate::devmenu::clicks))
             .add_systems(PreUpdate, volume_script.after(bevy::ui::UiSystems::Focus).before(crate::pause::slide))
