@@ -11,6 +11,9 @@ use crate::terrain::{self, Albedo, Light, Shape};
 use crate::{Rgb, bayer, fbm1, hash, mix, noise1, noise2, rgb};
 use serde::Deserialize;
 
+mod clouds;
+pub use clouds::{cloud_data, wisps};
+
 /// A layer of land: terrain, a band of it seen from the front
 /// (`assets/data/backdrops.ron` says what each field means).
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -186,63 +189,24 @@ pub fn layer_tile(look: &Look, k: usize, x0: i64, w: usize, h: usize, detail: f3
     layer_lit(look, k, x0, w, h, detail, seed, &terrain::noon(look.sky.1))
 }
 
-/// Clouds, strip columns `x0 .. x0 + w`, `h` rows, RGBA: big billowing
-/// heaps, lit from the upper left, their lower parts shaded blue, meant
-/// to rise from behind a range. (`detail` as `layer_tile`'s.)
+/// The same banks as the game, lit at noon for the still renderer.
 pub fn cloud_tile(look: &Look, x0: i64, w: usize, h: usize, detail: f32, seed: u64) -> Vec<u8> {
-    let s = seed ^ 0xc10d5;
-    let Clouds { many, big, lit, shade, .. } = look.clouds;
-    let every = if many > 0.0 { 150.0 / many } else { f32::INFINITY };
-    let hf = h as f32 / detail;
-    let (xs, xe) = (x0 as f32 / detail, (x0 + w as i64) as f32 / detail);
-    let blobs = heaps(s, every, big, hf, xs, xe);
-    let mut out = vec![0u8; w * h * 4];
-    for xi in 0..w {
-        let xa = x0 + xi as i64;
-        let xf = (xa as f32 + 0.5) / detail;
-        let col: Vec<&(f32, f32, f32, u64, f32)> = blobs.iter().filter(|b| (xf - b.0).abs() < b.2 * 1.15).collect();
-        if col.is_empty() {
-            continue;
-        }
-        for y in 0..h {
-            let yf = (y as f32 + 0.5) / detail;
-            // The blob this pixel is in, the lowest (nearest) in front; its
-            // outline wobbles.
-            // (A heap's bottom is flat.)
-            let inside = |b: &&&(f32, f32, f32, u64, f32)| {
-                let (dx, dy) = (xf - b.0, yf - b.1);
-                if yf > b.4 {
-                    return false;
-                }
-                let a = dy.atan2(dx);
-                let r = b.2 * (1.0 + 0.1 * (noise1(a * 2.5 + b.3 as f32, s ^ 4) - 0.5));
-                dx * dx + dy * dy < r * r
-            };
-            let Some(b) = col.iter().filter(inside).max_by(|a, b| a.1.total_cmp(&b.1)) else { continue };
-            // Shaded by the heap as a whole: bright under its top edge here,
-            // bluer further down; a little by the puff (lit from the upper
-            // left), for roundness without each puff's outline.
-            let top = col.iter().filter(|c| c.4 == b.4).map(|c| c.1 - (c.2 * c.2 - (xf - c.0).powi(2)).max(0.0).sqrt()).fold(f32::MAX, f32::min);
-            let depth = smoothstep(0.0, (b.4 - top).max(8.0) * 0.9, yf - top);
-            let (dx, dy) = ((xf - b.0) / b.2, (yf - b.1) / b.2);
-            let puff = smoothstep(-0.5, 1.0, dx * 0.5 + dy * 0.85);
-            let t = (0.65 * depth + 0.35 * puff).clamp(0.0, 1.0);
-            let c = mix(lit, shade, t);
-            // Its bottom thins into the air (hidden behind a range, mostly).
-            let a = smoothstep(b.4, b.4 - 10.0, yf);
-            write(&mut out, xi, y, w, xa, mix(c, look.sky.1, 0.12));
-            out[(y * w + xi) * 4 + 3] = (a * 255.0) as u8;
+    let mut out = cloud_data(look, x0, w, h, detail, seed);
+    let noon = terrain::noon(look.sky.1);
+    for (i, px) in out.chunks_exact_mut(4).enumerate() {
+        let x = (x0 + (i % w) as i64).rem_euclid(4) as usize;
+        if let Some(c) = cloud_shade(px, look, &noon, bayer(x, i / w)) {
+            px.copy_from_slice(&c.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8));
         }
     }
     out
 }
 
-/// Clouds, strip columns `x0 .. x0 + w`, `h` rows, as texels for the light
-/// to colour (`cloud.wgsl`; `cloud_shade` here): the puff's face (its
+/// Dense heaps for the high-altitude cloud sea. Each texel holds the face (its
 /// normal's x and y; z toward the viewer follows), how deep into the heap
 /// (0 its top .. 1 its flat bottom; 6 bits) and whether it's on the heap's
 /// outline (a bit), how solid (alpha: the bottom thins into the air).
-pub fn cloud_data(look: &Look, x0: i64, w: usize, h: usize, detail: f32, seed: u64) -> Vec<u8> {
+fn sea_heaps(look: &Look, x0: i64, w: usize, h: usize, detail: f32, seed: u64) -> Vec<u8> {
     let s = seed ^ 0xc10d5;
     let (many, big) = (look.clouds.many, look.clouds.big);
     let every = if many > 0.0 { 150.0 / many } else { f32::INFINITY };
@@ -315,7 +279,7 @@ pub fn cloud_sea_data(look: &Look, x0: i64, w: usize, h: usize, detail: f32, see
     for r in 0..rows {
         let big = 0.8 + 0.16 * r as f32;
         let sea = Look { clouds: Clouds { many: 5.5, big, ..look.clouds }, ..look.clone() };
-        let mut layer = cloud_data(&sea, x0, w, band, detail, seed ^ (0x5EA + r as u64));
+        let mut layer = sea_heaps(&sea, x0, w, band, detail, seed ^ (0x5EA + r as u64));
         let off = (h - band) * r / (rows - 1);
         for x in 0..w {
             // (Under a heap's solid top: deck, the heap's thinning bottom
@@ -442,32 +406,18 @@ pub fn cloud_shade(px: &[u8], look: &Look, light: &Light, dither: f32) -> Option
     let edge = px[2] & 64 != 0;
     let (lit, shade) = (look.clouds.lit, look.clouds.shade);
     let facing = (n[0] * light.to[0] + n[1] * light.to[1] + n[2] * light.to[2]).max(0.0);
-    let lam = ((facing * 4.0 + 0.25 + 0.5 * dither).floor() / 4.0).min(1.0);
-    // Lit puffs the sun's colour on white; the shade the sky's; deeper in
-    // the heap darker, unless the sun's low: then its underside glows.
-    let lit_c = [0, 1, 2].map(|k| lit[k] * (light.ambient[k] * 0.5 + light.color[k] * 0.75));
-    // (A cloud's shade is bright still: light scatters through it.)
-    let shade_c = [0, 1, 2].map(|k| shade[k] * (light.ambient[k] * 0.6 + 0.45));
+    // Broad shelves of light, quiet blue shadows and a broken rim.
+    let lightness = 0.24 + 0.68 * facing + 0.22 * ny - 0.32 * depth;
+    let lam = ((lightness * 6.0 + 0.45 + 0.10 * dither).floor() / 6.0).clamp(0.0, 1.0);
+    let lit_c = [0, 1, 2].map(|k| lit[k] * (light.ambient[k] * 0.38 + light.color[k] * 0.94));
+    let shade_c = [0, 1, 2].map(|k| shade[k] * (light.ambient[k] * 0.52 + 0.53));
     let mut c = mix(shade_c, lit_c, lam);
-    c = c.map(|v| v * (1.0 - 0.3 * depth * (1.0 - golden)));
-    c = mix(c, [1.0, 0.6, 0.45].map(|v| v * light.color[0]), golden * depth * 0.45);
-    if edge && facing > 0.2 {
-        c = [0, 1, 2].map(|k| c[k] * 0.5 + light.color[k] * 0.62 + 0.12);
+    c = mix(c, [1.0, 0.58, 0.42].map(|v| v * light.color[0]), golden * (0.12 + 0.38 * depth));
+    if edge {
+        c = mix(c, light.color.map(|v| v * 1.2), smoothstep(0.12, 0.8, facing) * 0.82);
     }
-    let c = mix(c, light.haze, 0.12);
+    let c = mix(c, light.haze, 0.09);
     Some([c[0], c[1], c[2], px[3] as f32 / 255.0])
-}
-
-/// One pixel, flat shapes in fine steps, lightly dithered (by its
-/// absolute column: tiles join) so gradients don't band.
-fn write(out: &mut [u8], x: usize, y: usize, w: usize, xa: i64, p: Rgb) {
-    let levels = 64.0;
-    let d = (crate::bayer(xa.rem_euclid(4) as usize, y) - 0.5) * 0.8;
-    let i = (y * w + x) * 4;
-    for (c, v) in p.iter().enumerate() {
-        out[i + c] = (((v.clamp(0.0, 1.0) * levels + d).round() / levels).clamp(0.0, 1.0) * 255.0) as u8;
-    }
-    out[i + 3] = 255;
 }
 
 /// A look as the game would show it at `x`: sky, the far layers, the

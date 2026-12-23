@@ -140,6 +140,8 @@ enum Part {
     /// A look's layer.
     Land,
     Clouds,
+    /// High, slower streaks behind the lower billows.
+    Wisps,
     /// The sea of clouds, far off at its height in the sky (`cloud_sea`).
     Sea,
     /// Cirrus streaming along the jet stream, far off at its height.
@@ -363,7 +365,7 @@ impl Backdrops {
     fn size(part: Part) -> (usize, usize) {
         match part {
             Part::Land => (TILE, HEIGHT),
-            Part::Clouds => (TILE, CLOUD_HEIGHT),
+            Part::Clouds | Part::Wisps => (TILE, CLOUD_HEIGHT),
             Part::Sea => (TILE, SEA_HEIGHT),
             Part::Cirrus => (TILE, CIRRUS_HEIGHT),
         }
@@ -374,6 +376,7 @@ impl Backdrops {
     fn scroll(&self, part: Part, v: usize, k: usize, cam: Vec2) -> f32 {
         match part {
             Part::Land => cam.x * (1.0 - layer_at(k, self.looks[v].layers.len()).0),
+            Part::Wisps => cam.x * (1.0 - CLOUD_PARALLAX * 0.5) + self.drift * 0.45,
             Part::Clouds => cam.x * (1.0 - CLOUD_PARALLAX) + self.drift,
             Part::Sea => cam.x * (1.0 - SEA_PARALLAX) + self.drift * 0.5,
             Part::Cirrus => cam.x * (1.0 - CIRRUS_PARALLAX) + self.cirrus,
@@ -405,7 +408,10 @@ impl Backdrops {
                 let foot = ground + feet - self.looks[key.v].layers[key.k].drop + up * (1.0 - py);
                 foot + self.looks[key.v].layers[key.k].base * h - h / 2.0
             }
-            Part::Clouds => ground + self.looks[key.v].clouds.foot + up * (1.0 - CLOUD_PARALLAX_Y) + h / 2.0,
+            Part::Clouds | Part::Wisps => {
+                let lift = if key.part == Part::Wisps { 61.0 } else { 0.0 };
+                ground + self.looks[key.v].clouds.foot + lift + up * (1.0 - CLOUD_PARALLAX_Y) + h / 2.0
+            }
             // (Its farthest heaps' tops where the sea seems to be; from under
             // it, upside down, they hang down to there: `under_centre`.)
             Part::Sea => self.sea_top(cam).unwrap_or(cam.y + 1e6) - h * (0.5 - platypus_backdrop::peaks::SEA_CROWN),
@@ -454,19 +460,21 @@ impl Backdrops {
     }
 
     /// What hides the sky now: each mostly shown look tile (layer or
-    /// cloud) where it's drawn, for `Cover::covers`.
-    fn cover(&self, cam: Vec2) -> Cover<'_> {
+    /// cloud) where it's drawn, for `Cover::transmission`.
+    fn cover(&self, cam: Vec2, gloom: &crate::light::Gloom) -> Cover<'_> {
         let tiles = self
             .tiles
             .iter()
-            .filter(|(key, _)| self.weights[key.v] >= 0.5)
+            .filter(|(key, _)| matches!(key.part, Part::Clouds | Part::Wisps) || self.weights[key.v] >= 0.5)
             .map(|(key, tile)| {
                 let (w, h) = Self::size(key.part);
                 // (Solid past its last row: a range's skirt, the sea's; from
                 // under the sea, upside down, its last row its top.)
                 let flip = key.part == Part::Sea && self.over_sea(cam) < 0.5;
                 let c = if flip { self.under_centre(*key, cam) } else { self.centre(*key, cam) };
-                CoverTile { corner: Vec2::new(c.x - w as f32 / 2.0, c.y + h as f32 / 2.0), w, h, skirted: matches!(key.part, Part::Land | Part::Sea), flip, alpha: tile.alpha.as_slice() }
+                let cloud = matches!(key.part, Part::Clouds | Part::Wisps)
+                    .then(|| self.shown * self.weights[key.v] * (1.0 - weather_haze(gloom) * 0.8));
+                CoverTile { cloud, corner: Vec2::new(c.x - w as f32 / 2.0, c.y + h as f32 / 2.0), w, h, skirted: matches!(key.part, Part::Land | Part::Sea), flip, alpha: tile.alpha.as_slice() }
             })
             .collect();
         Cover { tiles }
@@ -487,23 +495,36 @@ struct CoverTile<'a> {
     skirted: bool,
     flip: bool,
     alpha: &'a [u8],
+    cloud: Option<f32>,
 }
 
 impl Cover<'_> {
-    /// Is a look's layer or cloud in front of this point of the sky?
-    fn covers(&self, at: Vec2) -> bool {
-        self.tiles.iter().any(|t| {
+    /// Soft cloud edges transmit a fraction of the disc and halo. A
+    /// lower-opacity wisp passing the moon should never punch a hole in it.
+    fn transmission(&self, at: Vec2) -> f32 {
+        let mut light = 1.0;
+        for t in &self.tiles {
             let (w, h) = (t.w as i64, t.h as i64);
             let (lx, mut ly) = ((at.x - t.corner.x).floor() as i64, (t.corner.y - at.y).floor() as i64);
-            if t.flip {
-                ly = h - 1 - ly;
+            if t.flip { ly = h - 1 - ly; }
+            if lx < 0 || lx >= w || ly < 0 { continue; }
+            if ly >= h {
+                if t.skirted { return 0.0; }
+                continue;
             }
-            if lx < 0 || lx >= w || ly < 0 {
-                return false;
+            let a = t.alpha[(ly * w + lx) as usize];
+            if let Some(opacity) = t.cloud {
+                light *= 1.0 - opacity * (a as f32 / 255.0);
+            } else if a > 40 {
+                return 0.0;
             }
-            (t.skirted && ly >= h) || (ly < h && t.alpha[(ly * w + lx) as usize] > 40)
-        })
+        }
+        light
     }
+}
+
+fn weather_haze(gloom: &crate::light::Gloom) -> f32 {
+    gloom.rain * 0.55 + gloom.cover * 0.25
 }
 
 /// Spatial multi-sample biome blending: samples a wide 7-point Gaussian window
@@ -591,8 +612,10 @@ fn tiles(
                 let (lo, hi) = span(&bd, Part::Land, v, k);
                 want.extend((lo..=hi).map(|tx| Key { part: Part::Land, v, k, tx, ty: 0 }));
             }
-            let (lo, hi) = span(&bd, Part::Clouds, v, 0);
-            want.extend((lo..=hi).map(|tx| Key { part: Part::Clouds, v, k: 0, tx, ty: 0 }));
+            for part in [Part::Clouds, Part::Wisps] {
+                let (lo, hi) = span(&bd, part, v, 0);
+                want.extend((lo..=hi).map(|tx| Key { part, v, k: 0, tx, ty: 0 }));
+            }
             // (The sea of clouds only when it's in view: its heaps' tops not
             // under the view, from over it; their hanging ends not over it,
             // from under it.)
@@ -623,6 +646,7 @@ fn tiles(
         let looks = bd.looks.clone();
         let task = match key.part {
             Part::Land => pool.spawn(async move { layer_data(&looks[key.v], key.k, key.tx * w as i64, w, h, DETAIL, seed) }),
+            Part::Wisps => pool.spawn(async move { platypus_backdrop::peaks::wisps(&looks[key.v], key.tx * w as i64, w, h, DETAIL, seed) }),
             Part::Clouds => pool.spawn(async move { cloud_data(&looks[key.v], key.tx * w as i64, w, h, DETAIL, seed) }),
             Part::Sea => pool.spawn(async move { cloud_sea_data(&looks[key.v], key.tx * w as i64, w, h, DETAIL, seed) }),
             Part::Cirrus => pool.spawn(async move { platypus_backdrop::peaks::cirrus_data(key.tx * w as i64, w, h, seed) }),
@@ -650,12 +674,13 @@ fn tiles(
         bd.making.remove(&key);
         let (w, h) = Backdrops::size(key.part);
         let alpha: Vec<u8> = px.chunks(4).map(|p| p[3]).collect();
-        let clouds = matches!(key.part, Part::Clouds | Part::Sea | Part::Cirrus);
+        let clouds = matches!(key.part, Part::Clouds | Part::Wisps | Part::Sea | Part::Cirrus);
         // The farthest range, the clouds, the nearer ranges.
         let z = Z + key.v as f32 * 0.002
             + match key.part {
                 Part::Land => key.k as f32 * 0.03,
                 Part::Clouds => 0.015,
+                Part::Wisps => 0.014,
                 Part::Sea => 0.016,
                 Part::Cirrus => 0.017,
             };
@@ -666,7 +691,7 @@ fn tiles(
             let texture = images.add(image);
             let material = cloud_mats.add(CloudMaterial { params: CloudParams::default(), texture: texture.clone() });
             if key.part != Part::Sea {
-                let mesh = if key.part == Part::Clouds { &mut bd.cloud_mesh } else { &mut bd.cirrus_mesh };
+                let mesh = if matches!(key.part, Part::Clouds | Part::Wisps) { &mut bd.cloud_mesh } else { &mut bd.cirrus_mesh };
                 let quad = mesh.get_or_insert_with(|| meshes.add(Rectangle::new(w as f32, h as f32))).clone();
                 let entity = commands.spawn((Name::new("Backdrop clouds"), Mesh2d(quad), MeshMaterial2d(material.clone()), Transform::from_xyz(0.0, 0.0, z), backdrop_layer())).id();
                 bd.tiles.insert(key, Tile { entity, skirt: None, under: None, alpha, material: Lit::Cloud(material) });
@@ -748,10 +773,10 @@ fn place(
         let at = if key.part == Part::Land { c + ((exact - c) * px).round() / px } else { exact };
         // (In heavy weather the ranges haze over into the sky, the far ones
         // most; the far clouds thin into the overcast.)
-        let haze = gloom.rain * 0.55 + gloom.cover * 0.25;
+        let haze = weather_haze(&gloom);
         let far = match key.part {
             Part::Land => (1.0 - key.k as f32 * 0.18).max(0.3),
-            Part::Clouds | Part::Sea | Part::Cirrus => 0.8,
+            Part::Clouds | Part::Wisps | Part::Sea | Part::Cirrus => 0.8,
         };
         // Opacity-preserving biome crossfade: boost underlying look's alpha
         // slightly during mid-blend (`powf(0.62)`) so the sky never awkwardly
@@ -821,7 +846,7 @@ fn place(
                     ambient: v4(light.ambient, 0.0),
                     haze: v4(light.haze, 0.0),
                     lit: v4(lit, flip),
-                    shade: v4(shade, 0.0),
+                    shade: v4(shade, if matches!(key.part, Part::Clouds | Part::Wisps) { 1.0 } else { 0.0 }),
                     gust,
                     gust_turn,
                 };
@@ -1554,6 +1579,7 @@ fn sky(
     bd: Res<Backdrops>,
     shroud: Res<crate::light::VisibilityShroud>,
     ug: Res<UndergroundBackdrop>,
+    gloom: Res<crate::light::Gloom>,
     mut sky: ResMut<Sky>,
     mut images: ResMut<Assets<Image>>,
     cam: Single<(&Transform, &ChunkLoader), With<MainCamera>>,
@@ -1629,7 +1655,7 @@ fn sky(
         // they're far below, hiding nothing.)
         let over = 1.0 - crate::sky::space_at(&sim, c.y);
         let cloud = |x: f32| world.weather().map_or(0.0, |w| ((w.overcast(x as i32 - 4, x as i32 + 4) - 0.2) / 0.4).clamp(0.0, 1.0)) * over;
-        let cover = bd.cover(c);
+        let cover = bd.cover(c, &gloom);
         // A disc crossing the sky, the sun by day, the moon by night.
         let (at, is_sun) = disc_at(d.time, half);
         let (dx, dy) = (at.x, at.y);
@@ -1654,11 +1680,12 @@ fn sky(
                 }
                 let washed = if is_sun { 1.0 } else { 1.0 - 0.8 * lit_share * (-(r / 30.0).powi(2)).exp() };
                 let p = origin + Vec2::new(sx, sy);
-                if cover.covers(p) {
+                let through = cover.transmission(p);
+                if through <= 0.0 {
                     continue;
                 }
                 let twinkle = 0.65 + 0.35 * (t * s.rate + s.phase).sin() * (t * s.rate * 0.37 + s.phase * 2.0).sin();
-                put(sx, sy, s.color, s.bright * twinkle * washed * night * (1.0 - cloud(p.x)));
+                put(sx, sy, s.color, s.bright * twinkle * washed * night * through * (1.0 - cloud(p.x)));
             }
         }
         let fade = if is_sun { surface } else { night };
@@ -1679,10 +1706,11 @@ fn sky(
                         continue;
                     }
                     let p = origin + Vec2::new(x, y);
-                    if cover.covers(p) {
+                    let through = cover.transmission(p);
+                    if through <= 0.0 {
                         continue;
                     }
-                    let dim = fade * (1.0 - 0.8 * cloud(p.x));
+                    let dim = fade * through * (1.0 - 0.8 * cloud(p.x));
                     let subs: &[(i32, i32)] = if coarse { &[(0, 0), (1, 0), (0, 1), (1, 1)] } else { &[(0, 0)] };
                     for &(si, sj) in subs {
                         let (x, y) = ((i + si) as f32 * pw + 0.5 * pw, (j + sj) as f32 * ph + 0.5 * ph);
@@ -1773,5 +1801,24 @@ fn sky(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod cloud_tests {
+    use super::*;
+
+    #[test]
+    fn overlapping_wisps_dim_the_sky_but_a_ridge_blocks_it() {
+        let tile = |cloud| CoverTile {
+            corner: Vec2::Y, w: 1, h: 1, skirted: false, flip: false,
+            alpha: &[128], cloud,
+        };
+        let mut cover = Cover { tiles: vec![tile(Some(1.0)), tile(Some(0.5))] };
+        let centre = Vec2::splat(0.5);
+        assert!((cover.transmission(centre) - 0.375).abs() < 0.005);
+        cover.tiles.push(tile(None));
+        assert_eq!(cover.transmission(centre), 0.0);
+        assert_eq!(cover.transmission(Vec2::splat(2.0)), 1.0);
     }
 }

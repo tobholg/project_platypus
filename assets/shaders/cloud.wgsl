@@ -18,6 +18,7 @@ struct Cloud {
     // the clouds' lit and shaded colours; lit.w 1: drawn upside down (its
     // faces turned over: the sea of clouds from under it).
     lit: vec4<f32>,
+    // shade.w selects the surface banks and their high wisps.
     shade: vec4<f32>,
     // The jet stream's gusts (z 1: shown, by the cirrus): their two waves'
     // phases at the tile's middle (x, y), and how each turns a cell along
@@ -57,6 +58,19 @@ fn shade(t: vec2<i32>) -> vec4<f32> {
     let edge = (raw.z & 64u) != 0u;
     let golden = c.to.w;
     let facing = max(dot(n, c.to.xyz), 0.0);
+    if (c.shade.w > 0.5) {
+        let lightness = 0.24 + 0.68 * facing + 0.22 * ny - 0.32 * depth;
+        let d = bayer(u32(q.x), u32(q.y));
+        let lam = clamp(floor(lightness * 6.0 + 0.45 + 0.10 * d) / 6.0, 0.0, 1.0);
+        let lit = c.lit.rgb * (c.ambient.rgb * 0.38 + c.color.rgb * 0.94);
+        let shadow = c.shade.rgb * (c.ambient.rgb * 0.52 + vec3<f32>(0.53));
+        var v = mix(shadow, lit, lam);
+        v = mix(v, vec3<f32>(1.0, 0.58, 0.42) * c.color.r, golden * (0.12 + 0.38 * depth));
+        if (edge) {
+            v = mix(v, c.color.rgb * 1.2, smoothstep(0.12, 0.8, facing) * 0.82);
+        }
+        return vec4<f32>(mix(v, c.haze.rgb, 0.09) * p.a, p.a);
+    }
     let lam = min(floor(facing * 4.0 + 0.25 + 0.5 * bayer(u32(q.x), u32(q.y))) / 4.0, 1.0);
     let lit_c = c.lit.rgb * (c.ambient.rgb * 0.5 + c.color.rgb * 0.75);
     // (A cloud's shade is bright still: light scatters through it.)

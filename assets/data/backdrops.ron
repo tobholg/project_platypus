@@ -32,7 +32,7 @@
     default: "noita",
     looks: [
         // As the Noita screenshot: pale snowy ranges, a deep blue-violet one in front.
-        (name: "noita", sky: ((70, 118, 206), (150, 188, 232)), clouds: (many: 1, big: 1, lit: (246, 248, 255), shade: (150, 172, 214), foot: 18),
+        (name: "noita", sky: ((70, 118, 206), (150, 188, 232)), clouds: (many: 1, big: 1, lit: (246, 248, 255), shade: (150, 172, 214), foot: 49),
          layers: [
             (every: 90, size: (0.07, 0.15), slope: (0.9, 1.6), rough: 1, base: 0.5, drop: 16,
              ground: (167, 180, 201), growth: (115, 135, 180), snow: (204, 209, 219), snow_line: 0.35, water: 0, trees: 0, haze: 0.45, mist: 0.6),
@@ -42,7 +42,7 @@
              ground: (99, 109, 167), growth: (52, 59, 122), snow: (204, 209, 219), snow_line: 0, water: 0, trees: 0, haze: 0, mist: 0.25),
         ]),
         // Whiter, snowier, a paler sky.
-        (name: "alpine", sky: ((84, 140, 220), (178, 208, 240)), clouds: (many: 0.8, big: 1.1, lit: (250, 252, 255), shade: (166, 186, 222), foot: 18),
+        (name: "alpine", sky: ((84, 140, 220), (178, 208, 240)), clouds: (many: 0.8, big: 1.1, lit: (250, 252, 255), shade: (166, 186, 222), foot: 49),
          layers: [
             (every: 80, size: (0.085, 0.165), slope: (0.8, 1.4), rough: 1, base: 0.5, drop: 32,
              ground: (182, 192, 207), growth: (131, 149, 189), snow: (204, 209, 219), snow_line: 0.55, water: 0, trees: 0, haze: 0.45, mist: 0.6),
@@ -52,7 +52,7 @@
              ground: (95, 116, 144), growth: (58, 74, 106), snow: (204, 209, 219), snow_line: 0.25, water: 0, trees: 0, haze: 0, mist: 0.3),
         ]),
         // Layer on layer fading into mist: four ranges, low contrast.
-        (name: "misty", sky: ((92, 128, 196), (176, 196, 226)), clouds: (many: 1.2, big: 0.9, lit: (236, 240, 250), shade: (162, 178, 212), foot: 18),
+        (name: "misty", sky: ((92, 128, 196), (176, 196, 226)), clouds: (many: 1.2, big: 0.9, lit: (236, 240, 250), shade: (162, 178, 212), foot: 49),
          layers: [
             (every: 70, size: (0.07, 0.14), slope: (0.9, 1.5), rough: 1, base: 0.5,
              ground: (151, 167, 192), growth: (131, 148, 187), snow: (204, 209, 219), snow_line: 0.25, water: 0, trees: 0, haze: 0.55, mist: 0.9),
@@ -64,7 +64,7 @@
              ground: (92, 105, 158), growth: (63, 74, 131), snow: (204, 209, 219), snow_line: 0, water: 0, trees: 0, haze: 0.05, mist: 0.8),
         ]),
         // Warmer: violet and rose ranges (a stranger place).
-        (name: "violet", sky: ((86, 104, 196), (196, 176, 222)), clouds: (many: 1, big: 1, lit: (252, 240, 248), shade: (180, 150, 200), foot: 18),
+        (name: "violet", sky: ((86, 104, 196), (196, 176, 222)), clouds: (many: 1, big: 1, lit: (252, 240, 248), shade: (180, 150, 200), foot: 49),
          layers: [
             (every: 90, size: (0.07, 0.15), slope: (0.9, 1.6), rough: 1, base: 0.5, drop: 16,
              ground: (189, 167, 192), growth: (144, 119, 176), snow: (204, 209, 219), snow_line: 0.3, water: 0, trees: 0, haze: 0.45, mist: 0.6),
@@ -74,7 +74,7 @@
              ground: (119, 87, 150), growth: (68, 47, 108), snow: (204, 209, 219), snow_line: 0, water: 0, trees: 0, haze: 0, mist: 0.25),
         ]),
         // Needles: narrow, steep, crowded.
-        (name: "needles", sky: ((70, 118, 206), (150, 188, 232)), clouds: (many: 1, big: 1, lit: (246, 248, 255), shade: (150, 172, 214), foot: 18),
+        (name: "needles", sky: ((70, 118, 206), (150, 188, 232)), clouds: (many: 1, big: 1, lit: (246, 248, 255), shade: (150, 172, 214), foot: 49),
          layers: [
             (every: 45, size: (0.085, 0.165), slope: (0.35, 0.7), rough: 1, base: 0.5, drop: 30,
              ground: (167, 180, 201), growth: (115, 135, 180), snow: (204, 209, 219), snow_line: 0.3, water: 0, trees: 0, haze: 0.45, mist: 0.6),
@@ -84,7 +84,7 @@
              ground: (99, 109, 167), growth: (52, 59, 122), snow: (204, 209, 219), snow_line: 0, water: 0, trees: 0, haze: 0, mist: 0.25),
         ]),
         // Low and broad: old worn ranges, big skies, more cloud.
-        (name: "broad", sky: ((64, 112, 204), (150, 190, 236)), clouds: (many: 1.4, big: 1.2, lit: (246, 248, 255), shade: (150, 172, 214), foot: 18),
+        (name: "broad", sky: ((64, 112, 204), (150, 190, 236)), clouds: (many: 1.4, big: 1.2, lit: (246, 248, 255), shade: (150, 172, 214), foot: 49),
          layers: [
             (every: 120, size: (0.04, 0.095), slope: (1.6, 2.8), rough: 1, base: 0.5,
              ground: (160, 175, 199), growth: (117, 137, 184), snow: (204, 209, 219), snow_line: 0.3, water: 0, trees: 0, haze: 0.45, mist: 0.6),
@@ -100,7 +100,7 @@
         // meadow of rolling grass with a tree here and there, flowers and
         // small mushrooms scattered over it (the world's own grass in
         // front of that). A fair-weather cloud or two.
-        (name: "meadow", sky: ((86, 150, 210), (196, 222, 236)), clouds: (many: 0.5, big: 0.8, lit: (255, 255, 255), shade: (206, 218, 236), foot: 150),
+        (name: "meadow", sky: ((86, 150, 210), (196, 222, 236)), clouds: (many: 0.76, big: 0.93, lit: (255, 252, 249), shade: (169, 188, 217), foot: 74),
          layers: [
             (every: 150, size: (0.06, 0.15), slope: (1.0, 1.7), rough: 1, base: 0.5,
              ground: (158, 170, 202), growth: (124, 138, 178), snow: (222, 228, 238), snow_line: 0.16, water: 0, trees: 0, haze: 0.62, mist: 0.7),
