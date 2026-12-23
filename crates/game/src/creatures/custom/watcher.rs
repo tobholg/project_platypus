@@ -1,16 +1,24 @@
 //! Watchers: a floating eye the size of you, nerves trailing under it,
 //! hanging high in the dark (it flies, held up by its code) and keeping its
-//! distance (its brain: `Range`), its iris following you wherever you go.
+//! distance (its brain: `Range`). It has to see you: it looks one way, its
+//! iris there, and turns that look after you only so fast.
 //!
-//! - **Spit**: it squints (the tell) and lobs a glob of blight at you:
-//!   glowing purple sludge that poisons, withers what grows, and gives
-//!   itself up as a toxic mist.
-//! - **Beam**: its iris kindles and a thin line reaches out from it,
-//!   following you, slowly, then holding still (the tell, long: get out of
-//!   the line, or behind something); then the beam, along that line, as long
-//!   as it lasts, burning what it meets, scorching what it ends on.
+//! - **Gaze**: its lids go wide and its sight shows, a cone of it, turning
+//!   slowly after you. In it you grow heavy, then turn to stone a moment
+//!   (`body::stone`: struggle, and you crack out sooner). Outrun its turn
+//!   (easier near it), or put something between: rock stops it, a block you
+//!   lay as well. Ice throws it back: its look resting on ice, the eye
+//!   turns to stone itself, and drops.
+//! - **Charge**: it winds its nerves about itself (the tell: where it will
+//!   go shows, its first bounce too), then shoots off, a ball, bouncing off
+//!   rock as a ball does. Struck, it's batted off the way the blow went.
+//!   Its bounces spent (or in a pool, or lava), it's dizzy a while, down
+//!   low. It likes to follow its gaze with this, you being slow.
+//! - **Spit**: it squints (the tell) and lobs a glob of blight at what it's
+//!   looking at: glowing purple sludge that poisons, withers what grows,
+//!   and gives itself up as a toxic mist. Out of its look, it doesn't.
 //! - **Light**: a lamp near it (a torch, a glowstick) and it squints and
-//!   backs off, and won't beam; a flash (a blast, a radiant spell, a flare)
+//!   backs off, and won't gaze; a flash (a blast, a radiant spell, a flare)
 //!   or a radiant blow blinds it: its eye shut, it reels, a while, open to
 //!   you.
 //! - Dead, it bursts: blight.
@@ -24,19 +32,21 @@ use crate::camera::MainCamera;
 use crate::canvas::{Canvas, CanvasSprites};
 use crate::cloth::Links;
 use crate::creatures::body::animation::Animator;
+use crate::creatures::body::stone::{Gazed, Stony};
 use crate::creatures::{Controls, Died, Harm, Kinematics, Team};
 use crate::world::{ChunkLoader, SimWorld};
 
 #[derive(Component, Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct Watcher {
-    /// Its beams a volley (one after another, a short charge between) and
-    /// how far each sweeps across you as it burns (degrees; by turns one
-    /// way, then back); what each does, every tenth of a second, to what's
-    /// in it. An elder's: three, sweeping.
-    pub beams: u32,
-    pub sweep: f32,
-    pub beam_hit: f32,
+    /// Its gaze: how wide (degrees to each side), how fast it turns (rad/s),
+    /// how far it reaches (cells); in it, how long to stone (s).
+    pub gaze: (f32, f32, f32),
+    pub petrify: f32,
+    /// Its charge: how fast (cells/s), how many bounces, what it does.
+    pub charge: f32,
+    pub bounces: u32,
+    pub charge_hit: f32,
     /// Every this many spits, instead a cloud (a spell: `cloud`) lobbed at
     /// you, that lingers (0: none).
     pub cloud_every: u32,
@@ -49,20 +59,37 @@ pub struct Watcher {
     /// `scale`): its iris, its pupil, its nerves with it.
     #[serde(skip)]
     scale: f32,
-    /// Beams left in this volley; the way the one now sweeps, and where
-    /// it's centred.
+    /// Bounces left in this charge; struck out of it (`batted`); how long
+    /// till it can hit again.
     #[serde(skip)]
     left: u32,
     #[serde(skip)]
-    turn: f32,
+    batted: bool,
     #[serde(skip)]
-    base: Vec2,
+    again: f32,
+    /// A blow that struck it this tick, the way it went.
+    #[serde(skip)]
+    struck: Option<Vec2>,
+    /// Where it last saw what it's after.
+    #[serde(skip)]
+    seen: Vec2,
+    /// Its gaze's rays: how far each goes, whether it ends on ice.
+    #[serde(skip)]
+    rays: Vec<(f32, bool)>,
+    /// How fast it goes, charging; how high it holds, busy.
+    #[serde(skip)]
+    go: Vec2,
+    #[serde(skip)]
+    hold: f32,
+    /// Where its charge will take it.
+    #[serde(skip)]
+    path: Vec<Vec2>,
     /// Spits since its last cloud.
     #[serde(skip)]
     spits: u32,
-    /// Its waits: spit, beam.
+    /// Its waits: spit, gaze, charge.
     #[serde(skip)]
-    ready: [f32; 2],
+    ready: [f32; 3],
     /// Its eye's middle (the world), and where its iris looks (from it).
     #[serde(skip)]
     eye: Vec2,
@@ -71,11 +98,9 @@ pub struct Watcher {
     /// How open its lids are (1 wide, 0 shut), for its iris.
     #[serde(skip)]
     lids: f32,
-    /// Its beam's way, and where it ends.
+    /// The way it looks (or shoots along).
     #[serde(skip)]
     aim: Vec2,
-    #[serde(skip)]
-    end: Vec2,
     /// Blinded for this long more; squinting from a lamp near.
     #[serde(skip)]
     blind: f32,
@@ -95,24 +120,31 @@ pub struct Watcher {
 impl Default for Watcher {
     fn default() -> Self {
         Watcher {
-            beams: 1,
-            sweep: 0.0,
-            beam_hit: BEAM_HIT.0,
+            gaze: (12.0, 0.55, 210.0),
+            petrify: 1.0,
+            charge: 235.0,
+            bounces: 4,
+            charge_hit: 14.0,
             cloud_every: 0,
             cloud: String::new(),
             iris: (210, 150, 40),
             doing: Doing::Hover,
             scale: 1.0,
             left: 0,
-            turn: 1.0,
-            base: Vec2::NEG_Y,
+            batted: false,
+            again: 0.0,
+            struck: None,
+            seen: Vec2::ZERO,
+            rays: Vec::new(),
+            go: Vec2::ZERO,
+            hold: 0.0,
+            path: Vec::new(),
             spits: 0,
-            ready: [0.0; 2],
+            ready: [0.0; 3],
             eye: Vec2::ZERO,
             look: Vec2::ZERO,
             lids: 0.0,
             aim: Vec2::ZERO,
-            end: Vec2::ZERO,
             blind: 0.0,
             glare: None,
             blink: (0.0, 0.0),
@@ -130,10 +162,14 @@ enum Doing {
     Hover,
     /// Squinting to spit (the tell).
     Spit(f32),
-    /// Its line reaching out, following, then still (the beam's tell).
-    Charge(f32),
-    /// The beam.
-    Beam(f32),
+    /// Its gaze: opening (harmless: the tell), then on.
+    Gaze(f32),
+    /// Winding itself up to charge (the tell).
+    Curl(f32),
+    /// Shooting off, a ball.
+    Roll(f32),
+    /// Its charge spent: this long yet.
+    Dizzy(f32),
 }
 
 impl CustomCreature for Watcher {
@@ -141,9 +177,10 @@ impl CustomCreature for Watcher {
 
     fn build(app: &mut App) {
         app.init_resource::<WatcherCanvas>()
+            .init_resource::<GazeCanvas>()
             .add_systems(FixedUpdate, (dazzle, think).chain().in_set(CustomSet::Think))
             .add_systems(FixedUpdate, burst.in_set(crate::world::TickSet::Bodies))
-            .add_systems(Update, draw);
+            .add_systems(Update, (draw, draw_gaze));
     }
 }
 
@@ -157,15 +194,19 @@ impl Watcher {
             Doing::Hover if self.glare.is_some() => "glare",
             Doing::Hover => "hover",
             Doing::Spit(_) => "spit",
-            Doing::Charge(_) => "charge",
-            Doing::Beam(_) => "beam",
+            Doing::Gaze(t) if t < OPENS => "opening",
+            Doing::Gaze(_) => "gaze",
+            Doing::Curl(_) => "curl",
+            Doing::Roll(_) => "roll",
+            Doing::Dizzy(_) => "dizzy",
         }
     }
 }
 
 const DT: f32 = (1.0 / crate::world::TICK_HZ) as f32;
 const SPIT_I: usize = 0;
-const BEAM_I: usize = 1;
+const GAZE_I: usize = 1;
+const ROLL_I: usize = 2;
 /// Hunting what's this near (cells).
 const AGGRO: f32 = 330.0;
 /// Bobbing this much as it floats (cells; `float_height`).
@@ -178,21 +219,37 @@ const PUPIL: f32 = 2.6;
 const SPIT: f32 = 0.35;
 const SPIT_RANGE: f32 = 260.0;
 const SPIT_EVERY: f32 = 2.8;
-/// The beam: its tell this long, following at this turn (rad/s) till this
-/// long before it fires (then still); lasting this long, reaching this far
-/// (cells), what it does to what's in it every so often; the heat it lays
-/// where it ends (°C a tick, cells across); at what's from this near to
-/// this far; then it waits.
-const CHARGE: f32 = 1.4;
-/// A volley's later beams charge only this long (the line's already out).
-const RECHARGE: f32 = 0.6;
-const FOLLOW: f32 = 1.0;
-const LOCK: f32 = 0.4;
-const BEAM: (f32, f32) = (0.9, 340.0);
-const BEAM_HIT: (f32, f32) = (12.0, 0.1);
-const SCORCH: (i16, i32) = (45, 3);
-const BEAM_RANGE: (f32, f32) = (60.0, 320.0);
-const BEAM_EVERY: f32 = 7.0;
+/// Looking about it turns after you this fast (rad/s); it sees what's this
+/// near its look (rad).
+const LOOKS: f32 = 1.5;
+const SIGHT: f32 = 0.38;
+/// The gaze: opening this long, then on this long; at what's from this near
+/// to its reach; then it waits. Stone, you're stone this long; it, by ice,
+/// in this long, for this long.
+const OPENS: f32 = 0.65;
+const GAZE: f32 = 3.4;
+const GAZE_NEAR: f32 = 24.0;
+const GAZE_EVERY: f32 = 7.5;
+const STONE: f32 = 1.4;
+const SELF_STONE: (f32, f32) = (0.6, 3.2);
+/// (A ray of it every so often, in degrees; its middle, this near its look,
+/// more than half on ice: it's thrown back.)
+const RAY: f32 = 1.0;
+const MIDDLE: f32 = 5.0;
+/// The charge: winding up this long, following you till this long before
+/// it's off; at what's from this near to this far; at most this long; then
+/// it's dizzy this long (batted, that long), and waits.
+const CURL: f32 = 0.8;
+const LOCK: f32 = 0.35;
+const ROLL_RANGE: (f32, f32) = (26.0, 230.0);
+const ROLL: f32 = 3.2;
+const DIZZY: (f32, f32) = (1.3, 2.4);
+const ROLL_EVERY: f32 = 6.5;
+/// (It falls as it goes, this much (cells/s²).)
+const DROP: f32 = 210.0;
+/// (Hitting what it hits only this often; a blow from this near bats it.)
+const ROLL_AGAIN: f32 = 0.6;
+const BAT: f32 = 55.0;
 /// A lamp this near (cells) and this bright (not a spell in flight: its own
 /// spit glows) and it squints and backs off; a
 /// flash this near and this bright blinds it this long; a radiant blow,
@@ -221,6 +278,47 @@ pub(super) fn trace(sim: &SimWorld, from: Vec2, dir: Vec2, reach: f32) -> Vec2 {
         d += 1.0;
     }
     from + dir * reach
+}
+
+/// The way `dir`, going from `at` (a ball `half` across each way), bounces
+/// off what's there, if anything.
+fn bounce(sim: &SimWorld, at: Vec2, half: Vec2, dir: Vec2) -> Option<Vec2> {
+    let hit = |d: Vec2, side: Vec2| (-1..=1).any(|i| solid(sim, at + d + side * i as f32 * 0.7));
+    let x = dir.x != 0.0 && hit(Vec2::X * (half.x + 1.5) * dir.x.signum(), Vec2::Y * half.y);
+    let y = dir.y != 0.0 && hit(Vec2::Y * (half.y + 1.5) * dir.y.signum(), Vec2::X * half.x);
+    if !x && !y {
+        return None;
+    }
+    let mut d = Vec2::new(if x { -dir.x } else { dir.x }, if y { -dir.y } else { dir.y });
+    // (Never skidding along the ground.)
+    if d.y.abs() < 0.22 {
+        d.y = 0.22 * if y { d.y.signum() } else { 1.0 };
+    }
+    Some(d.normalize_or(-dir))
+}
+
+/// Where a charge from `at` along `dir` goes: to its first bounce, and a
+/// way on from there (falling, as a ball does).
+fn foresee(sim: &SimWorld, at: Vec2, half: Vec2, dir: Vec2, speed: f32) -> Vec<Vec2> {
+    let (mut p, mut v, mut left, mut path, mut bounced) = (at, dir * speed, 1.6, vec![at], false);
+    while left > 0.0 {
+        if let Some(n) = bounce(sim, p, half, v) {
+            if bounced {
+                break;
+            }
+            (v, left, bounced) = (n * speed, 0.35, true);
+        }
+        v.y -= DROP * DT;
+        p += v * DT;
+        left -= DT;
+        path.push(p);
+    }
+    path
+}
+
+/// How far round from `a` to `b` (rad, -π..π).
+fn round(a: Vec2, b: Vec2) -> f32 {
+    a.angle_to(b)
 }
 
 /// Floating as a Terraria eye does: mostly high, out of reach (it shoots
@@ -274,229 +372,305 @@ fn sparkle() -> crate::magic::runes::Emitter {
 
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn think(
-    mut sim: ResMut<SimWorld>,
+    sim: Res<SimWorld>,
     book: Res<crate::magic::Spellbook>,
-    mut q: Query<(Entity, &mut Watcher, &Kinematics, &mut Controls, &mut Animator)>,
-    hunted: Query<(Entity, &Kinematics, &Team), Without<Watcher>>,
+    mut q: Query<(Entity, &mut Watcher, &mut Kinematics, &mut Controls, &mut Animator, Option<&Stony>)>,
+    hunted: Query<(Entity, &Kinematics, &Team, Option<&Stony>, Option<&crate::combat::Invulnerable>), Without<Watcher>>,
     lamps: Query<(&GlobalTransform, &crate::light::LightSource), Without<crate::magic::Spell>>,
-    (mut hits, mut casts, mut sounds): (MessageWriter<crate::combat::Hit>, MessageWriter<crate::magic::CastRequest>, MessageWriter<crate::sound::PlaySound>),
-    (mut sparks, mut flares, mut trauma): (ResMut<crate::vfx::Sparks>, MessageWriter<crate::fx::Flare>, ResMut<crate::fx::Trauma>),
+    (mut hits, mut casts, mut sounds, mut gazed): (MessageWriter<crate::combat::Hit>, MessageWriter<crate::magic::CastRequest>, MessageWriter<crate::sound::PlaySound>, MessageWriter<Gazed>),
+    (mut sparks, mut trauma): (ResMut<crate::vfx::Sparks>, ResMut<crate::fx::Trauma>),
 ) {
     let lamps: Vec<(Vec2, f32)> = lamps.iter().map(|(t, l)| (t.translation().truncate(), l.color.iter().copied().fold(0.0f32, f32::max))).filter(|(_, b)| *b >= GLARE.1).collect();
-    for (e, mut o, k, mut c, mut anim) in &mut q {
+    let ice = |p: Vec2| sim.world.get(CellPos::from_world(p.x, p.y)).is_some_and(|c| sim.world.materials().def(c.material).optics.as_ref().is_some_and(|o| o.mirror));
+    for (e, mut o, mut k, mut c, mut anim, stony) in &mut q {
         let (pos, half) = (k.body.pos, k.body.half);
-        o.eye = frame_anchor(&anim, k, "eye", "").unwrap_or(pos);
+        o.eye = frame_anchor(&anim, &k, "eye", "").unwrap_or(pos);
         let eye = o.eye;
+        let link = 2.6 * anim.def.scale;
         if !o.started {
             o.started = true;
             o.scale = anim.def.scale;
-            o.ready = [1.5, 3.0];
-            let link = 2.6 * o.scale;
+            o.ready = [1.5, 2.5, 5.0];
             o.nerves = vec![Links::new(6, link), Links::new(8, link), Links::new(6, link)];
             o.blink = (3.0, 0.0);
             o.lids = 1.0;
             o.aim = Vec2::NEG_Y;
         }
-        o.clock += DT;
         let (white, iris) = (WHITE * o.scale, IRIS * o.scale);
+        // Its nerves trailing under it.
+        let hang = |o: &mut Watcher| {
+            for (i, l) in o.nerves.iter_mut().enumerate() {
+                let x = (i as f32 - 1.0) * 6.0 * o.scale;
+                l.swing(eye + Vec2::new(x, -white + 1.5 + (i == 1) as u8 as f32 * -0.5), 300.0);
+            }
+        };
+        // Stone itself (its gaze thrown back): it drops, staring.
+        if stony.is_some_and(|s| s.stone()) {
+            if o.doing != Doing::Hover {
+                o.doing = Doing::Hover;
+                o.ready = [2.0, GAZE_EVERY, 1.5];
+            }
+            if anim.force.as_deref() != Some("idle") {
+                anim.play("idle");
+            }
+            (c.0.move_x, c.0.move_y, o.lids) = (0.0, 0.0, 1.0);
+            hang(&mut o);
+            continue;
+        }
+        o.clock += DT;
         for r in o.ready.iter_mut() {
             *r -= DT;
         }
+        o.again -= DT;
+        let struck = o.struck.take();
         // Blinded (`dazzle`): what it was doing's over.
-        if o.blind > 0.0 && o.doing != Doing::Hover {
+        if o.blind > 0.0 && !matches!(o.doing, Doing::Hover | Doing::Dizzy(_)) {
             o.doing = Doing::Hover;
         }
         o.blind = (o.blind - DT).max(0.0);
-        // A lamp near: it squints, backs off from it, won't beam.
+        // A lamp near: it squints, backs off from it, won't gaze.
         o.glare = lamps.iter().filter(|(at, _)| at.distance(eye) < GLARE.0).map(|(at, _)| *at).next();
-        let target = hunted.iter().filter(|(_, _, t)| t.hunted()).map(|(e, tk, _)| (e, tk.body.pos)).filter(|(_, p)| p.distance(pos) < AGGRO).min_by(|a, b| a.1.distance(pos).total_cmp(&b.1.distance(pos)));
-        // Its iris follows you (or wanders, with no one to watch).
-        let want = match target {
-            Some((_, tp)) if o.blind <= 0.0 => (tp - eye).normalize_or_zero() * (white - iris - 1.5),
-            _ => Vec2::new((o.clock * 0.7).sin(), (o.clock * 0.53).cos() * 0.6) * (white - iris - 3.0),
+        let target = hunted
+            .iter()
+            .filter(|(_, tk, t, ..)| t.hunted() && tk.body.pos.distance(pos) < AGGRO)
+            .min_by(|a, b| a.1.body.pos.distance(pos).total_cmp(&b.1.body.pos.distance(pos)))
+            .map(|(e, tk, _, st, _)| (e, tk.body.pos, st.is_some_and(|s| s.stone()), st.map_or(0.0, |s| s.load)));
+        // It looks where it last saw them, turning only so fast.
+        let sees = target.is_some_and(|(_, tp, ..)| clear(&sim, eye, tp));
+        if let Some((_, tp, ..)) = target.filter(|_| sees) {
+            o.seen = tp;
+        }
+        let turn = match o.doing {
+            Doing::Gaze(_) => o.gaze.1,
+            Doing::Curl(t) if t < CURL - LOCK => 6.0,
+            Doing::Hover | Doing::Spit(_) if o.blind <= 0.0 => LOOKS,
+            _ => 0.0,
         };
-        o.look = o.look.lerp(want, 1.0 - (-DT * 9.0f32).exp());
+        if target.is_some() && turn > 0.0 {
+            let by = round(o.aim, (o.seen - eye).normalize_or(o.aim)).clamp(-turn * DT, turn * DT);
+            o.aim = Vec2::from_angle(by).rotate(o.aim).normalize_or(Vec2::NEG_Y);
+        }
+        let ahead = target.is_some_and(|(_, tp, ..)| round(o.aim, tp - eye).abs() < SIGHT);
+        // Its iris there (or wandering, with no one to watch).
+        let want = if target.is_some() && o.blind <= 0.0 { o.aim * (white - iris - 1.5) } else { Vec2::new((o.clock * 0.7).sin(), (o.clock * 0.53).cos() * 0.6) * (white - iris - 3.0) };
+        o.look = o.look.lerp(want, 1.0 - (-DT * 14.0f32).exp());
         // Blinking now and then.
         o.blink.0 -= DT;
         if o.blink.0 <= 0.0 {
             o.blink = (3.0 + (o.clock * 7.3).sin().abs() * 3.0, 0.14);
         }
         o.blink.1 = (o.blink.1 - DT).max(0.0);
-        let doing = o.doing;
-        let mut next = doing;
-        if o.blind > 0.0 {
-            next = Doing::Hover;
-        } else {
-            match doing {
-                Doing::Hover => {
-                    if let Some((_, tp)) = target {
-                        let dist = tp.distance(eye);
-                        let seen = clear(&sim, eye, tp);
-                        if o.glare.is_none() && o.ready[BEAM_I] <= 0.0 && seen && (BEAM_RANGE.0..BEAM_RANGE.1).contains(&dist) {
-                            o.aim = (tp - eye).normalize_or(Vec2::NEG_Y);
-                            o.left = o.beams.max(1);
-                            sounds.write(crate::sound::PlaySound::at("cast", eye).pitch(0.35).volume(0.9));
-                            next = Doing::Charge(0.0);
-                        } else if o.ready[SPIT_I] <= 0.0 && seen && dist < SPIT_RANGE {
-                            sounds.write(crate::sound::PlaySound::at("pour", eye).pitch(0.7).volume(0.7));
-                            next = Doing::Spit(0.0);
-                        }
+        o.rays.clear();
+        let mut next = o.doing;
+        match o.doing {
+            Doing::Hover if o.blind > 0.0 => {}
+            Doing::Hover => {
+                if let Some((_, tp, stone, load)) = target.filter(|_| sees && ahead) {
+                    let dist = tp.distance(eye);
+                    // (You slow, or stone: it comes for you.)
+                    let wait = if stone || load > 0.5 { 3.5 } else { 0.0 };
+                    if o.glare.is_none() && o.ready[ROLL_I] <= wait && (ROLL_RANGE.0..ROLL_RANGE.1).contains(&dist) {
+                        sounds.write(crate::sound::PlaySound::at("silk", eye).pitch(0.5).volume(0.9));
+                        next = Doing::Curl(0.0);
+                    } else if o.glare.is_none() && o.ready[GAZE_I] <= 0.0 && (GAZE_NEAR..o.gaze.2 * 0.9).contains(&dist) {
+                        sounds.write(crate::sound::PlaySound::at("cast", eye).pitch(0.35).volume(0.9));
+                        next = Doing::Gaze(0.0);
+                    } else if o.ready[SPIT_I] <= 0.0 && dist < SPIT_RANGE {
+                        sounds.write(crate::sound::PlaySound::at("pour", eye).pitch(0.7).volume(0.7));
+                        next = Doing::Spit(0.0);
                     }
-                }
-                Doing::Spit(t) => {
-                    next = if t + DT >= SPIT {
-                        // Lobbed: aimed above them by how far they are;
-                        // every so often a cloud instead (an elder's), on
-                        // them.
-                        o.spits += 1;
-                        let clouds = o.cloud_every > 0 && o.spits >= o.cloud_every;
-                        let (spell, lob) = if clouds { (o.cloud.clone(), 0.0) } else { ("blight_spit".to_string(), 0.22) };
-                        if clouds {
-                            o.spits = 0;
-                        }
-                        if let (Some((_, tp)), Some(i)) = (target, book.spells.iter().position(|s| s.id == spell)) {
-                            let to = tp + Vec2::Y * (tp.distance(eye) * lob);
-                            casts.write(crate::magic::CastRequest { caster: e, spell: i, from: eye + (to - eye).normalize_or(Vec2::NEG_Y) * (white + 2.0), toward: to, alt: false });
-                            sounds.write(crate::sound::PlaySound::at("spit", eye).pitch(if clouds { 0.4 } else { 0.6 }).volume(1.0));
-                        }
-                        o.ready[SPIT_I] = SPIT_EVERY;
-                        Doing::Hover
-                    } else {
-                        Doing::Spit(t + DT)
-                    };
-                }
-                Doing::Charge(t) => {
-                    // Following, slowly, then still.
-                    if let Some((_, tp)) = target
-                        && t < CHARGE - LOCK
-                    {
-                        let want = (tp - eye).normalize_or(o.aim);
-                        let turn = (want.to_angle() - o.aim.to_angle() + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
-                        o.aim = Vec2::from_angle(o.aim.to_angle() + turn.clamp(-FOLLOW * DT, FOLLOW * DT));
-                    }
-                    o.end = trace(&sim, eye, o.aim, BEAM.1);
-                    if ((t + DT) / 0.2) as u32 != (t / 0.2) as u32 {
-                        flares.write(crate::fx::Flare { at: eye, color: [0.6 + t / CHARGE, 0.2, 0.9 + t / CHARGE], life: 0.22 });
-                        sounds.write(crate::sound::PlaySound::at("cast", eye).pitch(0.35 + t * 0.5).volume(0.5));
-                    }
-                    next = if t + DT >= CHARGE {
-                        sounds.write(crate::sound::PlaySound::at("laser", eye).pitch(0.6).volume(1.0));
-                        trauma.0 = (trauma.0 + 0.25).min(1.0);
-                        // (Sweeping: from one side of where it locked to
-                        // the other, the other way each beam.)
-                        o.base = o.aim;
-                        o.turn = -o.turn;
-                        Doing::Beam(0.0)
-                    } else {
-                        Doing::Charge(t + DT)
-                    };
-                }
-                Doing::Beam(t) => {
-                    if o.sweep != 0.0 {
-                        let across = (t / BEAM.0 - 0.5) * o.sweep.to_radians() * o.turn;
-                        o.aim = Vec2::from_angle(across).rotate(o.base);
-                    }
-                    o.end = trace(&sim, eye, o.aim, BEAM.1);
-                    let (a, b) = (eye + o.aim * (white + 1.0), o.end);
-                    // What's in it, every so often: burnt.
-                    if (t / BEAM_HIT.1) as u32 != ((t + DT) / BEAM_HIT.1) as u32 {
-                        for (who, tk, tt) in &hunted {
-                            if !tt.hunted() {
-                                continue;
-                            }
-                            let ab = b - a;
-                            let s = ((tk.body.pos - a).dot(ab) / ab.length_squared().max(1e-6)).clamp(0.0, 1.0);
-                            let near = a + ab * s;
-                            if ((tk.body.pos - near).abs() - tk.body.half).max(Vec2::ZERO).length() <= 2.5 {
-                                hits.write(crate::combat::Hit { by: Some(e), target: who, damage: o.beam_hit, harm: Harm::Fire, knock: o.aim * 60.0, stun: 0.05, at: near, dir: o.aim, weight: 0.4, crit: false });
-                            }
-                        }
-                    }
-                    // Where it ends, scorched: heat (the rock glows, grass burns).
-                    sim.queue(platypus_sim::WorldEdit::Heat { center: CellPos::from_world(b.x, b.y), radius: SCORCH.1, amount: SCORCH.0 });
-                    sparks.emit(&sparkle(), 3, b, -o.aim, Vec2::ZERO);
-                    if ((t + DT) / 0.1) as u32 != (t / 0.1) as u32 {
-                        flares.write(crate::fx::Flare { at: b, color: [1.2, 0.5, 1.6], life: 0.12 });
-                    }
-                    next = if t + DT >= BEAM.0 && o.left > 1 && o.glare.is_none() {
-                        // The volley's next: its line out again at once,
-                        // after them (a short charge).
-                        o.left -= 1;
-                        if let Some((_, tp)) = target {
-                            o.aim = (tp - eye).normalize_or(o.aim);
-                        }
-                        sounds.write(crate::sound::PlaySound::at("cast", eye).pitch(0.5).volume(0.8));
-                        Doing::Charge(CHARGE - RECHARGE)
-                    } else if t + DT >= BEAM.0 {
-                        o.ready[BEAM_I] = BEAM_EVERY;
-                        o.ready[SPIT_I] = o.ready[SPIT_I].max(1.0);
-                        Doing::Hover
-                    } else {
-                        Doing::Beam(t + DT)
-                    };
                 }
             }
+            Doing::Spit(t) => {
+                next = if t + DT >= SPIT {
+                    // Lobbed: aimed above them by how far they are; every
+                    // so often a cloud instead (an elder's), on them.
+                    // (Gone out of its look, at where it last saw them.)
+                    o.spits += 1;
+                    let clouds = o.cloud_every > 0 && o.spits >= o.cloud_every;
+                    let (spell, lob) = if clouds { (o.cloud.clone(), 0.0) } else { ("blight_spit".to_string(), 0.22) };
+                    if clouds {
+                        o.spits = 0;
+                    }
+                    if let (Some(_), Some(i)) = (target, book.spells.iter().position(|s| s.id == spell)) {
+                        let to = o.seen + Vec2::Y * (o.seen.distance(eye) * lob);
+                        casts.write(crate::magic::CastRequest { caster: e, spell: i, from: eye + (to - eye).normalize_or(Vec2::NEG_Y) * (white + 2.0), toward: to, alt: false });
+                        sounds.write(crate::sound::PlaySound::at("spit", eye).pitch(if clouds { 0.4 } else { 0.6 }).volume(1.0));
+                    }
+                    o.ready[SPIT_I] = SPIT_EVERY;
+                    Doing::Hover
+                } else {
+                    Doing::Spit(t + DT)
+                };
+            }
+            Doing::Gaze(t) => {
+                // Its rays, each to the rock it meets.
+                let (wide, reach) = (o.gaze.0, o.gaze.2);
+                let n = (wide / RAY) as i32;
+                let (mut on_ice, mut middle) = (0, 0);
+                for i in -n..=n {
+                    let dir = Vec2::from_angle((i as f32 * RAY).to_radians()).rotate(o.aim);
+                    let end = trace(&sim, eye + dir * white, dir, reach - white);
+                    let (long, iced) = (end.distance(eye), ice(end));
+                    if (i as f32 * RAY).abs() <= MIDDLE {
+                        middle += 1;
+                        on_ice += iced as i32;
+                    }
+                    o.rays.push((long, iced));
+                }
+                if t >= OPENS {
+                    // On ice, it meets its own eye.
+                    if on_ice * 2 > middle {
+                        gazed.write(Gazed { who: e, much: 1.0 / SELF_STONE.0, secs: SELF_STONE.1 });
+                    }
+                    for (who, tk, tt, ..) in &hunted {
+                        let b = &tk.body;
+                        let within = [0.0, 0.8, -0.8].iter().map(|f| b.pos + Vec2::Y * b.half.y * *f).any(|p| p.distance(eye) < reach && round(o.aim, p - eye).abs() < wide.to_radians() && clear(&sim, eye, p));
+                        if tt.hunted() && within {
+                            gazed.write(Gazed { who, much: 1.0 / o.petrify.max(0.1), secs: STONE });
+                        }
+                    }
+                    if ((t + DT) / 0.45) as u32 != (t / 0.45) as u32 {
+                        sounds.write(crate::sound::PlaySound::at("cast", eye).pitch(0.28).volume(0.35));
+                    }
+                }
+                let caught = target.is_some_and(|(_, _, stone, _)| stone);
+                next = if t + DT >= OPENS + GAZE || o.glare.is_some() || caught {
+                    o.ready[GAZE_I] = GAZE_EVERY;
+                    o.ready[SPIT_I] = o.ready[SPIT_I].max(0.8);
+                    Doing::Hover
+                } else {
+                    Doing::Gaze(t + DT)
+                };
+            }
+            Doing::Curl(t) => {
+                o.path = foresee(&sim, pos, half, o.aim, o.charge);
+                next = if t + DT >= CURL {
+                    sounds.write(crate::sound::PlaySound::at("swing_heavy", eye).pitch(0.8).volume(1.0));
+                    (o.left, o.batted, o.again) = (o.bounces, false, 0.0);
+                    o.go = o.aim * o.charge;
+                    Doing::Roll(0.0)
+                } else {
+                    Doing::Curl(t + DT)
+                };
+            }
+            Doing::Roll(t) => {
+                next = Doing::Roll(t + DT);
+                o.go.y -= DROP * DT;
+                // Struck: batted off the way the blow went.
+                if let Some(way) = struck {
+                    o.go = way * o.charge * 1.1;
+                    (o.batted, o.left) = (true, 1);
+                    sounds.write(crate::sound::PlaySound::at("kick", eye).pitch(1.2).volume(1.0));
+                }
+                // Off rock.
+                if let Some(d) = bounce(&sim, pos, half, o.go) {
+                    let at = pos - (d - o.go.normalize_or_zero()).normalize_or_zero() * half;
+                    o.go = d * o.charge;
+                    sounds.write(crate::sound::PlaySound::at("land", at).pitch(1.5).volume(0.9));
+                    sparks.emit(&sparkle(), 8, at, d, Vec2::ZERO);
+                    trauma.0 = (trauma.0 + 0.08).min(1.0);
+                    if o.left == 0 {
+                        next = Doing::Dizzy(if o.batted { DIZZY.1 } else { DIZZY.0 });
+                    }
+                    o.left = o.left.saturating_sub(1);
+                }
+                // Into you.
+                for (who, tk, tt, _, safe) in &hunted {
+                    if !tt.hunted() || o.batted || o.again > 0.0 || safe.is_some() {
+                        continue;
+                    }
+                    if ((tk.body.pos - pos).abs() - tk.body.half - half).max_element() < 1.0 {
+                        o.again = ROLL_AGAIN;
+                        let at = (pos + tk.body.pos) * 0.5;
+                        hits.write(crate::combat::Hit { by: Some(e), target: who, damage: o.charge_hit, harm: Harm::Blunt, knock: Vec2::new(o.aim.x * 150.0, 70.0), stun: 0.15, at, dir: o.aim, weight: 1.2, crit: false });
+                        // (And back off them.)
+                        let off = (pos - tk.body.pos).normalize_or(-o.aim);
+                        o.go = (o.go - 2.0 * o.go.dot(off).min(0.0) * off).normalize_or(off) * o.charge;
+                    }
+                }
+                o.aim = o.go.normalize_or(o.aim);
+                if t > ROLL || k.loco.contacts.submerged > 0.4 {
+                    next = Doing::Dizzy(DIZZY.0);
+                }
+                if matches!(next, Doing::Dizzy(_)) {
+                    o.ready = [1.5, o.ready[GAZE_I].max(2.0), ROLL_EVERY];
+                }
+            }
+            Doing::Dizzy(t) => next = if t <= DT { Doing::Hover } else { Doing::Dizzy(t - DT) },
+        }
+        if std::mem::discriminant(&next) != std::mem::discriminant(&o.doing) {
+            o.hold = pos.y;
         }
         o.doing = next;
-        // Its lids: shut blinded or blinking; squinting at a lamp or to
-        // spit; wide charging and beaming.
-        let (clip, lids) = if o.blind > 0.0 || o.blink.1 > 0.0 {
-            ("shut", 0.0)
-        } else {
-            match next {
-                Doing::Spit(_) => ("squint", 0.35),
-                Doing::Charge(_) | Doing::Beam(_) => ("idle", 1.0),
-                Doing::Hover if o.glare.is_some() => ("squint", 0.35),
-                Doing::Hover => ("idle", 1.0),
-            }
+        // Its lids: shut blinded, blinking or wound up; squinting at a lamp
+        // or to spit; wide gazing.
+        let (clip, lids) = match next {
+            Doing::Curl(_) | Doing::Roll(_) => ("shut", 0.0),
+            Doing::Gaze(_) => ("idle", 1.0),
+            _ if o.blind > 0.0 || o.blink.1 > 0.0 => ("shut", 0.0),
+            Doing::Spit(_) | Doing::Dizzy(_) => ("squint", 0.35),
+            Doing::Hover if o.glare.is_some() => ("squint", 0.35),
+            Doing::Hover => ("idle", 1.0),
         };
         if anim.force.as_deref() != Some(clip) {
             anim.play(clip);
         }
         o.lids = lids;
-        // Floating: held high over the ground, bobbing; blinded, it sinks
-        // and reels; at a lamp, it backs off from it; busy, it holds still.
+        // Floating: held high over the ground, bobbing; blinded or dizzy,
+        // it sinks and reels; at a lamp, it backs off from it; busy, it
+        // holds still.
         let feet = pos.y - half.y;
         let over = ground(&sim, Vec2::new(pos.x, feet + 2.0), 120).map(|g| feet - g);
         // (Mostly up out of reach, now and then down beside you: Terraria's
-        // eyes. Blinded, it sinks low, reeling.)
+        // eyes.)
         let (float, down) = float_height(o.clock, float_seed(e));
-        let height = if o.blind > 0.0 { FLOAT_LOW } else { float } + (o.clock * 1.3).sin() * BOB;
+        let reeling = o.blind > 0.0 || matches!(next, Doing::Dizzy(_));
+        let height = if reeling { FLOAT_LOW * 0.5 } else { float } + (o.clock * 1.3).sin() * BOB;
         c.0.move_y = over.map_or(-0.5, |h| ((height - h) * 0.08).clamp(-1.0, 1.0));
         c.0.jump = false;
-        if o.blind > 0.0 {
-            c.0.move_x = (o.clock * 2.3).sin() * 0.6;
-        } else if let Some(at) = o.glare {
-            c.0.move_x = if at.x < pos.x { 1.0 } else { -1.0 };
-        } else if !matches!(next, Doing::Hover) {
-            c.0.move_x = 0.0;
-        } else if let (true, Some((_, tp))) = (down, target) {
-            let to = tp.x + FLOAT_BESIDE * (pos.x - tp.x).signum() - pos.x;
-            c.0.move_x = (to * 0.03).clamp(-1.0, 1.0);
+        match next {
+            Doing::Roll(_) => {
+                k.body.vel = o.go;
+                (c.0.move_x, c.0.move_y) = (o.aim.x, o.aim.y);
+            }
+            Doing::Curl(t) => {
+                // Drawing back, trembling.
+                k.body.vel = k.body.vel.lerp(-o.aim * 22.0, 0.15);
+                k.body.pos.x += (o.clock * 70.0).sin() * 0.25 * (t / CURL);
+                (c.0.move_x, c.0.move_y) = (0.0, 0.0);
+            }
+            _ if reeling => c.0.move_x = (o.clock * 2.3).sin() * 0.6,
+            Doing::Hover => {
+                if let Some(at) = o.glare {
+                    c.0.move_x = if at.x < pos.x { 1.0 } else { -1.0 };
+                } else if let (true, Some((_, tp, ..))) = (down, target) {
+                    let to = tp.x + FLOAT_BESIDE * (pos.x - tp.x).signum() - pos.x;
+                    c.0.move_x = (to * 0.03).clamp(-1.0, 1.0);
+                }
+            }
+            // (Busy, it hangs where it is.)
+            _ => (c.0.move_x, c.0.move_y) = (0.0, ((o.hold - pos.y) * 0.1).clamp(-0.6, 0.6)),
         }
-        // Its nerves trailing under it.
-        let scale = o.scale;
-        for (i, l) in o.nerves.iter_mut().enumerate() {
-            let x = (i as f32 - 1.0) * 6.0 * scale;
-            l.swing(eye + Vec2::new(x, -white + 1.5 + (i == 1) as u8 as f32 * -0.5), 300.0);
-        }
+        hang(&mut o);
     }
 }
 
 /// A flash near (a blast, a radiant spell, a flare) or a radiant blow
 /// blinds it.
-fn dazzle(sim: Res<SimWorld>, mut q: Query<(Entity, &mut Watcher)>, mut flashes: MessageReader<crate::fx::Flare>, mut struck: MessageReader<crate::combat::Hit>, mut sounds: MessageWriter<crate::sound::PlaySound>) {
+fn dazzle(sim: Res<SimWorld>, mut q: Query<(Entity, &mut Watcher)>, who: Query<&Kinematics>, mut flashes: MessageReader<crate::fx::Flare>, mut struck: MessageReader<crate::combat::Hit>, mut sounds: MessageWriter<crate::sound::PlaySound>) {
     let flashes: Vec<(Vec2, f32)> = flashes.read().map(|f| (f.at, f.color.iter().copied().fold(0.0f32, f32::max))).filter(|(_, b)| *b >= FLASH.1).collect();
-    let radiant: Vec<Entity> = struck.read().filter(|h| h.harm == Harm::Radiant).map(|h| h.target).collect();
+    let blows: Vec<crate::combat::Hit> = struck.read().copied().collect();
+    let radiant: Vec<Entity> = blows.iter().filter(|h| h.harm == Harm::Radiant).map(|h| h.target).collect();
     for (e, mut o) in &mut q {
         if !o.started {
             continue;
         }
         let eye = o.eye;
-        // (Its own light doesn't blind it: its eye kindling, its beam's end.)
-        let busy = matches!(o.doing, Doing::Charge(_) | Doing::Beam(_));
-        let mine = |at: Vec2| busy && (at.distance(eye) < 3.0 || at.distance(o.end) < 3.0);
-        let flashed = flashes.iter().any(|(at, _)| !mine(*at) && at.distance(eye) < FLASH.0 && clear(&sim, *at, eye));
+        // (A blow struck by hand, for its charge.)
+        let near = |h: &crate::combat::Hit| h.by.is_some_and(|b| b != e && who.get(b).is_ok_and(|k| k.body.pos.distance(eye) < BAT));
+        o.struck = blows.iter().find(|h| h.target == e && h.dir != Vec2::ZERO && near(h)).map(|h| h.dir.normalize());
+        let flashed = flashes.iter().any(|(at, _)| at.distance(eye) < FLASH.0 && clear(&sim, *at, eye));
         let hit = radiant.contains(&e);
         if flashed || hit {
             if o.blind <= 0.0 {
@@ -524,7 +698,103 @@ fn burst(mut died: MessageReader<Died>, mut sim: ResMut<SimWorld>, mut sounds: M
     }
 }
 
-/// Its iris and pupil, its nerves, its line and its beam.
+/// Its gaze, and where its charge will go: over the darkness, to be seen
+/// in it.
+#[derive(Resource)]
+pub struct GazeCanvas(Canvas);
+
+impl Default for GazeCanvas {
+    fn default() -> Self {
+        GazeCanvas(Canvas::new("Watchers' gaze", 15.6))
+    }
+}
+
+fn draw_gaze(mut commands: Commands, mut canvas: ResMut<GazeCanvas>, mut images: ResMut<Assets<Image>>, camera: Query<(&GlobalTransform, &ChunkLoader), With<MainCamera>>, q: Query<&Watcher>, time: Res<Time>, mut sprites: CanvasSprites) {
+    let Ok((cam, loader)) = camera.single() else { return };
+    let any = q.iter().any(|o| matches!(o.doing, Doing::Gaze(_) | Doing::Curl(_)));
+    let Some(mut px) = canvas.0.frame(&mut commands, &mut images, &mut sprites, cam.translation().truncate(), loader.half_extent, any) else { return };
+    let now = time.elapsed_secs();
+    for o in &q {
+        if let Doing::Gaze(t) = o.doing
+            && !o.rays.is_empty()
+        {
+            // (Opening, thin and still; on, bands of it drifting out.)
+            let on = t >= OPENS;
+            let (n, reach) = (o.rays.len() as f32, o.gaze.2);
+            let (white, steps) = (WHITE * o.scale, (reach * (o.rays.len() as f32 * RAY).to_radians() * 1.3) as i32);
+            for i in 0..=steps {
+                let at = i as f32 / steps as f32 * (n - 1.0);
+                let (long, iced) = o.rays[at.round() as usize];
+                let dir = Vec2::from_angle(((at - (n - 1.0) * 0.5) * RAY).to_radians()).rotate(o.aim);
+                let edge = at < 0.6 || at > n - 1.6;
+                let far = if on { long } else { long.min(white + (reach - white) * t / OPENS) };
+                let mut d = white;
+                while d < far {
+                    let p = (o.eye + dir * d).floor().as_ivec2();
+                    let fade = 1.0 - (d / reach).powi(2) * 0.7;
+                    let band = on && (d - now * 70.0).rem_euclid(26.0) < 5.0;
+                    let a = if edge { 120.0 } else if band { 74.0 } else if on { 40.0 } else { 16.0 } * fade;
+                    px.put(p.x, p.y, [226, 214, 176, a as u8]);
+                    d += 0.8;
+                }
+                // Where it's thrown back: a glint, and a pale ray of it.
+                if on && iced {
+                    let end = (o.eye + dir * long).floor().as_ivec2();
+                    px.put(end.x, end.y, [235, 250, 255, 255]);
+                    if i % 3 == 0 {
+                        for b in 0..(long - white) as i32 {
+                            if (b as f32 + now * 120.0).rem_euclid(9.0) < 4.0 {
+                                let p = (o.eye + dir * (long - b as f32)).floor().as_ivec2();
+                                px.put(p.x, p.y, [200, 240, 255, 150]);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Where it will go: dots, running along; bright once it's set.
+        if let Doing::Curl(t) = o.doing {
+            let set = t >= CURL - LOCK;
+            let mut gone = 0.0;
+            for w in o.path.windows(2) {
+                let long = w[0].distance(w[1]);
+                let mut d = 0.0;
+                while d < long {
+                    if gone + d > WHITE * o.scale && (gone + d - now * 90.0).rem_euclid(7.0) < 2.0 {
+                        let p = w[0].lerp(w[1], d / long).floor().as_ivec2();
+                        for (x, y) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                            px.put(p.x + x, p.y + y, if set { [255, 120, 110, 235] } else { [214, 150, 150, 120] });
+                        }
+                    }
+                    d += 0.5;
+                }
+                gone += long;
+            }
+        }
+    }
+}
+
+/// Wound about itself by this much (0..1): its nerves, fleshy bands round
+/// it, turning as it goes.
+fn wound(px: &mut crate::canvas::Pixels, o: &Watcher, much: f32) {
+    let r = WHITE * o.scale + 0.5;
+    let spin = if let Doing::Roll(t) = o.doing { t * 14.0 * if o.aim.x < 0.0 { 1.0 } else { -1.0 } } else { 0.6 };
+    for i in 0..4 {
+        let tilt = i as f32 * std::f32::consts::FRAC_PI_4;
+        let n = (r * 9.0 * much) as i32;
+        for j in 0..n {
+            let u = j as f32 / (r * 9.0) * std::f32::consts::PI;
+            // (A half ring over its face, seen from its side.)
+            let p = Vec2::new(u.cos() * r, u.sin() * r * (0.25 + 0.18 * i as f32));
+            let p = o.eye + Vec2::from_angle(spin + tilt).rotate(p);
+            let c = p.floor().as_ivec2();
+            px.put(c.x, c.y, [150, 70, 84, 255]);
+            px.put(c.x, c.y - 1, [84, 32, 46, 255]);
+        }
+    }
+}
+
+/// Its iris and pupil, its nerves.
 #[derive(Resource)]
 pub struct WatcherCanvas(Canvas);
 
@@ -534,14 +804,21 @@ impl Default for WatcherCanvas {
     }
 }
 
-fn draw(mut commands: Commands, mut canvas: ResMut<WatcherCanvas>, mut images: ResMut<Assets<Image>>, camera: Query<(&GlobalTransform, &ChunkLoader), With<MainCamera>>, q: Query<&Watcher>, time: Res<Time>, mut sprites: CanvasSprites) {
+fn draw(mut commands: Commands, mut canvas: ResMut<WatcherCanvas>, mut images: ResMut<Assets<Image>>, camera: Query<(&GlobalTransform, &ChunkLoader), With<MainCamera>>, q: Query<&Watcher>, mut sprites: CanvasSprites) {
     let Ok((cam, loader)) = camera.single() else { return };
     let any = q.iter().any(|o| o.started);
     let Some(mut px) = canvas.0.frame(&mut commands, &mut images, &mut sprites, cam.translation().truncate(), loader.half_extent, any) else { return };
-    let now = time.elapsed_secs();
     for o in q.iter().filter(|o| o.started) {
-        // Its nerves: fleshy, thinning to their ends.
-        for l in &o.nerves {
+        // Its nerves: fleshy, thinning to their ends (or wound about it).
+        let much = match o.doing {
+            Doing::Curl(t) => (t / CURL * 1.4).min(1.0),
+            Doing::Roll(_) => 1.0,
+            _ => 0.0,
+        };
+        if much > 0.0 {
+            wound(&mut px, o, much);
+        }
+        for l in o.nerves.iter().filter(|_| much < 0.6) {
             let pts = l.points();
             for i in 1..pts.len() {
                 let (a, b) = (pts[i - 1], pts[i]);
@@ -558,15 +835,14 @@ fn draw(mut commands: Commands, mut canvas: ResMut<WatcherCanvas>, mut images: R
         }
         // Its iris and pupil, where it looks, inside its lids.
         let charge = match o.doing {
-            Doing::Charge(t) => t / CHARGE,
-            Doing::Beam(_) => 1.0,
+            Doing::Gaze(t) => (t / OPENS).min(1.0) * 0.8,
             _ => 0.0,
         };
         let (white, iris_r) = (WHITE * o.scale, IRIS * o.scale);
         if o.lids > 0.0 {
             let c = o.eye + o.look;
             let n = iris_r.ceil() as i32 + 1;
-            let pupil = PUPIL * o.scale * (1.0 - charge * 0.55);
+            let pupil = PUPIL * o.scale * (1.0 - charge * 0.45);
             let (ir, ig, ib) = o.iris;
             let (inner, outer) = (Vec3::new(ir as f32, ig as f32, ib as f32), Vec3::new(ir as f32 * 0.7, ig as f32 * 0.6, ib as f32 * 0.5));
             for y in -n..=n {
@@ -592,10 +868,10 @@ fn draw(mut commands: Commands, mut canvas: ResMut<WatcherCanvas>, mut images: R
                     } else if r > iris_r - 1.0 {
                         [60, 30, 16, 255]
                     } else {
-                        // (Amber, darker out to its rim, in streaks; kindling
-                        // violet-white as it charges.)
+                        // (Amber, darker out to its rim, in streaks; paling
+                        // to stone's grey-gold as it gazes.)
                         let streak = ((r * 2.3 + (d.y.atan2(d.x) * 3.0).sin()) as i32 % 2) as f32 * 0.12;
-                        let c = mix(mix(inner, outer, r / iris_r * 0.7 + streak), Vec3::new(240.0, 200.0, 255.0), charge);
+                        let c = mix(mix(inner, outer, r / iris_r * 0.7 + streak), Vec3::new(240.0, 226.0, 180.0), charge);
                         [c.x as u8, c.y as u8, c.z as u8, 255]
                     };
                     px.put(p.x, p.y, col);
@@ -605,38 +881,28 @@ fn draw(mut commands: Commands, mut canvas: ResMut<WatcherCanvas>, mut images: R
             let g = (c + Vec2::new(-2.0, 2.0)).floor().as_ivec2();
             px.put(g.x, g.y, [255, 255, 255, 255]);
         }
-        // The line reaching out (the beam's tell): flickering, then still
-        // and bright as it locks.
-        if let Doing::Charge(t) = o.doing {
-            let locked = t >= CHARGE - LOCK;
-            let (a, b) = (o.eye + o.aim * (white + 1.0), o.end);
-            let n = a.distance(b) as i32;
-            for i in 0..n {
-                if !locked && ((i as f32 * 0.7 + now * 30.0).sin() < 0.2) {
-                    continue;
-                }
-                let p = a.lerp(b, i as f32 / n.max(1) as f32).floor().as_ivec2();
-                px.put(p.x, p.y, if locked { [255, 200, 255, 255] } else { [190, 90, 230, 255] });
-            }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn its_gaze_is_outrun_near_it_and_turns_you_to_stone_in_time_to_leave() {
+        // A player runs about 100 cells/s: near it, going across its look,
+        // they outrun its turn; and there's time enough in it to step out.
+        for w in [Watcher::default(), Watcher { gaze: (15.0, 0.75, 250.0), petrify: 0.8, ..default() }] {
+            assert!(w.gaze.1 * 90.0 < 100.0);
+            assert!(w.petrify >= 0.7 && OPENS >= 0.5);
+            // (And stone, you're out of it before it can be on you twice.)
+            assert!(STONE < CURL + 1.0);
         }
-        // The beam: a white core in a violet glow, flickering.
-        if let Doing::Beam(_) = o.doing {
-            let (a, b) = (o.eye + o.aim * (white - 1.0), o.end);
-            let side = o.aim.perp();
-            let n = (a.distance(b) * 1.5) as i32;
-            let swell = 1.0 + (now * 40.0).sin() * 0.4;
-            for i in 0..n {
-                let p = a.lerp(b, i as f32 / n.max(1) as f32);
-                for w in -4..=4 {
-                    let off = w as f32 * 0.8;
-                    if off.abs() > 3.0 * swell {
-                        continue;
-                    }
-                    let q = (p + side * off).floor().as_ivec2();
-                    let col = if off.abs() < 1.0 { [255, 245, 255, 255] } else if off.abs() < 2.0 { [220, 150, 255, 255] } else { [150, 60, 210, 255] };
-                    px.put(q.x, q.y, col);
-                }
-            }
-        }
+    }
+
+    #[test]
+    fn it_turns_the_short_way_round() {
+        assert!((round(Vec2::X, Vec2::Y) - std::f32::consts::FRAC_PI_2).abs() < 1e-5);
+        assert!(round(Vec2::from_angle(3.0), Vec2::from_angle(-3.0)).abs() < 0.3);
     }
 }
