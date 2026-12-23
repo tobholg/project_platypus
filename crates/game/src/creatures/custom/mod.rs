@@ -35,6 +35,7 @@ pub mod cave_bat;
 pub mod dread;
 pub mod dummy;
 pub mod explosive;
+pub mod eyefire;
 pub mod gnasher;
 pub mod leviathan;
 pub mod hatchery;
@@ -43,6 +44,7 @@ pub mod mimic;
 pub mod necro;
 pub mod olmer;
 pub mod phase;
+pub mod pupil;
 pub mod rat;
 pub mod toad;
 pub mod wall_eye;
@@ -84,6 +86,7 @@ impl Plugin for CustomPlugin {
             .register_custom::<necro::Necro>()
             .register_custom::<watcher::Watcher>()
             .register_custom::<wall_eye::WallEye>()
+            .register_custom::<pupil::Pupil>()
             .register_custom::<gnasher::Gnasher>()
             .register_custom::<leviathan::Leviathan>()
             .register_custom::<cave_bat::CaveBat>()

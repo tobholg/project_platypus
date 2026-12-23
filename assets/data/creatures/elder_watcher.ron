@@ -5,7 +5,10 @@
 // blight on you that lingers, pooling in the low places. It sets eyes in
 // the walls round you (wall_eye.ron): hide from it, and its gaze comes out
 // of one of them; put them all out and it reels. A lamp near still makes it
-// squint and back off. A flash shuts its eye: it reels a moment, then hunts
+// squint and back off. It splits its iris twice over, the second fan's gap
+// where the first was thickest; its tears are acid. Hurt, it lets two pupils
+// loose to circle you (pupil.ron): strike their bolts back at them.
+// A flash shuts its eye: it reels a moment, then hunts
 // by ear, charging at what it hears (stand still, creep, or give it
 // something else to hear: an arrow into the far wall). Dead, it
 // bursts into a lot of blight. The deep dark. (custom/watcher.rs)
@@ -39,5 +42,5 @@
         fly_accel: 280,
     ),
     brain: (kind: "hunter", params: (aggro: 380, close: Range(near: 90, far: 180))),
-    custom: (name: "watcher", params: (gaze: (15, 0.75, 250), petrify: 0.8, charge: 265, bounces: 7, charge_hit: 36, cloud_every: 2, cloud: "blight_cloud", eyes: 3, listens: 7, iris: (230, 40, 60))),
+    custom: (name: "watcher", params: (gaze: (15, 0.75, 250), petrify: 0.8, charge: 265, bounces: 7, charge_hit: 36, cloud_every: 2, cloud: "blight_cloud", fans: 2, shard_hit: 13, tears: 4, tear_hit: 14, tear_size: 1.35, acid: true, eyes: 3, pupils: 2, listens: 7, iris: (230, 40, 60))),
 )

@@ -1,0 +1,20 @@
+// A pupil: one of an elder watcher's, let loose to circle you: it and its
+// twin take turns to shoot, slowly (strike the bolt and it goes back at the
+// one that shot it). A blow or two. The elder flinches as one goes.
+// (custom/pupil.rs)
+(
+    name: "Pupil",
+    // Leaves no body: it bursts.
+    corpse: false,
+    size: (9, 9),
+    health: 18,
+    team: Enemy,
+    // (An eye: it doesn't hurt by touch.)
+    touchless: true,
+    kind: "beast",
+    blood: "blood",
+    art: "pupil",
+    light: (color: (230, 50, 70), strength: 0.16),
+    movement: (run_speed: 0, jump_height: 0, air_jumps: 0, step_height: 0, dash_speed: 0, gravity: 0),
+    custom: (name: "pupil", params: ()),
+)

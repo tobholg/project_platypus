@@ -156,6 +156,16 @@ impl Fields {
         })
     }
 
+    /// Whether a repulsor turns back what goes from `from` to `to` (a
+    /// watcher's shot): struck, if so.
+    pub fn turns(&mut self, from: Vec2, to: Vec2) -> bool {
+        let met = self.first_repulse(from, to);
+        if let Some((i, at)) = met {
+            self.struck(i, at, 0.6, WEAR.0);
+        }
+        met.is_some()
+    }
+
     /// A blow on repulsor `i` at `at`: it ripples, and wears down.
     fn struck(&mut self, i: usize, at: Vec2, hard: f32, wear: f32) {
         self.fields[i].left -= wear;

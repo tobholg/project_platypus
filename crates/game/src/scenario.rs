@@ -466,7 +466,8 @@ impl Plugin for ScenarioPlugin {
             .add_systems(PreUpdate, necro_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(PreUpdate, strikes_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(Update, pierced_script)
-            .add_systems(Update, (silk_script, watcher_script, gnasher_script, bats_script, headshot_script, keepsake_script, rats_script, worldmap_script, ropehook_script, loadouts_script, jumps_script, stormboots_script, layers_script, crimson_script, lineup_script, sprint_script, phase_script, build_script))
+            .add_systems(PreUpdate, watcher_script.after(InputSystems).before(crate::camera::track_cursor))
+            .add_systems(Update, (silk_script, gnasher_script, bats_script, headshot_script, keepsake_script, rats_script, worldmap_script, ropehook_script, loadouts_script, jumps_script, stormboots_script, layers_script, crimson_script, lineup_script, sprint_script, phase_script, build_script))
             .add_systems(PreUpdate, templar_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(Update, backwall_script)
             .add_systems(Update, (overhang_script, shots_script, parts_script, safari_script, reach_script))
@@ -11531,6 +11532,10 @@ fn strikes_script(
 /// gaze); `cover` / `ice`: as its gaze opens, a wall of stone / ice between;
 /// `bat`: its charge struck as it comes; `away`: they run from its look;
 /// `mash`: stone, they struggle; an elder's: `hide`: a hut over them at 4 s,
+/// `gap`: they go to the gap in its fans; `run`: to and fro, never still;
+/// `juke`: so, and turning as an elder's last tear is shed;
+/// `strike`: bolts struck back; PLATYPUS_EYE=`fan`, `weep`, `spit`, `loose`:
+/// only that of its shots;
 /// `pluck`: its eyes in the walls struck from 7 s, `ear`: flashed, they
 /// stand still till 8.5 s and run, `arrow`: they stand, arrows come down).
 /// Logs what it does, them turning to stone (and it), the player's health lost, the blight and its mist.
@@ -11539,9 +11544,10 @@ fn watcher_script(
     s: Res<Scenario>,
     mut sim: ResMut<SimWorld>,
     mut player: Query<(Entity, &mut Kinematics, &mut crate::creatures::Health, Option<&crate::creatures::body::stone::Stony>), With<LocalPlayer>>,
-    them: Query<(Entity, &crate::creatures::Creature, &Kinematics, Option<&crate::creatures::custom::watcher::Watcher>, Option<&crate::creatures::body::stone::Stony>), Without<LocalPlayer>>,
+    mut them: Query<(Entity, &crate::creatures::Creature, &Kinematics, Option<&mut crate::creatures::custom::watcher::Watcher>, Option<&crate::creatures::body::stone::Stony>), Without<LocalPlayer>>,
     mut hits: MessageWriter<crate::combat::Hit>,
-    (mut keys, mut stones, mut walls): (ResMut<ButtonInput<KeyCode>>, Local<(bool, bool, f32)>, Local<((usize, bool),)>),
+    (mut keys, mut stones, mut walls, shots, mut shot, mut felt): (ResMut<ButtonInput<KeyCode>>, Local<(bool, bool, f32)>, Local<((usize, bool),)>, Res<crate::creatures::custom::eyefire::EyeShots>, Local<([usize; 5], usize, u32, f32, f32)>, MessageReader<crate::combat::Felt>),
+    (mut mouse, mut cursor): (ResMut<ButtonInput<MouseButton>>, ResMut<crate::camera::CursorOverride>),
     (mut flares, mut sounds): (MessageWriter<crate::fx::Flare>, MessageWriter<crate::sound::PlaySound>),
     mut state: Local<(u8, f32, f32, &'static str)>,
     mut second: Local<u32>,
@@ -11584,6 +11590,14 @@ fn watcher_script(
         state.0 = 1;
         return;
     }
+    // (`PLATYPUS_EYE`: only that of its shots.)
+    if let Ok(only) = std::env::var("PLATYPUS_EYE") {
+        for (.., o, _) in &mut them {
+            if let Some(mut o) = o.filter(|o| o.only != only) {
+                o.only = only.clone();
+            }
+        }
+    }
     let Some((e, _, wk, o, its)) = them.iter().find(|x| x.1.kind == kind) else {
         if state.0 == 1 && t > 1.0 {
             state.0 = 2;
@@ -11617,6 +11631,73 @@ fn watcher_script(
         let dir = (wk.body.pos - k.body.pos).normalize();
         hits.write(crate::combat::Hit { by: Some(me), target: e, damage: 8.0, harm: crate::creatures::Harm::Slash, knock: dir * 100.0, stun: 0.1, at: wk.body.pos, dir, weight: 1.0, crit: false });
         info!("watcher: t {t:.2} struck, {dir:.1}");
+    }
+    // Its shots in the air, and what they've done.
+    let n = shots.count();
+    if n != shot.0 {
+        info!("watcher: t {t:.2} shots: tears {}, shards {}, in rock {}, bolts {}, struck back {}", n[0], n[1], n[2], n[3], n[4]);
+        shot.0 = n;
+    }
+    // (Struck, whatever their armour made of it.)
+    for f in felt.read() {
+        if f.target == me {
+            shot.2 += 1;
+            info!("watcher: t {t:.2} STRUCK ({}) by {:?}, meant {:.0}, at {:.0}, from ({:.0}, {:.0})", shot.2, f.harm, f.meant, k.body.pos.x, f.at.x, f.at.y - fl);
+        } else if let Some((_, c, ..)) = them.iter().find(|x| x.0 == f.target) {
+            info!("watcher: t {t:.2} the {} took {:.0} ({:?})", c.kind, f.dealt, f.harm);
+        }
+    }
+    let loose = o.map_or(0, |o| o.loose());
+    if loose != shot.1 {
+        shot.1 = loose;
+        info!("watcher: t {t:.2} {loose} pupils loose");
+    }
+    // `gap`: they go and stand in the fan's gap; `run`: they never stand
+    // still, to and fro; `strike`: they strike the bolts back, and the tears.
+    // (`juke`: running, and turning as the last tear, which leads them, is
+    // shed.)
+    if matches!(mode.as_str(), "gap" | "run" | "juke") {
+        let to = if mode != "gap" {
+            if mode == "juke" && n[0] == 4 && shot.4 < t {
+                shot.4 = t + 2.0;
+                shot.3 = if shot.3 == 1180.0 { 880.0 } else { 1180.0 };
+            }
+            // (Turning at each end, never stopping there.)
+            if shot.3 == 0.0 || (k.body.pos.x - shot.3).abs() < 25.0 {
+                shot.3 = if shot.3 == 1180.0 { 880.0 } else { 1180.0 };
+            }
+            Some(shot.3)
+        } else {
+            o.and_then(|o| o.way_through()).filter(|(_, way)| way.y < -0.05).map(|(eye, way)| eye.x + way.x * (k.body.pos.y - eye.y) / way.y)
+                // (Held to, once it's shot too: it's still coming.)
+                .inspect(|x| shot.3 = *x)
+                // (Then away from the shards stuck by them.)
+                .or_else(|| {
+                    let x = k.body.pos.x;
+                    let push: f32 = shots.stuck().map(|p| x - p.x).filter(|d| d.abs() < 24.0).map(|d| d.signum() * (24.0 - d.abs())).sum();
+                    (push != 0.0).then(|| x + push)
+                })
+                .or((n[1] > 0 && shot.3 != 0.0).then_some(shot.3))
+        };
+        let off = to.map_or(0.0, |x| x - k.body.pos.x);
+        for (key, on) in [(KeyCode::KeyD, off > 2.0), (KeyCode::KeyA, off < -2.0)] {
+            if on { keys.press(key) } else { keys.release(key) }
+        }
+    }
+    if mode == "strike" {
+        if (0.8..0.9).contains(&t) { keys.press(KeyCode::Digit2) } else { keys.release(KeyCode::Digit2) }
+        let near = shots.bolt_near(k.body.pos).filter(|b| b.distance(k.body.pos) < 34.0);
+        cursor.0 = near.or(Some(k.body.pos + Vec2::new(40.0, 10.0)));
+        // (A click, not held.)
+        if near.is_some() && t > shot.4 {
+            shot.4 = t + 0.5;
+            mouse.press(MouseButton::Left);
+        } else if t > shot.4 - 0.42 && mouse.pressed(MouseButton::Left) {
+            mouse.release(MouseButton::Left);
+        }
+    }
+    if matches!(mode.as_str(), "gap" | "strike") && std::env::var("PLATYPUS_EYELOG").is_ok() {
+        info!("watcher: t {t:.2} them {:.0} to {:.0}; eye {:.0}; bolt {:.0} off; pressed {}", k.body.pos.x, shot.3, wk.body.pos.x, shots.bolt_near(k.body.pos).map_or(0.0, |b| b.distance(k.body.pos)), mouse.pressed(MouseButton::Left));
     }
     if mode == "away" {
         let run = doing == "gaze" || doing == "opening";

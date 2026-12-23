@@ -17,6 +17,12 @@
 //! - **Spit**: it squints (the tell) and lobs a glob of blight at what it's
 //!   looking at: glowing purple sludge that poisons, withers what grows,
 //!   and gives itself up as a toxic mist. Out of its look, it doesn't.
+//! - **Shards**: its iris splits, and a fan of it comes at you with one gap
+//!   (where each will go shows, first): be in the gap, or behind something.
+//!   They stick in rock, and burst a moment after (`eyefire.rs`).
+//! - **Tears**: it wells up and lobs them, one after another, each at where
+//!   you are as it's shed (marked on the ground): they splash, and pool.
+//!   Keep moving, and it floods its own ground behind you.
 //! - **Light**: a lamp near it (a torch, a glowstick) and it squints and
 //!   backs off, and won't gaze; a flash (a blast, a radiant spell, a flare)
 //!   or a radiant blow blinds it: its eye shut, it reels, a while, open to
@@ -29,6 +35,11 @@
 //!   where, first). What they see, it sees; with rock between you and it,
 //!   its gaze comes out of one of them. One lost and it flinches; the last
 //!   of them, it reels.
+//! - A second fan on the heels of the first, its gap moved (`fans`); its
+//!   tears acid, more of them, the last where you're running to (`acid`).
+//! - **Pupils** (`pupils`; `pupil.rs`): hurt enough, it lets two loose to
+//!   circle you, shooting in turns. Strike a bolt and it goes back; one
+//!   lost, it flinches.
 //! - **Shut, it listens** (`listens`): blinded, it reels only a moment, then
 //!   hunts by ear, its eye shut: feet running, a landing, a blow, a blast,
 //!   what's shot or thrown landing: it charges at it. Stand still or creep,
@@ -62,12 +73,25 @@ pub struct Watcher {
     /// you, that lingers (0: none).
     pub cloud_every: u32,
     pub cloud: String,
+    /// Fans of shards it shoots, one on the other, and what a shard does.
+    pub fans: u32,
+    pub shard_hit: f32,
+    /// Tears it sheds at a time, what one does, how big; acid (or blight).
+    pub tears: u32,
+    pub tear_hit: f32,
+    pub tear_size: f32,
+    pub acid: bool,
     /// Eyes it sets in the walls round you, at most (0: none).
     pub eyes: u32,
+    /// Pupils it lets loose, hurt (0: none).
+    pub pupils: u32,
     /// Blinded, it hunts by ear this long (s; 0: it only reels).
     pub listens: f32,
     /// Its iris, at its pupil (darker out to its rim).
     pub iris: (u8, u8, u8),
+    /// Only this of its shots (`fan`, `weep`, `loose`, `spit`): a scenario's.
+    #[serde(skip)]
+    pub only: String,
     #[serde(skip)]
     doing: Doing,
     /// Drawn this many times its picture's size (its creature file's
@@ -102,9 +126,17 @@ pub struct Watcher {
     /// Spits since its last cloud.
     #[serde(skip)]
     spits: u32,
-    /// Its waits: spit, gaze, charge, wall eyes.
+    /// Which of its shots is next (`SHOTS`), and which way its next gap is.
     #[serde(skip)]
-    ready: [f32; 4],
+    shot: usize,
+    #[serde(skip)]
+    gap: i32,
+    /// Its pupils out.
+    #[serde(skip)]
+    loose: usize,
+    /// Its waits: its shots, gaze, charge, wall eyes, pupils.
+    #[serde(skip)]
+    ready: [f32; 5],
     /// Its eyes in the walls: how many there are; where it's setting them
     /// (each, and the way out of the rock); the one its gaze comes out of.
     #[serde(skip)]
@@ -161,7 +193,15 @@ impl Default for Watcher {
             charge_hit: 14.0,
             cloud_every: 0,
             cloud: String::new(),
+            fans: 1,
+            shard_hit: 8.0,
+            tears: 3,
+            tear_hit: 8.0,
+            tear_size: 1.0,
+            acid: false,
             eyes: 0,
+            pupils: 0,
+            only: String::new(),
             listens: 0.0,
             iris: (210, 150, 40),
             doing: Doing::Hover,
@@ -176,7 +216,10 @@ impl Default for Watcher {
             hold: 0.0,
             path: Vec::new(),
             spits: 0,
-            ready: [0.0; 4],
+            shot: 0,
+            gap: 1,
+            loose: 0,
+            ready: [0.0; 5],
             set: 0,
             spots: Vec::new(),
             via: None,
@@ -218,6 +261,13 @@ enum Doing {
     Sow(f32),
     /// Its eye shut, listening.
     Listen(f32),
+    /// Its iris splitting (the tell: where each shard goes shows), then its
+    /// fans, one after another.
+    Fan(f32),
+    /// Welling up (the tell), then shedding tears, one after another.
+    Weep(f32),
+    /// Straining (the tell), then its pupils are loose.
+    Loose(f32),
 }
 
 impl CustomCreature for Watcher {
@@ -226,9 +276,11 @@ impl CustomCreature for Watcher {
     fn build(app: &mut App) {
         app.init_resource::<WatcherCanvas>()
             .init_resource::<GazeCanvas>()
-            .add_systems(FixedUpdate, (dazzle, hark, think).chain().in_set(CustomSet::Think))
+            .init_resource::<super::eyefire::EyeShots>()
+            .init_resource::<super::eyefire::EyeShotsCanvas>()
+            .add_systems(FixedUpdate, (dazzle, hark, think, super::eyefire::fly).chain().in_set(CustomSet::Think))
             .add_systems(FixedUpdate, burst.in_set(crate::world::TickSet::Bodies))
-            .add_systems(Update, (draw, draw_gaze));
+            .add_systems(Update, (draw, draw_gaze, super::eyefire::draw));
     }
 }
 
@@ -249,12 +301,42 @@ impl Watcher {
             Doing::Dizzy(_) => "dizzy",
             Doing::Sow(_) => "sow",
             Doing::Listen(_) => "listen",
+            Doing::Fan(_) => "fan",
+            Doing::Weep(_) => "weep",
+            Doing::Loose(_) => "loose",
         }
     }
 
     /// Whether it can't see (its eyes in the walls no more than it).
     pub fn sightless(&self) -> bool {
         self.blind > 0.0 || self.hunts > 0.0
+    }
+
+    /// How many pupils it has loose.
+    pub fn loose(&self) -> usize {
+        self.loose
+    }
+
+    /// The way through the fan it's about to shoot, from its eye (a
+    /// scenario stands in it).
+    pub fn way_through(&self) -> Option<(Vec2, Vec2)> {
+        let (_, gap) = self.volley().filter(|_| !matches!(self.doing, Doing::Fan(t) if t < FAN_TELL - FAN_LOCK))?;
+        Some((self.eye, Vec2::from_angle(gap as f32 * FAN.1).rotate(self.aim)))
+    }
+
+    /// The fan it's about to shoot: how far it's on (0..1), and which of its
+    /// slots is the gap (from its middle).
+    fn volley(&self) -> Option<(f32, i32)> {
+        let Doing::Fan(t) = self.doing else { return None };
+        // (The first: a slot to a side of you. The next: back where you
+        // were.)
+        if t < FAN_TELL {
+            Some((t / FAN_TELL, self.gap))
+        } else {
+            let n = ((t - FAN_TELL) / FAN_NEXT) as u32 + 1;
+            let left = FAN_TELL + n as f32 * FAN_NEXT - t;
+            (n < self.fans && left <= FAN_SHOWS).then(|| (1.0 - left / FAN_SHOWS, if n % 2 == 1 { 0 } else { self.gap }))
+        }
     }
 
     /// How many eyes it has in the walls, and whether its gaze is one's.
@@ -268,6 +350,7 @@ const SPIT_I: usize = 0;
 const GAZE_I: usize = 1;
 const ROLL_I: usize = 2;
 const SOW_I: usize = 3;
+const LOOSE_I: usize = 4;
 /// Hunting what's this near (cells).
 const AGGRO: f32 = 330.0;
 /// Bobbing this much as it floats (cells; `float_height`).
@@ -282,6 +365,38 @@ const PUPIL: f32 = 2.6;
 const SPIT: f32 = 0.35;
 const SPIT_RANGE: f32 = 260.0;
 const SPIT_EVERY: f32 = 2.8;
+/// Its shots, in turn (one that can't be, the next), and how long it waits
+/// after each (s).
+const SHOTS: [&str; 4] = ["fan", "weep", "spit", "weep"];
+const FAN_EVERY: f32 = 3.0;
+const WEEP_EVERY: f32 = 3.2;
+/// A fan: this many slots, this far apart (rad), one of them its gap; its
+/// tell, it following you till this long before; the next this long after;
+/// at what's from this near to this far.
+const FAN: (i32, f32) = (7, 0.19);
+const FAN_TELL: f32 = 0.95;
+const FAN_LOCK: f32 = 0.5;
+const FAN_NEXT: f32 = 1.2;
+/// (The next's lines show only this long before it: the first is by you.)
+const FAN_SHOWS: f32 = 0.65;
+/// (Nearer, its gap's too narrow to stand in.)
+const FAN_RANGE: (f32, f32) = (70.0, 220.0);
+/// Its gap's never further to run to than this (cells, along the ground).
+const GAP_RUN: f32 = 46.0;
+/// And always wide enough for one of this size to stand in (you, and a
+/// shard's breadth).
+const GAP_FITS: Vec2 = Vec2::new(14.0, 32.0);
+/// Its tears: welling this long, one shed this often; an elder's last, this
+/// share of where you'll have run to; at what's this near.
+const WELLS: f32 = 0.55;
+const SHEDS: f32 = 0.32;
+const LEADS: f32 = 0.8;
+const WEEP_RANGE: f32 = 260.0;
+/// Its pupils: it strains this long, and they're loose; once it's down to
+/// this share of its health; more, this long after the last is gone.
+const LOOSES: f32 = 0.9;
+const HURT: f32 = 0.6;
+const LOOSE_EVERY: f32 = 16.0;
 /// Looking about it turns after you this fast (rad/s); it sees what's this
 /// near its look (rad).
 const LOOKS: f32 = 1.5;
@@ -349,6 +464,12 @@ pub(super) fn clear(sim: &SimWorld, a: Vec2, b: Vec2) -> bool {
     (1..n).all(|i| !solid(sim, a.lerp(b, i as f32 / n as f32)))
 }
 
+/// Whether nothing solid's between (`clear`, over a `SimWorld` borrowed for
+/// writing).
+pub(super) fn sees_through(sim: &SimWorld, a: Vec2, b: Vec2) -> bool {
+    clear(sim, a, b)
+}
+
 /// Where a line from `from` along `dir` first meets rock, within `reach`.
 pub(super) fn trace(sim: &SimWorld, from: Vec2, dir: Vec2, reach: f32) -> Vec2 {
     let mut d = 0.0;
@@ -396,6 +517,22 @@ fn foresee(sim: &SimWorld, at: Vec2, half: Vec2, dir: Vec2, speed: f32) -> Vec<V
         path.push(p);
     }
     path
+}
+
+/// How far along the ground (level with `tp`) it is from `tp` to a fan's
+/// `gap`, shot from `eye` along `aim`.
+fn gap_run(eye: Vec2, aim: Vec2, tp: Vec2, gap: i32) -> f32 {
+    let way = Vec2::from_angle(gap as f32 * FAN.1).rotate(aim);
+    // (Level with it, or over its head: up or down to it, not along.)
+    if way.y > -0.12 {
+        return if (tp.y - eye.y).abs() < 20.0 { eye.distance(tp) * FAN.1 } else { f32::MAX };
+    }
+    let along = (tp.y - eye.y) / way.y;
+    // (Near it, or slantwise, it's too narrow to stand in.)
+    if along * FAN.1 * 2.0 < GAP_FITS.x * way.y.abs() + GAP_FITS.y * way.x.abs() {
+        return f32::MAX;
+    }
+    (eye.x + way.x * along - tp.x).abs()
 }
 
 /// How far round from `a` to `b` (rad, -π..π).
@@ -457,16 +594,16 @@ pub(super) fn think(
     mut commands: Commands,
     sim: Res<SimWorld>,
     book: Res<crate::magic::Spellbook>,
-    mut q: Query<(Entity, &mut Watcher, &mut Kinematics, &mut Controls, &mut Animator, Option<&Stony>)>,
+    mut q: Query<(Entity, &mut Watcher, &mut Kinematics, &mut Controls, &mut Animator, Option<&Stony>, &crate::creatures::Health)>,
     hunted: Query<(Entity, &Kinematics, &Team, Option<&Stony>, Option<&crate::combat::Invulnerable>), Without<Watcher>>,
-    lamps: Query<(&GlobalTransform, &crate::light::LightSource), (Without<crate::magic::Spell>, Without<super::wall_eye::WallEye>)>,
-    walls: Query<(Entity, &super::wall_eye::WallEye, &crate::creatures::Health)>,
+    lamps: Query<(&GlobalTransform, &crate::light::LightSource), (Without<crate::magic::Spell>, Without<super::wall_eye::WallEye>, Without<super::pupil::Pupil>)>,
+    (walls, pupils, mut shots): (Query<(Entity, &super::wall_eye::WallEye, &crate::creatures::Health)>, Query<(&super::pupil::Pupil, &crate::creatures::Health)>, ResMut<super::eyefire::EyeShots>),
     (mut hits, mut casts, mut sounds, mut gazed): (MessageWriter<crate::combat::Hit>, MessageWriter<crate::magic::CastRequest>, MessageWriter<crate::sound::PlaySound>, MessageWriter<Gazed>),
     (mut sparks, mut trauma): (ResMut<crate::vfx::Sparks>, ResMut<crate::fx::Trauma>),
 ) {
     let lamps: Vec<(Vec2, f32)> = lamps.iter().map(|(t, l)| (t.translation().truncate(), l.color.iter().copied().fold(0.0f32, f32::max))).filter(|(_, b)| *b >= GLARE.1).collect();
     let ice = |p: Vec2| sim.world.get(CellPos::from_world(p.x, p.y)).is_some_and(|c| sim.world.materials().def(c.material).optics.as_ref().is_some_and(|o| o.mirror));
-    for (e, mut o, mut k, mut c, mut anim, stony) in &mut q {
+    for (e, mut o, mut k, mut c, mut anim, stony, health) in &mut q {
         let (pos, half) = (k.body.pos, k.body.half);
         o.eye = frame_anchor(&anim, &k, "eye", "").unwrap_or(pos);
         let eye = o.eye;
@@ -474,7 +611,7 @@ pub(super) fn think(
         if !o.started {
             o.started = true;
             o.scale = anim.def.scale;
-            o.ready = [1.5, 2.5, 5.0, 1.2];
+            o.ready = [1.2, 4.5, 6.0, 1.2, 1.0];
             o.nerves = vec![Links::new(6, link), Links::new(8, link), Links::new(6, link)];
             o.blink = (3.0, 0.0);
             o.lids = 1.0;
@@ -492,7 +629,7 @@ pub(super) fn think(
         if stony.is_some_and(|s| s.stone()) {
             if o.doing != Doing::Hover {
                 o.doing = Doing::Hover;
-                o.ready = [2.0, GAZE_EVERY, 1.5, o.ready[SOW_I]];
+                o.ready = [2.0, GAZE_EVERY, 1.5, o.ready[SOW_I], o.ready[LOOSE_I]];
             }
             if anim.force.as_deref() != Some("idle") {
                 anim.play("idle");
@@ -525,6 +662,16 @@ pub(super) fn think(
             }
         }
         o.set = mine.len();
+        // Its pupils: one lost, it flinches.
+        let loose = pupils.iter().filter(|(p, h)| p.of == Some(e) && h.hp > 0.0).count();
+        if loose < o.loose && !matches!(o.doing, Doing::Roll(_)) {
+            sounds.write(crate::sound::PlaySound::at("groan", eye).pitch(1.7).volume(0.9));
+            o.doing = Doing::Dizzy(if let Doing::Dizzy(t) = o.doing { t.max(LOSES.0) } else { LOSES.0 });
+            if loose == 0 {
+                o.ready[LOOSE_I] = LOOSE_EVERY;
+            }
+        }
+        o.loose = loose;
         let heard = o.heard.take();
         if o.hunts > 0.0 && o.blind <= 0.0 {
             o.hunts -= DT;
@@ -563,7 +710,9 @@ pub(super) fn think(
             Doing::Gaze(_) => o.gaze.1,
             Doing::Curl(t) if t < CURL - LOCK => if shut { 14.0 } else { 6.0 },
             Doing::Listen(_) => 0.0,
-            Doing::Hover | Doing::Spit(_) if o.blind <= 0.0 => LOOKS,
+            // (Its fan follows you, then it's set.)
+            Doing::Fan(t) => if t < FAN_TELL - FAN_LOCK { 5.0 } else { 0.0 },
+            Doing::Hover | Doing::Spit(_) | Doing::Weep(_) | Doing::Loose(_) if o.blind <= 0.0 => LOOKS,
             _ => 0.0,
         };
         if (target.is_some() || shut) && turn > 0.0 {
@@ -589,20 +738,48 @@ pub(super) fn think(
                     let dist = tp.distance(eye);
                     // (You slow, or stone: it comes for you.)
                     let wait = if stone || load > 0.5 { 3.5 } else { 0.0 };
-                    if o.glare.is_none() && o.ready[ROLL_I] <= wait && (ROLL_RANGE.0..ROLL_RANGE.1).contains(&dist) {
+                    // (Its next shot, or the one after, if that can't be.)
+                    let can = |s: &str| match s {
+                        "fan" => o.fans > 0 && (FAN_RANGE.0..FAN_RANGE.1).contains(&dist),
+                        "weep" => o.tears > 0 && dist < WEEP_RANGE,
+                        _ => dist < SPIT_RANGE,
+                    };
+                    let shot = (0..SHOTS.len()).map(|i| (o.shot + i) % SHOTS.len()).find(|&i| can(SHOTS[i]) && (o.only.is_empty() || o.only == SHOTS[i]));
+                    if !o.only.is_empty() {
+                        (o.ready[ROLL_I], o.ready[GAZE_I], o.ready[SOW_I]) = (9.0, 9.0, 9.0);
+                    }
+                    if o.pupils > 0 && o.loose == 0 && o.ready[LOOSE_I] <= 0.0 && (health.hp < health.max * HURT || o.only == "loose") {
+                        sounds.write(crate::sound::PlaySound::at("groan", eye).pitch(0.6).volume(1.0));
+                        next = Doing::Loose(0.0);
+                    } else if o.glare.is_none() && o.ready[ROLL_I] <= wait && (ROLL_RANGE.0..ROLL_RANGE.1).contains(&dist) {
                         sounds.write(crate::sound::PlaySound::at("silk", eye).pitch(0.5).volume(0.9));
                         next = Doing::Curl(0.0);
                     } else if o.glare.is_none() && o.ready[GAZE_I] <= 0.0 && (GAZE_NEAR..o.gaze.2 * 0.9).contains(&dist) {
                         sounds.write(crate::sound::PlaySound::at("cast", eye).pitch(0.35).volume(0.9));
                         next = Doing::Gaze(0.0);
-                    } else if o.ready[SPIT_I] <= 0.0 && dist < SPIT_RANGE {
-                        sounds.write(crate::sound::PlaySound::at("pour", eye).pitch(0.7).volume(0.7));
-                        next = Doing::Spit(0.0);
+                    } else if let Some(i) = shot.filter(|_| o.ready[SPIT_I] <= 0.0) {
+                        o.shot = (i + 1) % SHOTS.len();
+                        next = match SHOTS[i] {
+                            "fan" => {
+                                sounds.write(crate::sound::PlaySound::at("frost_set", eye).pitch(0.7).volume(1.0));
+                                o.gap = -o.gap;
+                                Doing::Fan(0.0)
+                            }
+                            "weep" => {
+                                sounds.write(crate::sound::PlaySound::at("pour", eye).pitch(0.45).volume(0.9));
+                                Doing::Weep(0.0)
+                            }
+                            _ => {
+                                sounds.write(crate::sound::PlaySound::at("pour", eye).pitch(0.7).volume(0.7));
+                                Doing::Spit(0.0)
+                            }
+                        };
                     }
                 }
                 // Its eyes set in the walls round them, once it's seen them.
-                if !matches!(next, Doing::Curl(_))
+                if !matches!(next, Doing::Curl(_) | Doing::Loose(_))
                     && o.eyes > 0
+                    && o.loose == 0
                     && mine.is_empty()
                     && o.ready[SOW_I] <= 0.0
                     && let Some((_, tp, ..)) = target.filter(|_| sees)
@@ -677,6 +854,72 @@ pub(super) fn think(
                     Doing::Hover
                 } else {
                     Doing::Spit(t + DT)
+                };
+            }
+            Doing::Fan(t) => {
+                // (Its gap to the side it had in mind, if they can get there
+                // in time; else the other. Settled as its aim is.)
+                if t < FAN_TELL - FAN_LOCK
+                    && let Some((_, tp, ..)) = target
+                {
+                    let run = |gap: i32| gap_run(eye, o.aim, tp, gap);
+                    if run(o.gap) > GAP_RUN && run(-o.gap) < run(o.gap) {
+                        o.gap = -o.gap;
+                    }
+                }
+                let volley = |t: f32| if t < FAN_TELL { 0 } else { ((t - FAN_TELL) / FAN_NEXT) as u32 + 1 };
+                next = Doing::Fan(t + DT);
+                if volley(t + DT) > volley(t)
+                    && let Some((_, gap)) = o.volley()
+                {
+                    for way in super::eyefire::fan(o.aim, FAN.0, FAN.1, gap) {
+                        shots.shard(e, eye + way * (white + 1.0), way, o.shard_hit, 0.8 + o.scale * 0.25);
+                    }
+                    sounds.write(crate::sound::PlaySound::at("frost_set", eye).pitch(1.5).volume(1.0));
+                    sounds.write(crate::sound::PlaySound::at("swing_heavy", eye).pitch(1.5).volume(0.7));
+                    sparks.emit(&sparkle(), 14, eye + o.aim * white, o.aim, Vec2::ZERO);
+                    // (It kicks it back.)
+                    k.body.vel -= o.aim * 60.0;
+                    if volley(t + DT) >= o.fans {
+                        o.ready[SPIT_I] = FAN_EVERY;
+                        next = Doing::Hover;
+                    }
+                }
+            }
+            Doing::Weep(t) => {
+                // One shed, each at where they are now (seen or not: where
+                // they were seen last); an elder's last, where they're off to.
+                let shed = |t: f32| if t < WELLS { 0 } else { ((t - WELLS) / SHEDS) as u32 + 1 };
+                next = Doing::Weep(t + DT);
+                if shed(t + DT) > shed(t) {
+                    let i = shed(t + DT);
+                    let run = target.and_then(|(who, ..)| hunted.get(who).ok()).map_or(0.0, |w| w.1.body.vel.x);
+                    let lead = if o.acid && i == o.tears { run * super::eyefire::TEAR_FLIES * LEADS } else { 0.0 };
+                    let (at, hurts, size, acid) = (o.seen + Vec2::X * lead, o.tear_hit, o.tear_size, o.acid);
+                    shots.tear(&sim, e, eye - Vec2::Y * (white - 1.0), at, hurts, size, acid);
+                    sounds.write(crate::sound::PlaySound::at("spit", eye).pitch(0.5 + 0.08 * i as f32).volume(0.9));
+                    if i >= o.tears {
+                        o.ready[SPIT_I] = WEEP_EVERY;
+                        next = Doing::Hover;
+                    }
+                }
+            }
+            Doing::Loose(t) => {
+                next = if t + DT >= LOOSES {
+                    for i in 0..o.pupils as usize {
+                        let pupil = super::pupil::Pupil::new(e, i, o.pupils as usize);
+                        let at = eye + Vec2::from_angle(i as f32 / o.pupils as f32 * std::f32::consts::TAU) * (white + 5.0);
+                        crate::creatures::def::spawn_creature(&mut commands, "pupil", at - Vec2::Y * 4.5, move |p| {
+                            p.insert(pupil);
+                        });
+                        sparks.emit(&sparkle(), 14, at, at - eye, Vec2::ZERO);
+                    }
+                    sounds.write(crate::sound::PlaySound::at("pod_pop", eye).pitch(0.7).volume(1.0));
+                    o.ready[LOOSE_I] = LOOSE_EVERY;
+                    o.ready[SPIT_I] = o.ready[SPIT_I].max(1.5);
+                    Doing::Hover
+                } else {
+                    Doing::Loose(t + DT)
                 };
             }
             Doing::Gaze(t) => {
@@ -784,7 +1027,7 @@ pub(super) fn think(
                     next = Doing::Dizzy(DIZZY.0);
                 }
                 if matches!(next, Doing::Dizzy(_)) {
-                    o.ready = [1.5, o.ready[GAZE_I].max(2.0), ROLL_EVERY, o.ready[SOW_I]];
+                    o.ready = [1.0, o.ready[GAZE_I].max(2.0), ROLL_EVERY, o.ready[SOW_I], o.ready[LOOSE_I]];
                 }
             }
             Doing::Dizzy(t) => next = if t <= DT { Doing::Hover } else { Doing::Dizzy(t - DT) },
@@ -799,10 +1042,11 @@ pub(super) fn think(
             Doing::Curl(_) | Doing::Roll(_) | Doing::Listen(_) => ("shut", 0.0),
             _ if shut => ("shut", 0.0),
             Doing::Gaze(_) if o.via.is_some() => ("squint", 0.35),
-            Doing::Sow(_) => ("glare", 1.0),
+            Doing::Sow(_) | Doing::Loose(_) => ("glare", 1.0),
+            Doing::Fan(_) => ("idle", 1.0),
             Doing::Gaze(_) => ("idle", 1.0),
             _ if o.blind > 0.0 || o.blink.1 > 0.0 => ("shut", 0.0),
-            Doing::Spit(_) | Doing::Dizzy(_) => ("squint", 0.35),
+            Doing::Spit(_) | Doing::Weep(_) | Doing::Dizzy(_) => ("squint", 0.35),
             Doing::Hover if o.glare.is_some() => ("squint", 0.35),
             Doing::Hover => ("idle", 1.0),
         };
@@ -975,9 +1219,9 @@ impl Default for GazeCanvas {
     }
 }
 
-fn draw_gaze(mut commands: Commands, mut canvas: ResMut<GazeCanvas>, mut images: ResMut<Assets<Image>>, camera: Query<(&GlobalTransform, &ChunkLoader), With<MainCamera>>, q: Query<&Watcher>, time: Res<Time>, mut sprites: CanvasSprites) {
+fn draw_gaze(mut commands: Commands, mut canvas: ResMut<GazeCanvas>, mut images: ResMut<Assets<Image>>, camera: Query<(&GlobalTransform, &ChunkLoader), With<MainCamera>>, q: Query<&Watcher>, (time, sim): (Res<Time>, Res<SimWorld>), mut sprites: CanvasSprites) {
     let Ok((cam, loader)) = camera.single() else { return };
-    let any = q.iter().any(|o| matches!(o.doing, Doing::Gaze(_) | Doing::Curl(_) | Doing::Sow(_)) || o.hunts > 0.0);
+    let any = q.iter().any(|o| matches!(o.doing, Doing::Gaze(_) | Doing::Curl(_) | Doing::Sow(_) | Doing::Fan(_) | Doing::Weep(_)) || o.hunts > 0.0);
     let Some(mut px) = canvas.0.frame(&mut commands, &mut images, &mut sprites, cam.translation().truncate(), loader.half_extent, any) else { return };
     let now = time.elapsed_secs();
     for o in &q {
@@ -1059,6 +1303,40 @@ fn draw_gaze(mut commands: Commands, mut canvas: ResMut<GazeCanvas>, mut images:
                 let u = o.ping.1 / 0.6;
                 ring(o.ping.0, 5.0 + 22.0 * u, 255.0 * (1.0 - u), false);
                 ring(o.ping.0, 3.0 + 10.0 * u, 200.0 * (1.0 - u), false);
+            }
+        }
+        // Where each shard of its fan will go, running out to there; bright
+        // once it's set. (Its gap is where there's none.)
+        if let Some((on, gap)) = o.volley() {
+            let set = !matches!(o.doing, Doing::Fan(t) if t < FAN_TELL - FAN_LOCK);
+            for way in super::eyefire::fan(o.aim, FAN.0, FAN.1, gap) {
+                let mut d = WHITE * o.scale + 2.0;
+                // (To the rock it'll stick in.)
+                let far = (210.0 * (on * 2.2).min(1.0)).min(trace(&sim, o.eye, way, 210.0).distance(o.eye));
+                while d < far {
+                    if (d - now * 60.0).rem_euclid(6.0) < 3.2 {
+                        let p = (o.eye + way * d).floor().as_ivec2();
+                        let fade = 1.0 - (d / 230.0).powi(2);
+                        px.put(p.x, p.y, if set { [255, 214, 130, (225.0 * fade) as u8] } else { [226, 176, 90, (110.0 * fade) as u8] });
+                    }
+                    d += 0.7;
+                }
+            }
+        }
+        // Welling up: a tear swelling under it.
+        if let Doing::Weep(t) = o.doing {
+            let u = if t < WELLS { t / WELLS } else { ((t - WELLS) / SHEDS).fract() };
+            let r = (1.0 + 3.0 * u) * o.tear_size;
+            let c = o.eye - Vec2::Y * (WHITE * o.scale + r * 0.5);
+            let (cr, cg, cb) = if o.acid { (130, 235, 60) } else { (170, 70, 220) };
+            for y in -7..=7 {
+                for x in -7..=7 {
+                    let d = Vec2::new(x as f32, y as f32 * if y > 0 { 0.6 } else { 1.0 });
+                    if d.length() < r {
+                        let p = (c + Vec2::new(x as f32, y as f32)).floor().as_ivec2();
+                        px.put(p.x, p.y, if d.length() < r * 0.4 { [245, 235, 255, 255] } else { [cr, cg, cb, 255] });
+                    }
+                }
             }
         }
         // Where it will go: dots, running along; bright once it's set.
@@ -1148,6 +1426,8 @@ fn draw(mut commands: Commands, mut canvas: ResMut<WatcherCanvas>, mut images: R
             _ => 0.0,
         };
         let (white, iris_r) = (WHITE * o.scale, IRIS * o.scale);
+        // (Splitting, to shoot its shards.)
+        let split = o.volley().map_or(0.0, |v| v.0);
         if o.lids > 0.0 {
             let c = o.eye + o.look;
             let n = iris_r.ceil() as i32 + 1;
@@ -1172,7 +1452,10 @@ fn draw(mut commands: Commands, mut canvas: ResMut<WatcherCanvas>, mut images: R
                     }
                     let r = d.length();
                     let mix = |a: Vec3, b: Vec3, f: f32| a.lerp(b, f.clamp(0.0, 1.0));
-                    let col = if r <= pupil {
+                    let cracked = split > 0.0 && r > pupil && r < iris_r * (0.4 + split) && ((d.y.atan2(d.x) / std::f32::consts::TAU * 7.0).rem_euclid(1.0) - 0.5).abs() < 0.09;
+                    let col = if cracked {
+                        [255, 246, 214, 255]
+                    } else if r <= pupil {
                         [10, 6, 8, 255]
                     } else if r > iris_r - 1.0 {
                         [60, 30, 16, 255]
@@ -1207,6 +1490,33 @@ mod tests {
             // (And stone, you're out of it before it can be on you twice.)
             assert!(STONE < CURL + 1.0);
         }
+    }
+
+    /// A fan can be got out of: from it being set to its shards there, a run
+    /// (about 100 cells/s) covers the slot over to its gap, from as near as
+    /// it shoots to as far as its shards are thick; and a runner's off a
+    /// tear's mark before it's down.
+    #[test]
+    fn its_shots_leave_time_to_be_elsewhere() {
+        for dist in [FAN_RANGE.0, 100.0, 150.0, FAN_RANGE.1] {
+            let flight = dist / super::super::eyefire::SHARD_PACE;
+            // (A quarter second to see it.)
+            assert!(GAP_RUN < 100.0 * (FAN_LOCK + flight - 0.25), "first, from {dist}");
+            assert!(GAP_RUN < 100.0 * (FAN_SHOWS + flight - 0.25), "the next, from {dist}");
+            // (Its lines not up till the first's all but by you.)
+            assert!(FAN_NEXT - FAN_SHOWS > flight - 0.35, "the first by, from {dist}");
+        }
+        // Up where it hangs, one side of its fan at least is near enough,
+        // however far off it is.
+        for x in (30..210).step_by(10) {
+            let (eye, tp) = (Vec2::new(0.0, 74.0), Vec2::new(x as f32, 0.0));
+            let aim = (tp - eye).normalize();
+            let near = gap_run(eye, aim, tp, 1).min(gap_run(eye, aim, tp, -1));
+            // (At a run, a quarter second to see it.)
+            let time = FAN_LOCK + eye.distance(tp) / super::super::eyefire::SHARD_PACE - 0.25;
+            assert!(near < 100.0 * time, "{near} from {x} off, in {time} s");
+        }
+        assert!(super::super::eyefire::TEAR_FLIES * 100.0 > 40.0 && WELLS > 0.4);
     }
 
     #[test]

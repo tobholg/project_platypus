@@ -1,0 +1,63 @@
+// A small eye afloat, torn loose: a yellowed white with its nerve hanging
+// off it. Its iris is drawn by custom/pupil.rs.
+(
+    size: (13, 17),
+    feet: (6.5, 11),
+    outline: (24, 10, 30),
+    palette: {
+        'f': (96, 44, 74),      // its lids
+        'F': (110, 48, 62),     // its nerve
+        'W': (236, 226, 190),   // its white
+        'w': (206, 190, 152),   // its white, shaded
+        'v': (160, 60, 90),     // a vein
+        'k': (24, 10, 30),      // its lids' edge
+    },
+    frames: {
+        "open": [
+            ".............",
+            "....WWWWW....",
+            "...WWWWWWw...",
+            "..WWWWWWWww..",
+            "..WWWWWWWww..",
+            "..WWWWWWwww..",
+            "..vWWWWWwww..",
+            "..wvWWWwwvw..",
+            "...wvwwwvw...",
+            "....wwwww....",
+            "......F......",
+            "......FF.....",
+            ".......F.....",
+            "......F......",
+            ".....F.......",
+            "......F......",
+            ".............",
+        ],
+        "shut": [
+            ".............",
+            "....fffff....",
+            "...fffffff...",
+            "..fffffffff..",
+            "..fffffffff..",
+            "..kfffffffk..",
+            "..fkkfffkkf..",
+            "..fffkkkfff..",
+            "...fffffff...",
+            "....fffff....",
+            "......F......",
+            "......FF.....",
+            ".......F.....",
+            "......F......",
+            ".....F.......",
+            "......F......",
+            ".............",
+        ],
+    },
+    clips: {
+        "idle": (frames: ["open"], fps: 1),
+        "run": (frames: ["open"], fps: 1),
+        "jump": (frames: ["open"], fps: 1),
+        "fall": (frames: ["open"], fps: 1),
+        "hurt": (frames: ["shut"], fps: 1),
+        "shut": (frames: ["shut"], fps: 1),
+    },
+)

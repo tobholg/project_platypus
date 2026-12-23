@@ -8,7 +8,9 @@
 // its nerves about itself and charges, bouncing off rock like a ball
 // (strike it: it's batted off). It squints and spits blight at what it's
 // looking at (glowing purple sludge: it poisons, withers what grows, gives
-// off a toxic mist). A lamp near makes it squint and back off (no gaze);
+// off a toxic mist). Its iris splits into a fan of shards with one gap in it
+// (they stick in rock, and burst). It lobs tears at where you stand, that
+// pool (marked where they'll land). A lamp near makes it squint and back off (no gaze);
 // a flash or a radiant blow
 // blinds it, a while: it reels, open to you. Dead, it bursts into blight.
 // Found in the deep dark. (custom/watcher.rs)
