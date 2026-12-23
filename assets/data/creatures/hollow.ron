@@ -1,0 +1,20 @@
+// A blind cave predator. No hunter brain or passive contact damage.
+// A sound is a position, never an entity to track.
+(
+    name: "The Hollow",
+    size: (25, 21),
+    health: 62,
+    team: Enemy,
+    kind: "beast",
+    blood: "blood",
+    art: "hollow",
+    touchless: true,
+    heft: 1.2,
+    poise: 15,
+    movement: (
+        run_speed: 147, ground_accel: 1200, ground_decel: 1900,
+        air_accel: 750, jump_height: 31, step_height: 6,
+        air_jumps: 0, dash_speed: 0, cling: true,
+    ),
+    custom: (name: "hollow", params: (hearing: 1.0, reach: 98, windup: 0.43, damage: 13)),
+)

@@ -133,6 +133,11 @@
         "silk": (make: Whoosh(from: 3400, to: 1500, length: 0.11, q: 4.0), variants: 2, pitch: 0.08, volume: 0.45),
 
         // ---- hands ----
+        "torch_land": (make: Burst(cutoff: 1850, length: 0.085, q: 0.92, body: 127, grit: 0.46), variants: 4, pitch: 0.11, volume: 0.38, reverb: 0.24),
+        // The Hollow's imitation has its own name so it cannot call itself.
+        "hollow_knock": (make: Clang(pitch: 767, ring: 0.042, length: 0.12, grit: 0.63, muffle: 2350), variants: 4, pitch: 0.04, volume: 0.68, reverb: 0.48),
+        "hollow_breath": (make: Whoosh(from: 360, to: 2100, length: 0.41, q: 1.45), variants: 3, pitch: 0.07, volume: 0.78, reverb: 0.3),
+        "hollow_cry": (make: Groan(pitch: 203, length: 0.36, sag: 0.57, rasp: 0.96), variants: 4, pitch: 0.13, volume: 0.69, reverb: 0.42),
         "mine_stone": (make: Clang(pitch: 1000, ring: 0.03, length: 0.1, grit: 0.9, muffle: 3000), variants: 5, pitch: 0.08, volume: 0.3),
         // Ore or a gem in what the pick struck: a bright ringing tink over
         // the rock's knock (Terraria's), so you hear you've found something.

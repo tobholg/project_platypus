@@ -306,6 +306,7 @@ fn fly(
             if !stopped {
                 t.landing = None;
             } else if t.landing.is_none() {
+                sounds.write(crate::sound::PlaySound::at("torch_land", feet));
                 t.landing = Some(landing::fit(&crate::creatures::WorldGrid(&sim.world), &art.torch, feet, t.angle));
             }
         }

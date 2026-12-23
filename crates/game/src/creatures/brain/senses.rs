@@ -189,7 +189,7 @@ const SURE_RUNNING: f32 = 1.6;
 /// Count how many 3-cell samples along `a..b` pass through solid walls or
 /// closed doors so sound, smell, and alert shouts naturally muffle through
 /// closed doors and stop at thick stone walls.
-fn wall_thickness(sim: &SimWorld, a: Vec2, b: Vec2) -> u32 {
+pub(crate) fn wall_thickness(sim: &SimWorld, a: Vec2, b: Vec2) -> u32 {
     let d = b - a;
     let dist = d.length();
     if dist < 4.0 {

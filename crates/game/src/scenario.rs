@@ -298,6 +298,7 @@ use crate::tools::{Toolbelt, ToolsConfig};
 use crate::debug::FrameStats;
 use crate::world::{SimMetrics, SimWorld};
 
+mod hollow;
 mod ladder;
 
 pub struct ScenarioPlugin;
@@ -353,7 +354,10 @@ impl Plugin for ScenarioPlugin {
     fn build(&self, app: &mut App) {
         let Ok(name) = std::env::var("PLATYPUS_SCENARIO") else { return };
         // (`sneak` is played: an hour.)
-        let duration = std::env::var("PLATYPUS_SCENARIO_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(if name == "sneak" { 3600.0 } else { 20.0 });
+        let duration = std::env::var("PLATYPUS_SCENARIO_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(if matches!(name.as_str(), "sneak" | "hollow") { 3600.0 } else { 20.0 });
+        if matches!(name.as_str(), "hollow" | "hollow_test") {
+            app.add_systems(Update, hollow::stage);
+        }
         app.insert_resource(Scenario { name, elapsed: 0.0, duration, next_report: 2.0, next_drop: 1.0, reports: Vec::new(), screenshot: std::env::var("PLATYPUS_SCREENSHOT").ok(), frames: None, film: film() })
             .add_systems(Update, run)
             .add_systems(PostUpdate, frame_cams.after(crate::camera::follow))

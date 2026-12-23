@@ -38,6 +38,7 @@ pub mod explosive;
 pub mod gnasher;
 pub mod leviathan;
 pub mod hatchery;
+pub mod hollow;
 pub mod mimic;
 pub mod necro;
 pub mod olmer;
@@ -72,6 +73,7 @@ impl Plugin for CustomPlugin {
             .register_custom::<dummy::Dummy>()
             .register_custom::<explosive::Explosive>()
             .register_custom::<hatchery::Hatchery>()
+            .register_custom::<hollow::Hollow>()
             .register_custom::<mimic::Mimic>()
             .register_custom::<wraith::Wraith>()
             .register_custom::<dread::Dread>()
