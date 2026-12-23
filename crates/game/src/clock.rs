@@ -353,7 +353,7 @@ impl WorldClock {
 }
 
 /// The land's own humidity, from the plan (`Climate::wet` as generated).
-fn start(sim: Res<SimWorld>, mut clock: ResMut<WorldClock>) {
+pub(crate) fn start(sim: Res<SimWorld>, mut clock: ResMut<WorldClock>) {
     let climate = sim.world.climate();
     clock.column = 1 << climate.wet_bits;
     clock.humidity = climate.wet.iter().map(|&w| w as f32 / 255.0).collect();

@@ -63,6 +63,8 @@ mod tests {
                     "jump",
                     "fall",
                     "sprint",
+                    "sit_down",
+                    "fireside",
                     "crouch_walk",
                     "crouch",
                     "land",

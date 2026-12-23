@@ -393,10 +393,20 @@ impl Backdrops {
 
     fn new() -> Self {
         // (The backdrops file as it is now; as shipped if it won't read.)
-        let all = std::fs::read_to_string(crate::data::data_path("backdrops.ron")).map_err(|e| e.to_string()).and_then(|t| platypus_backdrop::peaks::parse(&t)).unwrap_or_else(|e| {
+        let mut all = std::fs::read_to_string(crate::data::data_path("backdrops.ron")).map_err(|e| e.to_string()).and_then(|t| platypus_backdrop::peaks::parse(&t)).unwrap_or_else(|e| {
             warn!("backdrops: {e}; as shipped");
             platypus_backdrop::peaks::shipped()
         });
+        // The title camera is close to the ground. Frame the game's alpine
+        // range below the moon, keeping the near pines behind the traveller.
+        if let Some(mut glade) = all.looks.iter().find(|look| look.name == "alpine").cloned() {
+            glade.name = "glade".into();
+            for (layer, offset) in glade.layers.iter_mut().zip([64., 64., 48., 10.]) {
+                layer.drop += offset;
+            }
+            all.biomes.insert("glade".into(), glade.name.clone());
+            all.looks.push(glade);
+        }
         let looks = Arc::new(all.looks.clone());
         let weights = looks.iter().map(|v| if v.name == all.default { 1.0 } else { 0.0 }).collect();
         let biomes = Arc::new(all);

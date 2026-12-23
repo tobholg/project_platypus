@@ -75,7 +75,7 @@ impl Stage {
     }
 }
 
-fn setup(mut commands: Commands, sim: Res<SimWorld>, mut images: ResMut<Assets<Image>>) {
+pub(crate) fn setup(mut commands: Commands, sim: Res<SimWorld>, mut images: ResMut<Assets<Image>>) {
     let Some((lo, hi)) = sim.generator.stage() else { return };
     let (lo, hi) = (Vec2::new(lo.x as f32, lo.y as f32), Vec2::new(hi.x as f32, hi.y as f32));
     let image = images.add(Image::new_target_texture(IMAGE.0, IMAGE.1, bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb, None));

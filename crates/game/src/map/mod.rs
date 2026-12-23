@@ -323,7 +323,7 @@ fn write_map(path: &Path, names: &[String], pins: &[Vec2], death: Option<Vec2>, 
     std::fs::rename(tmp, path)
 }
 
-fn read_map(path: &Path, sim: &SimWorld) -> Result<WorldMap, String> {
+pub(crate) fn read_map(path: &Path, sim: &SimWorld) -> Result<WorldMap, String> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     let mut at = 0usize;
     let mut take = |n: usize| -> Result<&[u8], String> {

@@ -411,12 +411,20 @@ fn blur(v: &[f64], r: i32) -> Vec<f64> {
         .collect()
 }
 
+/// Coarse phases of planning, independent of the game's UI.
+#[derive(Clone, Copy, Debug)]
+pub enum Planning { Land, Water, Caves, Settlements, Ruins, Forest, Ocean }
+
 impl WorldPlan {
     pub fn new(seed: u64, preset: Preset) -> WorldPlan {
         Self::with_shared_water(seed, preset, true)
     }
 
     pub fn with_shared_water(seed: u64, preset: Preset, shared_water: bool) -> WorldPlan {
+        Self::with_progress(seed, preset, shared_water, |_| {})
+    }
+
+    pub fn with_progress(seed: u64, preset: Preset, shared_water: bool, report: impl Fn(Planning)) -> WorldPlan {
         let s = |salt: u64| (hash(&[seed, salt]) & 0xFFFF_FFFF) as u32;
         let mut rng = Rng::seeded(&[seed, 0x9A4B]);
         let (wc, hc) = preset.chunks();
@@ -605,6 +613,7 @@ impl WorldPlan {
         // The land: rolling hills and cliffs on each biome's lift; oceans
         // shelve down from the beach.
         // (`land`: landforms at their levels, not noise.)
+        report(Planning::Land);
         let lie = crate::land::shape(seed, &regions, (v0, v1), sw, sh);
         let mut surface: Vec<f64> = (0..width)
             .map(|x| {
@@ -720,6 +729,7 @@ impl WorldPlan {
         // roll left, so it isn't a table), easing back into the land beyond.
         let plain = start_plain(&mut surface, mid, sw);
 
+        report(Planning::Water);
         let mut water = water_levels(&surface, &biomes, &rugged, (&bowls, &greats, scale.grand()), sea_level, ocean_w, sh, sw, seed, (plain.0, plain.1));
         meadow_pond(&mut surface, &mut water, mid, sw, seed);
         let mut spires = plan_spires(seed, &surface, &biomes, &water, mid, ocean_w, sw, sh);
@@ -804,6 +814,7 @@ impl WorldPlan {
             }
         }
 
+        report(Planning::Caves);
         let mut caves = Caves::plan(
             seed,
             &caves::Ground {
@@ -827,6 +838,7 @@ impl WorldPlan {
         let mouths: Vec<i32> = caves.tunnels.iter().filter(|t| t.joins.is_none() && t.points[0].1 > surface[(t.points[0].0 as i32).clamp(0, width - 1) as usize] as f32).map(|t| t.points[0].0 as i32).collect();
         // (Nor a crystal spire standing in one.)
         spires.retain(|s| mouths.iter().all(|&m| (s.x as i32 - m).abs() > 150));
+        report(Planning::Settlements);
         let mut pre_structures = castles(seed, &surface, &biomes, width, scale);
         if VILLAGE {
             pre_structures.extend(structures::village(plain, mid, &|x| surface[x.clamp(0, width - 1) as usize]));
@@ -862,6 +874,7 @@ impl WorldPlan {
         let mut list = crypts(seed, &surface, &water, &biomes, &chasms, &mouths, &hero_sites, (width, ocean_w, mid), scale, band_floors);
         list.extend(pre_structures);
         let structures = Structures::new(list);
+        report(Planning::Ruins);
         let sites = crate::sites::plan_ruins(
             &crate::sites::PlanCtx {
                 seed,
@@ -893,6 +906,7 @@ impl WorldPlan {
                 && !(-sy..=sy).step_by(3).any(|dy| (-sx..=sx).step_by(3).any(|dx| chasms.iter().any(|c| c.open(p.x as i32 + dx, p.y as i32 + dy))))
         });
 
+        report(Planning::Forest);
         let forest = {
             let at = |x: i32| surface[x.clamp(0, width - 1) as usize];
             let lush = blur(&biomes.iter().map(|&b| b.lushness()).collect::<Vec<_>>(), blend);
@@ -978,6 +992,7 @@ impl WorldPlan {
             )
         };
 
+        report(Planning::Ocean);
         // Round the ocean, the lowest its bed lies near each column (round
         // the seam: the two ends are one ocean).
         let mut ocean_floor = vec![i32::MAX; width as usize];

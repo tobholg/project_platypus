@@ -416,6 +416,7 @@ impl Plugin for ScenarioPlugin {
             .add_systems(PreUpdate, switch_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(PreUpdate, hold_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(PreUpdate, lightthrow_script.after(InputSystems).before(crate::camera::track_cursor))
+            .add_systems(PreUpdate, campfire_script.after(InputSystems).before(crate::creatures::player::sample_keys))
             .add_systems(PreUpdate, crouch_script.after(InputSystems).before(crate::creatures::player::sample_keys))
             .add_systems(PreUpdate, groundbuild_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(PreUpdate, ladder::ladder_script.after(InputSystems).before(crate::camera::track_cursor))
@@ -10960,14 +10961,82 @@ fn chop_script(
     }
 }
 
-/// `title` (`PLATYPUS_TITLE=1`, best with `PLATYPUS_SAVE_DIR` a scratch
-/// folder): the title over the world behind it; at 4 s Enter (Continue, or
-/// for a new game's world, New game); logs whether the title's up, time
-/// paused and whether there's a save, before and after (Ctrl+S at 6 s).
-/// `PLATYPUS_TITLE_PICK=arena`: the Arena picked instead (the game starts
-/// again with it: offscreen too, as this one is).
+/// `campfire` on the flat world. Stand by a real station, settle into
+/// the pose, then interrupt it with an ordinary movement input.
+fn campfire_script(
+    s: Res<Scenario>,
+    time: Res<Time<Virtual>>,
+    mut commands: Commands,
+    crafting: Res<crate::craft::Crafting>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    player: Query<(&Kinematics, &crate::creatures::body::animation::Animator), With<LocalPlayer>>,
+    mut started: Local<Option<f32>>,
+    mut last: Local<String>,
+) {
+    if s.name != "campfire" {
+        return;
+    }
+    let Ok((k, anim)) = player.single() else { return };
+    if started.is_none() {
+        if !k.loco.grounded() {
+            return;
+        }
+        *started = Some(time.elapsed_secs());
+        let at = k.body.pos + Vec2::new(36., -k.body.half.y);
+        crafting.spawn(&mut commands, crafting.station("campfire").unwrap(), at, false);
+    }
+    let elapsed = time.elapsed_secs() - started.unwrap();
+    if last.as_str() != anim.clip_name() {
+        *last = anim.clip_name().into();
+        info!("campfire: {elapsed:.2}s {}", last.as_str());
+    }
+    if (8.5..8.9).contains(&elapsed) {
+        keys.press(KeyCode::KeyA);
+    } else {
+        keys.release(KeyCode::KeyA);
+    }
+}
+
+/// `title` with PLATYPUS_TITLE=1, using a scratch save directory, tries
+/// saving in the glade, then presses Enter. Confirm creation on first run.
+/// PLATYPUS_TITLE_PICK=arena goes straight to the arena, `dev` to the dev
+/// world. In whichever, its mode, place and pack are logged. Send menu actions
+/// only while the title is visible.
+/// `menu` tours the screens without launching or writing a world.
 #[allow(clippy::too_many_arguments)]
-fn title_script(s: Res<Scenario>, title: Res<crate::title::Title>, virt: Res<Time<Virtual>>, slot: Option<Res<crate::save::SaveSlot>>, mut keys: ResMut<ButtonInput<KeyCode>>, mut saves: MessageWriter<crate::save::SaveNow>, mut picks: MessageWriter<crate::title::Picked>, mut step: Local<u8>) {
+fn title_script(s: Res<Scenario>, (mode, player, items, creatures): (Res<crate::mode::Mode>, Query<(&Kinematics, &crate::hands::items::Inventory, &crate::gear::Equipment), With<LocalPlayer>>, Option<Res<crate::hands::items::Items>>, Query<(), With<crate::creatures::Creature>>), title: Res<crate::title::Title>, virt: Res<Time<Virtual>>, slot: Option<Res<crate::save::SaveSlot>>, mut keys: ResMut<ButtonInput<KeyCode>>, mut saves: MessageWriter<crate::save::SaveNow>, mut picks: MessageWriter<crate::title::Picked>, mut step: Local<u8>, mut entered: Local<f32>) {
+    use crate::title::{Choice, Picked};
+    if !title.up {
+        if s.name == "title"
+            && s.elapsed > *entered + 2.0
+            && let (Ok((k, inv, eq)), Some(items)) = (player.single(), items)
+        {
+            *entered = s.elapsed;
+            let name = |st: &crate::hands::items::Stack| items.def(st.item).id.clone();
+            let has: Vec<String> = inv.slots.iter().flatten().take(6).map(name).collect();
+            let worn: Vec<String> = eq.worn.iter().flatten().map(name).collect();
+            info!("title: in the world: {:?}, at {:.0}, paused {}, {} creatures, carries {has:?}, wears {worn:?}", *mode, k.body.pos, virt.is_paused(), creatures.iter().count());
+        }
+        return;
+    }
+    if s.name == "menu" {
+        use KeyCode::*;
+        let tour = [(3.0, ArrowRight), (3.4, ArrowDown), (3.7, ArrowRight),
+                    (4.6, Escape), (5.0, ArrowDown), (5.3, Enter), (6.5, Escape),
+                    (6.9, ArrowDown), (7.2, Enter), (8.5, Escape), (9.2, F2)];
+        if *step == 0 {
+            if s.elapsed > 2.0 {
+                *step = 1;
+                picks.write(Picked(Choice::NewGame, 1));
+            }
+        } else if let Some(&(at, key)) = tour.get(*step as usize - 1) {
+            if s.elapsed > at {
+                *step += 1;
+                keys.press(key);
+            }
+        }
+        return;
+    }
     if s.name != "title" {
         return;
     }
@@ -10983,19 +11052,19 @@ fn title_script(s: Res<Scenario>, title: Res<crate::title::Title>, virt: Res<Tim
         1 if t > 4.0 => {
             *step = 2;
             info!("title: a save asked for at the title: saved {}", saved());
-            if std::env::var("PLATYPUS_TITLE_PICK").is_ok_and(|v| v == "arena") {
-                picks.write(crate::title::Picked(crate::title::Choice::Arena));
-            } else {
-                keys.press(KeyCode::Enter);
+            match std::env::var("PLATYPUS_TITLE_PICK").as_deref() {
+                Ok("arena") => _ = picks.write(Picked(Choice::Arena, 1)),
+                Ok("dev") => _ = picks.write(Picked(Choice::Dev, 1)),
+                _ => keys.press(KeyCode::Enter),
             }
         }
         2 if t > 4.1 => {
             *step = 3;
             keys.release(KeyCode::Enter);
         }
-        3 if t > 6.0 => {
+        3 if t > 4.6 => {
             *step = 4;
-            saves.write(crate::save::SaveNow);
+            picks.write(Picked(Choice::Create, 1));
         }
         4 if t > 7.0 => {
             *step = 5;

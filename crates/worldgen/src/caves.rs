@@ -724,6 +724,22 @@ impl Caves {
         // spawn, apart from each other.
         let want = (40.0 * g.scale.count).round().max(4.0) as usize;
         let clear = (g.width / 130).max(375);
+        // Index the same samples tested below by horizontal reach. Include
+        // one extra cell for roundoff on the endpoints. Each new mouth is
+        // a tunnel too, and must participate in all later tests.
+        const STRIP: i32 = 256;
+        let mut strips = vec![Vec::new(); (g.width / STRIP + 1) as usize];
+        let strip = |x: i32| (x.clamp(0, g.width) / STRIP) as usize;
+        let index_tunnel = |strips: &mut [Vec<usize>], i: usize, t: &Tunnel| {
+            let (lo, hi) = t.points.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), &(x, _)| (lo.min(x), hi.max(x)));
+            let reach = 46.0 + t.width / 2.0;
+            for ids in &mut strips[strip((lo - reach) as i32)..=strip((hi + reach) as i32)] {
+                ids.push(i);
+            }
+        };
+        for (i, t) in tunnels.iter().enumerate() {
+            index_tunnel(&mut strips, i, t);
+        }
         let mut made = 0;
         let mut x = 450;
         while x < g.width - 450 && made < want * 2 {
@@ -753,8 +769,13 @@ impl Caves {
                 let (cx, cy) = at(d as f32);
                 surface(cx as i32) as f32 >= cy + w / 2.0 + MOUTH_ROOF
             });
+            if !foot || !roofed || (xm - 260..=xm + 260).step_by(20).any(|x| g.rugged[x.clamp(0, g.width - 1) as usize] > 0.25) || (xm - 150..xm + 150).step_by(15).any(wet) || xm < 450 || xm > g.width - 450 {
+                x += 20;
+                continue;
+            }
             // (Nor over another cave's way down: a pit at its door.)
-            let pit = tunnels.iter().any(|t| {
+            let pit = strips[strip(xm)].iter().any(|&i| {
+                let t = &tunnels[i];
                 t.points.windows(2).any(|q| {
                     (0..=8).any(|k| {
                         let f = k as f32 / 8.0;
@@ -765,7 +786,7 @@ impl Caves {
             });
             // (Nor over a chamber that lies shallow under its door.)
             let pit = pit || chambers.iter().any(|c| (c.x - xm as f32).abs() < c.rx + 70.0 && c.y > hm as f32 - 190.0);
-            if pit || !foot || !roofed || (xm - 260..=xm + 260).step_by(20).any(|x| g.rugged[x.clamp(0, g.width - 1) as usize] > 0.25) || (xm - 150..xm + 150).step_by(15).any(wet) || xm < 450 || xm > g.width - 450 {
+            if pit {
                 x += 20;
                 continue;
             }
@@ -790,6 +811,8 @@ impl Caves {
                 along.push(along.last().expect("starts at 0") + ((p[1].0 - p[0].0).powi(2) + (p[1].1 - p[0].1).powi(2)).sqrt());
             }
             tunnels.push(Tunnel { points, along, width: w, joins: None });
+            let i = tunnels.len() - 1;
+            index_tunnel(&mut strips, i, &tunnels[i]);
             made += 1;
             x = xm.max(x) + MOUTH_APART;
         }

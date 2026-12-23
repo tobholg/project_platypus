@@ -45,6 +45,21 @@ pub struct SimWorld {
 }
 
 impl SimWorld {
+    pub fn new(seed:u64, mats:Arc<MaterialTable>, generator:Arc<dyn ChunkGenerator>) -> Self {
+        let mut world = World::new(seed, mats);
+        world.set_climate(generator.climate());
+        // (A world that loops: walk off one edge and you're back at the
+        // other.)
+        world.set_wrap(generator.wraps());
+        if let Some((y0, height)) = generator.cloud_band() {
+            let (lo, hi) = generator.bounds();
+            let width = (hi.x - lo.x + 1) * CHUNK;
+            world.set_weather(Weather::new(seed, width, y0, height).rain_from(generator.rain_from().unwrap_or(y0 + height)).over_ground(|x| generator.surface_hint(x)));
+            world.seed_roofs(generator.rain_roofs());
+        }
+        Self { world, generator, store: ChunkStore::default() }
+    }
+
     pub fn materials(&self) -> &Arc<MaterialTable> {
         self.world.materials()
     }
@@ -69,6 +84,8 @@ pub struct SimMetrics {
     /// Exponential moving average of `tick_time`.
     pub tick_time_avg: Duration,
     pub loaded_this_frame: usize,
+    /// In-bounds cells of the loader rectangles, counted in chunks.
+    pub coverage: (usize, usize),
     pub stream_time: Duration,
 }
 
@@ -82,20 +99,8 @@ const MAX_LOADS_PER_FRAME: usize = 108;
 
 impl Plugin for WorldPlugin {
     fn build(&self, app: &mut App) {
-        let (mats, generator) = (self.materials.clone(), self.generator.clone());
-        let mut world = World::new(self.seed, mats);
-        world.set_climate(generator.climate());
-        // (A world that loops: walk off one edge and you're back at the
-        // other.)
-        world.set_wrap(generator.wraps());
-        if let Some((y0, height)) = generator.cloud_band() {
-            let (lo, hi) = generator.bounds();
-            let width = (hi.x - lo.x + 1) * CHUNK;
-            world.set_weather(Weather::new(self.seed, width, y0, height).rain_from(generator.rain_from().unwrap_or(y0 + height)).over_ground(|x| generator.surface_hint(x)));
-            world.seed_roofs(generator.rain_roofs());
-        }
         app.insert_resource(Time::<Fixed>::from_hz(TICK_HZ))
-            .insert_resource(SimWorld { world, generator, store: ChunkStore::default() })
+            .insert_resource(SimWorld::new(self.seed, self.materials.clone(), self.generator.clone()))
             .insert_resource(MaterialsSource(Watched::new(self.materials_path.clone())))
             .init_resource::<SimMetrics>()
             .init_resource::<FreshChunks>()
@@ -196,6 +201,7 @@ fn stream_chunks(
     mut fresh: ResMut<FreshChunks>,
     mut loaded: ResMut<LoadedChunks>,
     mut generating: ResMut<Generating>,
+    loading: Option<Res<crate::title::Loading>>,
     loaders: Query<(&GlobalTransform, &ChunkLoader)>,
 ) {
     loaded.0.clear();
@@ -258,17 +264,22 @@ fn stream_chunks(
 
     // Load, nearest to a loader first.
     let mut missing: Vec<(i32, ChunkPos)> = Vec::new();
+    let (mut present, mut required) = (0,0);
     for (lo, hi) in &rects {
         let mid = (*lo + *hi) / 2;
         for y in lo.y..=hi.y {
             for x in lo.x..=hi.x {
                 let p = canon(ChunkPos::new(x, y));
-                if sim.generator.in_bounds(p) && !sim.world.is_loaded(p) && !generating.tasks.contains_key(&p) && !generating.ready.iter().any(|(c, _)| c.pos == p) {
+                if !sim.generator.in_bounds(p) { continue; }
+                required += 1;
+                if sim.world.is_loaded(p) { present += 1; continue; }
+                if !generating.tasks.contains_key(&p) && !generating.ready.iter().any(|(c, _)| c.pos == p) {
                     missing.push(((IVec2::new(x, y) - mid).length_squared(), p));
                 }
             }
         }
     }
+    metrics.coverage = (present, required);
     missing.sort_unstable();
     missing.dedup_by_key(|(_, p)| *p);
     missing.truncate(MAX_LOADS_PER_FRAME);
@@ -280,7 +291,7 @@ fn stream_chunks(
     // What's on screen (or nearly) now; the rest off the frame (walking into
     // new land, generating it in the frame took 20-40 ms a column: a
     // stutter every second or two).
-    let (now, later): (Vec<ChunkPos>, Vec<ChunkPos>) = missing.iter().map(|(_, p)| *p).filter(|p| !from_store.iter().any(|c| c.pos == *p)).partition(|p| in_sight(*p));
+    let (now, later): (Vec<ChunkPos>, Vec<ChunkPos>) = missing.iter().map(|(_, p)| *p).filter(|p| !from_store.iter().any(|c| c.pos == *p)).partition(|p| loading.is_none() && in_sight(*p));
     let mut generated: Vec<_> = now.par_iter().map(|p| generator.generate_with_spawns(*p)).collect();
     let pool = bevy::tasks::AsyncComputeTaskPool::get();
     for p in later {

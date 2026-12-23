@@ -89,20 +89,29 @@ pub struct SaveSlot {
     encoded: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<ChunkPos, store::Packed>>>,
 }
 
+impl SaveSlot {
+    pub(crate) fn new(dir: PathBuf, kind: String, seed: u64, mode: crate::mode::Mode, load: bool) -> Self {
+        info!("save: {} ({})", dir.display(), if load { "loading it" } else { "a new one" });
+        Self { dir, kind, seed, mode, next: AUTOSAVE, load, writing: None, hold: false, encoded: Default::default() }
+    }
+}
+
 impl Plugin for SavePlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<SaveNow>();
-        let Some(name) = &self.name else { return };
-        let dir = saves_dir().join(name);
-        let load = !fresh_world() && dir.join("world.ron").exists();
-        info!("save: {} ({})", dir.display(), if load { "loading it" } else { "a new one" });
-        app.insert_resource(SaveSlot { dir, kind: self.kind.clone(), seed: self.seed, mode: self.mode, next: AUTOSAVE, load, writing: None, hold: false, encoded: Default::default() })
-            .add_systems(PostStartup, load_world)
+        if let Some(name) = &self.name {
+            let dir = saves_dir().join(name);
+            let load = !fresh_world() && dir.join("world.ron").exists();
+            app.insert_resource(SaveSlot::new(dir,self.kind.clone(),self.seed,self.mode,load))
+                .add_systems(PostStartup, load_world);
+        }
+        // A menu launch installs its save slot after Startup.
+        app
             .add_systems(Update, (keys, apply_player.after(crate::hands::give_start)))
             .add_systems(Update, settle_hp.after(crate::gear::apply))
             // (After the window's closing is noticed, the same frame: closing
             // it is quitting, and quitting saves.)
-            .add_systems(Last, save.after(bevy::window::ExitSystems));
+            .add_systems(Last, save.after(bevy::window::ExitSystems).run_if(resource_exists::<SaveSlot>));
     }
 }
 
@@ -575,14 +584,14 @@ struct PendingHp {
 /// creatures come back, and the player waits to be put back.
 #[allow(clippy::too_many_arguments)]
 fn load_world(
-    mut commands: Commands,
+    commands: Commands,
     slot: Res<SaveSlot>,
     mut sim: ResMut<SimWorld>,
     items: Option<Res<Items>>,
-    mut chests: ResMut<Chests>,
-    mut spawned: ResMut<Spawned>,
+    chests: ResMut<Chests>,
+    spawned: ResMut<Spawned>,
     crafting: Res<crate::craft::Crafting>,
-    (mut day, mut clock): (ResMut<crate::light::Daylight>, ResMut<crate::clock::WorldClock>),
+    (day, clock): (ResMut<crate::light::Daylight>, ResMut<crate::clock::WorldClock>),
 ) {
     if !slot.load {
         return;
@@ -598,6 +607,21 @@ fn load_world(
         let kept = std::fs::rename(dir, &aside).map_or_else(|e| format!("could not move it aside: {e}"), |_| format!("kept as {}", aside.display()));
         return error!("save: {} is of {} (seed {}, version {}), not {} (seed {}, version {VERSION}); {kept}; starting a new world", dir.display(), file.kind, file.seed, file.version, slot.kind, slot.seed);
     }
+    let chunks = match read_chunks(&dir.join("chunks.bin")) {
+        Ok(c) => c,
+        Err(e) => return error!("save: {e}; starting a new world"),
+    };
+    let n=chunks.len();
+    restore_chunks(&mut sim, &file, chunks, false).expect("lenient restore");
+    let things: ThingsFile = read_ron(&dir.join("things.ron")).unwrap_or_else(|e| {
+        warn!("save: {e}");
+        ThingsFile::default()
+    });
+    let player=read_ron::<PlayerFile>(&dir.join("player.ron")).map_err(|e| warn!("save: {e}; a new player")).ok();
+    apply_snapshot(Snapshot{file,things,player,n},commands,items,chests,spawned,crafting,(day,clock));
+}
+
+fn restore_chunks(sim:&mut SimWorld,file:&WorldFile,chunks:Vec<(ChunkPos,Vec<u8>)>,strict:bool)->Result<(),String>{
     // Materials by name: a save made with them in another order still reads.
     let mats = sim.world.materials().clone();
     let map: Vec<MaterialId> = file
@@ -611,11 +635,7 @@ fn load_world(
         })
         .collect();
     let same = map.iter().enumerate().all(|(i, m)| m.0 as usize == i);
-    let chunks = match read_chunks(&dir.join("chunks.bin")) {
-        Ok(c) => c,
-        Err(e) => return error!("save: {e}; starting a new world"),
-    };
-    let n = chunks.len();
+
     // (Asteroids have nothing behind them now: a save's from before, the
     // back walls it made them out in space taken away.)
     // (Only the basalt it made: walls built there stay.)
@@ -636,18 +656,71 @@ fn load_world(
                 sim.world.remember_roof(&chunk);
                 sim.store.put(&chunk)
             }
+            Err(e) if strict => return Err(e.to_string()),
             Err(e) => warn!("save: {e}"),
         }
     }
     sim.world.set_tick(file.tick);
+    Ok(())
+}
+
+pub(crate) struct Snapshot {
+    file: WorldFile,
+    things: ThingsFile,
+    player: Option<PlayerFile>,
+    n: usize,
+}
+
+impl Snapshot {
+    pub(crate) fn location(&self) -> Option<Vec2> {
+        let player = self.player.as_ref()?;
+        let (x, y) = player.feet.unwrap_or(player.pos);
+        Some(Vec2::new(x, y))
+    }
+}
+
+/// Menu loads are transactional. A bad save leaves the player at the title,
+/// with no writable slot attached to the app.
+pub(crate) fn prepare(slot: &SaveSlot, sim: &mut SimWorld) -> Result<Snapshot, String> {
+    let dir = &slot.dir;
+    let file: WorldFile = read_ron(&dir.join("world.ron"))?;
+    if file.version != VERSION || file.seed != slot.seed || file.kind != slot.kind {
+        return Err("World changed since opening the menu".into());
+    }
+    let chunks = read_chunks(&dir.join("chunks.bin"))?;
+    let n = chunks.len();
+    restore_chunks(sim, &file, chunks, true)?;
+    let things = read_ron(&dir.join("things.ron"))?;
+    let player = Some(read_ron(&dir.join("player.ron"))?);
+    Ok(Snapshot { file, things, player, n })
+}
+
+pub(crate) fn attach(
+    mut commands: Commands,
+    mut snapshot: ResMut<StagedSave>,
+    items: Option<Res<Items>>,
+    chests: ResMut<Chests>,
+    spawned: ResMut<Spawned>,
+    crafting: Res<crate::craft::Crafting>,
+    clocks: (ResMut<crate::light::Daylight>, ResMut<crate::clock::WorldClock>),
+) {
+    if let Some(data) = snapshot.0.take() {
+        apply_snapshot(data, commands.reborrow(), items, chests, spawned, crafting, clocks);
+    }
+    commands.remove_resource::<StagedSave>();
+}
+#[derive(Resource)]
+pub(crate) struct StagedSave(pub Option<Snapshot>);
+
+fn apply_snapshot(
+    Snapshot{file,things,player,n}:Snapshot, mut commands:Commands, items:Option<Res<Items>>,
+    mut chests:ResMut<Chests>, mut spawned:ResMut<Spawned>, crafting:Res<crate::craft::Crafting>,
+    (mut day,mut clock):(ResMut<crate::light::Daylight>,ResMut<crate::clock::WorldClock>),
+){
     day.skipped = file.skipped;
     clock.load(&file.clock);
     spawned.0 = file.spawned.iter().map(|&(x, y)| CellPos::new(x, y)).collect::<HashSet<_>>();
     let Some(items) = items else { return error!("save: items aren't loaded") };
-    let things: ThingsFile = read_ron(&dir.join("things.ron")).unwrap_or_else(|e| {
-        warn!("save: {e}");
-        ThingsFile::default()
-    });
     let stashes = things
         .stashes
         .iter()
@@ -691,10 +764,7 @@ fn load_world(
             }
         });
     }
-    match read_ron::<PlayerFile>(&dir.join("player.ron")) {
-        Ok(p) => commands.insert_resource(PendingPlayer(p)),
-        Err(e) => warn!("save: {e}; a new player"),
-    }
+    if let Some(p)=player { commands.insert_resource(PendingPlayer(p)); }
     info!("save: loaded {n} chunks, {} chests, {} creatures, tick {}", things.chests.len(), things.creatures.len(), file.tick);
 }
 
