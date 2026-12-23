@@ -234,15 +234,15 @@ pub fn hold(
     cursor: Res<crate::camera::CursorWorld>,
     mut off: ResMut<OffLight>,
     mut was: Local<Option<Carry>>,
-    player: Query<(Entity, &crate::creatures::Kinematics, Option<&HandPos>), With<LocalPlayer>>,
+    player: Query<(Entity, &crate::creatures::Kinematics, Option<&HandPos>, &crate::creatures::body::animation::Animator), With<LocalPlayer>>,
     mut held: Query<(Entity, &mut Transform, &mut Sprite), HeldOnly>,
     mut flames: Query<(&mut Transform, &mut LightSource, Option<&mut Flame>), (With<HeldFlame>, Without<HeldTorch>)>,
     methane: Option<Res<crate::hazards::Methane>>,
     (switched, mut sparks, mut flipped, time, mut sway, mut warn_t, mut sounds): (Res<super::switch::Switch>, ResMut<Sparks>, Local<u32>, Res<Time>, Local<f32>, Local<f32>, MessageWriter<crate::sound::PlaySound>),
 ) {
     off.lens = None;
-    let (Some(art), Ok((me, k, hand))) = (art, player.single()) else { return };
-    let carry = toggles.carry;
+    let (Some(art), Ok((me, k, hand, anim))) = (art, player.single()) else { return };
+    let carry = if anim.by_fire.is_some() { Carry::Nothing } else { toggles.carry };
     // (Another thing in hand: the old one goes, the new one comes.)
     if *was != Some(carry) {
         *was = Some(carry);

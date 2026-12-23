@@ -12,11 +12,12 @@ use serde::{Deserialize, Serialize};
 #[serde(default)]
 pub struct Settings {
     pub volume: u8,
+    pub title_motion: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { volume: 10 }
+        Settings { volume: 10, title_motion: true }
     }
 }
 

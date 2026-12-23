@@ -16,6 +16,7 @@
 //! on: wood to planks to a workbench, stone and planks to a furnace, ore to
 //! bars, bars to an anvil and on to tools, armour, hooks and foci.
 
+mod hearth;
 use std::collections::HashMap;
 
 use bevy::asset::RenderAssetUsages;
@@ -216,6 +217,9 @@ impl Crafting {
             Sprite { flip_x: flip, ..Sprite::from_image(self.art[kind].clone()) },
             Transform::from_translation(centre.extend(if def.mount == Mount::Wall { Z - 0.4 } else { Z })),
         ));
+        if def.id == "campfire" {
+            hearth::attach(&mut e);
+        }
         if placed {
             e.insert(PlayerPlaced);
         }
@@ -351,6 +355,7 @@ pub struct CraftPlugin;
 
 impl Plugin for CraftPlugin {
     fn build(&self, app: &mut App) {
+        hearth::install(app);
         let path = data_path("crafting.ron");
         let file: CraftingFile = load_ron(&path).unwrap_or_else(|e| panic!("{e}"));
         app.insert_resource(Crafting { reach: file.reach, stations: file.stations, recipes: file.recipes, art: Vec::new(), watch: Watched::new(path) })

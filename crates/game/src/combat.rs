@@ -1205,7 +1205,7 @@ static SCRAPE: std::sync::LazyLock<crate::magic::runes::Emitter> = std::sync::La
 });
 
 type Fighter<'a> = (&'a Kinematics, &'a Wielding, Option<&'a mut Swing>, Option<&'a mut Combo>, Option<&'a mut Stamina>, Option<&'a crate::creatures::Controls>, Option<&'a DashWindow>, Option<&'a crate::gear::hook::Rope>, Option<&'a mut crate::gear::shield::Guard>);
-type Holder<'a> = (Entity, &'a Wielding, &'a Kinematics, Option<&'a HandPos>, Option<&'a Swing>, Option<&'a crate::archery::Nocked>, Option<&'a Aiming>, Option<&'a Children>, Option<&'a crate::gear::shield::Guard>, Has<crate::creatures::player::LocalPlayer>, Option<(&'a crate::creatures::stalk::Stalk, &'a crate::creatures::body::animation::Animator)>);
+type Holder<'a> = (Entity, &'a Wielding, &'a Kinematics, Option<&'a HandPos>, Option<&'a Swing>, Option<&'a crate::archery::Nocked>, Option<&'a Aiming>, Option<&'a Children>, Option<&'a crate::gear::shield::Guard>, Has<crate::creatures::player::LocalPlayer>, Option<&'a crate::creatures::stalk::Stalk>, Option<&'a Animator>);
 
 /// Swings begin (or queue the next) when asked for.
 fn start_swings(
@@ -2164,7 +2164,7 @@ fn draw(
     mut owed: Local<std::collections::HashMap<Entity, f32>>,
 ) {
     let Some(weapons) = weapons else { return };
-    for (e, wielding, k, hand, swing, nocked, aiming, children, guard, is_player, stalk) in &holders {
+    for (e, wielding, k, hand, swing, nocked, aiming, children, guard, is_player, stalk, animator) in &holders {
         // What it holds glows at its tip (an aura: a wand's), placed below.
         let glow = children.and_then(|c| c.iter().find(|c| glows.contains(*c)));
         let held = wielding.0.as_deref().and_then(|id| items.as_ref()?.id(id)).and_then(|i| Some(items.as_ref()?.def(i)));
@@ -2172,7 +2172,9 @@ fn draw(
         let fiery = held.is_some_and(|d| matches!(d.use_, crate::hands::items::Use::Focus { element: Some(crate::magic::Element::Fire), .. }));
         let mut tip_at: Option<Vec3> = None;
         let sprite = children.and_then(|c| c.iter().find(|c| sprites.contains(*c)));
-        let id = wielding.0.as_deref();
+        // Stow the tool and its glow while seated. Keep the hotbar and
+        // equipped stats intact so the first input still acts immediately.
+        let id = wielding.0.as_deref().filter(|_| !animator.is_some_and(|a| a.by_fire.is_some()));
         let w = id.and_then(|id| {
             weapons.index(id).map(Held::Blade).or_else(|| weapons.bow_index(id).map(Held::Bow)).or_else(|| weapons.pointer_index(id).map(Held::Pointer))
         });
@@ -2222,7 +2224,7 @@ fn draw(
                     let fwd = k.body.half.x + if parrying { 4.5 } else { 3.0 };
                     guard_offset = Vec3::new(k.loco.facing * fwd, -4.0, 0.04);
                     (if parrying { 78.0 } else { 72.0 }, 0.0)
-                } else if let Some((drag, back)) = stalk.filter(|(s, _)| s.drags()).and_then(|(_, a)| a.def.stalk.as_ref()?.drag) {
+                } else if let Some((drag, back)) = stalk.zip(animator).filter(|(s, _)| s.drags()).and_then(|(_, a)| a.def.stalk.as_ref()?.drag) {
                     // (Dragged behind it, its point on the ground: what it
                     // scrapes over sparks.)
                     if k.loco.grounded() && k.body.vel.x.abs() > 12.0 {

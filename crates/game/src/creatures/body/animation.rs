@@ -89,6 +89,8 @@ pub struct Animator {
     timer: f32,
     /// Set by gameplay (e.g. an attack) to play a clip regardless of movement.
     pub force: Option<String>,
+    /// A seated idle changes only the rendered pose and facing.
+    pub by_fire: Option<(&'static str, f32)>,
     /// Seconds off the ground (stepping up a bump lifts a body for a tick:
     /// not a jump), and whether it's running (with some give either way).
     air: f32,
@@ -107,7 +109,7 @@ pub struct Animator {
 
 impl Animator {
     pub fn new(def: Arc<CreatureDef>) -> Self {
-        Animator { def, clip: String::new(), frame: 0, timer: 0.0, force: None, air: 0.0, running: false, slow: false, done: false, settle: 0., stride: 0.0, shown: 0 }
+        Animator { def, clip: String::new(), frame: 0, timer: 0.0, force: None, by_fire: None, air: 0.0, running: false, slow: false, done: false, settle: 0., stride: 0.0, shown: 0 }
     }
 
     /// Pick the clip (and its image) again next frame (the art changed).
@@ -239,6 +241,7 @@ pub fn animate(
         let want = wanted(k, anim, dt);
         let name = match &anim.force {
             Some(f) if def.animations.contains_key(f) => f.clone(),
+            _ if anim.by_fire.is_some() => anim.by_fire.unwrap().0.to_string(),
             _ => want.iter().find(|n| def.animations.contains_key(**n)).map(|n| n.to_string()).unwrap_or_default(),
         };
         let Some(clip) = def.animations.get(&name) else { continue };
@@ -306,7 +309,7 @@ pub fn animate(
             anim.frame = ((p * n as f32) as usize).min(n - 1);
         }
 
-        let facing = k.loco.facing;
+        let facing = anim.by_fire.filter(|(pose, _)| *pose == anim.clip).map_or(k.loco.facing, |(_, f)| f);
         let (fw, fh) = (def.sprite.frame.0 as f32, def.sprite.frame.1 as f32);
         // The frame's `feet` pixel under the centre of the collision box.
         let body_at = body_at(&def, k).extend(0.0);

@@ -98,6 +98,23 @@ use bevy::window::PresentMode;
 use platypus_sim::MaterialTable;
 use platypus_worldgen::{ArenaGen, ChunkGenerator, FlatGen, Preset, TerrainGen};
 
+fn make_generator(kind: &str, seed: u64, shared_water: bool, materials: &MaterialTable, report: impl Fn(platypus_worldgen::plan::Planning)) -> Arc<dyn ChunkGenerator> {
+    match kind {
+        // PLATYPUS_WORLD=arena: a sandbox for weapons, spells and creatures
+        // (dummies, time controls, overlays, the art editor: `arena.rs`).
+        // PLATYPUS_ARENA: its layout (`flat`, `cave`, `slopes`, `stairs`,
+        // `real`, `real:SEED:X:Y`; the sandbox by default).
+        "arena" => Arc::new(ArenaGen::with_layout(materials, platypus_worldgen::arena::Layout::parse(&std::env::var("PLATYPUS_ARENA").unwrap_or_default()))),
+        "flat" => Arc::new(FlatGen { width_chunks: 96, height_chunks: 36, floor: 300, stone: materials.expect_id("stone") }),
+        // PLATYPUS_WORLD=small: the small preset (quicker to look around).
+        _ => {
+            let preset = Preset::from_name(kind).unwrap_or(Preset::Large);
+            let plan = platypus_worldgen::WorldPlan::with_progress(seed, preset, shared_water, report);
+            Arc::new(TerrainGen::from_plan(Arc::new(plan), materials).with_lairs(&lairs(), materials))
+        }
+    }
+}
+
 fn main() {
     // The sim's workers (rayon) share the cores with Bevy's: about two
     // thirds of them (8 of an M2 Max's 12: its efficiency cores slowed a
@@ -110,8 +127,7 @@ fn main() {
         .unwrap_or_else(|e| panic!("cannot read {}: {e}", materials_path.display()));
     let materials = Arc::new(MaterialTable::from_ron(&src).unwrap_or_else(|e| panic!("{e}")));
 
-    // Started plainly (no world, scenario or save named): the title screen,
-    // over the last save there is or a new game's world (`title.rs`).
+    // The title has its own live, unsaved scene. Never open a slot just to browse.
     let named = |k: &str| std::env::var(k).is_ok();
     // (A scenario with PLATYPUS_TITLE=1 sees the title as a plain start would.)
     let forced = std::env::var("PLATYPUS_TITLE").is_ok_and(|v| v == "1");
@@ -121,16 +137,10 @@ fn main() {
         Some(_) => true,
         None => plain && !camera::headless(),
     };
-    let behind = (show_title && plain).then(title::behind_the_title);
-    let seed: u64 = match &behind {
-        Some((l, _)) => l.seed,
-        None => std::env::var("PLATYPUS_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(1),
-    };
-    let kind = match &behind {
-        Some((l, _)) => l.kind.clone(),
-        None => std::env::var("PLATYPUS_WORLD").unwrap_or_else(|_| "large".into()),
-    };
-    let save = match behind.as_ref().map_or_else(|| std::env::var("PLATYPUS_SAVE").ok(), |(l, _)| Some(l.save.clone().unwrap_or_else(|| "off".into()))).as_deref() {
+    let seed = if show_title { 173 } else { std::env::var("PLATYPUS_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(1) };
+    let kind = if show_title { "glade".into() } else { std::env::var("PLATYPUS_WORLD").unwrap_or_else(|_| "large".into()) };
+    let save = match std::env::var("PLATYPUS_SAVE").ok().as_deref() {
+        _ if show_title => None,
         Some("off" | "") => None,
         Some(name) => Some(name.to_string()),
         // (A scenario doesn't touch your save unless told to; the sandboxes
@@ -142,23 +152,13 @@ fn main() {
     let shared_water = save::fresh_world() || slot.as_ref()
         .is_none_or(|s| s.kind != kind || s.seed != seed || s.shared_water);
     // Play or dev: as asked, else as the save was, else dev (`mode.rs`).
-    let mode = behind.as_ref().map(|(l, _)| l.mode).or_else(mode::Mode::from_env).or_else(|| slot.as_ref().map(|s| s.mode)).unwrap_or_default();
+    let mode = show_title.then_some(mode::Mode::Play).or_else(mode::Mode::from_env).or_else(|| slot.as_ref().map(|s| s.mode)).unwrap_or_default();
     // How hard it hits: as asked, else as the save was, else Wayfarer.
-    let difficulty = behind.as_ref().and_then(|(l, _)| l.difficulty).or_else(difficulty::Difficulty::from_env).or_else(|| slot.as_ref().map(|s| s.difficulty)).unwrap_or_default();
-    let (launch, fresh) = behind.unwrap_or_else(|| (title::Launch { kind: kind.clone(), seed, save: save.clone(), mode, difficulty: None }, false));
-    let generator: Arc<dyn ChunkGenerator> = match kind.as_str() {
-        // PLATYPUS_WORLD=arena: a sandbox for weapons, spells and creatures
-        // (dummies, time controls, overlays, the art editor: `arena.rs`).
-        // PLATYPUS_ARENA: its layout (`flat`, `cave`, `slopes`, `stairs`,
-        // `real`, `real:SEED:X:Y`; the sandbox by default).
-        "arena" => Arc::new(ArenaGen::with_layout(&materials, platypus_worldgen::arena::Layout::parse(&std::env::var("PLATYPUS_ARENA").unwrap_or_default()))),
-        "flat" => Arc::new(FlatGen { width_chunks: 96, height_chunks: 36, floor: 300, stone: materials.expect_id("stone") }),
-        // PLATYPUS_WORLD=small: the small preset (quicker to look around).
-        _ => {
-            let preset = Preset::from_name(&kind).unwrap_or(Preset::Large);
-            let plan = platypus_worldgen::WorldPlan::with_shared_water(seed, preset, shared_water);
-            Arc::new(TerrainGen::from_plan(Arc::new(plan), &materials).with_lairs(&lairs(), &materials))
-        }
+    let difficulty = difficulty::Difficulty::from_env().or_else(|| slot.as_ref().map(|s| s.difficulty)).unwrap_or_default();
+    let generator: Arc<dyn ChunkGenerator> = if show_title {
+        Arc::new(title::scene::Glade::new(&materials))
+    } else {
+        make_generator(&kind, seed, shared_water, &materials, |_| {})
     };
     let spawn = generator.spawn_point();
     // Scenarios run uncapped, unless PLATYPUS_VSYNC=1 (to see the frame
@@ -225,7 +225,7 @@ fn main() {
         .insert_resource(mode)
         .insert_resource(difficulty)
         .add_plugins(difficulty::DifficultyPlugin)
-        .add_plugins((respawn::RespawnPlugin, devmenu::DevMenuPlugin, pause::PausePlugin, map::MapPlugin, title::TitlePlugin { show: show_title, behind: launch, fresh }))
+        .add_plugins((respawn::RespawnPlugin, devmenu::DevMenuPlugin, pause::PausePlugin, map::MapPlugin, title::TitlePlugin { show: show_title }))
         .add_plugins((progress::ProgressPlugin, craft::CraftPlugin, save::SavePlugin { name: save, kind, seed, mode }))
         .add_plugins(load::LoadPlugin)
         .add_plugins((survey::SurveyPlugin, survey::ImageLogPlugin))
@@ -233,7 +233,7 @@ fn main() {
         .add_plugins(executors)
         .add_systems(Last, pace_frames)
         .run();
-    // (The title or the game menu asked for another world: `title.rs`.)
+    // (Returning to the title from the pause menu: `title.rs`.)
     title::relaunch_if_asked();
     // (A replay run as a test says how it went: `replay.rs`.)
     if let AppExit::Error(code) = exit {

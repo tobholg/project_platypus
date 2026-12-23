@@ -155,6 +155,67 @@ pub(super) fn prepare(file: &mut ArtFile) {
     if !file.parts.contains_key("legs_thigh") {
         return;
     }
+    if let Some(base) = poses.get("stand")
+        && file.parts.contains_key("legs_folded")
+    {
+        // Ease the pelvis down first, then fold the ankles under the knees.
+        let seated = |p: f32| {
+            let mut layers = base.clone();
+            let breath = (TAU * p).sin();
+            for l in &mut layers {
+                match l.part.as_str() {
+                    "legs_stand" => {
+                        l.part = "legs_folded".into();
+                        l.at = (15, 41);
+                    }
+                    "hero_head" => {
+                        l.at = (19, 18 - (breath * 0.74).round() as i32);
+                        if (0.73..0.765).contains(&p) {
+                            l.part = "hero_head_blink".into();
+                        }
+                    }
+                    "hero_torso" => {
+                        l.part = "hero_torso_hip".into();
+                        l.at = (22, 43);
+                        l.turn = -8. + breath * 1.7;
+                    }
+                    "pack" => {
+                        l.at = (17, 30);
+                        l.turn = -7. + breath * 1.6;
+                    }
+                    "arm_near" => {
+                        l.at = (19, 31);
+                        l.turn = 49. + breath * 2.;
+                    }
+                    "arm_lantern" => {
+                        l.at = (27, 32);
+                        l.turn = -15. + breath * 3.;
+                    }
+                    _ => {}
+                }
+            }
+            layers
+        };
+        let end = seated(0.);
+        bake(file, "sit_down", 16, 0.55, false, |p| {
+            let t = ease(0., 0.94, p);
+            let mut layers = between(base, &end, t);
+            if p < 0.78 {
+                let hip = vec2(22., 33. + 10. * t);
+                articulate(&mut layers, hip, vec2(21. + 4. * t, 46.), vec2(18. + 12. * t, 46.), 0.);
+                for l in &mut layers {
+                    if l.part == "hero_torso_hip" {
+                        l.at = point(hip);
+                    }
+                    if l.tag.as_deref() == Some("front_arm") {
+                        l.turn += 18. * (p * std::f32::consts::PI).sin();
+                    }
+                }
+            }
+            layers
+        });
+        bake(file, "fireside", 48, 3.6, true, seated);
+    }
     for (name, style, key) in [("run", Run, "run_1"), ("sprint", Sprint, "sprint_1"), ("crouch_walk", Low, "crouch_a")] {
         let Some(base) = poses.get(key) else { continue };
         bake(file, name, 32, 0.4, true, |p| style.pose(base, p));

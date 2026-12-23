@@ -1,4 +1,4 @@
-# Project Platypus
+# Morrowell
 
 Terraria's openness, Noita's world (every material is a simulated cell),
 Hollow Knight's movement and combat. Co-op. Rust + Bevy 0.19.
@@ -7,6 +7,28 @@ Hollow Knight's movement and combat. Co-op. Rust + Bevy 0.19.
 prototype, kept for reference.
 
 ## Run
+
+A plain launch opens Morrowell. `tools/morrowell.sh` runs the local release build.
+Use the mouse or navigate with Up/Down, change values with Left/Right,
+select with Enter and go back with Esc. F2 opens Dev World and Arena.
+
+Continue opens the most recent play save. Worlds includes developer saves.
+New World keeps size, difficulty and seed in memory until Create World.
+An existing world opens with its saved difficulty. To try the menu in
+isolation, set `PLATYPUS_SAVE_DIR` to a fresh folder.
+
+The title uses its own unsaved simulation. The sky, lighting and props run
+normally. The camera and moon are staged in `crates/game/src/title/scene.rs`.
+Navigation and the draft live in `title/flow.rs`, layout in `title/view.rs`.
+New World and Continue stay in this window. While the chasm fills the
+screen, the bar tracks world planning, reading a save and loading the
+terrain around the player. The game fades in once the camera has settled.
+The arrival title uses the player's position and waits for a steady
+crossing before announcing a new biome.
+
+The title traveller wears the starting outfit. In play, stand still next
+to a campfire for six seconds to sit facing the fire. Moving or using a
+tool interrupts the pose. Equipment, collision and healing stay unchanged.
 
 ```sh
 cargo run -p platypus --release                    # the game

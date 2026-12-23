@@ -72,7 +72,8 @@ impl Plugin for SpawnPlugin {
     }
 }
 
-fn queue_start(sim: Res<SimWorld>, mut queue: ResMut<SpawnQueue>) {
+pub(crate) fn queue_start(sim: Res<SimWorld>, mut queue: ResMut<SpawnQueue>, title: Res<crate::title::Title>) {
+    if title.up { return; }
     let s = sim.generator.spawn_point();
     queue.0.push(PendingSpawn { kind: "player".into(), x: s.x, from_y: s.y + 180, local_player: true });
     queue_start_enemies(&sim, &mut queue);

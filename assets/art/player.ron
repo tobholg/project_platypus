@@ -278,6 +278,18 @@
         "legs_sole_far": (pivot: (2, 0), points: { "foot_far": (3, 2) }, rows: [
             ".BBBB..", "BBBBBBU", "ooooooo",
         ]),
+        // Knees opened, front boot tucked beneath the opposite shin.
+        "legs_folded": (points: { "foot_near": (17, 7), "foot_far": (7, 7) }, rows: [
+            "...............ppPPP..",
+            "....ppppp.....ppPPPPP.",
+            "..ppPPPPPppppppPPPPPP.",
+            ".ppPPPPPPPPpppPPPPpQo.",
+            "pppPPPPPPPPPPpppQoBUU.",
+            "ppppppPPPPPPPPpUUUBBBB",
+            ".pppoBBBBpppppUBBBBBBB",
+            "..ooBBBUUUooBBBBBBBBBo",
+            "...oooooooooooooooooo.",
+        ]),
         "legs_waist": (pivot: (4, 0), rows: ["ppppPPPP", ".pppPPP."]),
         // Legs from the hips, standing: the near leg in front (lit), the far
         // one behind it, apart; tall boots, the cuffs turned down.

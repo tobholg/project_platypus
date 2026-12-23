@@ -138,7 +138,7 @@ fn zoom(chars: Res<ButtonInput<Key>>, keys: Res<ButtonInput<KeyCode>>, mut zoom:
     zoom.0 = ZOOM_LEVELS[j as usize];
 }
 
-fn apply_zoom(
+pub(crate) fn apply_zoom(
     zoom: Res<Zoom>,
     window: Single<&Window, With<PrimaryWindow>>,
     mut cam: Single<(&mut Projection, &mut ChunkLoader), With<MainCamera>>,
@@ -239,6 +239,7 @@ type Target<'a> = (&'a Transform, Option<&'a crate::creatures::Kinematics>);
 
 #[allow(clippy::too_many_arguments)]
 pub fn follow(
+    loading: Option<Res<crate::title::Loading>>,
     time: Res<Time>,
     zoom: Res<Zoom>,
     free: Res<FreeCamera>,
@@ -248,6 +249,9 @@ pub fn follow(
     target: Query<Target, (With<CameraTarget>, Without<MainCamera>)>,
     mut cam: Single<&mut Transform, With<MainCamera>>,
 ) {
+    // Saved feet can be far from the first spawn. A teleport glide cannot
+    // advance while loading holds virtual time still.
+    if loading.is_some() { *glide = Glide::default(); }
     // Undo last frame's shake, so a free camera doesn't drift.
     cam.translation -= shaken.extend(0.0);
     if let Some((t, k)) = target.iter().next().filter(|_| !free.0) {

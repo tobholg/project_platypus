@@ -4,7 +4,7 @@
 //! menu) shut first: Esc is theirs. The game menu's opened from the
 //! inventory's Settings button (`hands::ui`), and time stands still while
 //! it's up. Resume (or Esc) · Save · Main menu (saved, then the title
-//! screen over this save: `title.rs`) · Quit (saved). Resumed, it's back
+//! screen in `title.rs`) · Quit (saved). Resumed, it's back
 //! to play.
 
 use bevy::prelude::*;
@@ -67,6 +67,7 @@ pub(crate) fn key(
     bestiary: Res<crate::bestiary::panel::Bestiary>,
     editor: Res<crate::editor::Editor>,
     title: Res<crate::title::Title>,
+    loading: Option<Res<crate::title::Loading>>,
 ) {
     let esc = keys.just_pressed(KeyCode::Escape);
     if menu.open {
@@ -78,7 +79,7 @@ pub(crate) fn key(
         return;
     }
     // (Theirs: they have the keyboard, and shut on Esc themselves.)
-    if !esc || editor.open || bestiary.open || title.up || taken.0 {
+    if !esc || editor.open || bestiary.open || title.up || loading.is_some() || taken.0 {
         return;
     }
     if inventory.0 && crafting.open {
@@ -125,8 +126,7 @@ fn choose(
                 saves.write(crate::save::SaveNow);
             }
             // (Leaving, the save's written before the game goes; then the
-            // game starts again at the title, over it.)
-            // (An unsaved world, the arena: the title over the last save.)
+            // title lists the updated save on its next launch.)
             Choice::MainMenu => {
                 crate::title::relaunch_to_title();
                 exit.write(AppExit::Success);
