@@ -379,6 +379,16 @@
         // brasses.
         (name: "door", loot: Wood, kind: Static, density: 650, hardness: 22, flammability: 7, ignites_at: 270, conductivity: 12, burn_time: 180, spread: 3, fizzles: 30, burns_into: "charcoal", burns_into_chance: 64, chars_into: "charcoal",
             colors: [(14, 10, 8), (28, 19, 13), (46, 31, 21), (66, 45, 30), (86, 60, 40), (106, 76, 51), (124, 92, 62), (26, 28, 34), (52, 56, 66), (88, 94, 108), (116, 86, 38), (168, 132, 62), (168, 132, 62), (168, 132, 62), (168, 132, 62), (168, 132, 62)], tile: (art: Door, round: 0)),
+        // Barred on its far side, bound with iron: it neither digs nor burns.
+        // (Its bar lifted, it's a `door`: `manor/locks.rs`.)
+        (name: "barred_door", kind: Static, fortified: true, density: 900, hardness: 120, conductivity: 12,
+            colors: [(10, 9, 10), (20, 16, 16), (33, 24, 21), (47, 34, 28), (62, 45, 36), (76, 56, 44), (90, 68, 53), (30, 32, 40), (62, 67, 78), (104, 110, 126), (62, 67, 78), (104, 110, 126), (104, 110, 126), (104, 110, 126), (104, 110, 126), (104, 110, 126)], tile: (art: Door, round: 0)),
+        // A vault's stone and its door: nothing gets through them (hardness
+        // 255, as bedrock); the door opens to its key.
+        (name: "vault_stone", kind: Static, fortified: true, density: 3000, hardness: 255,
+            colors: [(12, 13, 19), (24, 26, 36), (40, 43, 57), (58, 62, 79), (78, 83, 102), (102, 108, 128)], tile: (art: Bricks(course: 8, length: (12, 18)))),
+        (name: "vault_door", kind: Static, fortified: true, density: 5000, hardness: 255,
+            colors: [(8, 9, 12), (16, 18, 24), (28, 31, 40), (40, 44, 55), (52, 57, 70), (64, 70, 85), (78, 85, 101), (24, 22, 24), (96, 84, 58), (150, 132, 88), (120, 104, 66), (186, 164, 108), (186, 164, 108), (186, 164, 108), (186, 164, 108), (186, 164, 108)], tile: (art: Door, round: 0)),
         (name: "door_open", kind: Plant, still: true, density: 300, hardness: 22, flammability: 7, ignites_at: 270, burn_time: 120, opacity: 60,
             colors: [(14, 10, 8), (28, 19, 13), (46, 31, 21), (66, 45, 30), (86, 60, 40), (106, 76, 51), (124, 92, 62), (26, 28, 34), (52, 56, 66), (88, 94, 108), (116, 86, 38), (168, 132, 62), (168, 132, 62), (168, 132, 62), (168, 132, 62), (0, 0, 0)]),
         // Windows (walls behind you that daylight comes in through, in

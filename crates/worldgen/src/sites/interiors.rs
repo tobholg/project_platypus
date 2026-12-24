@@ -75,77 +75,12 @@ impl Canvas {
         }
     }
 
-    /// The front hall is one volume across both storeys. The landing
-    /// wraps a tall window, with the return stair opposite the back stair.
-    pub(super) fn stair_hall(&mut self, floor: i32, west_study: bool) {
-        let centre = 1188;
-        self.rect(1086, floor, 1284, floor + 276, M::Air, M::KeepWall);
-        self.wainscot(1086, 1284, floor);
-        for x in [1100, 1276] {
-            self.reeded_column(x, floor, 211, 7);
-        }
-        self.arcade(1100, 1276, floor + 206, 58);
-        self.rosette(centre, floor + 211, 39);
-        for sign in [-1, 1] {
-            let x = centre + sign * 24;
-            self.lancet_window(x, floor + 36, 10, 100, M::CarvedStone, M::DiamondPane);
-            self.spawn(centre + sign * 49, floor + 54, Spawn::Station("moth_banner"));
-            self.spawn(centre + sign * 80, floor + 196, Spawn::Station(
-                if sign < 0 { "lady_portrait" } else { "slashed_portrait" }));
-        }
-        self.spawn(1132, floor, Spawn::Station("vigil_table"));
-        self.spawn(1244, floor, Spawn::Station("stone_urn"));
-        // The outside landings are connected by a drop-through bridge.
-        self.platform(1084, 1286, floor + 164);
-        for (i, rise) in [32, 66, 100, 134].into_iter().enumerate() {
-            let out = if i % 2 == 0 { 76 } else { 58 };
-            let x = centre + if west_study { out } else { -out };
-            self.platform(x - 20, x + 20, floor + rise);
-        }
-    }
-
-    // The damaged portrait belongs on the side with the spilled goblet.
-    pub(super) fn supper_room(&mut self, seed: u64, floor: i32) {
-        let side = if hash(&[seed, 0xD11]) & 1 == 0 { 1 } else { -1 };
-        let wide = hash(&[seed, 0xD12]) & 1 == 0;
-        self.wainscot(1452, 1780, floor);
-        for px in [1518, 1616, 1714] {
-            self.reeded_column(px, floor, 156, 6);
-        }
-        for sign in [-1, 1] {
-            let centre = 1616 + sign * 50;
-            self.arcade(centre - 49, centre + 49, floor + 103, 36);
-            self.lancet_window(centre, floor + 34, 8, 82, M::CarvedStone, M::DiamondPane);
-            let portrait = if sign == side { "slashed_portrait" } else { "lady_portrait" };
-            self.spawn(1616 + sign * 83, floor + 32, Spawn::Station(portrait));
-            let table = if sign == side { "silver_supper" } else { "vigil_table" };
-            self.spawn(1616 + sign * 116, floor, Spawn::Station(table));
-            self.spawn(1616 + sign * 143, floor, Spawn::Station("velvet_chair"));
-            if wide {
-                self.spawn(1616 + sign * 55, floor, Spawn::Station("oak_table"));
-                self.spawn(1616 + sign * 81, floor, Spawn::Station("velvet_chair"));
-            } else {
-                self.spawn(1616 + sign * 30, floor, Spawn::Station("velvet_chair"));
-            }
-            // A low step into the fighting gallery, then a jump to the
-            // central landing. No 68-cell standing jump from the floor.
-            let step = 1616 + sign * 141;
-            self.platform(step - 16, step + 16, floor + 33);
-            let wing = 1616 + sign * 97;
-            let reach = if sign == side { 42 } else { 54 };
-            self.platform(wing - reach, wing + reach, floor + 71);
-        }
-        self.spawn(1616, floor + 28, Spawn::Station("moth_banner"));
-        self.platform(1560, 1672, floor + 110);
-    }
-
-    /// Two reading balconies around a light well. The chest changes sides
-    /// with the access stair. Keep the central attic stair clear of shelves.
-    pub(super) fn reading_room(&mut self, seed: u64, floor: i32) {
+    /// The manor's library: `centre`, its middle.
+    pub(super) fn reading_room(&mut self, seed: u64, floor: i32, centre: i32) {
         let hand = if hash(&[seed, 0xB00C]) & 1 == 0 { 1 } else { -1 };
-        self.wainscot(1452, 1780, floor);
+        self.wainscot(centre - 180, centre + 180, floor);
         for sign in [-1, 1] {
-            let at = |d| 1616 + d * sign;
+            let at = |d| centre + d * sign;
             self.spawn(at(74), floor, Spawn::Station("folio_case"));
             if sign == hand {
                 self.spawn(at(110), floor, Spawn::Station("folio_case"));
@@ -167,9 +102,9 @@ impl Canvas {
                 self.spawn(at(128), floor + 70, Spawn::Station("folio_case"));
             }
         }
-        self.rosette(1616, floor + 62, 24);
-        self.spawn(1616, floor, Spawn::Station("choir_book"));
-        self.spawn(1616 - hand * 29, floor, Spawn::Station("velvet_chair"));
+        self.rosette(centre, floor + 62, 24);
+        self.spawn(centre, floor, Spawn::Station("choir_book"));
+        self.spawn(centre - hand * 29, floor, Spawn::Station("velvet_chair"));
     }
 
     /// A two-storey council hall with a west portrait aisle, or a
@@ -280,7 +215,7 @@ mod tests {
         let mut sides = std::collections::HashSet::new();
         for seed in 0..16 {
             let mut c = Canvas::new(80, 32, 1800, 160);
-            c.reading_room(seed, 0);
+            c.reading_room(seed, 0, 1616);
             let &(x, y, _) = c.spawns.iter().find(|s| s.2 == Spawn::Chest).unwrap();
             let sign = (x - c.x0 - 1616).signum();
             assert_eq!(c.get_fg(x - c.x0, y - c.y0 - 1), M::Platform);

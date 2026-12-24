@@ -223,6 +223,17 @@ fn grip_under(grid: &impl Grid, body: &Body) -> f32 {
     (min.x..=max.x).filter(|&x| grid.occupancy(x, row) != Occupancy::Empty).map(|x| grid.grip(x, row)).fold(1.0, f32::min)
 }
 
+/// A platform just ahead whose top's within a step over its feet (a stair
+/// built of them, walked into from its foot): how far up. (Holding down,
+/// it's walked through, as any platform is.)
+fn stair(grid: &impl Grid, body: &Body, dir: f32) -> Option<i32> {
+    let (min, max) = body.cells_at(body.pos);
+    let x = if dir > 0.0 { max.x } else { min.x };
+    let platform = |y| grid.occupancy(x, y) == Occupancy::Platform;
+    let h = (1..=body.step_height).find(|&h| platform(min.y + h - 1) && !platform(min.y + h))?;
+    (!blocked(grid, body, body.pos + Vec2::new(0.0, h as f32))).then_some(h)
+}
+
 fn move_x(grid: &impl Grid, body: &mut Body, dx: f32, may_step: bool, c: &mut Contacts) {
     let dir = dx.signum();
     let mut left = dx.abs();
@@ -232,6 +243,11 @@ fn move_x(grid: &impl Grid, body: &mut Body, dx: f32, may_step: bool, c: &mut Co
         let next = body.pos + Vec2::new(dir * step, 0.0);
         if !blocked(grid, body, next) {
             body.pos = next;
+            // Up a stair of platforms, from its foot.
+            if may_step && !body.drop && let Some(h) = stair(grid, body, dir) {
+                body.pos.y = (body.pos.y - body.half.y).floor() + h as f32 + body.half.y;
+                c.stepped += h;
+            }
             continue;
         }
         // Walk up ledges no higher than step_height.
@@ -491,6 +507,42 @@ pub(crate) mod tests {
         w.vel.x = 60.0;
         let c = move_and_collide(&g, &mut w, 0.2);
         assert!(!c.wall_right && w.pos.x > 16.0, "walked through its end");
+    }
+
+    #[test]
+    fn a_stair_of_platforms_is_walked_up_from_its_foot_and_down_again() {
+        let g = Ascii::new(&[
+            "#                        #",
+            "#                        #",
+            "#                        #",
+            "#                        #",
+            "#             ---------- #",
+            "#           --           #",
+            "#         --             #",
+            "#       --               #",
+            "#     --                 #",
+            "##########################",
+        ]);
+        let walk = |b: &mut Body, vx: f32| {
+            for _ in 0..90 {
+                b.vel = Vec2::new(vx, -5.0);
+                move_and_collide(&g, b, 1.0 / 60.0);
+            }
+        };
+        let mut b = Body::new(Vec2::new(3.0, 2.5), Vec2::new(2.0, 3.0));
+        b.step_height = 2;
+        walk(&mut b, 12.0);
+        assert_eq!(b.bottom(), 6.0, "up it");
+        walk(&mut b, -12.0);
+        assert_eq!(b.bottom(), 1.0, "and down");
+        // Holding down: through it, along the floor.
+        b.drop = true;
+        walk(&mut b, 12.0);
+        assert_eq!(b.bottom(), 1.0, "past it");
+        // From behind it (under its head), out past its foot.
+        b.drop = false;
+        walk(&mut b, -12.0);
+        assert_eq!(b.bottom(), 1.0, "out from under it");
     }
 
     #[test]
