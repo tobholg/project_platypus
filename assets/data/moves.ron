@@ -106,12 +106,12 @@
         ]),
         // A ladle of hot fat, slung: it scalds, and lies there, and burns;
         // and then the coals.
-        (id: "cook_sling", every: 4.2, when: (range: (54, 210), line: true), phases: [
+        (id: "cook_sling", every: 4.2, when: (range: (54, 280), line: true), phases: [
             (name: "scoop", secs: 0.7, clip: Some("scoop"), acts: [Sound("pour")]),
             (name: "sling", secs: 0.34, clip: Some("sling"), acts: [Cast(spell: "hot_fat", at: 13, up: 24, count: 2, every: 0.14, spread: 0.12), Sound("swing_heavy")]),
             (name: "recover", secs: 0.4, clip: Some("idle")),
         ]),
-        (id: "cook_coals", every: 6.5, when: (range: (40, 190), line: true), phases: [
+        (id: "cook_coals", every: 6.5, when: (range: (40, 230), line: true), phases: [
             (name: "scoop", secs: 0.6, clip: Some("scoop"), acts: [Sound("ignite")]),
             (name: "sling", secs: 0.34, clip: Some("sling"), acts: [Cast(spell: "live_coals", at: 13, up: 24, count: 3, every: 0.08, spread: 0.3), Sound("cast_fire")]),
             (name: "recover", secs: 0.6, clip: Some("idle")),

@@ -2,14 +2,14 @@
 //! wedding night by the bride's father, who'd have nobody leave; then it
 //! snowed. Everyone who was in it is in it still.
 //!
-//! One canvas, 2560 × 1536, its ground at 1024; every floor and wall on the
+//! One canvas, 2816 × 1536, its ground at 1024; every floor and wall on the
 //! grid of blocks (8 cells), so that its doors work. From the west:
 //!
 //! ```text
 //!  forecourt   tower   family wing    long gallery | library   | father's study
-//!  mausoleum   (barred gifts, parlour  hall | ballroom | banquet | kitchen | conservatory
+//!  mausoleum   (barred gifts, parlour  hall | ballroom | banquet | scullery, THE KITCHEN | conservatory
 //!  well, coal   door)  - - servants' passages, in the walls and under the floors - -
-//!  |  vault            coal, laundry         ...          wine, beer, roots
+//!  |  vault            coal, laundry         ...          wine, beer, roots, larder
 //!  |                   cells, gaoler, guards, oubliette, armoury, records, cold store
 //!  well ------------------ catacombs --------------- ossuary, tombs, pump room
 //!  |                   drowned corridor     frozen cistern        aqueduct
@@ -141,9 +141,10 @@ impl Canvas {
 }
 
 pub(super) fn build(seed: u64, cx: i32, surface: &dyn Fn(i32) -> i32) -> Site {
-    let (w, h) = (2560, 1536);
+    let (w, h) = (2816, 1536);
     let ground = surface(cx);
-    let x0 = ((cx - w / 2) / 8) * 8;
+    // (More of it east of its middle than west: the kitchen.)
+    let x0 = ((cx - 1280) / 8) * 8;
     let y0 = ((ground - GROUND) / 8) * 8;
     let mut c = Canvas::new(x0, y0, w, h);
 
@@ -169,12 +170,12 @@ pub(super) fn build(seed: u64, cx: i32, surface: &dyn Fn(i32) -> i32) -> Site {
 /// well, the coal hatch by the front door; and the terrace, east.
 fn forecourt(c: &mut Canvas, seed: u64, surface: &dyn Fn(i32) -> i32) {
     let (w, h, y0) = (c.w, c.h, c.y0);
-    c.foundation(40, 2320, GROUND, M::CryptStone, surface);
+    c.foundation(40, 2712, GROUND, M::CryptStone, surface);
     c.rect(0, GROUND, 544, GROUND + 240, M::Air, M::Air);
-    c.rect(2288, GROUND, w, GROUND + 220, M::Air, M::Air);
+    c.rect(2680, GROUND, w, GROUND + 220, M::Air, M::Air);
     c.rect(40, GROUND - 8, 552, GROUND, M::Cobblestone, M::CryptStone);
     // Out to the hills on both sides, whichever way they go.
-    for (side, edge) in [(-1i32, 40), (1, 2256)] {
+    for (side, edge) in [(-1i32, 40), (1, 2648)] {
         let here = (surface(c.x0 + edge) - y0).clamp(GROUND - 96, GROUND + 96);
         let down = here < GROUND - 4;
         if (here - GROUND).abs() <= 4 {
@@ -351,40 +352,82 @@ fn ground_floor(c: &mut Canvas) {
     c.foe(1786, g, "guest_lady");
     c.foe(1824, g, "guest_lord");
 
-    // The kitchen.
+    // The scullery, low under the study: the old oven, the sinks.
     c.chamber(1896, 2080, g, 1112, M::Brick);
     c.put(1980, g, "hearth");
-    c.put(2022, g, "oak_table");
+    c.put(2030, g, "oak_table");
     c.put(1924, g + 40, "wall_shelf");
     c.put(2026, g + 48, "wall_shelf");
-    c.put(2060, g, "barrel");
-    c.rect_fg(1996, g - 4, 2000, g, M::Oil);
+    c.put(2062, g, "barrel");
     c.page(1924, g + 24, "menu_2");
-    c.page(2022, g + 18, "menu_3");
-    c.foe(1994, g, "manor_cook");
-    c.foe(2048, g, "plague_rat");
+    c.foe(2010, g, "plague_rat");
     c.spawn(1950, 1110, Spawn::Hanging(HangingKind::Lantern, 22));
 
-    // The conservatory, its glass down and its east end open.
-    c.rect(2088, g - 16, 2288, 1160, M::CarvedStone, M::KeepWall);
-    c.rect(2088, g, 2280, 1152, M::Air, M::KeepWall);
-    for x in [2120, 2160, 2200, 2240] {
-        c.lancet_window(x, g + 20, 12, 84, deep, if x == 2160 { M::MoonGlass } else { window });
+    // The kitchen: a house's worth of cooking, for a wedding; built out from
+    // the back of the house, two floors high. Room to get away from him;
+    // up on the shelves at either end, if need be.
+    let (a, b, top) = (2088, 2472, 1200);
+    let mid = (a + b) / 2;
+    c.rect(2080, g - 16, 2480, top + 8, M::CryptStone, M::StoneWall);
+    c.chamber(a, b, g, top, M::Brick);
+    c.rect(2080, g, a, g + 72, M::Air, M::Brick);
+    // The breast of its chimney, over the range.
+    for y in g + 58..top {
+        let half = if y < g + 70 { 64 } else { (64 - (y - g - 70) * 2 / 3).max(26) };
+        c.rect_bg(mid - half, y, mid + half, y + 1, if y < g + 70 { M::CarvedStone } else { M::StoneWall });
     }
-    for x in 2112i32..2256 {
-        let d = (x - 2184).abs() as f32 / 72.0;
+    for x in [2152, 2408] {
+        c.lancet_window(x, g + 84, 13, 74, deep, window);
+    }
+    for x in [2100, 2204, 2356, 2460] {
+        c.reeded_column(x, g, 150, 6);
+    }
+    for (x0, x1) in [(2100, 2204), (2356, 2460)] {
+        c.arcade(x0, x1, g + 130, 28);
+    }
+    for y in [g + 164] {
+        c.rect_bg(a, y, b, y + 6, M::Timber);
+    }
+    c.put(mid, g, "kitchen_range");
+    c.put(2186, g, "butcher_block");
+    c.put(2376, g, "oak_table");
+    c.put(2186, g + 40, "pan_rack");
+    c.put(2376, g + 40, "pan_rack");
+    c.put(2106, g, "barrel");
+    c.put(2430, g, "crate");
+    c.put(2456, g, "barrel");
+    c.platform(2088, 2152, g + 62);
+    c.platform(2408, 2472, g + 62);
+    c.put(2104, g + 66, "crate");
+    c.spawn(2448, g + 66, Spawn::Chest);
+    c.rect_fg(mid + 56, g - 4, mid + 60, g, M::Oil);
+    for x in [2152, 2408] {
+        c.spawn(x, top - 2, Spawn::Hanging(HangingKind::Lantern, 64));
+    }
+    c.page(2376, g + 18, "menu_3");
+    c.place(mid, g, "kitchen");
+    c.foe(mid + 24, g, "manor_cook");
+
+    // The conservatory, its glass down and its east end open.
+    c.rect(2480, g - 16, 2680, 1160, M::CarvedStone, M::KeepWall);
+    c.rect(2480, g, 2672, 1152, M::Air, M::KeepWall);
+    for x in [2512, 2552, 2592, 2632] {
+        c.lancet_window(x, g + 20, 12, 84, deep, if x == 2552 { M::MoonGlass } else { window });
+    }
+    for x in 2504i32..2648 {
+        let d = (x - 2576).abs() as f32 / 72.0;
         let drop = (40.0 * (1.0 - d * d)) as i32;
         c.rect(x, 1152 - drop, x + 1, 1168, M::Air, M::Keep);
     }
-    c.rect(2280, g, 2288, g + 64, M::Air, M::Keep);
-    for (x, high) in [(2262, 7), (2270, 12), (2278, 9)] {
+    c.rect(2672, g, 2680, g + 64, M::Air, M::Keep);
+    for (x, high) in [(2654, 7), (2662, 12), (2670, 9)] {
         c.rect_fg(x, g, x + 6, g + high / 2, M::Gravel);
     }
-    c.put(2112, g, "potted_plant");
-    c.put(2146, g, "potted_plant");
-    c.put(2236, g, "potted_plant");
-    c.page(2180, g, "gardener");
-    c.foe(2210, g, "zombie_crimson");
+    c.put(2504, g, "potted_plant");
+    c.put(2538, g, "potted_plant");
+    c.put(2628, g, "potted_plant");
+    c.page(2580, g, "gardener");
+    c.foe(2602, g, "zombie_crimson");
 
     for x in [656, 808] {
         c.wooden_door(x, g, M::DuskPlaster);
@@ -400,7 +443,7 @@ fn ground_floor(c: &mut Canvas) {
     c.wooden_door(1264, g, M::KeepWall);
     c.wooden_door(1712, g, M::DuskPlaster);
     c.wooden_door(1888, g, M::OakPanel);
-    c.wooden_door(2080, g, M::Brick);
+    c.wooden_door(2472, g, M::Brick);
 }
 
 /// Up the hall's stair: the family's rooms west, the long gallery, the
@@ -552,7 +595,11 @@ fn roofs(c: &mut Canvas) {
     c.put(1616, 1376, "crate");
     c.spawn(1756, 1376, Spawn::Chest);
     c.foe(1710, 1408, "vampire_bat");
-    // The study's, the kitchen's chimney through it.
+    // The kitchen's, and its chimney.
+    c.pitched_roof(2098, 2484, 1212, 84, 10, M::Slate, M::WoodWall, M::Timber);
+    c.rect(2266, 1212, 2294, 1332, M::Brick, M::Brick);
+    c.rect(2262, 1326, 2298, 1332, M::CarvedStone, M::CarvedStone);
+    // The study's, the old oven's chimney through it.
     c.rect(1968, eave, 1986, eave + 116, M::Brick, M::Brick);
     c.pitched_roof(1848, 2096, eave, 74, 10, M::Slate, M::WoodWall, M::Timber);
     // The tower's, and its bells (hung behind).
@@ -618,13 +665,24 @@ fn cellars(c: &mut Canvas) {
     for x in [720, 880] {
         c.wooden_door(x, y, M::StoneWall);
     }
-    for x in [1944, 2080] {
+    // The larder, all the way along under the kitchen: from the
+    // conservatory, the way past him.
+    c.cellar(2272, 2576, y, 1008, 14, M::Brick);
+    for (x, what) in [(2292, "crate"), (2316, "crate"), (2404, "barrel"), (2428, "barrel"), (2486, "crate")] {
+        c.put(x, y, what);
+    }
+    c.put(2304, y + 22, "crate");
+    c.put(2360, y + 34, "wall_shelf");
+    c.put(2456, y + 34, "wall_shelf");
+    c.spawn(2384, y, Spawn::Prop("candle"));
+    c.foe(2440, y, "zombie");
+    for x in [1944, 2080, 2264] {
         c.wooden_door(x, y, M::StoneWall);
     }
-    // From the kitchen, and from the conservatory.
+    // From the scullery, and from the conservatory.
     c.stair_shaft(1904, 1944, y, GROUND, M::StoneWall);
     c.rect_fg(1900, y, 1904, GROUND - 16, M::Air);
-    c.stair_shaft(2128, 2176, y + 0, GROUND, M::StoneWall);
+    c.stair_shaft(2520, 2568, y, GROUND, M::StoneWall);
 }
 
 /// The cells and the guard's rooms.
@@ -845,51 +903,63 @@ fn chapel(c: &mut Canvas, seed: u64) {
     c.page(1948, y, "captain");
     c.foe(1910, y, "guard_captain");
 
-    c.cellar(984, 1832, y, top, 36, M::KeepWall);
+    // (`mid`: where she stands, before the altar.)
+    let (west, mid) = (712, 1272);
+    c.cellar(west, 1832, y, top, 36, M::KeepWall);
     c.rect(1832, y - 8, 1848, y + 104, M::CryptStone, M::StoneWall);
     c.wooden_door(1840, y, M::StoneWall);
     c.rect_fg(1824, y, 1840, y + 56, M::Air);
-    for x in [1100, 1716] {
-        c.classical_column(x, y, 156, 9, None, true, seed ^ x as u64);
+    for x in [-500, -308, 308, 500] {
+        c.classical_column(mid + x, y, 156, 9, None, true, seed ^ x as u64);
     }
     // (Two stand in front: something to be behind when she screams.)
-    for x in [1246, 1570] {
-        c.classical_column(x, y, 44, 7, None, false, seed ^ x as u64);
+    for x in [-162, 162] {
+        c.classical_column(mid + x, y, 44, 7, None, false, seed ^ x as u64);
     }
-    c.platform(1020, 1130, y + 62);
-    c.platform(1690, 1800, y + 62);
-    c.rosette(1408, y + 104, 44);
-    for x in [1180, 1300, 1516, 1636] {
-        c.lancet_window(x, y + 40, 10, 84, M::CarvedStone, M::MoonGlass);
+    for (a, b) in [(-548, -438), (-330, -240), (240, 330), (438, 548)] {
+        c.platform(mid + a, mid + b, y + 62);
     }
-    c.arcade(1100, 1408, y + 128, 34);
-    c.arcade(1408, 1716, y + 128, 34);
-    c.rect_bg(1340, y, 1476, y + 4, M::CarvedStone);
-    for (x, what) in [(1360, "candelabra"), (1408, "vigil_table"), (1456, "candelabra"), (1140, "pew"), (1190, "pew"), (1300, "pew"), (1516, "pew"), (1626, "pew"), (1676, "pew")] {
-        c.put(x, y, what);
+    c.rosette(mid, y + 104, 44);
+    for x in [-404, -228, -108, 108, 228, 404] {
+        c.lancet_window(mid + x, y + 40, 10, 84, M::CarvedStone, M::MoonGlass);
     }
-    c.put(1050, y, "brazier");
-    c.put(1770, y, "brazier");
-    c.put(1070, y + 66, "candelabra");
-    c.put(1750, y + 66, "candelabra");
-    c.page(1408, y + 40, "service");
-    c.place(1408, y, "bride");
-    c.foe(1408, y + 50, "ghost_bride");
+    for (a, b) in [(-500, -308), (-308, 0), (0, 308), (308, 500)] {
+        c.arcade(mid + a, mid + b, y + 128, 34);
+    }
+    c.rect_bg(mid - 68, y, mid + 68, y + 4, M::CarvedStone);
+    for (x, what) in [(-48, "candelabra"), (0, "vigil_table"), (48, "candelabra")] {
+        c.put(mid + x, y, what);
+    }
+    for x in [-452, -404, -356, -264, -216, -110, 110, 216, 264, 356, 404, 452] {
+        c.put(mid + x, y, "pew");
+    }
+    for x in [-524, 524] {
+        c.put(mid + x, y, "brazier");
+    }
+    for x in [-498, -285, 285, 498] {
+        c.put(mid + x, y + 66, "candelabra");
+    }
+    for x in [-228, 228] {
+        c.spawn(mid + x, top - 2, Spawn::Hanging(HangingKind::Chandelier, 36));
+    }
+    c.page(mid, y + 40, "service");
+    c.place(mid, y, "bride");
+    c.foe(mid, y + 50, "ghost_bride");
 
     // The robing room, the passage, the bottom of the well.
-    c.cellar(800, 976, y, y + 88, 14, M::DuskPlaster);
-    c.barred(976, y, M::StoneWall);
-    c.put(836, y, "velvet_chair");
-    c.put(880, y, "vigil_table");
-    c.put(920, y + 38, "lady_portrait");
-    c.put(948, y, "bed");
-    c.page(880, y + 40, "robing");
-    c.cellar(344, 792, y, y + 72, 14, M::StoneWall);
-    for x in [400, 480, 560, 640, 720] {
+    c.cellar(528, 704, y, y + 88, 14, M::DuskPlaster);
+    c.barred(704, y, M::StoneWall);
+    c.put(564, y, "velvet_chair");
+    c.put(608, y, "vigil_table");
+    c.put(648, y + 38, "lady_portrait");
+    c.put(676, y, "bed");
+    c.page(608, y + 40, "robing");
+    c.cellar(344, 520, y, y + 72, 14, M::StoneWall);
+    for x in [384, 432, 480] {
         c.bg_niche(x, y + 4, 11, 44, M::CryptStone, M::Basalt);
     }
-    c.foe(600, y, "skeleton");
-    c.wooden_door(792, y, M::StoneWall);
+    c.foe(440, y, "skeleton");
+    c.wooden_door(520, y, M::StoneWall);
     c.rect(WELL + 16, y, 344, y + 48, M::Air, M::StoneWall);
     c.rect_fg(WELL - 16, y, 336, y + 2, M::Ice);
     c.page(WELL + 4, y + 2, "groom");
@@ -1119,7 +1189,7 @@ mod tests {
     #[test]
     fn its_barred_doors_open_from_the_east_only() {
         let site = manor(1);
-        let bars: Vec<(i32, i32)> = [(544, GROUND), (976, CHAPEL)].into();
+        let bars: Vec<(i32, i32)> = [(544, GROUND), (704, CHAPEL)].into();
         for (x, y) in &bars {
             for v in 0..48 {
                 assert_eq!(site.cell_at(site.x0 + x, site.y0 + y + v).unwrap().0, M::BarredDoor);
@@ -1137,7 +1207,7 @@ mod tests {
         }
         let seen = reached(&sealed, (20, GROUND));
         assert!(near(&seen, 520, GROUND) && !near(&seen, 740, GROUND) && !near(&seen, 640, CELLAR), "in by the front door");
-        assert!(near(&reached(&sealed, (2400, GROUND)), 20, GROUND), "out by it");
+        assert!(near(&reached(&sealed, (2760, GROUND)), 20, GROUND), "out by it");
     }
 
     /// The vault's whole: its stone all round, but for the door.

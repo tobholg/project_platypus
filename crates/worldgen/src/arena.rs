@@ -104,10 +104,10 @@ const COURSE_STEP_W: i32 = 24;
 /// The chapel's inside (its left wall, its right, how high its roof is);
 /// its broken columns (their middles; this wide, this high: over a man's
 /// head, under a jump); its ledges (x, over the floor); and what's in it.
-const CHAPEL: (i32, i32, i32) = (520, 1400, 210);
+const CHAPEL: (i32, i32, i32) = (410, 1510, 210);
 pub const COLUMNS: [i32; 2] = [800, 1130];
 const COLUMN: (i32, i32) = (14, 37);
-const LEDGES: [(i32, i32, i32); 2] = [(560, 660, 62), (1260, 1360, 62)];
+const LEDGES: [(i32, i32, i32); 2] = [(440, 550, 62), (1370, 1480, 62)];
 const CHAPEL_START: i32 = 640;
 const IN_CHAPEL: [(i32, i32, Spawn); 9] = [
     (1070, 0, Spawn::Creature("ghost_bride")),

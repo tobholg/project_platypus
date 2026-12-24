@@ -106,8 +106,8 @@ fn find(sim: Option<Res<SimWorld>>, mut m: ResMut<Manor>) {
 #[derive(Component, Debug)]
 struct Waits;
 
-/// The house, from its front door (`worldgen`: 2560 x 1536).
-const HOUSE: (Vec2, Vec2) = (Vec2::new(-548.0, -1024.0), Vec2::new(2012.0, 512.0));
+/// The house, from its front door (`worldgen`: 2816 x 1536).
+const HOUSE: (Vec2, Vec2) = (Vec2::new(-548.0, -1024.0), Vec2::new(2268.0, 512.0));
 /// It sees you this near, in the same room (cells).
 const SEES: f32 = 230.0;
 const STOREY: f32 = 84.0;

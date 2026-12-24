@@ -269,12 +269,27 @@ fn person(clay: &mut Clay, who: Who, p: Pose) {
                 clay.line(at(16.0), at(16.0) + V(0.0, 2.6, 0.0), 1.0, 'z');
             }
             Who::Cook => {
-                clay.limb(at(-1.6), at(3.0), 0.7, 0.7, "hhi");
+                // A butcher's knife, as long as his forearm: a riveted
+                // handle, a broad blade bellied to its point, ground
+                // bright along the edge; and it's been used.
+                clay.limb(at(-2.6), at(3.0), 0.85, 0.75, "hhij");
+                for d in [-1.4, 0.4, 2.0] {
+                    clay.dot(at(d) + V(0.0, 0.0, 1.6), 'z');
+                }
                 let edge = along.cross(V(0.0, 0.0, 1.0)).unit();
                 let c = |d: f32, e: f32| up(grip + along * d + edge * e) + V(0.0, 0.0, 1.5);
-                clay.skin(c(3.0, -0.8), c(10.5, -0.8), c(10.5, 4.6), METAL);
-                clay.skin(c(3.0, -0.8), c(10.5, 4.6), c(3.0, 4.6), METAL);
-                clay.line(c(3.0, 4.6), c(10.5, 4.6), 0.6, 'z');
+                clay.line(c(3.0, -1.6), c(3.0, 3.6), 1.4, 'Y');
+                let blade: [(f32, f32); 7] = [(3.4, 3.4), (6.5, 4.2), (10.0, 4.9), (13.5, 5.2), (16.5, 4.4), (18.6, 2.6), (19.8, -0.4)];
+                for w in blade.windows(2) {
+                    let ((d0, e0), (d1, e1)) = (w[0], w[1]);
+                    clay.skin(c(d0, -1.0), c(d1, -1.0), c(d1, e1), METAL);
+                    clay.skin(c(d0, -1.0), c(d1, e1), c(d0, e0), METAL);
+                    clay.line(c(d0, e0) + V(0.0, 0.0, 0.4), c(d1, e1) + V(0.0, 0.0, 0.4), 0.9, 'z');
+                    clay.line(c(d0, -1.0) + V(0.0, 0.0, 0.3), c(d1, -1.0) + V(0.0, 0.0, 0.3), 0.7, 'Y');
+                }
+                for (d, e) in [(9.0, 3.4), (10.0, 4.2), (11.0, 3.0), (12.0, 4.4), (13.0, 3.6), (14.0, 4.4), (15.0, 3.2), (12.0, 2.2), (16.0, 3.4)] {
+                    clay.dot(c(d, e) + V(0.0, 0.0, 0.8), 'l');
+                }
             }
             Who::Master => {
                 // His cane, silver at the top.

@@ -3691,7 +3691,7 @@ pub fn plan_heroes(ctx: &PlanCtx<'_>) -> Vec<Site> {
             if !matches!(b, Biome::Forest | Biome::DeepForest | Biome::Swamp | Biome::Plains) {
                 continue;
             }
-            if dry(x - 1260, x + 1260) && flat_enough(x, 1200, 150) && clear(x, 1280, 200, &out) {
+            if dry(x - 1260, x + 1260) && flat_enough(x, 1200, 150) && clear(x + 128, 1408, 200, &out) {
                 out.push(manor::build(ctx.seed ^ hash(&[0x303, mansions as u64]), x, &at));
                 mansions += 1;
             }
@@ -3705,7 +3705,7 @@ pub fn plan_heroes(ctx: &PlanCtx<'_>) -> Vec<Site> {
                 if matches!(b, Biome::Ocean | Biome::Mountains) {
                     continue;
                 }
-                if dry(x - 900, x + 900) && flat_enough(x, 1100, 240) && clear(x, 1260, 40, &out) {
+                if dry(x - 900, x + 900) && flat_enough(x, 1100, 240) && clear(x + 128, 1388, 40, &out) {
                     out.push(manor::build(ctx.seed ^ 0x303, x, &at));
                     mansions += 1;
                     break;
@@ -3717,7 +3717,7 @@ pub fn plan_heroes(ctx: &PlanCtx<'_>) -> Vec<Site> {
                 if (x - ctx.mid).abs() < 1100 || ctx.biomes[x as usize] == Biome::Ocean {
                     continue;
                 }
-                if clear(x, 1280, 40, &out) && flat_enough(x, 1000, 300) && ctx.water[x as usize] == 0 {
+                if clear(x + 128, 1408, 40, &out) && flat_enough(x, 1000, 300) && ctx.water[x as usize] == 0 {
                     out.push(manor::build(ctx.seed ^ 0x303, x, &at));
                     break;
                 }
