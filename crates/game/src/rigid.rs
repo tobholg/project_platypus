@@ -128,7 +128,7 @@ fn blank(side: u32) -> Image {
 fn crush(
     sim: Res<SimWorld>,
     mut hit: Local<HashSet<(u32, Entity)>>,
-    mut creatures: Query<(Entity, &mut Kinematics, &mut Health, Has<crate::creatures::player::LocalPlayer>)>,
+    mut creatures: Query<(Entity, &mut Kinematics, &mut Health, Has<crate::creatures::player::LocalPlayer>), Without<crate::combat::Untouched>>,
 ) {
     let world = &sim.world;
     let mats = world.materials();

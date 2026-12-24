@@ -251,7 +251,7 @@ fn odds(ph: &platypus_sim::material::MatPhys, strength: u8, near: f32) -> f32 {
     }
 }
 
-type Bodies<'w, 's> = Query<'w, 's, (Entity, &'static mut Kinematics, Option<&'static mut Health>, Option<&'static MoveStats>)>;
+type Bodies<'w, 's> = Query<'w, 's, (Entity, &'static mut Kinematics, Option<&'static mut Health>, Option<&'static MoveStats>), Without<crate::combat::Untouched>>;
 
 /// What a body falls at while stunned (as the well holds it).
 fn fall_of(stats: Option<&MoveStats>) -> f32 {

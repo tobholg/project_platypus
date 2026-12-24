@@ -1,7 +1,9 @@
 //! The bride, glimpsed. In some of the manor's empty rooms she's standing,
-//! quite still, with her back to you. You've about a second of her; then
-//! there's nobody there, and the floor's white where she stood. Once each,
-//! and she never does anything.
+//! with her back to you and her face in her hands, crying quietly, to
+//! herself: you hear her from the next room before you see her. You've
+//! about a second of her; then there's nobody there, and the floor's white
+//! where she stood. Once each, and she never does anything; nor can
+//! anything be done to her: whatever you throw goes through.
 //!
 //! Where she stands there's always something to read.
 //!
@@ -14,7 +16,8 @@ use crate::cloth::Drapes;
 use crate::creatures::custom::household::Glimpse;
 use crate::creatures::haunt::{Haunting, creep_surface_frost};
 use crate::creatures::player::LocalPlayer;
-use crate::creatures::{Health, Kinematics, def::spawn_creature};
+use crate::creatures::body::animation::Animator;
+use crate::creatures::{Health, Kinematics, Shut, def::spawn_creature};
 use crate::magic::runes::Emitter;
 use crate::progress::Progress;
 use crate::sound::PlaySound;
@@ -32,6 +35,10 @@ const LEAST: f32 = 0.6;
 /// How far off she counts as seen (cells, across and up).
 const SEEN: Vec2 = Vec2::new(250.0, 64.0);
 const HALF: f32 = 26.0;
+/// She's heard crying from this far off (cells); this long between one
+/// bout of it and the next (s, and up to as much again of the second).
+const HEARD: f32 = 430.0;
+const CRIES: (f32, f32) = (3.4, 2.0);
 
 static MIST: std::sync::LazyLock<Emitter> = std::sync::LazyLock::new(|| Emitter { count: 1.0, life: (0.6, 1.8), colors: vec![(214, 232, 246), (150, 176, 206), (84, 100, 132)], speed: 16.0, spread: 3.1, gravity: 12.0, drag: 1.6, size: 1.4, jitter: 9.0, glow: false });
 
@@ -61,7 +68,10 @@ fn put(mut commands: Commands, sim: Res<SimWorld>, manor: Res<Manor>, player: Qu
                 k.body.pos = at + Vec2::Y * HALF;
                 k.prev_pos = k.body.pos;
             }
-            e.insert((Glimpse { of: name, alpha: 0.92, free, ..default() }, Haunting { still: free, ..default() }));
+            e.insert((Glimpse { of: name, alpha: 0.92, free, ..default() }, Haunting { still: free, ..default() }, crate::combat::Untouched));
+            if let Some(mut h) = e.get_mut::<Health>() {
+                h.shut = Shut::All;
+            }
         });
     }
 }
@@ -73,19 +83,16 @@ fn stand(
     mut sim: ResMut<SimWorld>,
     manor: Res<Manor>,
     mut player: Query<(&Kinematics, &mut Progress), (With<LocalPlayer>, Without<Glimpse>)>,
-    mut q: Query<(Entity, &mut Glimpse, &mut Kinematics, &mut Drapes, &mut crate::creatures::Controls, &mut Health)>,
+    mut q: Query<(Entity, &mut Glimpse, &mut Kinematics, &mut Drapes, &mut crate::creatures::Controls, &mut Animator)>,
     mut sparks: ResMut<crate::vfx::Sparks>,
     mut sounds: MessageWriter<PlaySound>,
 ) {
     *tick += 1;
     let Ok((pk, mut progress)) = player.single_mut() else { return };
     let me = pk.body.pos;
-    for (e, mut g, mut k, mut drapes, mut c, mut h) in &mut q {
+    for (e, mut g, mut k, mut drapes, mut c, mut anim) in &mut q {
         let at = k.body.pos;
         c.0 = default();
-        // (Struck, she's not there to be struck.)
-        g.going |= h.hp < h.max && g.seen > 0.0;
-        h.hp = h.max;
         k.body.vel = Vec2::ZERO;
         let off = (at - me).abs();
         if off.length() > THERE.1 {
@@ -95,8 +102,22 @@ fn stand(
         // Her back to you.
         k.loco.facing = if at.x < me.x { -1.0 } else { 1.0 };
         let seen = off.x < SEEN.x && off.y < SEEN.y && super::within(&sim, me + Vec2::Y * 10.0, at + Vec2::Y * 12.0);
+        let clip = if g.free { "freed" } else if g.seen > LEAST { "float" } else { "weep" };
+        if anim.force.as_deref() != Some(clip) {
+            anim.play(clip);
+        }
+        // Crying, till she's been seen.
+        g.cries -= DT;
+        if !g.free && g.seen == 0.0 && !seen && off.length() < HEARD && g.cries <= 0.0 {
+            g.cries = CRIES.0 + CRIES.1 * crate::creatures::custom::souls::roll(*tick, e.to_bits());
+            sounds.write(PlaySound::at("bride_sob", at));
+        }
         if seen && g.seen == 0.0 {
             info!("manor: the bride, glimpsed ({})", g.of);
+            if !g.free {
+                // (She's heard you: it catches.)
+                sounds.write(PlaySound::at("bride_breath", at).pitch(1.35).volume(0.6));
+            }
             sounds.write(PlaySound::at("hall_draft", at).pitch(0.8).volume(1.4));
         }
         if seen || g.seen > 0.0 {
@@ -105,7 +126,7 @@ fn stand(
         if !g.going && (g.seen > if g.free { 2.6 } else { STAYS } || g.seen > LEAST && off.length() < NEAR) {
             g.going = true;
             if !g.free {
-                sounds.write(PlaySound::at("wraith_wail", at).pitch(0.55).volume(0.35));
+                sounds.write(PlaySound::at("bride_whisper", at).pitch(0.85));
                 sparks.emit(&MIST, 34, at, Vec2::Y, Vec2::ZERO);
             }
         }

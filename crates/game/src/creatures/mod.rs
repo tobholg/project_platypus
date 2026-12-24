@@ -368,6 +368,20 @@ pub struct Health {
     pub recent: Vec<crate::death::Hurt>,
     /// Silksong-style discrete Heart Pool (enabled for `LocalPlayer`).
     pub hearts: Option<HeartPool>,
+    /// What doesn't hurt it at all, just now.
+    pub shut: Shut,
+}
+
+/// What a body's closed to (`Health::shut`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Shut {
+    #[default]
+    Open,
+    /// Magic, and what it leaves behind: fire, frost, storm, acid, venom,
+    /// light, void. (A blade with fire on it is still a blade: `combat`.)
+    Magic,
+    /// Everything.
+    All,
 }
 
 pub use nature::{Harm, Nature};
@@ -425,7 +439,7 @@ impl Ward {
 
 impl Health {
     pub fn new(max: f32) -> Health {
-        Health { hp: max, max, ward: Ward::default(), nature: Nature::default(), felt: 0, fatal: None, took: [(0.0, 0.0); 11], records: false, recent: Vec::new(), hearts: None }
+        Health { hp: max, max, ward: Ward::default(), nature: Nature::default(), felt: 0, fatal: None, took: [(0.0, 0.0); 11], records: false, recent: Vec::new(), hearts: None, shut: Shut::Open }
     }
 
     /// How readily it catches fire: its kind's (`Nature::kindle`), less as
@@ -540,6 +554,10 @@ impl Health {
     }
 
     fn hurt(&mut self, amount: f32, kind: Harm) -> f32 {
+        let physical = matches!(kind, Harm::Slash | Harm::Pierce | Harm::Blunt | Harm::Fall);
+        if self.shut == Shut::All || self.shut == Shut::Magic && !physical {
+            return 0.0;
+        }
         self.felt |= kind.bit();
         let m = self.nature.of(kind);
         if m < 0.0 {
@@ -1568,8 +1586,9 @@ pub const PLAYER_DEBRIS: f32 = 0.5;
 /// from a well, blast debris, a flung stream of sand (not a digger at its
 /// face: what it digs rains on it).
 /// (Not a heap of bones or a loose skull: its own dust, flung as it fell,
-/// would wear it down; nor its own blood, spurting from a wound.)
-fn pelted(mut sim: ResMut<SimWorld>, mut q: Query<Pelted, (Without<body::rise::Pile>, Without<body::rise::Skull>, Without<custom::explosive::Explosive>)>) {
+/// would wear it down; nor its own blood, spurting from a wound; nor
+/// what goes through rock: rubble goes through it.)
+fn pelted(mut sim: ResMut<SimWorld>, mut q: Query<Pelted, (Without<crate::combat::Untouched>, Without<Phasing>, Without<body::rise::Pile>, Without<body::rise::Skull>, Without<custom::explosive::Explosive>)>) {
     let boxes: Vec<(Vec2, Vec2)> = q.iter().map(|(k, ..)| (k.body.pos - k.body.half, k.body.pos + k.body.half)).collect();
     // (How fast it hits is how fast it goes against the body: dust
     // drifting along with you in space doesn't batter you.)
@@ -1640,13 +1659,19 @@ fn blast_damage(power: f32, falloff: f32, player: bool) -> f32 {
 
 type Blasted<'a> = (Entity, &'a mut Kinematics, &'a mut Health, Option<&'a mut body::tumble::Tumble>, Has<player::LocalPlayer>, Option<&'a crate::combat::Sturdy>, Option<&'a mut custom::explosive::Explosive>);
 
-fn blasted(mut commands: Commands, sim: Res<SimWorld>, mut blasts: MessageReader<crate::fx::Explosion>, mut q: Query<Blasted>, (named, who): (Res<crate::death::NamedBlasts>, crate::death::Who)) {
+fn blasted(mut commands: Commands, sim: Res<SimWorld>, mut blasts: MessageReader<crate::fx::Explosion>, mut q: Query<Blasted, Without<crate::combat::Untouched>>, (named, who): (Res<crate::death::NamedBlasts>, crate::death::Who), mut wards: ResMut<crate::magic::ward::Wards>) {
+    wards.forget(sim.world.tick());
     for b in blasts.read() {
+        let cast = wards.cast(b.at);
         let reach = b.radius * 1.6;
         for (e, mut k, mut health, tumble, is_player, sturdy, explosive) in &mut q {
             let d = k.body.pos - b.at;
             let dist = d.length();
             if dist >= reach || !moves::unwalled(&sim, b.at, k.body.pos) {
+                continue;
+            }
+            // (A spell's, on what's closed to magic.)
+            if cast && health.shut == Shut::Magic {
                 continue;
             }
             let f = 1.0 - dist / reach;
@@ -2037,6 +2062,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn shut_to_magic_a_blade_still_hurts_and_shut_nothing_does() {
+        let hurt = |shut: Shut, harm: Harm| {
+            let mut h = Health { shut, ..Health::new(100.0) };
+            h.harm(20.0, harm);
+            100.0 - h.hp
+        };
+        assert!(hurt(Shut::Open, Harm::Fire) > 0.0 && hurt(Shut::Open, Harm::Slash) > 0.0);
+        assert!(hurt(Shut::Magic, Harm::Fire) == 0.0 && hurt(Shut::Magic, Harm::Slash) > 0.0);
+        assert!(hurt(Shut::All, Harm::Fire) == 0.0 && hurt(Shut::All, Harm::Slash) == 0.0);
+    }
+
+    #[test]
     fn separation_never_prevents_touch_or_strike_enemies_from_hitting_player() {
         let player = Vec2::new(5.5, 14.5);
         // Pure Touch attackers (rats, lithe rats, slimes, spiderlings):
@@ -2106,7 +2143,7 @@ mod tests {
         use crate::creatures::custom::explosive::Explosive;
         use crate::fx::Explosion;
         let (mut app, e) = hazard_room();
-        app.init_resource::<crate::death::NamedBlasts>().add_message::<Explosion>().add_systems(Update, blasted);
+        app.init_resource::<crate::death::NamedBlasts>().init_resource::<crate::magic::ward::Wards>().add_message::<Explosion>().add_systems(Update, blasted);
         let pos = Vec2::new(36.0, 32.0);
         let charge = app.world_mut().spawn((
             Kinematics { body: Body::new(pos, Vec2::splat(3.0)), loco: Locomotion::default(), prev_pos: pos },

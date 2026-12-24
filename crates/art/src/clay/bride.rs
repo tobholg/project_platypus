@@ -293,6 +293,38 @@ pub fn prepare(name: &str, file: &mut crate::ArtFile) {
         let w = swing(p).sin();
         bride(c, Pose { lean: -8.0, head: 26.0 + 2.0 * w, near: V(-4.0, 24.0 + 0.7 * w, 10.0), far: V(9.0, 24.0 - 0.7 * w, -8.0), point: V(0.2, 1.0, 0.0), claw: 0.7, veil: 1.0, gape: 0.55, flare: 1.08, sway: swing(p), ..Pose::default() })
     });
+    // One hand up, flat, to what's coming: it stops there. The other drawn
+    // in at her heart; her head down, looking out from under her crown. (Up
+    // it goes, then it's held, shivering.)
+    let ward = |k: f32, w: f32, sway: f32| Pose {
+        lean: 2.0 - 9.0 * k,
+        head: -4.0 - 6.0 * k,
+        turn: -8.0 * k,
+        near: V(5.0, 4.6, 1.2).to(V(16.2, 17.5 + 0.25 * w, 1.5), k),
+        far: V(5.2, 4.2, -1.0).to(V(1.5, 8.0, -4.4), k),
+        point: V(0.3, -1.0, 0.0).to(V(0.25, 1.0, 0.0), k),
+        claw: 0.9 * k,
+        stream: 1.5 + 6.0 * k,
+        flare: 1.0 + 0.1 * k,
+        sway,
+        rise: 1.2 * k,
+        ..Pose::default()
+    };
+    bake(file, "ward", 8, 0.14, false, |p, c| bride(c, ward(ease(0.0, 0.8, p), 0.0, p * 2.0)));
+    bake(file, "warding", 12, 0.5, true, |p, c| bride(c, ward(1.0, swing(p).sin(), 2.0 + swing(p))));
+    // Spent, after she's struck: hung there by the shoulders, her arms
+    // down, getting her breath.
+    bake(file, "spent", 16, 1.1, true, |p, c| {
+        let w = swing(p).sin();
+        bride(c, Pose { lean: 24.0 + 3.0 * w, head: -20.0 - 3.0 * w, near: V(7.0, -4.0 + 0.8 * w, 3.0), far: V(8.0, -3.0 + 0.8 * w, -3.0), point: V(0.1, -1.0, 0.0), claw: 0.35, stream: -1.0, sway: swing(p), rise: -1.6 + 0.7 * w, ..Pose::default() })
+    });
+    // Crying, by herself: her face in her hands, her shoulders going.
+    bake(file, "weep", 24, 2.8, true, |p, c| {
+        // (Four catches of it, dying away; then a long breath up.)
+        let catch = if p < 0.6 { (TAU * p / 0.15).sin().max(0.0) * (1.0 - 0.9 * p) } else { 0.0 };
+        let up = ease(0.6, 0.8, p) - ease(0.82, 1.0, p);
+        bride(c, Pose { lean: 17.0 - 4.0 * up + 2.2 * catch, head: -30.0 + 9.0 * up - 3.0 * catch, near: V(5.6, 14.0 + 0.8 * catch + 0.8 * up, 1.7), far: V(5.6, 13.4 + 0.8 * catch + 0.8 * up, -1.5), point: V(0.0, 1.0, 0.0), claw: 0.1, stream: 0.8, sway: swing(p), rise: 0.5 * up - 0.5 * catch, ..Pose::default() })
+    });
     // Free: her veil back, her face bare, her hands easy; looking at you.
     bake(file, "freed", 18, 3.4, true, |p, c| {
         let w = swing(p).sin();

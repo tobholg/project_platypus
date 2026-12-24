@@ -32,6 +32,18 @@
 //! The other way to be done with her is to find where she lies and burn
 //! what's there (`bride/tomb.rs`): then she's free, and says so.
 //!
+//! **Magic** she turns back. Whenever she isn't in the middle of doing
+//! something to you, her hand comes up against it, there's a pane of the
+//! cold in the air, and it's on its way back to you and hers
+//! (`magic/ward.rs`; an arrow's not magic, nor a blade). Striking, she's no
+//! hand to spare for it, nor just after, while she hangs there spent:
+//! anything hurts her then. Keep at her with it and she'll stop warding
+//! and strike.
+//!
+//! She isn't fought till she's been spoken to: come right up to her where
+//! she waits, crying (`talk/bride_chapel.ron`). Before that, and while
+//! she's gone, there's nothing there to hit.
+//!
 //! Struck enough, she reels. (Her figure:
 //! crates/art/src/clay/bride.rs. Her train and her long veil are cloth.)
 
@@ -49,12 +61,16 @@ use crate::boss::Boss;
 use crate::camera::MainCamera;
 use crate::canvas::{Canvas, CanvasSprite, CanvasSprites, Pixels};
 use crate::cloth::{ClothDef, Drapes};
-use crate::combat::{Hit, Invulnerable, LiveBlades};
+use crate::combat::{Hit, Invulnerable, LiveBlades, Untouched};
+use crate::converse::{Begin, Ended};
 use crate::creatures::body::animation::Animator;
 use crate::creatures::haunt::Haunting;
 use crate::creatures::moves::unwalled;
-use crate::creatures::{Controls, Died, Harm, Health, Kinematics, Phasing, Team};
+use crate::creatures::player::LocalPlayer;
+use crate::creatures::{Controls, Died, Harm, Health, Kinematics, Phasing, Shut, Team};
 use crate::magic::runes::Emitter;
+use crate::magic::ward::{Warded, Wards};
+use crate::progress::Progress;
 use crate::sound::PlaySound;
 use crate::world::{ChunkLoader, SimWorld, TICK_HZ, TickSet};
 
@@ -119,6 +135,28 @@ pub struct Bride {
     /// Her bones are burning, or burnt: how she goes.
     #[serde(skip)]
     freed: Option<tomb::Freed>,
+    /// She's been spoken to.
+    #[serde(skip)]
+    met: bool,
+    /// Her hand up against magic: for how much longer (s), for how long
+    /// it's been, how far the pane of it's out (0..1), which way it faces;
+    /// where it's been struck (which way, how long ago, by what colour);
+    /// how long till it rings again.
+    #[serde(skip)]
+    hand: f32,
+    #[serde(skip)]
+    warding: f32,
+    #[serde(skip)]
+    pane: f32,
+    #[serde(skip)]
+    faces: Vec2,
+    #[serde(skip)]
+    ripples: Vec<(Vec2, f32, (u8, u8, u8))>,
+    #[serde(skip)]
+    rang: f32,
+    /// How long till she cries out again (at a blow), or cries.
+    #[serde(skip)]
+    cries: f32,
 }
 
 impl Default for Bride {
@@ -145,6 +183,14 @@ impl Default for Bride {
             fan: Vec::new(),
             fought: (0, false),
             freed: None,
+            met: false,
+            hand: 0.0,
+            warding: 0.0,
+            pane: 0.0,
+            faces: Vec2::X,
+            ripples: Vec::new(),
+            rang: 0.0,
+            cries: 0.0,
         }
     }
 }
@@ -188,6 +234,9 @@ enum Doing {
     /// Not met yet; then turning to see who it is.
     #[default]
     Wait,
+    /// Somebody's come up to her: turning, then talking (whether it's
+    /// begun).
+    Speak(f32, bool),
     Rouse(f32),
     /// Coming on, or keeping off, till it's time.
     Stalk(f32),
@@ -219,6 +268,7 @@ impl Doing {
     fn name(self) -> &'static str {
         match self {
             Doing::Wait => "wait",
+            Doing::Speak(..) => "speak",
             Doing::Rouse(_) => "rouse",
             Doing::Stalk(_) => "stalk",
             Doing::Draw(..) => "draw",
@@ -241,9 +291,22 @@ impl Doing {
         }
     }
 
+    /// Whether she's a hand free for magic: whenever she isn't striking,
+    /// about to, or getting over it.
+    fn guards(self) -> bool {
+        matches!(self, Doing::Rouse(_) | Doing::Stalk(_) | Doing::Fade(_) | Doing::Rise(_) | Doing::Turn(_))
+    }
+
+    /// Whether there's anything there to hit.
+    fn away(self) -> bool {
+        matches!(self, Doing::Wait | Doing::Speak(..) | Doing::Gone(..))
+    }
+
     fn clip(self) -> &'static str {
         match self {
-            Doing::Wait | Doing::Rouse(_) | Doing::Rest(_) | Doing::Fade(_) | Doing::Gone(..) | Doing::Rise(_) => "float",
+            Doing::Wait => "weep",
+            Doing::Rest(_) => "spent",
+            Doing::Speak(..) | Doing::Rouse(_) | Doing::Fade(_) | Doing::Gone(..) | Doing::Rise(_) => "float",
             Doing::Stalk(_) => "glide",
             Doing::Draw(t, ..) if t < 0.34 => "draw",
             Doing::Draw(..) => "poise",
@@ -299,6 +362,20 @@ struct Ring {
 }
 
 // ---- her numbers ----
+
+/// Spoken to, from this near (cells).
+const SPEAKS: f32 = 100.0;
+const MET: &str = "bride_met";
+/// She's this long turning to see who it is (s); roused, she shrieks this
+/// far into it.
+const TURNS_ROUND: f32 = 1.0;
+const ROUSED: f32 = 0.8;
+/// Magic's turned this far out from her; her hand's up this long before it
+/// gets there, and this long after (s); warding this long together, she
+/// strikes instead.
+const WARD: f32 = 37.0;
+const HAND: (f32, f32) = (0.45, 0.5);
+const WARDS_FOR: f32 = 1.1;
 
 /// The shares of her health her second and third verses begin at.
 const TURNS: [f32; 2] = [0.6, 0.28];
@@ -509,7 +586,7 @@ impl CustomCreature for Bride {
             .init_resource::<Before>()
             .init_resource::<Ice>()
             .add_observer(on_spawn)
-            .add_systems(FixedUpdate, (tomb::burn, think, tomb::laid, flying).chain().in_set(CustomSet::Think))
+            .add_systems(FixedUpdate, (lower, tomb::burn, think, tomb::laid, flying).chain().in_set(CustomSet::Think))
             .add_systems(FixedUpdate, (struck.after(crate::combat::Hits), freeze, on_death.in_set(TickSet::Bodies)))
             .add_systems(Update, tomb::tombs)
             .add_systems(Update, (fade_in, draw).after(crate::creatures::body::elements::tint));
@@ -519,6 +596,11 @@ impl CustomCreature for Bride {
 fn on_spawn(add: On<Add, Bride>, mut commands: Commands) {
     commands.entity(add.entity).insert((Phasing, Haunting::default()));
     dress(&mut commands, add.entity);
+}
+
+/// Everybody's ward down, till they put it up again (`think`).
+fn lower(mut wards: ResMut<Wards>) {
+    wards.up.clear();
 }
 
 /// Her train and her long veil, hung on her.
@@ -572,7 +654,9 @@ fn think(
     mut commands: Commands,
     sim: Res<SimWorld>,
     (mut sparks, mut trauma, mut shocks): (ResMut<crate::vfx::Sparks>, ResMut<crate::fx::Trauma>, ResMut<crate::fx::Shocks>),
-    mut brides: Query<(Entity, &mut Bride, &mut Animator, &mut Health, &Boss, &mut Drapes, &mut Haunting)>,
+    (mut wards, spells): (ResMut<Wards>, Query<&crate::magic::Spell>),
+    (player, mut begin, mut ended): (Query<(Entity, &Progress), With<LocalPlayer>>, MessageWriter<Begin>, MessageReader<Ended>),
+    mut brides: Query<(Entity, &mut Bride, &mut Animator, &mut Health, &mut Boss, &mut Drapes, &mut Haunting, Has<Untouched>)>,
     mut bodies: Query<(Entity, &mut Kinematics, Option<&Team>, Option<&Controls>, Option<&Invulnerable>), Or<(With<Health>, With<Bride>)>>,
     mut swings: MessageReader<crate::combat::MeleeRequest>,
     mut hits: MessageWriter<Hit>,
@@ -581,10 +665,13 @@ fn think(
 ) {
     let swung: Vec<Entity> = swings.read().filter(|s| s.fresh).map(|s| s.attacker).collect();
     let tick = sim.world.tick();
-    for (e, mut b, mut anim, mut health, boss, mut drapes, mut haunting) in &mut brides {
+    let over: Vec<Entity> = ended.read().filter_map(|e| e.with).collect();
+    let met = std::mem::take(&mut wards.met);
+    for (e, mut b, mut anim, mut health, mut boss, mut drapes, mut haunting, untouched) in &mut brides {
         let b = &mut *b;
         // (Free: `tomb::laid` has her.)
         if b.freed.is_some() {
+            health.shut = Shut::All;
             continue;
         }
         let Ok((_, k, ..)) = bodies.get(e) else { continue };
@@ -599,8 +686,8 @@ fn think(
         let mut face = facing;
         let toward = target.map_or(facing, |(_, tp, ..)| if tp.x < pos.x { -1.0 } else { 1.0 });
         // Not fought (yet, or any more): home, whole, waiting.
-        if !boss.fighting && b.doing != Doing::Wait {
-            let blank = Bride { only: b.only, home: Some(home), rime: std::mem::take(&mut b.rime), ..default() };
+        if !boss.fighting && !matches!(b.doing, Doing::Wait | Doing::Speak(..)) {
+            let blank = Bride { only: b.only, home: Some(home), met: b.met, rime: std::mem::take(&mut b.rime), ..default() };
             *b = blank;
             drapes.shift(home - pos);
             pos = home;
@@ -612,29 +699,79 @@ fn think(
         if b.steeled > 0.0 {
             b.taken = 0.0;
         }
+        b.cries -= DT;
+        // Magic, coming at her: her hand's up before it's there.
+        b.ripples.retain_mut(|r| {
+            r.1 += DT;
+            r.1 < 0.7
+        });
+        (b.hand, b.rang) = (b.hand - DT, b.rang - DT);
+        if b.doing.guards() {
+            let theirs = |who: Entity| who != e && bodies.get(who).is_ok_and(|(_, _, t, ..)| t != Some(&Team::Enemy));
+            let coming = spells
+                .iter()
+                .filter(|s| s.coming().is_some_and(|(who, ..)| theirs(who)))
+                .map(|s| s.flight())
+                .filter(|(p, v)| {
+                    let to = pos - *p;
+                    to.length() < WARD + 24.0 + v.length() * HAND.0 && v.normalize_or_zero().dot(to.normalize_or_zero()) > 0.8
+                })
+                .map(|(p, _)| p - pos)
+                .min_by(|x, y| x.length().total_cmp(&y.length()));
+            for m in met.iter().filter(|m| m.who == e) {
+                let way = (m.at - pos).normalize_or(Vec2::X * facing);
+                b.faces = way;
+                b.hand = b.hand.max(HAND.1);
+                if m.steady && b.rang > 0.0 {
+                    continue;
+                }
+                b.rang = if m.steady { 0.16 } else { 0.05 };
+                b.ripples.push((way, 0.0, m.color));
+                let c = [m.color.0, m.color.1, m.color.2].map(|c| c as f32 / 255.0 * 1.4 + 0.2);
+                flares.write(crate::fx::Flare { at: m.at, color: c, life: 0.22 });
+                sparks.emit(&MOTES, if m.steady { 3 } else { 16 }, m.at, way, Vec2::ZERO);
+                sounds.write(PlaySound::at("ward_turn", m.at).pitch(0.94 + 0.12 * roll(60)).volume(if m.steady { 0.3 } else { 1.0 }));
+            }
+            if let Some(way) = coming {
+                b.faces = way.normalize_or(b.faces);
+                b.hand = b.hand.max(HAND.1 * 0.5);
+            }
+            if b.hand > 0.0 && b.pane <= 0.0 {
+                sounds.write(PlaySound::at("ward_up", pos + b.faces * 20.0));
+            }
+        } else {
+            if b.pane > 0.5 {
+                sparks.emit(&MOTES, 14, pos + b.faces * WARD * 0.8, b.faces, Vec2::ZERO);
+            }
+            b.hand = 0.0;
+        }
+        let warding = b.hand > 0.0;
+        b.warding = if warding { b.warding + DT } else { (b.warding - DT * 2.0).max(0.0) };
+        b.pane = if warding { (b.pane + DT / 0.12).min(1.0) } else { (b.pane - DT / if b.doing.guards() { 0.3 } else { 0.1 }).max(0.0) };
         let v = (b.verse as usize - 1).min(2);
         let haste = HASTE[v];
         let share = health.hp / health.max;
         // Another verse: she'll have it said, whatever she was doing (not
         // with someone in her arms).
         let next_verse = verse_at(share, b.verse);
-        if next_verse > b.verse && !matches!(b.doing, Doing::Hold(..) | Doing::Gone(..) | Doing::Wait) {
+        if next_verse > b.verse && !matches!(b.doing, Doing::Hold(..) | Doing::Gone(..) | Doing::Wait | Doing::Speak(..)) {
             b.verse = next_verse;
             b.doing = Doing::Turn(0.0);
             b.rings.clear();
             b.taken = 0.0;
             b.spread = 110.0;
-            sounds.write(PlaySound::at("wraith_wail", pos).pitch(0.62).volume(1.0));
+            sounds.write(PlaySound::at("bride_moan", pos));
+            sounds.write(PlaySound::at("bride_scream", pos).pitch(0.8));
             trauma.0 = (trauma.0 + 0.5).min(1.0);
             sparks.emit(&MOTES, 60, pos + mouth(facing), Vec2::Y, Vec2::ZERO);
         }
         // Struck enough, she reels.
-        if b.taken > health.max * POSTURE && !matches!(b.doing, Doing::Reel(_) | Doing::Turn(_) | Doing::Gone(..) | Doing::Fade(_) | Doing::Hold(..) | Doing::Wait | Doing::Rouse(_)) {
+        if b.taken > health.max * POSTURE && !matches!(b.doing, Doing::Reel(_) | Doing::Turn(_) | Doing::Gone(..) | Doing::Fade(_) | Doing::Hold(..) | Doing::Wait | Doing::Speak(..) | Doing::Rouse(_)) {
             b.doing = Doing::Reel(REEL);
             b.steeled = STEELED;
             b.taken = 0.0;
             b.rings.clear();
-            sounds.write(PlaySound::at("wraith_wail", pos).pitch(1.5).volume(0.9));
+            sounds.write(PlaySound::at("bride_shriek", pos).pitch(0.82));
         }
         let mut vel = Vec2::ZERO;
         let mut shows = 0.94;
@@ -648,16 +785,52 @@ fn think(
                 b.verse = 1;
                 shows = 0.6;
                 vel.y = settle(pos) * 0.5;
-                if boss.fighting {
-                    sounds.write(PlaySound::at("wraith_wail", pos).pitch(0.8).volume(0.8));
+                let me = player.single().ok().and_then(|(who, p)| Some((bodies.get(who).ok()?.1.body.pos, p.done.contains(MET))));
+                b.met |= me.is_some_and(|m| m.1);
+                boss.holds = !b.met;
+                let near = me.map(|m| m.0).filter(|m| m.distance(pos) < 460.0);
+                if near.is_some() && b.cries <= 0.0 {
+                    b.cries = 5.0 + 4.0 * roll(50);
+                    sounds.write(PlaySound::at("bride_sob", pos).volume(0.9));
+                }
+                if !b.met {
+                    // Till she's been spoken to, there's no fight.
+                    boss.fighting = false;
+                    let up = near.is_some_and(|m| m.distance(pos) < SPEAKS && crate::manor::within(&sim, pos, m));
+                    if up && target.is_some() { Doing::Speak(0.0, false) } else { doing }
+                } else if boss.fighting {
+                    sounds.write(PlaySound::at("bride_breath", pos));
+                    b.cries = 0.0;
                     Doing::Rouse(0.0)
                 } else {
                     doing
                 }
             }
+            Doing::Speak(t, begun) => {
+                boss.fighting = false;
+                vel.y = settle(pos);
+                let me = player.single().ok().and_then(|(who, _)| Some(bodies.get(who).ok()?.1.body.pos));
+                if t > TURNS_ROUND * 0.6 {
+                    face = me.map_or(facing, |m| if m.x < pos.x { -1.0 } else { 1.0 });
+                }
+                if begun && over.contains(&e) {
+                    (b.met, boss.holds) = (true, false);
+                    Doing::Wait
+                } else if !begun && t > TURNS_ROUND {
+                    begin.write(Begin { id: "bride_chapel".into(), with: Some(e), is: Vec::new() });
+                    Doing::Speak(t + DT, true)
+                } else {
+                    Doing::Speak(t + DT, begun)
+                }
+            }
             Doing::Rouse(t) => {
                 face = if t > 0.5 { toward } else { facing };
                 vel.y = settle(pos);
+                if t < ROUSED && t + DT >= ROUSED {
+                    sounds.write(PlaySound::at("bride_shriek", pos).pitch(0.95).volume(1.1));
+                    trauma.0 = (trauma.0 + 0.35).min(1.0);
+                    b.spread = 60.0;
+                }
                 if t >= 1.5 { Doing::Stalk(0.5) } else { Doing::Rouse(t + DT) }
             }
             Doing::Stalk(left) => {
@@ -680,6 +853,13 @@ fn think(
                 // her train round your ankles, or she's behind you.
                 let near = tp.distance(pos) < CROWDED;
                 let left = left - if near { DT * 1.6 } else { 0.0 };
+                // (Her hand up, she keeps where she is; till she's had
+                // enough of it.)
+                let left = if warding { if b.warding > WARDS_FOR { 0.0 } else { left.max(DT * 2.0) } } else { left };
+                if warding {
+                    vel *= 0.3;
+                    face = if b.faces.x < 0.0 { -1.0 } else { 1.0 };
+                }
                 let answer = b.pressed > health.max * PRESSED && !inside && b.only.is_none();
                 if answer {
                     let act = if b.ready[Act::Vanish as usize] <= 0.0 && roll(11) < 0.5 { Act::Vanish } else { Act::Train };
@@ -697,7 +877,7 @@ fn think(
                 }
                 vel = Vec2::new(-face * 26.0, settle(pos));
                 if t == 0.0 {
-                    sounds.write(PlaySound::at("snarl", pos).pitch(1.9).volume(0.7));
+                    sounds.write(PlaySound::at("bride_shriek", pos).pitch(if holds == DRAW.0 { 1.12 } else { 1.3 }).volume(if holds == DRAW.0 { 0.75 } else { 0.55 }));
                 }
                 if t + DT >= holds * haste {
                     let to = target.map_or(pos + Vec2::X * face * 100.0, |(_, tp, ..)| tp);
@@ -744,7 +924,7 @@ fn think(
                 vel.y = settle(pos);
                 if t == 0.0 {
                     b.lifted = 0.0;
-                    sounds.write(PlaySound::at("groan", pos).pitch(1.9).volume(0.8));
+                    sounds.write(PlaySound::at("bride_breath", pos).pitch(0.92 / haste).volume(1.2));
                 }
                 let m = pos + mouth(face);
                 // (The air drawn in to her.)
@@ -757,7 +937,7 @@ fn think(
                 }
                 if b.lifted >= HUSHED.0 {
                     b.taken = 0.0;
-                    sounds.write(PlaySound::at("wraith_wail", pos).pitch(1.6).volume(0.9));
+                    sounds.write(PlaySound::at("bride_gasp", pos).pitch(1.1).volume(1.4));
                     Doing::Reel(REEL)
                 } else if t + DT >= LIFT * haste {
                     b.fan = sounding(&sim, m);
@@ -775,8 +955,8 @@ fn think(
                     b.rings.push(Ring { at: m, age: 0.0, reach, struck: false });
                     b.spread = 75.0;
                     shocks.0.push(crate::fx::Shock { at: m, age: 0.0, radius: 30.0, was: 0.0, steady: Some((RING.0, reach)) });
-                    sounds.write(PlaySound::at("wraith_wail", pos).pitch(1.3 - 0.13 * beat(t) as f32).volume(1.0));
-                    sounds.write(PlaySound::at("groan", pos).pitch(2.4).volume(0.8));
+                    // (Lower each time, and more of it.)
+                    sounds.write(PlaySound::at("bride_scream", pos).pitch(1.12 - 0.12 * beat(t) as f32).volume(0.85 + 0.12 * beat(t) as f32));
                     trauma.0 = (trauma.0 + 0.28 + 0.08 * beat(t) as f32).min(0.8);
                     flares.write(crate::fx::Flare { at: m, color: [0.7, 0.95, 1.3], life: 0.25 });
                 }
@@ -785,6 +965,9 @@ fn think(
             Doing::Toss(t) => {
                 face = toward;
                 vel.y = settle(pos);
+                if t == 0.0 {
+                    sounds.write(PlaySound::at("bride_whisper", pos).volume(1.3));
+                }
                 let when = TOSS * 0.72;
                 if t < when && t + DT >= when {
                     let n = FLOWERS[v];
@@ -809,6 +992,7 @@ fn think(
                 }
                 if t + DT >= COIL * haste {
                     sounds.write(PlaySound::at("swing_heavy", pos).pitch(0.75).volume(1.0));
+                    sounds.write(PlaySound::at("bride_shriek", pos).pitch(1.2).volume(0.6));
                     Doing::Sweep(0.0, false)
                 } else {
                     Doing::Coil(t + DT)
@@ -843,11 +1027,13 @@ fn think(
                 }
                 vel = Vec2::new(face * 16.0, settle(pos));
                 if t == 0.0 {
-                    sounds.write(PlaySound::at("necro_chant", pos).pitch(1.7).volume(0.8));
+                    // (Crying, her arms out.)
+                    sounds.write(PlaySound::at("bride_sob", pos).pitch(1.05).volume(2.0));
                 }
                 if t + DT >= OPEN * haste {
                     let way = target.map_or(Vec2::X * face, |(_, tp, ..)| Vec2::new(face, ((tp.y - pos.y) / (tp.x - pos.x).abs().max(20.0)).clamp(-0.5, 0.5)).normalize());
                     sounds.write(PlaySound::at("swing_heavy", pos).pitch(1.0));
+                    sounds.write(PlaySound::at("bride_shriek", pos).pitch(0.9).volume(0.9));
                     Doing::Lunge(0.0, way)
                 } else {
                     Doing::Open(t + DT)
@@ -886,13 +1072,14 @@ fn think(
                         let at = tk.body.pos;
                         if b.fought.0 >= STRUGGLE {
                             tk.loco.knock(&mut tk.body, Vec2::new(face * 190.0, 90.0), 0.08);
-                            sounds.write(PlaySound::at("wraith_wail", pos).pitch(1.7).volume(0.8));
+                            sounds.write(PlaySound::at("bride_shriek", pos).pitch(1.22));
                             Doing::Reel(REEL * 0.6)
                         } else if t + DT >= HOLD {
                             let away = Vec2::new(face, 0.5).normalize();
                             hits.write(Hit { by: Some(e), target: who, damage: KISS, harm: Harm::Frost, knock: away * 260.0, stun: 0.3, at, dir: away, weight: 1.8, crit: false });
                             health.hp = (health.hp + health.max * MENDS).min(health.max);
                             sparks.emit(&MOTES, 30, at, -away, Vec2::ZERO);
+                            sounds.write(PlaySound::at("bride_whisper", at).pitch(0.8).volume(1.6));
                             flares.write(crate::fx::Flare { at, color: [0.7, 1.0, 1.4], life: 0.3 });
                             Doing::Rest(0.9)
                         } else {
@@ -932,7 +1119,7 @@ fn think(
                 sparks.emit(&DRAWN_IN, 1, up + Vec2::from_angle(roll(8) * 6.3) * 40.0, up - (up + Vec2::from_angle(roll(8) * 6.3) * 40.0), Vec2::ZERO);
                 sparks.emit(&MOTES, 1, up, Vec2::Y, Vec2::ZERO);
                 if t == 0.0 {
-                    sounds.write(PlaySound::at("wraith_wail", to).pitch(1.9).volume(0.35));
+                    sounds.write(PlaySound::at("bride_whisper", to).volume(1.2));
                 }
                 if t + DT >= VANISH.1 * haste {
                     drapes.shift(to - pos);
@@ -961,7 +1148,7 @@ fn think(
                 vel.y = hang.map_or(0.0, |y| ((y + 26.0 - pos.y) * 3.0).clamp(-70.0, 70.0));
                 let n = PARTY.0[v];
                 if t == 0.0 {
-                    sounds.write(PlaySound::at("necro_chant", pos).pitch(0.8).volume(1.0));
+                    sounds.write(PlaySound::at("bride_moan", pos).pitch(1.1));
                     if let Some((_, tp, th, ..)) = target {
                         let f = ground(&sim, tp).unwrap_or(tp.y - th.y);
                         // From behind her, across to you and past.
@@ -1011,6 +1198,15 @@ fn think(
             commands.entity(e).try_insert(Invulnerable { left: 0.05, hp: health.hp, dodge: false });
         }
         b.doing = next;
+        // Not there to be hit; or turning magic; or anyone's.
+        if next.away() != untouched {
+            let mut her = commands.entity(e);
+            if untouched { her.remove::<Untouched>() } else { her.insert(Untouched) };
+        }
+        health.shut = if next.away() { Shut::All } else if next.guards() { Shut::Magic } else { Shut::Open };
+        if next.guards() {
+            wards.up.push(Warded { who: e, at: pos, r: WARD });
+        }
         // The lights round her: straining as she lifts her veil, out as she
         // screams; out while she's gone; out as her verse turns.
         let out = match next {
@@ -1019,13 +1215,17 @@ fn think(
             Doing::Turn(t) => if t < 1.0 { 1.0 } else { 0.5 },
             Doing::Fade(t) => t / VANISH.0,
             Doing::Gone(..) => 0.95,
+            Doing::Rouse(t) if t > ROUSED => 0.9,
             _ => 0.0,
         };
         haunting.out = if out > haunting.out { out } else { (haunting.out - DT * 4.0).max(out) };
         haunting.also.clear();
         haunting.also.extend(b.guests.iter().filter(|g| g.wait <= 0.0 && g.cut <= 0.0).map(|g| (g.pos, GUEST_HAUNTS)));
         b.spread = (b.spread - DT * 90.0).max(0.0);
-        let clip = next.clip();
+        let clip = match next {
+            Doing::Rouse(_) | Doing::Stalk(_) | Doing::Rise(_) if b.pane > 0.0 && warding => if b.warding < 0.14 { "ward" } else { "warding" },
+            _ => next.clip(),
+        };
         if anim.force.as_deref() != Some(clip) {
             anim.play(clip);
         }
@@ -1152,7 +1352,7 @@ fn flying(
             if g.age == 0.0 {
                 // (Each its own scream, over a groan.)
                 sounds.write(PlaySound::at("groan", g.pos).pitch(if g.low { 0.7 } else { 1.6 }).volume(0.6));
-                sounds.write(PlaySound::at("wraith_wail", g.pos).pitch(if g.low { 0.75 } else { 1.25 } + 0.02 * (g.pos.x % 10.0)).volume(0.55));
+                sounds.write(PlaySound::at("bride_scream", g.pos).pitch(if g.low { 0.55 } else { 0.78 } + 0.015 * (g.pos.x % 10.0)).volume(0.4));
             }
             g.age += DT;
             if g.cut > 0.0 {
@@ -1180,9 +1380,13 @@ fn flying(
 
 /// What each blow took off her: toward her reeling, toward her wail
 /// stopped.
-fn struck(mut felt: MessageReader<crate::combat::Felt>, mut brides: Query<&mut Bride>) {
+fn struck(mut felt: MessageReader<crate::combat::Felt>, mut brides: Query<&mut Bride>, mut sounds: MessageWriter<PlaySound>) {
     for f in felt.read() {
         if let Ok(mut b) = brides.get_mut(f.target) {
+            if f.dealt > 6.0 && b.cries <= 0.0 && !matches!(b.doing, Doing::Wail(_) | Doing::Lift(_)) {
+                b.cries = 1.9;
+                sounds.write(PlaySound::at("bride_gasp", f.at).volume(0.9));
+            }
             b.taken += f.dealt.max(0.0);
             b.lifted += (f.dealt / HUSHED.1).clamp(0.0, 1.0);
             b.pressed += f.dealt.max(0.0);
@@ -1440,6 +1644,75 @@ fn draw_lance(px: &mut Pixels, p: &Lance, t: f32) {
     }
 }
 
+/// Her ward: the cold itself, opened out from her palm like a second veil:
+/// a dome of lace turned a little toward us, its edge torn, the far side
+/// of it showing faintly through. Struck, a ring runs out over it from
+/// there, in the colour of what struck it.
+fn draw_pane(px: &mut Pixels, at: Vec2, faces: Vec2, out: f32, ripples: &[(Vec2, f32, (u8, u8, u8))], t: f32) {
+    let r = WARD + 1.0;
+    let open = 1.3 * (1.0 - (1.0 - out).powi(3));
+    let tilted = |v: Vec2, z: f32| (v * (1.0 - z * z).sqrt()).extend(z);
+    let axis = tilted(faces, 0.42);
+    let side = faces.perp().extend(0.0);
+    let up = axis.cross(side);
+    let n = r.ceil() as i32;
+    for y in -n..=n {
+        for x in -n..=n {
+            let flat = Vec2::new(x as f32, y as f32) / r;
+            if flat.length_squared() > 1.0 {
+                continue;
+            }
+            let deep = (1.0 - flat.length_squared()).sqrt();
+            let glass = (1.0 - deep).powi(3);
+            let (mut lit, mut color) = (0.0f32, Vec3::ZERO);
+            // (The far side of it, then the near.)
+            for (z, much) in [(-deep, 0.32), (deep, 1.0)] {
+                let p = flat.extend(z);
+                let round = p.dot(axis).clamp(-1.0, 1.0).acos();
+                let turn = p.dot(up).atan2(p.dot(side));
+                // Lace: spokes, and scallops hung between them, wider the
+                // further out; at the edge they hang loose.
+                let spokes = ((turn + 0.2 * t) * 16.0 / std::f32::consts::TAU).rem_euclid(1.0);
+                let bow = (spokes - 0.5).abs() * 2.0;
+                let torn = 0.10 * bow * bow + 0.12 * noise(turn * 3.0 + 20.0, t * 1.2);
+                let edge = open - torn;
+                if round > edge {
+                    continue;
+                }
+                let rows = (round * 4.6 + 0.34 * bow * bow - t * 0.4).rem_euclid(1.0);
+                let thread = (1.0 - (rows / 0.17).min(1.0)).max(1.0 - (spokes.min(1.0 - spokes) * round.sin() / 0.05).min(1.0));
+                let rim = (1.0 - (edge - round) / 0.07).clamp(0.0, 1.0);
+                let grain = noise(p.x * 9.0 + 40.0, p.y * 9.0 + 40.0 - t * 1.5);
+                let mut l = 0.6 * thread * (0.35 + 0.65 * grain) + 0.6 * rim + 0.7 * glass + 0.10;
+                for (way, age, c) in ripples {
+                    let off = p.dot(tilted(*way, 0.25)).clamp(-1.0, 1.0).acos();
+                    let left = 1.0 - age / 0.7;
+                    // (It runs along the threads, mostly.)
+                    let ring = (1.0 - (off - age * 4.2).abs() / 0.12).max(0.0) * left * left * (0.45 + 0.55 * thread);
+                    let hit = ring + (1.0 - off / 0.45).max(0.0) * (1.0 - age / 0.16).max(0.0);
+                    l += hit * 0.8;
+                    color += Vec3::new(c.0 as f32, c.1 as f32, c.2 as f32) * hit.min(1.0) * much;
+                }
+                lit += l * much;
+            }
+            let alpha = (lit * out).min(0.92);
+            if alpha < 0.13 || alpha < 0.3 && (x + y).rem_euclid(2) == 0 {
+                continue;
+            }
+            let base = tone(0.35 + 0.6 * lit.min(1.0));
+            let c = std::array::from_fn(|i| (base[i] as f32 * 0.9 + color[i] * 0.7).min(255.0) as u8);
+            px.over((at.x + x as f32).floor() as i32, (at.y + y as f32).floor() as i32, c, alpha);
+        }
+    }
+    // What it's all hung from: her palm.
+    let palm = at + Vec2::new(11.0 * faces.x.signum(), 22.0);
+    for i in 0..10 {
+        let a = i as f32 * std::f32::consts::TAU / 10.0 + t * 5.0;
+        let q = palm + Vec2::from_angle(a) * (2.0 + 2.5 * (t * 9.0 + i as f32 * 1.7).sin().abs());
+        px.over(q.x.floor() as i32, q.y.floor() as i32, tone(0.95), 0.85 * out);
+    }
+}
+
 /// The ice under her: spikes, lit down one side.
 fn draw_ice(px: &mut Pixels, s: &Spike) {
     let up = (s.age / 0.35).min(1.0);
@@ -1487,7 +1760,7 @@ fn draw(
             }
         }
     }
-    let any = brides.iter().any(|(b, _)| !b.lances.is_empty() || !b.rings.is_empty() || matches!(b.doing, Doing::Lift(_) | Doing::Wail(_) | Doing::Coil(_) | Doing::Sweep(..)));
+    let any = brides.iter().any(|(b, _)| !b.lances.is_empty() || !b.rings.is_empty() || b.pane > 0.0 || !b.ripples.is_empty() || matches!(b.doing, Doing::Lift(_) | Doing::Wail(_) | Doing::Coil(_) | Doing::Sweep(..)));
     let Some(mut px) = before.0.frame(&mut commands, &mut images, &mut sprites, centre, wide, any) else { return };
     for (b, k) in &brides {
         let face = if k.loco.facing < 0.0 { -1.0 } else { 1.0 };
@@ -1544,6 +1817,9 @@ fn draw(
         for p in &b.lances {
             draw_lance(&mut px, p, t);
         }
+        if b.pane > 0.0 {
+            draw_pane(&mut px, k.body.pos, b.faces, b.pane, &b.ripples, t);
+        }
     }
 }
 
@@ -1554,7 +1830,8 @@ fn on_death(mut commands: Commands, mut died: MessageReader<Died>, items: Option
             continue;
         }
         let at = d.body.pos;
-        sounds.write(PlaySound::at("wraith_wail", at).pitch(0.5).volume(1.0));
+        sounds.write(PlaySound::at("bride_scream", at).pitch(0.72));
+        sounds.write(PlaySound::at("bride_moan", at).pitch(0.7));
         sounds.write(PlaySound::at("frost_set", at).pitch(0.5).volume(1.0));
         trauma.0 = (trauma.0 + 0.6).min(1.0);
         flares.write(crate::fx::Flare { at, color: [0.9, 1.2, 1.6], life: 0.8 });
@@ -1602,6 +1879,22 @@ mod tests {
         let mut ready = [9.0; ACTS];
         ready[Act::Flowers as usize] = 0.0;
         assert_eq!(choose(1, 100.0, 0.0, &ready, None, 0.5), Act::Flowers);
+    }
+
+    #[test]
+    fn she_turns_magic_only_with_a_hand_free_and_isnt_there_till_spoken_to() {
+        let way = Vec2::X;
+        for d in [Doing::Draw(0.0, 0, 0.5), Doing::Rake(0.0, 0, way, 0.5, false), Doing::Lift(0.0), Doing::Wail(0.0), Doing::Toss(0.0), Doing::Coil(0.0), Doing::Sweep(0.0, false), Doing::Open(0.0), Doing::Lunge(0.0, way), Doing::Hold(0.0, Entity::PLACEHOLDER), Doing::Call(0.0), Doing::Rest(0.5), Doing::Reel(1.0)] {
+            assert!(!d.guards() && !d.away(), "{}: anything hurts her", d.name());
+        }
+        for d in [Doing::Rouse(0.0), Doing::Stalk(1.0), Doing::Rise(0.0)] {
+            assert!(d.guards() && !d.away(), "{}: magic comes back, a blade doesn't", d.name());
+        }
+        for d in [Doing::Wait, Doing::Speak(0.0, true), Doing::Gone(0.0, way)] {
+            assert!(d.away(), "{}: nothing there to hit", d.name());
+        }
+        // Warding, she's sure to strike before long; her hand's up in time.
+        assert!(WARDS_FOR < 1.5 && HAND.0 > 0.3);
     }
 
     #[test]

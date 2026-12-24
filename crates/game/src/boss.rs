@@ -37,6 +37,9 @@ pub struct Boss {
     pub fighting: bool,
     /// It's done with fighting (set free): not met again.
     pub laid: bool,
+    /// It isn't to be fought yet, however near you are or whatever you do
+    /// (its own code says when: she's to have been spoken to, first).
+    pub holds: bool,
     /// How long you've been away from it.
     away: f32,
 }
@@ -74,7 +77,7 @@ fn meet(sim: Res<SimWorld>, dying: Res<crate::death::Dying>, player: Query<&Kine
     for (mut b, anim, k, mut h, sat) in &mut bosses {
         let Some(def) = anim.def.boss.as_ref() else { continue };
         // (Sat at a desk, say, and nobody's crossed it yet.)
-        if b.laid || sat {
+        if b.laid || b.holds || sat {
             b.fighting = false;
             continue;
         }

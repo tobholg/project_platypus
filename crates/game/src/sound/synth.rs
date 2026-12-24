@@ -8,6 +8,8 @@ use fundsp::prelude32::{AudioUnit, bandpass, highpass, lowpass, reverb_stereo};
 use serde::Deserialize;
 use std::f32::consts::{PI, TAU};
 
+mod voice;
+
 /// What gives way under a weapon. A single sample holds both the contact
 /// and the material response, so a cleave costs one voice per target.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -122,6 +124,11 @@ pub enum Make {
     /// Dark-fantasy combat, creature & UI foley ("dash", "jump", "pickup",
     /// "potion_no", "coins", "discovery", "slime_die", "wraith_wail", "necro_chant").
     Foley { kind: String, length: f32 },
+    /// A woman's voice (`synth/voice.rs`): crying, screaming, a breath in.
+    Voice { take: voice::Take, length: f32 },
+    /// Magic met by a raised hand: `turns: false`, the cold drawn up into
+    /// a pane, ringing as it sets; `true`, a spell struck back off it.
+    Pane { turns: bool, length: f32 },
     /// Spatialized overworld, underground & structure immersion sounds
     /// ("bird", "crow", "owl", "stone_shift", "wood_creak", "hall_draft") and
     /// seamless looping beds ("crickets_bed", "gas_hiss_bed", "crystal_hum_bed").
@@ -373,6 +380,8 @@ pub fn render(make: &Make, sr: f32, seed: u64, loops: f32) -> Buf {
         Make::Bones { pieces, length } => bones(*pieces, *length, sr, rng),
         Make::SpellCast { element, length } => spell_cast(element, *length, sr, rng),
         Make::Foley { kind, length } => foley(kind, *length, sr, rng),
+        Make::Voice { take, length } => voice::voice(*take, *length, sr, rng),
+        Make::Pane { turns, length } => pane(*turns, *length, sr, rng),
         Make::Nature { kind, length } => {
             if loops > 0.0 {
                 looped(nature_bed(kind, total, sr, rng), loops, sr)
@@ -2622,6 +2631,50 @@ fn spell_cast(element: &str, length: f32, sr: f32, rng: &mut Rng) -> Buf {
     b
 }
 
+/// Glass with a note in it. Raised: partials coming in one over another,
+/// each sliding up onto its pitch, frost ticking across. Struck: all of
+/// them at once, bent down by the blow, a thump under it, and the air
+/// going back the way it came.
+fn pane(turns: bool, length: f32, sr: f32, rng: &mut Rng) -> Buf {
+    let n = frames(length, sr);
+    let mut b = Buf::zeros(n);
+    let root = rng.range(392.0, 415.0);
+    for (k, ratio) in [1.0f32, 1.498, 2.11, 2.97, 4.18, 5.43].into_iter().enumerate() {
+        let late = if turns { 0.0 } else { 0.035 * k as f32 };
+        let pan = (k as f32 - 2.5) * 0.24;
+        let beat = rng.range(3.0, 7.0);
+        let mut ph = rng.unit() * TAU;
+        for i in 0..n {
+            let t = i as f32 / sr - late;
+            if t < 0.0 {
+                continue;
+            }
+            let bend = if turns { 1.0 + 0.11 * (-t / 0.05).exp() } else { 1.0 - 0.16 * (-t / 0.07).exp() };
+            ph += TAU * root * ratio * bend / sr;
+            let e = if turns { env(t, 0.001, length * (1.0 - 0.11 * k as f32)) } else { env(t, 0.06, length * (0.9 - 0.08 * k as f32)) };
+            let shiver = 1.0 + 0.25 * (TAU * beat * t).sin();
+            b.add(i, ph.sin() * e * shiver * 0.5 / (1.0 + 0.55 * k as f32), pan);
+        }
+    }
+    let mut air = Filter::new(Pass::Band, 1.6, sr);
+    let mut ph = 0.0f32;
+    for i in 0..n {
+        let t = i as f32 / sr;
+        let u = t / length;
+        if turns {
+            ph += TAU * (62.0 + 120.0 * (-t / 0.03).exp()) / sr;
+            let thump = (ph.sin() * 1.6).tanh() * env(t, 0.001, 0.16) * 0.7;
+            let back = air.tick(rng.noise(), 500.0 + 3600.0 * (u * 2.2).min(1.0)) * env((t - 0.02).max(0.0), 0.05, 0.3) * 0.9;
+            b.add(i, thump + back, 0.0);
+        } else {
+            let gather = air.tick(rng.noise(), 900.0 + 4200.0 * u.min(1.0)) * (PI * (u * 1.6).min(1.0)).sin().max(0.0) * 0.55;
+            let tick = if rng.unit() < 26.0 / sr { rng.noise() * 2.6 } else { 0.0 };
+            b.add(i, gather + tick * (1.0 - u).max(0.0), rng.noise() * 0.6);
+        }
+    }
+    b
+}
+
 /// Tactile movement, creature, and dark-fantasy UI foley.
 fn foley(kind: &str, length: f32, sr: f32, rng: &mut Rng) -> Buf {
     let n = frames(length.max(0.08), sr);
@@ -3039,6 +3092,11 @@ mod tests {
             Make::Bones { pieces: 9, length: 0.42 },
             Make::SpellCast { element: "frost".into(), length: 0.26 },
             Make::Foley { kind: "dash".into(), length: 0.16 },
+            Make::Voice { take: voice::Take::Sob, length: 2.6 },
+            Make::Voice { take: voice::Take::Scream, length: 1.2 },
+            Make::Voice { take: voice::Take::Moan, length: 2.0 },
+            Make::Pane { turns: false, length: 0.7 },
+            Make::Pane { turns: true, length: 0.8 },
             Make::Nature { kind: "crow".into(), length: 0.75 },
             Make::Fire { crackle: 20.0, roar: 0.6, hiss: 0.1 },
             Make::Cave { rumble: 0.6, wind: 0.5, hum: 0.3 },
@@ -3052,7 +3110,7 @@ mod tests {
             Make::Nature { kind: "crickets_bed".into(), length: 1.0 },
         ];
         for (i, m) in makes.iter().enumerate() {
-            let loops = if i >= 28 { 6.0 } else { 0.0 };
+            let loops = if i >= 33 { 6.0 } else { 0.0 };
             let mut b = render(m, sr, i as u64, loops);
             assert!(!b.is_empty(), "{m:?}: empty");
             assert!(b.l.iter().chain(&b.r).all(|x| x.is_finite()), "{m:?}: not finite");

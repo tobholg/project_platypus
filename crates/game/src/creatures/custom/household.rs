@@ -596,6 +596,9 @@ pub struct Glimpse {
     /// Warm: she's free, and only going out.
     #[serde(skip)]
     pub free: bool,
+    /// How long till she cries again.
+    #[serde(skip)]
+    pub cries: f32,
 }
 
 impl CustomCreature for Glimpse {

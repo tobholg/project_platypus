@@ -1,0 +1,70 @@
+// Lady Elspeth, waiting in the chapel, before she's fought (custom/bride.rs
+// begins it, once you've come up to her: till then nothing touches her).
+// Said once. However it's left, she's met; and it always comes to the same.
+(
+    who: {
+        "bride": (name: "Lady Elspeth", color: (164, 196, 222), portrait: "bride"),
+    },
+    start: "turns",
+    leaves: [Note("bride_met")],
+    parts: {
+        "turns": (
+            says: [
+                (says: "She's at the front, very straight, the way you'd stand if you had been told that everyone was looking."),
+                (who: "bride", says: "Is that the bell?"),
+                (says: "She turns round slowly, so as not to tread on her dress."),
+                (who: "bride", says: "Oh. I thought that you were him. He always stops in a doorway like that."),
+            ],
+            asks: [
+                (say: "I'm not him.", to: "not_him"),
+                (say: "How long have you been standing here?", to: "long"),
+                (say: "He came, Elspeth. They wouldn't open the gate.", to: "came", when: Any([Done("read:orders"), Done("read:captain"), Done("read:groom")])),
+                (say: "Come up out of the cold.", to: "cold"),
+                (say: "[Reach for your weapon.]", to: "drawn"),
+            ],
+        ),
+        "not_him": (
+            says: [
+                (who: "bride", says: "No. You're breathing."),
+                (says: "She says it quite kindly."),
+            ],
+            then: "begins",
+        ),
+        "long": (
+            says: [
+                (who: "bride", says: "Since a quarter to four."),
+                (says: "There's wax on the step under her, years of it, run down and set and run down again."),
+                (who: "bride", says: "It can't be much longer. Somebody would have come and told me."),
+            ],
+            then: "begins",
+        ),
+        "came": (
+            says: [
+                (says: "The flowers have stopped moving. Everything she has on has stopped moving."),
+                (who: "bride", says: "Don't."),
+                (who: "bride", says: "They all came down with something kind to say. They said it at four, and at five, and when it was dark. I won't have it said again."),
+            ],
+            then: "begins",
+        ),
+        "cold": (
+            says: [
+                (who: "bride", says: "I can't. They'd start without me."),
+                (says: "Your breath shows in here. Hers doesn't."),
+            ],
+            then: "begins",
+        ),
+        "drawn": (
+            says: [
+                (says: "It makes a small, clean sound, and the chapel gives it back."),
+                (who: "bride", says: "Yes. The others did that, too."),
+            ],
+            then: "begins",
+        ),
+        "begins": (
+            says: [
+                (who: "bride", says: "You'll have to go now. He'll be here directly, and you're standing where he's to stand."),
+                (says: "Behind you, one after another, from the door, the candles are going out."),
+            ],
+        ),
+    },
+)

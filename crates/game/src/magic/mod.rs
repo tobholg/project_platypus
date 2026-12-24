@@ -26,6 +26,7 @@ pub mod conjure;
 pub mod runes;
 pub mod spells;
 pub mod void;
+pub mod ward;
 pub mod warp;
 pub mod field;
 pub mod well;
@@ -286,6 +287,8 @@ pub struct Spell {
     slow: f32,
     /// Turned back (off a wall, a repulsor): it can hit its caster at once.
     pub(super) back: bool,
+    /// Shot, not cast (`Fire::gun`): no ward turns it.
+    gun: bool,
     /// Still steering for the cursor (`SeekCursor`): not yet there or past;
     /// and the nearest it's come to it (cells).
     seeking: bool,
@@ -322,6 +325,8 @@ impl Spell {
 }
 
 type Hittable<'a> = (Entity, &'a mut Kinematics, &'a mut Health, Option<&'a Coated>);
+/// Everybody a spell can find.
+type Bodies<'w, 's> = Query<'w, 's, Hittable<'static>, Without<crate::combat::Untouched>>;
 
 impl Plugin for MagicPlugin {
     fn build(&self, app: &mut App) {
@@ -335,6 +340,7 @@ impl Plugin for MagicPlugin {
             .add_message::<SpellCastFired>()
             .add_message::<Landed>()
             .init_resource::<Drinkers>()
+            .init_resource::<ward::Wards>()
             .init_resource::<brush::Strokes>()
             .init_resource::<brush::Painted>()
             .init_resource::<brush::Kept>()
@@ -551,8 +557,8 @@ fn fire(
     mut sparks: ResMut<Sparks>,
     mut beams: ResMut<beam::Beams>,
     mut blasts: MessageWriter<crate::fx::Explosion>,
-    mut bodies: Query<Hittable>,
-    drinkers: Res<Drinkers>,
+    mut bodies: Bodies,
+    (drinkers, mut wards): (Res<Drinkers>, ResMut<ward::Wards>),
     (parts, teams, players, mut trauma, mut acts): (Query<&crate::creatures::body::parts::Parts>, Query<&crate::creatures::Team>, Query<(), With<LocalPlayer>>, ResMut<crate::fx::Trauma>, ResMut<void::Acts>),
     (mut strokes, mut painted, mut kept, mut mana, mut sounds, mut fields): (ResMut<brush::Strokes>, ResMut<brush::Painted>, ResMut<brush::Kept>, Query<&mut Mana>, MessageWriter<crate::sound::PlaySound>, ResMut<field::Fields>),
     mut recoils: MessageWriter<crate::drift::Recoil>,
@@ -590,7 +596,25 @@ fn fire(
                 for e in &cast.trails {
                     sparks.emit(e, e.count.round() as usize, f.from + f.dir * STREAM_AHEAD, f.dir, Vec2::ZERO);
                 }
+                // (Into a ward: no further, and as much of it back again.)
+                let side = teams.get(f.caster).ok().copied();
+                let met = wards.crossed(f.from, f.from + f.dir * speed * *life, f.caster, side, &teams);
+                let life = &met.map_or(*life, |(_, at)| (at.distance(f.from) / speed).clamp(0.02, *life));
                 stream(&mut sim.world, &f, material, *rate, *speed, *spread, *burning, *life);
+                if let Some((who, at)) = met {
+                    let to = bodies.get(f.caster).map_or(f.from, |(_, k, ..)| k.body.pos);
+                    let dir = (to - at).normalize_or(-f.dir);
+                    let turned = Fire { cast: cast.clone(), caster: who, from: at, dir, ..f };
+                    stream(&mut sim.world, &turned, material, *rate, *speed, spread * 1.4, *burning, *life);
+                    wards.met.push(ward::Met { who, at, color: cast.color, steady: true });
+                    let lump = wards.owe(STREAM_DAMAGE * 0.35);
+                    if lump > 0.0 && at.distance(to) < speed * *life + 20.0
+                        && let Ok((_, mut k, mut h, _)) = bodies.get_mut(f.caster)
+                    {
+                        h.harm(lump, cast.harm);
+                        k.body.vel += dir * 60.0;
+                    }
+                }
                 let reach = speed * life;
                 // Where it plays on something, it heats it (wood catches,
                 // ice melts, rock glows if you keep at it).
@@ -609,7 +633,7 @@ fn fire(
                 let mut rng = Rng::seeded(&[sim.world.tick(), 0x57AE]);
                 for (e, mut k, mut h, coated) in &mut bodies {
                     let d = k.body.pos - f.from;
-                    if e == f.caster || d.length() > reach || d.normalize_or_zero().dot(f.dir) < (spread * 1.5 + 0.1).cos() {
+                    if e == f.caster || wards.has(e) || d.length() > reach || d.normalize_or_zero().dot(f.dir) < (spread * 1.5 + 0.1).cos() {
                         continue;
                     }
                     let dealt = h.harm(STREAM_DAMAGE, cast.harm);
@@ -638,7 +662,7 @@ fn fire(
                 }
             }
             Carrier::Brush { solid, loose, radius, range, per_cell, set, stream, through, lasts, sound } => {
-                let boxes: Vec<(Entity, Vec2, Vec2)> = bodies.iter().map(|(e, k, ..)| (e, k.body.pos, k.body.half)).collect();
+                let boxes: Vec<(Entity, Vec2, Vec2)> = bodies.iter().filter(|(e, ..)| !wards.has(*e)).map(|(e, k, ..)| (e, k.body.pos, k.body.half)).collect();
                 let b = brush::Brush { solid, loose, radius: *radius, range: *range, per_cell: *per_cell, look: set.as_ref(), stream: stream.as_ref(), through: *through, lasts: *lasts };
                 // (What it paints with: the caster's mana, a cell at a time.)
                 let mut left = mana.get(f.caster).map_or(f32::MAX, |m| m.cur);
@@ -717,6 +741,10 @@ fn fire(
                 // (Not through its caster's side: the player's rays pass villagers.)
                 let side = teams.get(f.caster).ok().copied();
                 let ours = |e: Entity| teams.get(e).ok().zip(side).is_some_and(|(t, me)| t.allied(me));
+                // (As far as a ward, if there's one in its way.)
+                let met = if f.gun { None } else { wards.crossed(f.from, f.from + f.dir * range, f.caster, side, &teams) };
+                let whole = range;
+                let range = met.map_or(range, |(_, at)| at.distance(f.from));
                 // (Its parts, or its picture: a head drawn above its box,
                 // as a bolt finds it: `fly`.)
                 // (Light turns: off mirrors, through what's clear.)
@@ -728,6 +756,7 @@ fn fire(
                 };
                 let length = |path: &[Vec2]| path.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>();
                 let mut tip = *path.last().unwrap_or(&f.from);
+                let met = met.filter(|(_, at)| hit.is_none() && at.distance(tip) < 2.5);
                 let tick = sim.world.tick();
                 let mut rng = Rng::seeded(&[tick, f.caster.to_bits(), 0xBEA3]);
                 let mut unit = || rng.next_u32() as f32 / u32::MAX as f32;
@@ -735,7 +764,7 @@ fn fire(
                 // in, nothing landing), and a player's focuses on one spot.
                 let held = beams.held(f.caster, tip, tick, players.contains(f.caster));
                 let (age, focus) = held;
-                let lands = length(&path) < range - 1.0 || hit.is_some();
+                let lands = met.is_none() && (length(&path) < range - 1.0 || hit.is_some());
                 let beam_sfx = match cast.harm {
                     crate::creatures::Harm::Fire => "beam_fire",
                     crate::creatures::Harm::Frost => "beam_frost",
@@ -794,6 +823,30 @@ fn fire(
                         }
                     }
                 }
+                // Off a ward: back along its own way, onto whoever's holding
+                // it (or what they've got behind).
+                if let Some((who, at)) = met {
+                    let aim = bodies.get(f.caster).map_or(f.from, |(_, k, ..)| k.body.pos + Vec2::Y * k.body.half.y * 0.35);
+                    let way = (aim - at).normalize_or(-f.dir);
+                    let theirs = teams.get(who).ok().copied();
+                    let (end, struck) = beam::trace(&sim.world, bodies.iter().filter(|(e, ..)| !teams.get(*e).ok().zip(theirs).is_some_and(|(t, me)| t.allied(me))).map(|(e, k, ..)| (e, k.body.pos, k.body.half)), who, at, way, whole, |e, p| touched(&parts, &pictures, &bodies, e, p));
+                    path.push(end);
+                    wards.met.push(ward::Met { who, at, color: cast.color, steady: true });
+                    for e in &cast.bursts {
+                        sparks.emit(e, e.count as usize, at, way, Vec2::ZERO);
+                        sparks.emit(e, e.count as usize, end, -way, Vec2::ZERO);
+                    }
+                    if let Some(e) = struck {
+                        let tick: f32 = cast.payloads.iter().map(|p| if let Payload::Damage(d) = p { *d } else { 0.0 }).sum();
+                        let lump = wards.owe(tick.max(0.3));
+                        if lump > 0.0 && let Ok((_, mut k, mut h, _)) = bodies.get_mut(e) {
+                            let dealt = h.harm(lump, cast.harm);
+                            crate::creatures::body::hurt::spell(&mut commands, e, &h, lump, dealt, cast.harm, end, way, false);
+                            let k = &mut *k;
+                            k.loco.knock(&mut k.body, (way + Vec2::Y * 0.5).normalize() * 90.0, 0.12);
+                        }
+                    }
+                }
                 // Sparks along it.
                 let len = length(&path);
                 for e in &cast.trails {
@@ -813,7 +866,19 @@ fn fire(
                 if ends.is_empty() {
                     ends.push((f.from + f.dir * f.reach.clamp(18.0, range), None));
                 }
+                let side = teams.get(f.caster).ok().copied();
                 for (to, target) in ends {
+                    // (Into a ward, and out of it again at whoever called it.)
+                    if let Some((who, at)) = wards.crossed(f.from, to, f.caster, side, &teams) {
+                        let me = bodies.get(f.caster).map_or(f.from, |(_, k, ..)| k.body.pos);
+                        sim.world.zap(CellPos::from_world(f.from.x, f.from.y), CellPos::from_world(at.x, at.y));
+                        sim.world.zap(CellPos::from_world(at.x, at.y), CellPos::from_world(me.x, me.y));
+                        wards.met.push(ward::Met { who, at, color: cast.color, steady: false });
+                        for e in &cast.bursts {
+                            sparks.emit(e, e.count as usize, at, -f.dir, Vec2::ZERO);
+                        }
+                        continue;
+                    }
                     let end = sim.world.zap(CellPos::from_world(f.from.x, f.from.y), CellPos::from_world(to.x, to.y));
                     let at = Vec2::new(end.x as f32 + 0.5, end.y as f32 + 0.5);
                     // (Walled off: it hit the wall, not them.)
@@ -836,7 +901,7 @@ fn fire(
 
 /// Whether a ray at `p` is on a body past its box: one of its parts, or
 /// its picture.
-fn touched(parts: &Query<&crate::creatures::body::parts::Parts>, pictures: &Query<&crate::creatures::body::animation::Animator>, bodies: &Query<Hittable>, e: Entity, p: Vec2) -> bool {
+fn touched(parts: &Query<&crate::creatures::body::parts::Parts>, pictures: &Query<&crate::creatures::body::animation::Animator>, bodies: &Bodies, e: Entity, p: Vec2) -> bool {
     parts.get(e).is_ok_and(|pp| pp.touch(p, 1.0).is_some()) || pictures.get(e).is_ok_and(|a| bodies.get(e).is_ok_and(|(_, k, ..)| crate::creatures::body::animation::on_picture(a, k, p)))
 }
 
@@ -866,6 +931,7 @@ fn spawn_spell(commands: &mut Commands, f: &Fire, speed: f32, life: f32, bounces
             held: false,
             slow: 1.0,
             back: false,
+            gun: f.gun,
             seeking: true,
             closest: f32::MAX,
         },
@@ -916,7 +982,7 @@ fn stream(world: &mut World, f: &Fire, material: &str, rate: u32, speed: f32, sp
 
 /// Up to `n` creatures lightning goes for: within `range`, toward the aim
 /// (or near where it points), nearest the line first.
-fn lightning_targets(bodies: &Query<Hittable>, f: &Fire, range: f32, n: usize) -> Vec<(Vec2, Option<Entity>)> {
+fn lightning_targets(bodies: &Bodies, f: &Fire, range: f32, n: usize) -> Vec<(Vec2, Option<Entity>)> {
     let aim_at = f.from + f.dir * f.reach;
     let mut found: Vec<(f32, Vec2, Entity)> = bodies
         .iter()
@@ -944,7 +1010,7 @@ fn lightning_targets(bodies: &Query<Hittable>, f: &Fire, range: f32, n: usize) -
 /// Blasts that leave the cells be (a nova) go in `booms`.
 #[allow(clippy::too_many_arguments)]
 /// (True: it was drunk, and that's all it did.)
-fn land(commands: &mut Commands, world: &mut World, coatings: &Coatings, bodies: &mut Query<Hittable>, cast: &Cast, at: Vec2, hit: Option<Entity>, dir: Vec2, doused: bool, beam: bool, booms: &mut Vec<crate::fx::Explosion>, drinkers: &Drinkers) -> bool {
+fn land(commands: &mut Commands, world: &mut World, coatings: &Coatings, bodies: &mut Bodies, cast: &Cast, at: Vec2, hit: Option<Entity>, dir: Vec2, doused: bool, beam: bool, booms: &mut Vec<crate::fx::Explosion>, drinkers: &Drinkers) -> bool {
     let center = CellPos::from_world(at.x, at.y);
     let mats = world.materials().clone();
     let mut rng = Rng::seeded(&[world.tick(), center.x as u64, center.y as u64, 0x57EA]);
@@ -962,6 +1028,10 @@ fn land(commands: &mut Commands, world: &mut World, coatings: &Coatings, bodies:
     });
     if drunk.is_some() {
         return true;
+    }
+    if cast.payloads.iter().any(|p| matches!(p, Payload::Blast { .. } | Payload::Nova { .. })) {
+        let tick = world.tick();
+        commands.queue(move |w: &mut bevy::ecs::world::World| w.resource_mut::<ward::Wards>().went_off(at, tick));
     }
     for p in &cast.payloads {
         match p {
@@ -1092,13 +1162,13 @@ fn fly(
     coatings: Res<Coatings>,
     mut firing: ResMut<Firing>,
     mut spells: Query<(Entity, &mut Spell)>,
-    mut bodies: Query<Hittable>,
+    mut bodies: Bodies,
     mut sparks: ResMut<Sparks>,
     mut blasts: MessageWriter<crate::fx::Explosion>,
     mut acts: ResMut<void::Acts>,
     parts: Query<&crate::creatures::body::parts::Parts>,
     teams: Query<&crate::creatures::Team>,
-    drinkers: Res<Drinkers>,
+    (drinkers, mut wards): (Res<Drinkers>, ResMut<ward::Wards>),
     pictures: Query<&crate::creatures::body::animation::Animator>,
     mut tints: ResMut<crate::fx::FlashTints>,
     cursor: Res<crate::camera::CursorWorld>,
@@ -1179,6 +1249,20 @@ fn fly(
             let mut doused = false;
             for i in 0..steps {
                 let next = s.pos + step;
+                // Into a ward: back at whoever cast it, and not theirs now.
+                if !s.gun
+                    && let Some((who, at)) = wards.crossed(s.pos, next, s.caster, teams.get(s.caster).ok().copied(), &teams)
+                {
+                    let from = bodies.get(s.caster).ok().map(|(_, k, ..)| k.body.pos);
+                    s.vel = ward::back(s.vel, s.fall != 0.0, at, from);
+                    if !ward::personal(&s.cast) {
+                        s.caster = who;
+                    }
+                    s.cast = ward::turned(&s.cast);
+                    (s.back, s.seeking, s.age, s.from) = (true, false, 0.0, s.pos);
+                    wards.met.push(ward::Met { who, at, color: s.cast.color, steady: false });
+                    break;
+                }
                 if solid(next) {
                     let n = Vec2::new(
                         if solid(Vec2::new(next.x, s.pos.y)) { -step.x.signum() } else { 0.0 },

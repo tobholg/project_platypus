@@ -437,7 +437,7 @@ type Exposed<'a> = (
 );
 
 /// Runs after movement, before deaths.
-pub fn expose(mut commands: Commands, mut sim: ResMut<SimWorld>, coatings: Res<Coatings>, mut q: Query<Exposed, Without<crate::creatures::Dormant>>, ids: Query<&crate::creatures::Stable>) {
+pub fn expose(mut commands: Commands, mut sim: ResMut<SimWorld>, coatings: Res<Coatings>, mut q: Query<Exposed, (Without<crate::creatures::Dormant>, Without<crate::combat::Untouched>)>, ids: Query<&crate::creatures::Stable>) {
     let tick = sim.world.tick();
     let fire_mat = sim.materials().fire();
     let rules = &coatings.by_name;
@@ -648,7 +648,7 @@ type Shockable<'a> = (Entity, &'a mut Health, &'a mut Kinematics, Option<&'a Coa
 
 /// Everything touching a charged cell (a pool lightning struck) is
 /// shocked: hurt and stunned a moment.
-fn shock(charged: &[CellPos], damage: f32, q: &mut Query<Shockable>) {
+fn shock(charged: &[CellPos], damage: f32, q: &mut Query<Shockable, Without<crate::combat::Untouched>>) {
     if charged.is_empty() {
         return;
     }
@@ -672,7 +672,7 @@ pub fn struck(
     mut commands: Commands,
     mut strikes: MessageReader<crate::fx::Lightning>,
     coatings: Res<Coatings>,
-    mut q: Query<Shockable>,
+    mut q: Query<Shockable, Without<crate::combat::Untouched>>,
 ) {
     for crate::fx::Lightning(s) in strikes.read() {
         shock(&s.charged, SKY_SHOCK_DAMAGE, &mut q);
@@ -693,7 +693,7 @@ pub fn struck(
 /// Wand lightning (`fx::Zapped`): the sky's, smaller. It hurts what it ends
 /// at (the wetter, the more) and sets it alight; and whatever touches what it charged (the whole
 /// pool it struck) is shocked: hurt and stunned, whoever cast it too.
-pub fn zapped(mut commands: Commands, mut zaps: MessageReader<crate::fx::Zapped>, coatings: Res<Coatings>, mut q: Query<Shockable>) {
+pub fn zapped(mut commands: Commands, mut zaps: MessageReader<crate::fx::Zapped>, coatings: Res<Coatings>, mut q: Query<Shockable, Without<crate::combat::Untouched>>) {
     for crate::fx::Zapped(z) in zaps.read() {
         shock(&z.charged, SHOCK_DAMAGE, &mut q);
         let at = Vec2::new(z.to.x as f32 + 0.5, z.to.y as f32 + 0.5);

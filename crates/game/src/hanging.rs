@@ -545,7 +545,7 @@ fn step_falling(
     mut commands: Commands,
     mut sim: ResMut<SimWorld>,
     mut payloads: Query<(Entity, &mut FallingPayload)>,
-    mut creatures: Query<(Entity, &mut Kinematics, &mut Health, &Team, Option<&mut Burning>), With<Creature>>,
+    mut creatures: Query<(Entity, &mut Kinematics, &mut Health, &Team, Option<&mut Burning>), (With<Creature>, Without<crate::combat::Untouched>)>,
     mut lights: Query<&mut Transform, With<LightSource>>,
     mut felt: MessageWriter<Felt>,
     mut sounds: MessageWriter<PlaySound>,

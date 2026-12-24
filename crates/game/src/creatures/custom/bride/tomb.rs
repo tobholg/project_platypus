@@ -247,7 +247,7 @@ pub(super) fn laid(
         haunting.still = true;
         if *team != Team::Villager {
             *team = Team::Villager;
-            commands.entity(e).insert(Invulnerable { left: f32::MAX, hp: health.hp, dodge: false });
+            commands.entity(e).insert((Invulnerable { left: f32::MAX, hp: health.hp, dodge: false }, crate::combat::Untouched));
         }
         let warm = match freed.how {
             Free::Off(_) => 0.0,

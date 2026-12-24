@@ -30,7 +30,7 @@ use platypus_sim::{CellPos, Kind};
 use serde::Deserialize;
 
 use crate::creatures::body::animation::{Aiming, Animator, HandPos, pixel_at};
-use crate::creatures::{Health, Kinematics, Team};
+use crate::creatures::{Health, Kinematics, Shut, Team};
 use crate::data::{Watched, assets_dir, data_path, load_ron};
 use crate::magic::runes::Emitter;
 use crate::vfx::Sparks;
@@ -872,7 +872,7 @@ fn touch(
     mut hits: MessageWriter<Hit>,
     mut recoil: MessageWriter<Recoil>,
     mut touchers: Query<Toucher, (Without<crate::creatures::Dormant>, Without<crate::creatures::Disguised>)>,
-    mut bodies: Query<Touched, With<Health>>,
+    mut bodies: Query<Touched, (With<Health>, Without<Untouched>)>,
     factions: Query<&crate::creatures::factions::Faction>,
     pogo: (Query<&Swing>, Query<(), With<PogoGrace>>),
     sim: Res<crate::world::SimWorld>,
@@ -1375,6 +1375,13 @@ fn stamina(mut q: Query<(&mut Stamina, Option<&Kinematics>)>, mut combos: Query<
     }
 }
 
+/// Not there to be struck: blades, arrows and spells go through it, and
+/// nothing burns it, throws it or holds it (a ghost that isn't yet, or
+/// isn't only, here). What it's on hasn't got a `Hit` coming to it at all,
+/// where `Invulnerable` takes one and gives back what it cost.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct Untouched;
+
 /// Just before damage is noticed: what the untouchable lost comes back.
 pub fn guard(mut commands: Commands, mut q: Query<(Entity, &mut Invulnerable, &mut Health)>) {
     for (e, mut inv, mut h) in &mut q {
@@ -1411,7 +1418,7 @@ fn swing(
     mut hits: MessageWriter<Hit>,
     mut recoil: MessageWriter<Recoil>,
     mut swingers: Query<Swinger>,
-    targets: Query<Target, With<Health>>,
+    targets: Query<Target, (With<Health>, Without<Untouched>)>,
     items: Option<Res<crate::hands::items::Items>>,
     coatings: Res<crate::creatures::body::elements::Coatings>,
     spells: Query<(Entity, &crate::magic::Spell)>,
@@ -1864,7 +1871,7 @@ fn slam(
     def: &WeaponDef,
     mv: &MoveDef,
     stats: &crate::gear::Stats,
-    targets: &Query<Target, With<Health>>,
+    targets: &Query<Target, (With<Health>, Without<Untouched>)>,
     hits: &mut MessageWriter<Hit>,
     sparks: &mut Sparks,
     trauma: &mut crate::fx::Trauma,
@@ -2037,7 +2044,13 @@ fn apply_hits(
             }
             continue;
         }
+        // (Closed to magic: not to a blow, whatever's burning on it.)
+        let shut = health.shut;
+        if shut == Shut::Magic {
+            health.shut = Shut::Open;
+        }
         let dealt = health.harm_by(damage, h.harm, || crate::death::blamed(&who, h.by, h.at, h.harm));
+        health.shut = shut;
         let reaction = crate::creatures::body::hurt::reaction(damage, dealt);
         felt.write(Felt { target: h.target, meant: damage, dealt, share: dealt / health.max.max(1.0), harm: h.harm, at: h.at, dir: h.dir, weight: h.weight, crit: h.crit });
         if !player && dealt <= 0.0 && guarded.is_none() {

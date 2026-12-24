@@ -191,7 +191,7 @@ pub fn exhaust(
     mut sparks: ResMut<Sparks>,
     wearers: Query<&Equipment>,
     soles: Query<(&Kinematics, Option<&Soles>, Option<&Lean>)>,
-    mut bodies: Query<Scorched>,
+    mut bodies: Query<Scorched, Without<crate::combat::Untouched>>,
     mut flares: MessageWriter<crate::fx::Flare>,
     mut sounds: MessageWriter<crate::sound::PlaySound>,
     mut firing: Local<HashMap<Entity, Firing>>,

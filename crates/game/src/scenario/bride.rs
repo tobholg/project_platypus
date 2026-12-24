@@ -8,6 +8,10 @@
 //!   she's open.
 //! - `hide`: as `fight`, but from every scream they go behind a column.
 //! - `strike`: they only ever strike.
+//! - `cast`: they stand off and use what's in hand on her (a wand:
+//!   `PLATYPUS_BLADE`) without a stop, from before they've gone up to her
+//!   till `PLATYPUS_AFTER` (s; then they go up, and on with it).
+//! What's said before it is read through.
 //! - `held`: as `stand`, but fight her hold.
 //! - `mortal`: as `stand`, two hearts left and not mended: they die of it, and she's to be
 //!   whole again and waiting (with `PLATYPUS_RESPAWN=1`: else they're
@@ -143,6 +147,20 @@ pub(super) fn bride_script(
         }
         return;
     }
+    // (What she says first: read, and the last of the answers given.)
+    if let Some(waits) = talk.waits().filter(|_| mode != "grave") {
+        for key in [KeyCode::KeyA, KeyCode::KeyD, KeyCode::Space, KeyCode::ShiftLeft, KeyCode::Digit1] {
+            keys.release(key);
+        }
+        mouse.release(MouseButton::Left);
+        if panel.typing() {
+            run.pressed = t + 0.3;
+        } else if t > run.pressed {
+            run.pressed = t + 0.3;
+            keys.press(if waits == crate::converse::Waits::You { KeyCode::Digit1 } else { KeyCode::Space });
+        }
+        return;
+    }
     let Some((e, mut b, bk, mut bh, _)) = her.iter_mut().next() else {
         if run.begun && !run.over {
             run.over = true;
@@ -249,6 +267,16 @@ pub(super) fn bride_script(
                     strike = false;
                 }
             }
+        }
+        "cast" => {
+            strike = true;
+            go = if doing == "wait" && t > after && off > 60.0 {
+                side
+            } else if doing != "wait" && off < 120.0 {
+                -side
+            } else {
+                0.0
+            };
         }
         "held" if doing == "hold" => jump = (t * 14.0) as u32 % 2 == 0,
         _ => go = if off > 45.0 && t > 1.0 { side } else { 0.0 },

@@ -277,7 +277,7 @@ fn fly(
     mut sim: ResMut<SimWorld>,
     mut hits: MessageWriter<Hit>,
     mut arrows: Query<(Entity, &mut Arrow, &mut Transform)>,
-    (targets, already): (Query<Target>, Query<&lodged::Lodged>),
+    (targets, already): (Query<Target, Without<crate::combat::Untouched>>, Query<&lodged::Lodged>),
     factions: Query<&crate::creatures::factions::Faction>,
     mut guards: Query<(&mut crate::gear::shield::Guard, &mut Stamina, &crate::gear::Equipment)>,
     items: Option<Res<Items>>,

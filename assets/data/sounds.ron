@@ -250,6 +250,19 @@
         "slime_die": (make: Foley(kind: "slime_die", length: 0.36), variants: 4, pitch: 0.12, reverb: 0.12, room: 1.0, volume: 0.64),
         "wraith_wail": (make: Foley(kind: "wraith_wail", length: 0.88), variants: 4, pitch: 0.12, reverb: 0.42, room: 2.8, volume: 0.54, every: 2.4),
         "necro_chant": (make: Foley(kind: "necro_chant", length: 0.72), variants: 4, pitch: 0.10, reverb: 0.38, room: 2.4, volume: 0.64),
+        // The ghost bride's own voice (`synth/voice.rs`): nobody else's, so
+        // that none of hers is ever dropped for another's (no `every`).
+        // `bride_sob`: crying to herself, in a room she thinks is empty.
+        "bride_sob": (make: Voice(take: Sob, length: 2.8), variants: 6, pitch: 0.05, reverb: 0.5, room: 3.2, volume: 0.40),
+        "bride_breath": (make: Voice(take: Inhale, length: 1.0), variants: 3, pitch: 0.05, reverb: 0.25, room: 2.2, volume: 0.62),
+        "bride_shriek": (make: Voice(take: Shriek, length: 0.72), variants: 5, pitch: 0.07, reverb: 0.45, room: 3.2, volume: 0.80),
+        "bride_scream": (make: Voice(take: Scream, length: 1.25), variants: 4, pitch: 0.05, reverb: 0.5, room: 3.6, volume: 1.0),
+        "bride_gasp": (make: Voice(take: Gasp, length: 0.36), variants: 6, pitch: 0.08, reverb: 0.3, room: 2.4, volume: 0.62),
+        "bride_moan": (make: Voice(take: Moan, length: 2.3), variants: 3, pitch: 0.04, reverb: 0.55, room: 3.8, volume: 0.92),
+        "bride_whisper": (make: Voice(take: Whisper, length: 0.8), variants: 5, pitch: 0.07, reverb: 0.5, room: 3.0, volume: 0.50),
+        // Her hand up against a spell; the spell coming back off it.
+        "ward_up": (make: Pane(turns: false, length: 0.8), variants: 3, pitch: 0.04, reverb: 0.35, room: 2.6, volume: 0.50),
+        "ward_turn": (make: Pane(turns: true, length: 0.95), variants: 3, pitch: 0.05, reverb: 0.4, room: 3.0, volume: 0.85),
         // Something catching fire: a soft rush of flame.
         "thoom": (make: Boom(length: 0.55, sub: 1.5), variants: 3, pitch: 0.08, reverb: 0.2, volume: 0.75),
         "field_set": (make: Whoosh(from: 260, to: 700, length: 0.35, q: 3.5), variants: 2, pitch: 0.08, volume: 0.3),
