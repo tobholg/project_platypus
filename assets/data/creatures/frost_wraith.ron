@@ -24,7 +24,7 @@
     light: (color: (170, 220, 255), strength: 0.6),
     movement: (run_speed: 70, jump_height: 0, air_jumps: 0, step_height: 0, dash_speed: 0, fly_speed: 70),
     touchless: true,
-    brain: (kind: "hunter", params: (aggro: 420, close: Range(near: 70, far: 100))),
+    brain: (kind: "hunter", params: (aggro: 420, leash: 260, close: Range(near: 70, far: 100))),
     // Its breath: a cone of ice out of its palms (moves.ron).
     moves: ["frost_breath"],
     custom: (name: "wraith", params: (rake: 24, cold: 0.9, cold_secs: 4.0, aura: 28)),

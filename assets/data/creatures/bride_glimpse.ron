@@ -1,0 +1,19 @@
+// The bride, glimpsed: stood in an empty room with her back to you; and
+// then she isn't. Nothing of hers hurts (custom/household.rs `Glimpse`).
+(
+    name: "",
+    size: (15, 52),
+    health: 1000,
+    team: Neutral,
+    kind: "spirit",
+    haunt: Some((reach: 210, chill: (22, -16))),
+    blood: "",
+    corpse: false,
+    art: "ghost_bride",
+    light: (color: (112, 150, 196), strength: 0.8),
+    movement: (run_speed: 0, jump_height: 0, air_jumps: 0, step_height: 0, dash_speed: 0, fly_speed: 1),
+    touchless: true,
+    brain: (kind: "idle"),
+    custom: (name: "glimpse", params: ()),
+    z: 10.98,
+)

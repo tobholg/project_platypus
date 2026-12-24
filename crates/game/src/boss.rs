@@ -69,11 +69,12 @@ fn still_on(fighting: bool, dist: f32, reach: f32, seen: bool, hurt: bool, away:
     if fighting { away < LEFT.1 } else { (dist < reach && seen) || (hurt && dist < reach * LEFT.0) }
 }
 
-fn meet(sim: Res<SimWorld>, dying: Res<crate::death::Dying>, player: Query<&Kinematics, With<LocalPlayer>>, mut bosses: Query<(&mut Boss, &Animator, &Kinematics, &mut Health)>) {
+fn meet(sim: Res<SimWorld>, dying: Res<crate::death::Dying>, player: Query<&Kinematics, With<LocalPlayer>>, mut bosses: Query<(&mut Boss, &Animator, &Kinematics, &mut Health, Has<crate::creatures::Disguised>)>) {
     let me = player.single().ok().map(|k| k.body.pos).filter(|_| dying.0.is_none());
-    for (mut b, anim, k, mut h) in &mut bosses {
+    for (mut b, anim, k, mut h, sat) in &mut bosses {
         let Some(def) = anim.def.boss.as_ref() else { continue };
-        if b.laid {
+        // (Sat at a desk, say, and nobody's crossed it yet.)
+        if b.laid || sat {
             b.fighting = false;
             continue;
         }
@@ -82,8 +83,13 @@ fn meet(sim: Res<SimWorld>, dying: Res<crate::death::Dying>, player: Query<&Kine
         if me.is_none() {
             b.away = LEFT.1;
         }
-        let seen = !b.fighting && dist < def.reach && me.is_some_and(|p| crate::creatures::moves::unwalled(&sim, k.body.pos, p));
-        let on = me.is_some() && still_on(b.fighting, dist, def.reach, seen, h.hp < h.max, b.away);
+        let seen = !b.fighting && dist < def.reach && me.is_some_and(|p| crate::manor::within(&sim, k.body.pos, p));
+        // (Singed by its own hearth, it hasn't been attacked.)
+        let hurt = h.hp < h.max * 0.97;
+        if !b.fighting && !hurt && h.hp < h.max {
+            h.hp = h.max;
+        }
+        let on = me.is_some() && still_on(b.fighting, dist, def.reach, seen, hurt, b.away);
         if b.fighting && !on {
             h.hp = h.max;
         }

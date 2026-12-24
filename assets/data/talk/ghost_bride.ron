@@ -72,7 +72,9 @@
         "hub": (
             asks: [
                 (say: "Who are you?", to: "who", when: Not(Heard("who"))),
-                (say: "What kept him?", to: "him", when: Heard("who")),
+                (say: "What kept him?", to: "him", when: All([Heard("who"), Not(Done("read:groom"))])),
+                (say: "He came, Elspeth.", to: "came", when: All([Any([Heard("who"), Heard("stone"), Heard("guests")]), Done("read:groom")])),
+                (say: "I've spoken to your father.", to: "father", when: Done("father_told")),
                 (say: "The stone says \"beloved wife\".", to: "stone"),
                 (say: "What happened to the guests?", to: "guests", when: Any([Heard("who"), Is("fought")])),
                 (say: "Where will you go?", to: "go"),
@@ -96,6 +98,46 @@
             ],
             then: "hub",
         ),
+        "came": (
+            does: [Note("bride_told")],
+            says: [
+                (who: "bride", says: "What?"),
+                (says: "You tell her. The bridge at Sallow; the hill, that couldn't be crossed till March; six in the morning, at the gate, with no hat. The guard, who had orders. The light that he could see at the bottom of the well."),
+                (says: "She doesn't interrupt. She has put the back of one hand against her mouth."),
+                (who: "bride", says: "He was in the well."),
+                (who: "bride", says: "I heard somebody. The second night. I heard somebody calling, down behind the wall of the chapel, and I thought, no, Elspeth, that's only what you want it to be."),
+                (says: "You give her the letter. She reads it the way you'd drink water."),
+                (who: "bride", says: "Forty steps. He counted them. I thought that was so silly."),
+            ],
+            asks: [
+                (say: "He's down there still, with the ring in his glove.", to: "ring_glove"),
+                (say: "[Let her read it again.]", to: "again"),
+            ],
+        ),
+        "ring_glove": (
+            says: [
+                (who: "bride", says: "So as not to drop it. Oh, Edmund."),
+                (says: "She laughs. It's not a ghost's laugh, or it isn't any more. It ends in a cough, and she looks surprised at that too."),
+                (who: "bride", says: "Then I'm not going out by the front. I'm going by the well."),
+            ],
+            then: "hub",
+        ),
+        "again": (
+            says: [
+                (says: "She reads it again. When she gets to the end she folds it up small, and puts it inside the front of her dress, where it stays."),
+                (who: "bride", says: "Then I'm not going out by the front. I'm going by the well."),
+            ],
+            then: "hub",
+        ),
+        "father": (
+            says: [
+                (who: "bride", says: "Is he still writing to Mr. Fell?"),
+                (says: "You tell her what he said, and that he put the pen down to say it."),
+                (who: "bride", says: "Did he? Aloud?"),
+                (who: "bride", says: "Mama would have had it out of him in an afternoon. Well. I've been angry with him for such a long time, and I can't seem to find where I put it."),
+            ],
+            then: "hub",
+        ),
         "stone": (
             says: [
                 (who: "bride", says: "My father had it cut the same week. He'd told everyone there had been a wedding, you see. So there had to have been a wife."),
@@ -114,7 +156,8 @@
         ),
         "go": (
             says: [
-                (who: "bride", says: "Out. By the front, like a guest."),
+                (who: "bride", says: "Out. By the front, like a guest.", when: Not(Heard("came"))),
+                (who: "bride", says: "Down the passage behind the chapel, first. It's forty steps, near enough. And then out, the two of us, by the front, like guests.", when: Heard("came")),
                 (who: "bride", says: "There's a hill above the house where the snow used to go first. You could see grass there in March when it was still white to the sills everywhere else. I thought I'd start with that."),
             ],
             then: "hub",
@@ -148,7 +191,8 @@
         ),
         "last": (
             says: [
-                (who: "bride", says: "If anyone asks you, say there was a wedding after all. Say it was very small."),
+                (who: "bride", says: "If anyone asks you, say there was a wedding after all. Say it was very small.", when: Not(Heard("came"))),
+                (who: "bride", says: "If anyone asks you, say there was a wedding after all. Say that he was late.", when: Heard("came")),
                 (who: "bride", says: "Say somebody brought a light."),
             ],
         ),

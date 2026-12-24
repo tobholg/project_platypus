@@ -1,0 +1,145 @@
+// Lord Carrow, at his desk (custom/household.rs `Father`). `behind`: you
+// came at him out of the wall; `again`: you've spoken before; `told`: he's
+// said it, already.
+//
+// He can't say there was no wedding. He says three things instead of it:
+// that she was married, that the young man was unavoidably kept, that she's
+// resting. Each can be answered with what's been read about the house. Two
+// answered, and it can be said to him. He gives you the key himself.
+(
+    who: {
+        "father": (name: "Lord Carrow", color: (206, 184, 146), portrait: "father"),
+    },
+    start: "come",
+    parts: {
+        "come": (
+            says: [
+                (says: "The pen doesn't stop.", when: Not(Any([Is("told"), Is("behind")]))),
+                (who: "father", says: "One moment. One moment. I'm nearly at the end of this one.", when: Not(Any([Is("told"), Is("behind"), Is("again")]))),
+                (says: "He's written the same three words since you came in. Under his hand the paper has worn through to the leather.", when: Not(Any([Is("told"), Is("behind"), Is("again")]))),
+                (who: "father", says: "You again. Did you find your room?", when: Is("again")),
+                (says: "He has turned all the way round in his chair, and you're standing in a place where there's supposed to be a wall.", when: Is("behind")),
+                (who: "father", says: "We generally use the door.", when: Is("behind")),
+                (says: "The pen's lying across the page. He looks at it now and then, as you'd look at a dog that had stopped barking.", when: Is("told")),
+                (who: "father", says: "You have it? The key? Then please go down to her. I can't do it. I've tried to stand up.", when: Is("told")),
+            ],
+            then: "hub",
+        ),
+        "hub": (
+            asks: [
+                (say: "Who are you writing to?", to: "writing", when: All([Not(Is("told")), Not(Heard("writing"))])),
+                (say: "Where's your daughter?", to: "daughter", when: All([Not(Is("told")), Not(Heard("daughter"))])),
+                (say: "The register's in your handwriting. All three names.", to: "e_register", when: All([Heard("daughter"), Done("read:register"), Not(Heard("e_register"))])),
+                (say: "He came. Your captain turned him away from the gate.", to: "e_groom", when: All([Heard("kept"), Any([Done("read:orders"), Done("read:captain")]), Not(Heard("e_groom"))])),
+                (say: "She died on the fourteenth. Of cold. In the chapel.", to: "e_dead", when: All([Heard("daughter"), Any([Done("read:records"), Done("read:embalmer"), Done("read:still_room")]), Not(Heard("e_dead"))])),
+                (say: "[Give him her mother's letter.]", to: "mother", when: All([Not(Is("told")), Done("read:mother"), Not(Heard("mother"))])),
+                (say: "What became of the bridegroom?", to: "kept", when: All([Not(Is("told")), Heard("daughter"), Not(Heard("kept"))])),
+                (say: "There was no wedding, my lord.", to: "said", when: All([Not(Is("told")), Any([
+                    All([Heard("e_register"), Heard("e_groom")]),
+                    All([Heard("e_register"), Heard("e_dead")]),
+                    All([Heard("e_groom"), Heard("e_dead")]),
+                    All([Heard("mother"), Any([Heard("e_register"), Heard("e_groom"), Heard("e_dead")])]),
+                ])])),
+                (say: "I need the key to the vault.", to: "key", when: All([Not(Is("told")), Not(Heard("key"))])),
+                (say: "What will you do now?", to: "now", when: All([Is("told"), Not(Heard("now"))])),
+                (say: "[Leave him to it.]", to: "leave", again: true),
+            ],
+        ),
+        "writing": (
+            says: [
+                (who: "father", says: "Fell. They sent a clock. One has to write to people at once, or they start to wonder."),
+                (says: "The clock's on the wall over his head. It has stopped, at four."),
+                (who: "father", says: "I can never get past the part where I say how she is."),
+            ],
+            then: "hub",
+        ),
+        "daughter": (
+            says: [
+                (who: "father", says: "Married. On the twelfth. It was very quiet, in the end. They've gone abroad for her chest."),
+                (says: "He says it well. You'd believe him, if he'd once looked up."),
+            ],
+            then: "hub",
+        ),
+        "kept": (
+            says: [
+                (who: "father", says: "Mr. Thorne was unavoidably kept. By the road. It's a bad road. He made his apologies, and they were accepted, and that is all that anybody at that table needed to know."),
+            ],
+            then: "hub",
+        ),
+        "key": (
+            says: [
+                (who: "father", says: "The vault's shut. It's a family matter."),
+                (says: "He doesn't look round at the hook behind him. He goes to a good deal of trouble not to."),
+                (who: "father", says: "She's resting."),
+            ],
+            then: "hub",
+        ),
+        "mother": (
+            does: [Note("father_mother")],
+            says: [
+                (says: "He knows the hand on it from across the desk."),
+                (who: "father", says: "I was to have given her that in the morning. I put it by for when things were calmer."),
+                (says: "He reads it standing, or as near to standing as he can get. When he comes to the part about the water he puts his hand flat on the page, so as not to see the rest."),
+                (who: "father", says: "She always did know where it was kept."),
+            ],
+            then: "hub",
+        ),
+        "e_register": (
+            says: [
+                (who: "father", says: "Ware was unwell. I filled it in for him, to save him the trouble."),
+                (says: "The pen's gone on by itself and written a large C, leaning a little to the right."),
+                (who: "father", says: "Somebody had to put something."),
+            ],
+            then: "hub",
+        ),
+        "e_groom": (
+            says: [
+                (who: "father", says: "A man came."),
+                (who: "father", says: "A day late, and on foot, with no hat. I had fifty people in the house who'd seen her stand there. Was I to bring him in by the hand and have it all over again, with him dripping on the floor?"),
+                (says: "That's the first thing he has said that sounds as though it had happened."),
+                (who: "father", says: "He had come over the top. In that. I've sometimes thought that he must have been quite fond of her."),
+            ],
+            then: "hub",
+        ),
+        "e_dead": (
+            says: [
+                (says: "The pen stops."),
+                (who: "father", says: "She was asked to come up. I sent down twice."),
+                (who: "father", says: "She said that she'd wait. She was always a very truthful child. If you told her that somebody was coming, she'd stand at the window until they did."),
+            ],
+            then: "hub",
+        ),
+        "said": (
+            says: [
+                (says: "It's very quiet. In all this time the house can't have been as quiet as this."),
+                (who: "father", says: "No."),
+                (who: "father", says: "No, there wasn't. He was late, and I couldn't stand to have them look at us. So I said it was done, and I shut the door so that nobody could say it wasn't. I thought that by the time it thawed I'd have thought of something."),
+                (says: "He puts the pen down. It takes him a while. His fingers have been that shape for a long time."),
+                (who: "father", says: "I had them cut wife on it."),
+                (says: "He reaches back over his shoulder without looking, and takes something down off the wall, and holds it out to you."),
+            ],
+            asks: [
+                (say: "[Take the key.]", to: "given"),
+            ],
+        ),
+        "given": (
+            does: [Give("vault_key", 1), Note("father_told"), Note("manor:key")],
+            says: [
+                (who: "father", says: "It's under the graveyard. She was always cold. If you've a light with you, she'd like that."),
+            ],
+        ),
+        "now": (
+            says: [
+                (who: "father", says: "There's one letter I might be able to finish."),
+            ],
+            then: "hub",
+        ),
+        "leave": (
+            says: [
+                (who: "father", says: "Do shut the door. There's a draught gets in, and it puts out the lamp.", when: Not(Is("told"))),
+                (says: "Before you've turned round you hear the pen begin again.", when: Not(Is("told"))),
+                (says: "He nods, to somebody a little to one side of you.", when: Is("told")),
+            ],
+        ),
+    },
+)

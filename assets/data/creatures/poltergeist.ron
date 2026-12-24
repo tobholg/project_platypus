@@ -1,0 +1,26 @@
+// A poltergeist: a dust sheet up in the air with nobody under it. It
+// throws the room at you: whatever stands in it, lifted, held a moment,
+// and flung. When there's nothing left to throw it comes itself.
+// (custom/poltergeist.rs; its picture: crates/art/src/clay/household.rs.)
+(
+    name: "Poltergeist",
+    size: (15, 30),
+    health: 150,
+    team: Enemy,
+    kind: "spirit",
+    // (It's a sheet: it burns, and it cuts.)
+    profile: {slash: 1.0, pierce: 0.4, blunt: 0.3, fire: 2.2, frost: 0.0},
+    catches: 1.6,
+    haunt: Some((reach: 190, chill: (0, 0))),
+    blood: "",
+    corpse: false,
+    loot: "poltergeist",
+    art: "poltergeist",
+    eyes: (170, 220, 255),
+    voice: Some(("wraith_wail", (8.0, 18.0))),
+    movement: (run_speed: 84, jump_height: 0, air_jumps: 0, step_height: 0, dash_speed: 0, fly_speed: 84),
+    touchless: true,
+    brain: (kind: "hunter", params: (aggro: 300, leash: 320, close: Range(near: 80, far: 150))),
+    custom: (name: "poltergeist", params: ()),
+    z: 11.4,
+)

@@ -302,6 +302,39 @@
             (item: "block:emerald", weight: 6, count: (3, 7)),
             (item: "block:mithril_ore", weight: 5, count: (6, 14)),
         ]),
+        // The manor's: what people had on them, that night.
+        (name: "guest", rolls: (0, 2), gold: (4, 22), entries: [
+            (item: "nothing", weight: 30, count: (1, 1)),
+            (item: "small_health_potion", weight: 6, count: (1, 1)),
+            (item: "silver_bar", weight: 3, count: (1, 2)),
+            (item: "block:amethyst", weight: 2, count: (1, 2)),
+            (item: "frost_charm", weight: 1, count: (1, 1)),
+            (item: "lucky_coin", weight: 1, count: (1, 1)),
+        ]),
+        (name: "footman", rolls: (0, 2), gold: (2, 8), entries: [
+            (item: "nothing", weight: 20, count: (1, 1)),
+            (item: "torch", weight: 12, count: (3, 8)),
+            (item: "cloth_trousers", weight: 3, count: (1, 1)),
+            (item: "soft_boots", weight: 3, count: (1, 1)),
+        ]),
+        (name: "manor_cook", rolls: (2, 4), gold: (30, 70), entries: [
+            (item: "cleaver", weight: 6, count: (1, 1)),
+            (item: "small_health_potion", weight: 8, count: (2, 4)),
+            (item: "fire_ward_potion", weight: 6, count: (1, 2)),
+            (item: "fire_staff", weight: 2, count: (1, 1)),
+        ]),
+        (name: "manor_father", rolls: (2, 3), gold: (90, 170), entries: [
+            (item: "gold_bar", weight: 6, count: (2, 4)),
+            (item: "silver_longsword", weight: 3, count: (1, 1)),
+            (item: "block:ruby", weight: 4, count: (1, 3)),
+            (item: "small_health_potion", weight: 5, count: (1, 3)),
+        ]),
+        (name: "poltergeist", rolls: (1, 2), gold: (0, 6), entries: [
+            (item: "nothing", weight: 12, count: (1, 1)),
+            (item: "cloth_hood", weight: 5, count: (1, 1)),
+            (item: "silver_bar", weight: 4, count: (1, 2)),
+            (item: "block:amethyst", weight: 3, count: (1, 2)),
+        ]),
         (name: "necromancer", rolls: (1, 3), gold: (25, 60), entries: [
             (item: "nothing", weight: 8, count: (1, 1)),
             (item: "void_wand", weight: 4, count: (1, 1)),

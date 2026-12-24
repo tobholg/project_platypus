@@ -1,0 +1,18 @@
+// The Dowager Lady Carrow, the bride's great-aunt, in the small parlour,
+// waiting for it to be four o'clock. She's to be talked to
+// (talk/dowager.ron, custom/household.rs); nobody fights her.
+(
+    name: "Lady Honoria",
+    size: (11, 30),
+    health: 200,
+    team: Villager,
+    kind: "undead",
+    blood: "",
+    corpse: false,
+    art: "guest_dowager",
+    touchless: true,
+    movement: (run_speed: 0, jump_height: 0, air_jumps: 0, step_height: 0, dash_speed: 0),
+    brain: (kind: "idle"),
+    custom: (name: "sitter", params: (talk: "dowager", clip: "sit")),
+    z: 11.0,
+)

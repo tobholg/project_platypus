@@ -1,0 +1,32 @@
+// One of the family's knights, up out of his tomb: a dread knight, less of
+// him left. (custom/dread.rs.)
+(
+    name: "Dread knight",
+    size: (18, 62),
+    health: 300,
+    team: Enemy,
+    faction: "undead",
+    strike: ArmoredBone,
+    kind: "undead",
+    loot: "dread_knight",
+    // (Its armour and rags: fire bites it far less, and it rarely catches.)
+    profile: {fire: 0.4},
+    catches: 0.3,
+    blood: "",
+    art: "dread_knight",
+    heft: 10,
+    poise: 70,
+    movement: (
+        run_speed: 44,
+        ground_accel: 500,
+        ground_decel: 900,
+        air_accel: 300,
+        jump_height: 24,
+        air_jumps: 0,
+        step_height: 12,
+        dash_speed: 0,
+    ),
+    brain: (kind: "hunter", params: (aggro: 360, close: Walk(keep: 60))),
+    custom: (name: "dread", params: ()),
+    z: 11.2,
+)

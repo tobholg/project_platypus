@@ -43,6 +43,11 @@ use crate::world::{ChunkLoader, SimWorld};
 #[derive(Component, Deserialize, Clone, Debug, Default)]
 #[serde(default)]
 pub struct Necro {
+    /// Of a house, with floors: it minds nobody till it's seen them, and
+    /// lets them be who're this far over or under it (cells; 0: no matter).
+    pub storey: f32,
+    #[serde(skip)]
+    met: bool,
     #[serde(skip)]
     doing: Doing,
     /// Its waits: skulls, hands, drain, raising, blinking.
@@ -309,6 +314,8 @@ fn think(
             *r -= DT;
         }
         let target = hunted.iter().filter(|(_, _, t)| t.hunted()).map(|(e, tk, _)| (e, tk.body.pos, tk.body.half, tk.loco.grounded())).filter(|(_, p, ..)| p.distance(pos) < AGGRO).min_by(|a, b| a.1.distance(pos).total_cmp(&b.1.distance(pos)));
+        o.met |= target.is_some_and(|(_, p, ..)| crate::creatures::moves::unwalled(&sim, pos, p)) || health.hp < health.max;
+        let target = target.filter(|(_, p, ..)| o.storey == 0.0 || o.met && (p.y - pos.y).abs() < o.storey);
         o.palm = frame_anchor(&anim, &k, "palm", "").unwrap_or(pos + Vec2::new(facing * 12.0, 8.0));
         let skull = frame_anchor(&anim, &k, "skull", "").unwrap_or(pos + Vec2::new(facing * 11.0, 26.0));
         o.crook = skull;

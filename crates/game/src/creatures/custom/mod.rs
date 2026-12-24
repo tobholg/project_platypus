@@ -42,10 +42,12 @@ pub mod gnasher;
 pub mod leviathan;
 pub mod hatchery;
 pub mod hollow;
+pub mod household;
 pub mod mimic;
 pub mod necro;
 pub mod olmer;
 pub mod phase;
+pub mod poltergeist;
 pub mod pupil;
 pub mod rat;
 pub mod toad;
@@ -94,6 +96,13 @@ impl Plugin for CustomPlugin {
             .register_custom::<cave_bat::CaveBat>()
             .register_custom::<bride::Bride>()
             .register_custom::<rat::Rat>()
+            .register_custom::<household::Guest>()
+            .register_custom::<household::Footman>()
+            .register_custom::<household::Cook>()
+            .register_custom::<household::Father>()
+            .register_custom::<household::Sitter>()
+            .register_custom::<household::Glimpse>()
+            .register_custom::<poltergeist::Poltergeist>()
             .register_custom::<phase::Phase>();
     }
 }

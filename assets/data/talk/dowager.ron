@@ -1,0 +1,117 @@
+// The Dowager Lady Carrow, in the small parlour: the bride's great-aunt. She
+// takes it for the first night still; or lets it be thought so. The only
+// one of the guests who'll talk. She tells you, without once meaning to be
+// caught at it, everything you'd need.
+(
+    who: {
+        "aunt": (name: "Lady Honoria", color: (190, 170, 206), portrait: "dowager"),
+    },
+    start: "come",
+    parts: {
+        "come": (
+            says: [
+                (says: "There's an old lady by the fire. She's holding out her hands to it, so near that the lace at her wrists has gone brown.", when: Not(Done("met_honoria"))),
+                (who: "aunt", says: "There you are. Is it four o'clock?", when: Not(Done("met_honoria"))),
+                (who: "aunt", says: "Come to sit with me? How nice. The young people are all dancing.", when: All([Done("met_honoria"), Not(Done("manor:woken"))])),
+                (who: "aunt", says: "Somebody's stopped the music. I do hope that it wasn't you.", when: All([Done("met_honoria"), Done("manor:woken")])),
+            ],
+            then: "hub",
+        ),
+        "hub": (
+            does: [Note("met_honoria")],
+            asks: [
+                (say: "It's long past four.", to: "past", when: Not(Heard("past"))),
+                (say: "Who are you waiting for?", to: "bride", when: Not(Heard("bride"))),
+                (say: "How do I get out of here?", to: "out", when: Not(Heard("out"))),
+                (say: "Who's dancing?", to: "dancing", when: All([Not(Heard("dancing")), Not(Done("manor:woken"))])),
+                (say: "Where's Lord Carrow?", to: "carrow", when: Any([Heard("out"), Heard("bride")])),
+                (say: "Do people walk about in the walls here?", to: "walls", when: Any([Heard("carrow"), Done("read:footmen"), Done("read:servants"), Done("read:nursery")])),
+                (say: "He came, you know. Mr. Thorne. He was a day late.", to: "groom", when: Done("read:groom")),
+                (say: "You know what's happened here.", to: "know", when: Any([Done("read:records"), Done("read:menu_4"), Done("read:orders"), Done("read:gallery")])),
+                (say: "I'd better go on.", to: "bye", again: true),
+            ],
+        ),
+        "past": (
+            says: [
+                (who: "aunt", says: "Is it? Then they're late. One is always kept waiting, at weddings. I was kept waiting a good hour at my own, and he turned out to be under a horse."),
+                (says: "Something runs down from the corner of her mouth and sets there. It's candle wax. She dabs at it with a glove."),
+                (who: "aunt", says: "Excuse me. We had such an odd supper."),
+            ],
+            then: "hub",
+        ),
+        "bride": (
+            says: [
+                (who: "aunt", says: "Elspeth. The youngest. She'll look in before she goes down, she promised me. She's having some trouble with the train."),
+                (who: "aunt", says: "If you should see her about the house, don't call out. She doesn't like to be stared at. But I'd go and look at whatever it was she was looking at. She's a noticing sort of girl."),
+            ],
+            then: "hub",
+        ),
+        "out": (
+            says: [
+                (who: "aunt", says: "Out? In this? My dear, they've put the bar across. You can lift it from this side, I believe; it's only that nobody has liked to be the first."),
+            ],
+            then: "hub",
+        ),
+        "dancing": (
+            says: [
+                (who: "aunt", says: "All of them that can. It keeps one warm. Go and watch. But don't cut in. Whatever you do, you mustn't lay a hand on anybody. It's thought very rude, and they've had such a trying time."),
+            ],
+            then: "hub",
+        ),
+        "carrow": (
+            says: [
+                (who: "aunt", says: "Upstairs, writing his letters, right at the end, with his back to everything that matters. He was like that at six years old."),
+                (who: "aunt", says: "He has a key on a hook behind him. He thinks that nobody knows it's there, because he never turns round to look at it. If he should ever stop writing, I wouldn't be standing where he could see me."),
+            ],
+            then: "hub",
+        ),
+        "walls": (
+            says: [
+                (who: "aunt", says: "The footmen do. You'll be sitting quite comfortably, and one comes out of the wainscot, like a mouse, and puts the light out."),
+                (says: "She lowers her voice."),
+                (who: "aunt", says: "The panelling's only for show, in places. Behind this very chair, for one. Children always find it. I don't think that Aldous ever did."),
+            ],
+            then: "hub",
+        ),
+        "groom": (
+            does: [Note("honoria_groom")],
+            says: [
+                (says: "Her hands come away from the fire."),
+                (who: "aunt", says: "Did he? Did he come?"),
+                (who: "aunt", says: "I told her so. I said, he has a face like a man who'd be late for something, and get there."),
+                (who: "aunt", says: "You must tell her. Never mind me. Tell her that, before you tell her anything else."),
+            ],
+            then: "hub",
+        ),
+        "know": (
+            says: [
+                (says: "She looks at you for a time. Her eyes are quite clear."),
+                (who: "aunt", says: "Of course I know, dear. I've known it since the salmon."),
+                (who: "aunt", says: "But she said that she'd look in on her way down. And I shouldn't like her to put her head round the door, all by herself in that dress, and find there wasn't anybody here."),
+            ],
+            asks: [
+                (say: "[Sit down with her for a while.]", to: "sit"),
+                (say: "I'll look for her.", to: "look"),
+            ],
+        ),
+        "sit": (
+            does: [Give("frost_charm", 1)],
+            says: [
+                (says: "You sit. It's some time before you notice that the fire doesn't give any heat. By then you've your hands held out to it as well."),
+                (who: "aunt", says: "There. That's better than dancing. Take this. It was to be her present, and I should like to see somebody wear it. It keeps out the cold wonderfully. It would, you know, by now."),
+            ],
+            then: "hub",
+        ),
+        "look": (
+            says: [
+                (who: "aunt", says: "Do. She'll be somewhere that's quiet."),
+            ],
+            then: "hub",
+        ),
+        "bye": (
+            says: [
+                (who: "aunt", says: "Mind the stairs. They've been burning them."),
+            ],
+        ),
+    },
+)

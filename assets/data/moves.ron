@@ -67,6 +67,75 @@
             (name: "lunge", secs: 0.28, clip: Some("lunge"), acts: [Lunge(speed: 280, up: 35), Strike((at: 15, reach: 11, damage: 16, harm: pierce, knock: 200, up: 0.3, stun: 0.25, from: 0.4))]),
             (name: "recover", secs: 0.5),
         ]),
+        // The people of the manor. The ladies open their arms to you, and
+        // hold you: cold, and it goes on. (Strike her hard enough, and she
+        // lets go; dash, and she's missed.)
+        (id: "guest_embrace", every: 5.0, when: (range: (0, 40), footing: true), phases: [
+            (name: "windup", secs: 0.55, clip: Some("tell"), acts: [Sound("wraith_wail")]),
+            (name: "lunge", secs: 0.3, clip: Some("lunge"), acts: [Lunge(speed: 230, up: 20), Grab((at: 11, reach: 9, from: 0.2))]),
+            (name: "hold", secs: 0.6, clip: Some("clasp"), acts: [Strike((at: 11, reach: 9, damage: 8, harm: frost, knock: 0, stun: 0.2, from: 0.6))]),
+            (name: "hold", secs: 0.6, clip: Some("clasp"), acts: [Strike((at: 11, reach: 9, damage: 8, harm: frost, knock: 0, stun: 0.2, from: 0.6))]),
+            (name: "let go", secs: 0.0, clip: Some("lunge"), acts: [Throw(speed: 120, up: 60, stun: 0.2)]),
+            (name: "recover", secs: 0.7, clip: Some("idle")),
+        ]),
+        (id: "guest_claw", every: 1.6, when: (range: (0, 34), footing: true), phases: [
+            (name: "windup", secs: 0.36, clip: Some("tell")),
+            (name: "claw", secs: 0.24, clip: Some("lunge"), acts: [Lunge(speed: 190, up: 10), Strike((at: 14, reach: 11, damage: 13, harm: slash, knock: 160, stun: 0.2, from: 0.35)), Sound("swing")]),
+            (name: "recover", secs: 0.45, clip: Some("idle")),
+        ]),
+        // A gentleman bows first. Then he's at you, from further than you'd
+        // think.
+        (id: "guest_bow", every: 2.6, when: (range: (0, 72), footing: true), phases: [
+            (name: "windup", secs: 0.6, clip: Some("tell")),
+            (name: "lunge", secs: 0.34, clip: Some("lunge"), acts: [Lunge(speed: 330, up: 30), Strike((at: 15, reach: 11, damage: 16, harm: slash, knock: 210, up: 0.25, stun: 0.25, from: 0.25)), Sound("swing")]),
+            (name: "recover", secs: 0.65, clip: Some("idle")),
+        ]),
+        // A footman puts the long snuffer out at you: further than a sword.
+        // It puts out whatever's alight on what it strikes.
+        (id: "footman_thrust", every: 1.7, when: (range: (0, 52), footing: true), phases: [
+            (name: "windup", secs: 0.45, clip: Some("tell")),
+            (name: "thrust", secs: 0.26, clip: Some("thrust"), acts: [Lunge(speed: 170, up: 0), Strike((at: 31, reach: 11, damage: 14, harm: pierce, knock: 190, stun: 0.25, from: 0.3)), Sound("swing")]),
+            (name: "recover", secs: 0.6, clip: Some("idle")),
+        ]),
+        // The cook's cleaver, up over his head and down through whatever's
+        // there (stand behind him: it's slow to come out of the floor).
+        (id: "cook_chop", every: 1.4, when: (range: (0, 50), footing: true), phases: [
+            (name: "windup", secs: 0.62, clip: Some("tell"), acts: [Sound("groan")]),
+            (name: "chop", secs: 0.3, clip: Some("chop"), acts: [Lunge(speed: 210, up: 0), Strike((at: 22, reach: 15, damage: 30, harm: slash, knock: 260, up: 0.3, stun: 0.35, from: 0.35)), Sound("swing_heavy")]),
+            (name: "stuck", secs: 0.75, clip: Some("chop")),
+        ]),
+        // A ladle of hot fat, slung: it scalds, and lies there, and burns;
+        // and then the coals.
+        (id: "cook_sling", every: 4.2, when: (range: (54, 210), line: true), phases: [
+            (name: "scoop", secs: 0.7, clip: Some("scoop"), acts: [Sound("pour")]),
+            (name: "sling", secs: 0.34, clip: Some("sling"), acts: [Cast(spell: "hot_fat", at: 13, up: 24, count: 2, every: 0.14, spread: 0.12), Sound("swing_heavy")]),
+            (name: "recover", secs: 0.4, clip: Some("idle")),
+        ]),
+        (id: "cook_coals", every: 6.5, when: (range: (40, 190), line: true), phases: [
+            (name: "scoop", secs: 0.6, clip: Some("scoop"), acts: [Sound("ignite")]),
+            (name: "sling", secs: 0.34, clip: Some("sling"), acts: [Cast(spell: "live_coals", at: 13, up: 24, count: 3, every: 0.08, spread: 0.3), Sound("cast_fire")]),
+            (name: "recover", secs: 0.6, clip: Some("idle")),
+        ]),
+        // The master of the house. His cane: twice, the second time on the
+        // way back; and put out at you like a sword (he fenced).
+        (id: "father_cane", every: 1.5, when: (range: (0, 46), footing: true), phases: [
+            (name: "windup", secs: 0.5, clip: Some("tell")),
+            (name: "swing", secs: 0.26, clip: Some("swing"), acts: [Lunge(speed: 180, up: 0), Strike((at: 22, reach: 14, damage: 19, harm: blunt, knock: 150, stun: 0.25, from: 0.3)), Sound("swing_heavy")]),
+            (name: "windup", secs: 0.34, clip: Some("tell")),
+            (name: "swing", secs: 0.26, clip: Some("swing"), acts: [Lunge(speed: 240, up: 0), Strike((at: 24, reach: 14, damage: 24, harm: blunt, knock: 280, up: 0.3, stun: 0.35, from: 0.3)), Sound("swing_heavy")]),
+            (name: "recover", secs: 0.7, clip: Some("idle")),
+        ]),
+        (id: "father_lunge", every: 4.0, when: (range: (40, 120), footing: true, line: true), phases: [
+            (name: "windup", secs: 0.55, clip: Some("tell"), acts: [Sound("groan")]),
+            (name: "lunge", secs: 0.32, clip: Some("swing"), acts: [Lunge(speed: 420, up: 15), Strike((at: 26, reach: 12, damage: 26, harm: pierce, knock: 260, stun: 0.3, from: 0.2)), Sound("swing_heavy")]),
+            (name: "recover", secs: 0.8, clip: Some("idle")),
+        ]),
+        // He rings for the servants. They come out of the walls.
+        (id: "father_ring", every: 14.0, when: (range: (30, 320)), phases: [
+            (name: "ring", secs: 1.1, clip: Some("ring"), acts: [Sound("hand_bell")]),
+            (name: "come", secs: 0.4, clip: Some("ring"), acts: [Summon(kind: "footman", count: 1, spread: 60, most: Some(2)), Sound("wood_creak")]),
+            (name: "recover", secs: 0.3, clip: Some("idle")),
+        ]),
         // A mimic's bite: it rattles a moment, springs, and snaps its lid
         // on you.
         (id: "mimic_chomp", every: 1.8, when: (range: (0, 40), footing: true), phases: [

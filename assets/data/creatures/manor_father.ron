@@ -1,0 +1,26 @@
+// The bride's father, in his study, writing to thank people for the wedding
+// presents. He's to be talked to (talk/father.ron), robbed, or fought.
+// (custom/household.rs; its picture: crates/art/src/clay/household.rs.)
+(
+    name: "Lord Carrow",
+    size: (12, 37),
+    health: 640,
+    team: Enemy,
+    // (Dead, and dressed; frozen through: fire's what they mind.)
+    faction: "undead",
+    kind: "undead",
+    profile: {fire: 1.1, frost: 0.0, blunt: 1.2},
+    catches: 1.4,
+    blood: "",
+    art: "manor_father",
+    eyes: (198, 236, 255),
+    movement: (run_speed: 98, ground_accel: 620, ground_decel: 900, air_accel: 300, jump_height: 34, air_jumps: 0, step_height: 10, dash_speed: 0),
+    boss: Some((title: "Lord Carrow", reach: 200)),
+    loot: "manor_father",
+    poise: 70,
+    heft: 3,
+    custom: (name: "father", params: ()),
+    moves: ["father_cane", "father_lunge", "father_ring"],
+    brain: (kind: "hunter", params: (aggro: 420, close: Walk(keep: 36), senses: (dark: 1.0), tactics: (dodge: 0.35))),
+    z: 11.0,
+)

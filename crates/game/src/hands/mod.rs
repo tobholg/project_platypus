@@ -158,7 +158,8 @@ impl Plugin for HandsPlugin {
             .init_resource::<DoorArt>()
             .add_systems(Startup, build_items)
             .add_systems(PreUpdate, (q_is_right.after(bevy::input::InputSystems), sample_input.after(crate::camera::track_cursor).after(bevy::ui::UiSystems::Focus)).chain())
-            .add_systems(Update, (toggle_dev, select, wield, give_start, outline.run_if(play), mark, icons::make_icons, icons::reload_icons, dress_bombs, doors, auto_doors, animate_doors, beds, anvils))
+            .add_message::<ShutDoor>()
+            .add_systems(Update, (toggle_dev, select, wield, give_start, outline.run_if(play), mark, icons::make_icons, icons::reload_icons, dress_bombs, doors, auto_doors, (shut_doors, animate_doors).chain(), beds, anvils))
             .add_systems(FixedUpdate, use_hands.run_if(play).in_set(TickSet::Intent))
             .add_systems(FixedUpdate, collect.after(crate::props::fly).in_set(TickSet::Bodies))
             .add_plugins((ui::UiPlugin, chests::ChestsPlugin, corpses::CorpsesPlugin, filter::FilterPlugin));
@@ -1511,6 +1512,24 @@ fn begin_close_door(
     active.0.retain(|d| (d.min - v.min).length_squared() > 4.0);
     active.0.push(SwingingDoor { min: v.min, max: v.max, opening: false, t: v.t });
     sounds.write(crate::sound::PlaySound::at("door_swing", (v.min + v.max) * 0.5).volume(0.75));
+}
+
+/// The open door nearest here, this near (cells), shut by somebody else (a
+/// footman); not on anyone.
+#[derive(Message, Clone, Copy, Debug)]
+pub struct ShutDoor(pub Vec2);
+
+fn shut_doors(mut asked: MessageReader<ShutDoor>, bodies: Query<&Kinematics, With<Creature>>, mut active: ResMut<ActiveDoors>, mut visuals: Query<&mut DoorVisual>, mut sounds: MessageWriter<crate::sound::PlaySound>) {
+    const NEAR: f32 = 120.0;
+    for ShutDoor(at) in asked.read() {
+        let near = visuals.iter_mut().filter(|v| v.phase == DoorPhase::Open).map(|v| (((v.min + v.max) * 0.5).distance(*at), v)).filter(|(d, _)| *d < NEAR).min_by(|a, b| a.0.total_cmp(&b.0));
+        let Some((_, mut v)) = near else { continue };
+        if bodies.iter().any(|b| b.body.pos.x + b.body.half.x > v.min.x - 4.0 && b.body.pos.x - b.body.half.x < v.max.x + 4.0 && (b.body.pos.y - (v.min.y + v.max.y) * 0.5).abs() < 48.0) {
+            continue;
+        }
+        v.auto_close = false;
+        begin_close_door(&mut active, &mut v, &mut sounds);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

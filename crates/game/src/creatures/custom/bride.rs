@@ -517,7 +517,12 @@ impl CustomCreature for Bride {
 }
 
 fn on_spawn(add: On<Add, Bride>, mut commands: Commands) {
-    let e = add.entity;
+    commands.entity(add.entity).insert((Phasing, Haunting::default()));
+    dress(&mut commands, add.entity);
+}
+
+/// Her train and her long veil, hung on her.
+pub(crate) fn dress(commands: &mut Commands, e: Entity) {
     let seed = e.to_bits();
     let mut drapes = Drapes::default();
     let gown = ((158, 172, 190), (92, 104, 130));
@@ -525,7 +530,7 @@ fn on_spawn(add: On<Add, Bride>, mut commands: Commands) {
     drapes.own(Arc::new(ClothDef { color: gown.0, lining: gown.1, cols: 7, rows: 24, gap: 2.4, pin: (-8.0, -1.0, -3.0), torn: 0.45, weight: 0.6, front: false, behind: 260.0, arc: (-5.0, 120.0) }), seed);
     // Her long veil, off the back of her crown.
     drapes.own(Arc::new(ClothDef { color: (128, 144, 170), lining: (80, 92, 118), cols: 5, rows: 17, gap: 2.2, pin: (-4.5, -0.5, 23.0), torn: 0.55, weight: 0.35, front: false, behind: 170.0, arc: (0.0, 150.0) }), seed ^ 7);
-    commands.entity(e).insert((Phasing, drapes, Haunting::default()));
+    commands.entity(e).insert(drapes);
 }
 
 fn solid(sim: &SimWorld, p: Vec2) -> bool {

@@ -675,6 +675,28 @@ fn smash_props(
 
 /// Simulate tumbling wood boards, barrel hoops, and clay shards bouncing off
 /// dungeon floors and fading cleanly after resting.
+/// Something broken to bits in the air, going that way: planks of it, and
+/// dust.
+pub fn shards(commands: &mut Commands, sparks: &mut crate::vfx::Sparks, at: Vec2, vel: Vec2, colors: &[(u8, u8, u8)], n: usize) {
+    let mut rng = platypus_sim::rng::hash(&[at.x.to_bits() as u64, at.y.to_bits() as u64]);
+    let mut unit = || {
+        rng = platypus_sim::rng::hash(&[rng, 1]);
+        (rng % 10_000) as f32 / 10_000.0
+    };
+    for _ in 0..n {
+        let c = colors[(unit() * colors.len() as f32) as usize % colors.len()];
+        let rgb = [c.0 as f32 / 255.0, c.1 as f32 / 255.0, c.2 as f32 / 255.0];
+        let away = Vec2::from_angle(unit() * std::f32::consts::TAU) * (50.0 + 110.0 * unit());
+        commands.spawn((
+            PropShard { vel: away + vel * 0.25 + Vec2::Y * 60.0, omega: (unit() - 0.5) * 24.0, age: 0.0, life: 1.4 + unit(), rgb },
+            Sprite::from_color(Color::srgb(rgb[0], rgb[1], rgb[2]), Vec2::new(2.0 + 5.0 * unit(), 1.5 + 1.5 * unit())),
+            Transform::from_translation((at + away * 0.03).extend(Z + 1.2)).with_rotation(Quat::from_rotation_z(unit() * std::f32::consts::TAU)),
+        ));
+    }
+    let splinters = crate::magic::runes::Emitter { count: 0.0, life: (0.3, 0.8), colors: colors.to_vec(), speed: 130.0, spread: 1.6, gravity: 360.0, drag: 1.5, size: 1.3, jitter: 5.0, glow: false };
+    sparks.emit(&splinters, 2 * n, at, Vec2::Y, vel * 0.15);
+}
+
 fn fly_shards(
     mut commands: Commands,
     time: Res<Time>,
@@ -766,6 +788,7 @@ mod tests {
     fn landmark_furniture_fits_its_rooms() {
         use platypus_worldgen::{Preset, Spawn, WorldPlan, sites::{SiteKind, SiteMat}};
         let (_, file) = setup();
+        let mut wrong = std::collections::BTreeSet::new();
         for seed in 1..=3 {
             let plan = WorldPlan::new(seed, Preset::Medium);
             for site in &plan.sites.list {
@@ -787,20 +810,27 @@ mod tests {
                     let span = left..left + w;
                     if def.mount == Mount::Floor {
                         let supported = span.clone().any(|u| site.cell_at(u, y - 1).is_some_and(|(fg, _)| fg.is_solid() || fg == SiteMat::Platform));
-                        assert!(supported, "seed {seed}: {id} has no floor at {x},{y}");
+                        if !supported {
+                            wrong.insert(format!("seed {seed}: {id} has no floor at {},{}", x - site.x0, y - site.y0));
+                        }
                     }
                     for u in span {
                         for v in y..y + h {
                             let prior = occupied.insert((u,v), id);
-                            assert!(prior.is_none(), "seed {seed}: {id} overlaps {prior:?} at {u},{v}");
-                            if let Some((fg, _)) = site.cell_at(u,v) {
-                                assert!(!fg.is_solid(), "seed {seed}: {id} embedded in {fg:?} at {u},{v}");
+                            if let Some(prior) = prior {
+                                wrong.insert(format!("seed {seed}: {id} at {},{} overlaps a {prior}", x - site.x0, y - site.y0));
+                            }
+                            if let Some((fg, _)) = site.cell_at(u, v)
+                                && fg.is_solid()
+                            {
+                                wrong.insert(format!("seed {seed}: {id} at {},{} is in the {fg:?}", x - site.x0, y - site.y0));
                             }
                         }
                     }
                 }
             }
         }
+        assert!(wrong.is_empty(), "furniture that doesn't fit:\n{}", wrong.into_iter().collect::<Vec<_>>().join("\n"));
     }
 
     #[test]

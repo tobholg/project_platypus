@@ -291,7 +291,7 @@ impl Plugin for ConversePlugin {
             .add_message::<Begin>()
             .add_message::<Ended>()
             .add_message::<Press>()
-            .add_systems(Update, (begin, turn, unhurt).chain());
+            .add_systems(Update, (begin, turn, unhurt, unhunted).chain());
         panel::install(app);
     }
 }
@@ -406,6 +406,19 @@ fn give(commands: &mut Commands, does: &[Does], items: Option<&Items>, at: Vec2,
     gained
 }
 
+/// Nor does anything hunt you: what was after you loses you, and looks
+/// about, till you've done.
+fn unhunted(c: Res<Converse>, mut hushed: Local<bool>, mut player: Query<&mut crate::creatures::Team, With<LocalPlayer>>) {
+    use crate::creatures::Team;
+    let Ok(mut team) = player.single_mut() else { return };
+    if c.talking() && *team == Team::Player {
+        *hushed = true;
+        *team = Team::Neutral;
+    } else if !c.talking() && std::mem::take(&mut *hushed) {
+        *team = Team::Player;
+    }
+}
+
 /// Nothing hurts you while you talk, nor for a moment after.
 fn unhurt(mut commands: Commands, c: Res<Converse>, mut player: Query<(Entity, &Health, Option<&mut Invulnerable>), With<LocalPlayer>>) {
     if !c.talking() {
@@ -447,6 +460,15 @@ mod tests {
         }
     }
 
+    fn founds(w: &If, done: &mut BTreeSet<String>) {
+        match w {
+            If::Done(s) => drop(done.insert(s.clone())),
+            If::Not(w) => founds(w, done),
+            If::All(w) | If::Any(w) => w.iter().for_each(|w| founds(w, done)),
+            If::Always | If::Is(_) | If::Heard(_) => {}
+        }
+    }
+
     #[test]
     fn everything_a_conversation_names_is_there() {
         let items = crate::hands::items::test_items();
@@ -467,7 +489,6 @@ mod tests {
                 for to in p.asks.iter().filter_map(|a| a.to.as_ref()).chain(&p.then) {
                     assert!(s.parts.contains_key(to), "{id}/{name}: leads to no such part `{to}`");
                 }
-                assert!(p.asks.len() <= 9, "{id}/{name}: more to say than there are keys");
                 let (mut is, mut heard) = default();
                 p.says.iter().map(|l| &l.when).chain(p.asks.iter().map(|a| &a.when)).for_each(|w| flags(w, &mut is, &mut heard));
                 assert!(heard.iter().all(|h| s.parts.contains_key(h)), "{id}/{name}: {heard:?}");
@@ -490,9 +511,14 @@ mod tests {
                 p.says.iter().map(|l| &l.when).chain(p.asks.iter().map(|a| &a.when)).for_each(|w| flags(w, &mut is, &mut default()));
             }
             let script = Arc::new(s);
-            let done = BTreeSet::new();
+            // (With nothing found out; with all of it.)
+            let mut noted = BTreeSet::new();
+            for p in script.parts.values() {
+                p.says.iter().map(|l| &l.when).chain(p.asks.iter().map(|a| &a.when)).for_each(|w| founds(w, &mut noted));
+            }
             let mut heard = HashSet::new();
-            for so in [HashSet::new(), is.into_iter().collect::<HashSet<_>>()] {
+            let is: HashSet<String> = is.into_iter().collect();
+            for (so, done) in [(HashSet::new(), BTreeSet::new()), (is.clone(), BTreeSet::new()), (HashSet::new(), noted.clone()), (is, noted)] {
                 let k = Known { is: &so, done: &done };
                 for seed in 0..300u64 {
                     let mut t = Talk::new(script.clone());
@@ -504,6 +530,7 @@ mod tests {
                             Waits::Next => drop(t.next(k).unwrap()),
                             Waits::You => {
                                 let n = t.asks(k).count();
+                                assert!(n <= 9, "{id}/{}: more to say than there are keys", t.part);
                                 let (_, on) = t.say(platypus_sim::rng::hash(&[seed, steps]) as usize % n, k).unwrap();
                                 if !on {
                                     break;

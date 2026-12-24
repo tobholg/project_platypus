@@ -1,0 +1,25 @@
+// A guest at the wedding. She dances, or sits, and takes no notice of you:
+// until you touch her, or the music stops.
+// (custom/household.rs; its picture: crates/art/src/clay/household.rs.)
+(
+    name: "Wedding guest",
+    size: (11, 37),
+    health: 70,
+    team: Enemy,
+    // (Dead, and dressed; frozen through: fire's what they mind.)
+    faction: "undead",
+    kind: "undead",
+    profile: {fire: 1.35, frost: 0.0, blunt: 1.2},
+    catches: 1.4,
+    blood: "",
+    art: "guest_lady",
+    eyes: (198, 236, 255),
+    movement: (run_speed: 86, ground_accel: 620, ground_decel: 900, air_accel: 300, jump_height: 34, air_jumps: 0, step_height: 10, dash_speed: 0),
+    loot: "guest",
+    poise: 14,
+    voice: Some(("wraith_wail", (12.0, 26.0))),
+    custom: (name: "guest", params: ()),
+    moves: ["guest_embrace", "guest_claw"],
+    brain: (kind: "hunter", params: (aggro: 420, close: Walk(keep: 26), senses: (dark: 1.0, hearing: 1.2))),
+    z: 11.0,
+)

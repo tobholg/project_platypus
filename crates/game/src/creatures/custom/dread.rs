@@ -849,7 +849,7 @@ fn draw(mut commands: Commands, mut canvas: ResMut<FlailCanvas>, mut images: Res
 /// Dead: its cloak, to wear.
 fn on_death(mut commands: Commands, mut died: MessageReader<Died>, items: Option<Res<crate::hands::items::Items>>) {
     for d in died.read() {
-        if d.kind != "dread_knight" {
+        if !["dread_knight", "guard_captain"].contains(&d.kind.as_str()) {
             continue;
         }
         if let Some(items) = items.as_ref()

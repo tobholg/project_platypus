@@ -1,0 +1,264 @@
+// What's to be read in the haunted manor (manor/pages.rs), by the marks the
+// house leaves them at (worldgen/src/sites/manor.rs: `page`). Written by a
+// dozen different people over some six weeks, who don't agree; nobody in
+// here explains anything to the player.
+//
+// on: Paper, Card, Book, Wall · upright: printed or cut (else handwriting)
+// text: a paragraph each · turns: (once this is noted, that page's there)
+//
+// What happened. The wedding was to be on the twelfth of December, at four.
+// The bridegroom didn't come. Lord Carrow told the house it had been done
+// privately, had the doors barred so that nobody could take home any other
+// story, and it snowed. Elspeth waited in the chapel in her dress and was
+// dead by the morning of the fourteenth. The bridegroom had come, on foot,
+// a day late; the guard had orders to open to nobody. The menus run down
+// from salmon to candles.
+(
+    pages: {
+        // ---- the front, the ground floor: the first night
+        "front_door": (on: Wall, text: [
+            "let us out",
+            "let us out",
+            "he has the key. he is only up the stairs",
+            "M.W.   T. Ashdown   Mr & Mrs Fell and the little boy",
+        ]),
+        "gift_list": (text: [
+            "Presents, as received. Mrs. Garrick to keep this list by the door and tick them off.",
+            "From the Fells, a clock.\nFrom the Dowager Lady Carrow, the garnets.\nFrom the tenants at Nether Sallow, a quilt.\nFrom Mr. Ware, a Book of Hours (small).\nFrom Captain Strake and the guard, a silver cup.\nFrom Dr. Quill, nothing yet.",
+            "From Mr. Thorne's people: nothing has come. They will be bringing it with them.",
+            "His lordship says I'm to unpack nothing until they are both here to see.",
+        ]),
+        "invitation": (on: Card, upright: true, text: [
+            "The Lord Carrow\nrequests the honour of your company\nat the marriage of his youngest daughter",
+            "ELSPETH\nto\nMR. EDMUND THORNE",
+            "in the chapel at Carrow House\non the twelfth of December, at four o'clock\nand afterwards to supper, and dancing",
+            "Carriages at one.",
+        ]),
+        "house_rules": (on: Card, upright: true, text: [
+            "TO OUR GUESTS",
+            "The front doors stick in the cold. Please do not try them; ring, and somebody will come.",
+            "The musicians have been asked to play until they are told to stop.",
+            "Nobody is to go down to the chapel.",
+            "Lord Carrow is delighted that you are staying.",
+        ]),
+        "dance_card": (on: Card, text: [
+            "1. Polonaise . . . . Mr. Fell\n2. Waltz . . . . . . Mr. Ashdown\n3. Waltz . . . . . . Mr. Ashdown (again!)\n4. Waltz . . . . . . Capt. Strake\n5. Waltz\n6. Waltz\n7. Waltz\n8. Waltz\n9. Waltz",
+            "I don't think anybody ought to stop. When one couple stopped they all looked at the door, and then you could hear the wind.",
+        ]),
+        "menu_1": (on: Card, text: [
+            "WEDDING SUPPER\nthe 12th of December",
+            "Oysters\nSalmon, from the Sallow, whole\nThree geese; a side of beef\nA pie with a paper dove in it\nSyllabubs, ices, a cake of four storeys",
+            "The bride's chair to be kept, and Mr. Thorne's.",
+        ]),
+        "menu_2": (text: [
+            "Fourth day. For fifty-one.",
+            "Cold goose\nHam\nThe end of the salmon (use it or bury it)\nBread while the flour's good\nSecond storey of the cake",
+            "They're asking when the road opens. I say I'm the cook. Sent up nothing to Lady Elspeth again. The tray comes down as it went.",
+            "PELL",
+        ]),
+        "menu_3": (text: [
+            "Eleventh day. For forty-four.",
+            "Broth",
+            "It is broth. If they ask what of, it is broth. The stable lads are not to come through the dining room with their boots on, nor with their eyes like that.",
+            "Lock the knives up. Not from the guests. From Ned.",
+            "PELL",
+        ]),
+        "gardener": (text: [
+            "Mr. Lyle, sir,",
+            "The glass has gone at the garden end of the conservatory and the snow is in on the oranges. I have put a door across it but I have not barred it because I have not told anybody, and now I'm telling you.",
+            "So there is a way out. It's up to my chest out there and I am six foot. I went as far as the first gate and I couldn't feel the lantern in my hand. But there's a way out, if anybody would rather.",
+            "Eleven of them went on the Tuesday. I counted them past the yews.",
+            "I never counted any of them past the gate.",
+            "Amos",
+        ]),
+        // ---- the family's floor
+        "diary": (on: Book, text: [
+            "11th. It won't stop snowing on the tops. Nan has let the dress out for my cough, so that I can. Papa has not shouted at anybody all day.",
+            "I'm not frightened of being married. I'm frightened of the walk down to the chapel with everybody's faces turned round.",
+            "E. says he'll stand where I can see him the whole way. He says, look at me and not at them, and it's only forty steps. He counted.",
+            "12th. Four o'clock.",
+            "Half past.",
+            "They've stopped looking at the door and started looking at me.",
+        ]),
+        "mother": (text: [
+            "For Elspeth. To be given to her by her father on the morning she is married.",
+            "My own dear, I shall be cross about missing it. You'll have my veil; mind the left side, I trod on it.",
+            "I want to tell you one thing about your father. He can't bear to be pitied, and he'll set fire to the house before he lets anyone see that it is burning. It was no trouble to me, because I always knew where the water was kept. But you're the one who is like me, so I'm afraid you'll be sent to fetch it.",
+            "Don't, darling. Go and be happy in somebody else's house.",
+            "Your mother",
+            "Until now, nobody had broken the seal.",
+        ]),
+        "gallery": (text: [
+            "We have brought the beds into the gallery, for the one fire. Ladies to this end. Mrs. Fell's boy wants to know why the pictures are looking.",
+            "Burnt today: two card tables, the small stairs, the frame off somebody's grandfather. Mr. Ashdown said a few words over him.",
+            "Nobody will burn the presents. I saw a man put his hand on that clock, and think of it, and take his hand away again. We are all still behaving as though she'll be down directly to open them.",
+            "The one in the end bed has not moved since Thursday. We've agreed not to notice until it's light.",
+        ]),
+        "register": (on: Book, text: [
+            "Marriages solemnised in the Chapel of Carrow House.",
+            "The twelfth of December. Edmund Thorne, bachelor, and Elspeth Mary Carrow, spinster, both of this parish. By me, J. Ware, Chaplain.",
+            "Signed, E. Thorne.\nSigned, Elspeth Carrow.\nWitness, Carrow.",
+            "The three names are all in the one hand. It's a strong hand, that leans a little to the right, and presses hard on the C.",
+        ]),
+        "letters": (turns: Some(("bride_freed", "last_letter")), text: [
+            "My dear Fell, I'm to thank you, on my daughter's behalf, for the very handsome clock. The young people are delighted with it. They've gone abroad for her chest, and she asks me to say",
+            "My dear Fell, I am to thank you on behalf of my daughter Mrs. Thorne for the handsome clock. They were married very quietly in the end, and",
+            "My dear Fell, my daughter thanks you for the clock.",
+            "My dear Fell",
+            "There are some hundreds of them, in drifts, all to the same man. The ink on the top one's wet.",
+        ]),
+        "last_letter": (text: [
+            "My dear Fell,",
+            "There was no wedding. The young man was late. I would not wait for him an hour, and I made her wait for ever.",
+            "I barred the door so that you wouldn't go home and say so. You would have been kind about it. That's what I couldn't have borne.",
+            "Please have your clock back. It keeps very good time.",
+            "Carrow",
+        ]),
+        // ---- the tower, the attics, the walls
+        "ringer": (text: [
+            "HOBB. When you see Mr. Thorne's carriage at the lower gate you are to ring THREE, and not before. The guests will turn round and stand up for him. Mind you look twice. It would be a bad thing to have them all stand up for the coal.",
+            "Lyle",
+            "Under this, in pencil, by somebody who didn't write often:",
+            "Not come yet. Have not took my eyes of the gate.\nNot come yet.\nMr Lyle not come yet.\nI could of rung it anyway. I thought of that. They wd have stood up so nice.",
+        ]),
+        "nursery": (on: Book, text: [
+            "The Mouse in the Wall, by Elspeth, aged seven.",
+            "Once there was a mouse who lived in the wall of a big house and he knew all the ways. He could go from the kitchin to the attick and nobody saw but me.",
+            "The way in is behind the parler and also where Papa keeps the wine and also at the back of Papa's study where he can not see it because it is BEHIND HIM.",
+            "One day the mouse told all the people the way out and they had a party in the garden. The End.",
+        ]),
+        "servants": (text: [
+            "Rules for the back ways.",
+            "No talking in the walls. They hear it as rats, but they hear it.",
+            "The long snuffers live on the hook by the laundry. Where the family's gone to bed, put the light out behind you as you come. His lordship can't abide to see a lit candle in an empty room.",
+            "Anyone you meet in there that isn't one of us, you stand to one side, and let them by, and THEN you go and tell Mr. Lyle.",
+            "Mrs. Garrick",
+        ]),
+        "footmen": (text: [
+            "Will, Ned, Josiah, Perrin.",
+            "His lordship's orders, by Mr. Lyle. You're to go on doing the lights. Every room there's nobody using. He says it saves the candles.",
+            "It does save them. I found out what for when I went in the pantry.",
+            "If you come on any of the guests in the walls you're not to let them get as far as the study. I don't care for it either. But he did take us all on when the mill shut.",
+            "Perrin",
+        ]),
+        "scratched": (on: Wall, text: [
+            "NED IS IN HERE WITH US",
+            "dont light it",
+            "he comes to it",
+        ]),
+        "peephole": (on: Wall, text: [
+            "Somebody has bored a hole through the panelling at the height of a boy's eye. There's a chair back on the other side of it, and the back of a white head, bent over.",
+            "Under the hole it says, very small,",
+            "he turns round when he runs out of ink",
+        ]),
+        // ---- the cellars: the second week, the third
+        "coal": (text: [
+            "Coal merchant's bill, unpaid. On the back:",
+            "The hatch by the front steps don't lock and never has, his lordship was told of it at Michaelmas. If I was a slim man, which I was not in November, I would go up the chute.",
+            "I have got as far as the hatch and lifted it. The snow came in on my face. There's no light anywhere, not at the lodge even.",
+            "I have come back down for my coat.",
+        ]),
+        "laundry": (text: [
+            "Washed this week: 0.",
+            "Water's froze in the coppers. I've sheets off nineteen beds and I'm not to ask why they've come down, nor wash them, nor put them back on.",
+            "One got up off the line and went past me out of the door, all by itself, as if it had been sent for. I said, well, go on, then. I didn't know what else you'd say.",
+            "Joan",
+        ]),
+        "still_room": (text: [
+            "For Miss Elspeth's chest. Horehound, honey, a little brandy, as hot as she can bear it. Sit with her till she has drunk it all; she'll tell you that she has.",
+            "14th December. Made it and took it down to the chapel door. The captain said nobody was to go in, and then he took the cup from me and went in himself.",
+            "He was only a minute. He gave me back the cup, and it was full, and he said to me, Nan, you'd better go and sit down.",
+        ]),
+        "roots": (text: [
+            "What's left, by weight.",
+            "Turnips, a hundredweight and a half. Turnips, a hundredweight. Turnips, forty pounds.",
+            "Someone's been in. The door was locked and it wasn't forced. She'd been stood just here: there's the wet, where the ice came off her hem, and there's no foot marks to it.",
+            "She can't have been after the turnips. I think she only wanted to see how much there was. She always did ask after everyone.",
+        ]),
+        "menu_4": (text: [
+            "Thirty-second day. For nine.",
+            "Candles. The good ones. Beeswax first, they go down easiest; then the tallow. Warm them in your hands and don't think about it.",
+            "Thirty-fourth day. For",
+        ]),
+        // ---- under them
+        "cells": (on: Wall, text: [
+            "I SAID IT AT SUPPER. I SAID THERE WAS NO WEDDING",
+            "asked his pardon 1st day\nasked it again 5th\nnobody has come to be asked since",
+            "T. ASHDOWN",
+        ]),
+        "orders": (upright: true, text: [
+            "BY ORDER OF LORD CARROW, given this 12th of December at seven in the evening.",
+            "The doors are to be barred, within. They're to be opened to nobody, coming or going, until I say so.",
+            "This is to be without regard to name, rank or errand.",
+            "Under it, in the captain's writing:",
+            "13th, six in the morning. A man at the gate, on foot. No hat and no gloves. Says he's the bridegroom. Not opened, as per orders. He asked if she was well. I said I had no orders about that. He went off round by the graveyard, toward the well.",
+        ]),
+        "records": (text: [
+            "Deaths at Carrow House. (There being no room left in the proper book.)",
+            "14 Dec., Elspeth, dau. of Lord C., of cold, in the chapel. Not to be entered as Carrow. To be entered as Thorne.",
+            "I asked his lordship, how can I, when there's no marriage? He said there was going to be a stone and it would say wife, and did I want the book to call the stone a liar.",
+            "19 Dec., eleven persons, out of doors.\n24 Dec., Mrs. Fell. The boy since.\n2 Jan., I have stopped putting causes.",
+            "Lyle",
+        ]),
+        "reliquary": (text: [
+            "She's to have the family vault, under the graveyard, behind the stone door. It was made so that nobody could ever be got out of it, by grave robbers or the last trump. There's no tool that will mark it. There's the one key.",
+            "His lordship keeps it himself, on the hook behind his chair. He says he likes to know where it is. I've been in and out of that study nine times this week, and he has never once turned to look at it.",
+            "The mason has cut BELOVED WIFE. He asked me whose.",
+            "Lyle",
+        ]),
+        "confession": (on: Book, text: [
+            "I have written a marriage in the book that I didn't make. I did it for a warm room.",
+            "I've been into the old books since. If a thing that's not so can be written down by a clergyman, and be so, then I don't see where it has to stop. She could be written down as only asleep. They could all be written down as only asleep.",
+            "They got up very easily, when I tried it. It turns out nobody had told them they might not.",
+            "J. Ware",
+        ]),
+        "embalmer": (text: [
+            "Lord C. asks can I keep her as she is. I said that the cold's doing it for me. He did not care for that.",
+            "Subject is a young woman of about twenty, well made, wants feeding. Hands clasped, and I couldn't open them, so I've left them. The roses I've left too.",
+            "Her face is not like the others' faces. The others look as if they'd stopped. She looks as though she's just heard somebody on the stair.",
+            "No fee. Quill",
+        ]),
+        "frozen": (on: Wall, text: [
+            "Under the ice, a long way down, there are people standing in a row with their hands at their sides, as if they were waiting to be taken in to supper.",
+            "Somebody has knelt here, and rubbed the snow off with a sleeve, to look.",
+        ]),
+        "pumps": (text: [
+            "To whoever has the pumps after me.",
+            "Leave the cistern be. We put them in there from the cellars, by the water stair, when the ground was too hard to dig. Fourteen. I said some words. I didn't know the names of the last ones.",
+            "It has froze over them since, and that's decent, it's like a lid. But on a still night you will hear knocking. That's the ice, settling.",
+            "I've told myself it is the ice.",
+        ]),
+        // ---- the chapel, and below it
+        "captain": (text: [
+            "I have had one order in my life I was ashamed of, and I kept it.",
+            "I told his lordship in the morning there had been a man at the gate. He asked me, what kind of a man? I said, a late one, my lord. He thought about it. Then he said, in that case he is not the one we were expecting, and he went back to his letters.",
+            "So he knows. I wanted that written down somewhere.",
+            "I'll stay on this door. Nobody went in to her while there was any use in it. They can go by me now.",
+            "Strake",
+        ]),
+        "service": (on: Book, upright: true, text: [
+            "THE FORM OF SOLEMNIZATION OF MATRIMONY",
+            "...and therefore if any man can shew any just cause, why they may not lawfully be joined together, let him now speak, or else hereafter for ever hold his peace.",
+            "The place is kept with a ribbon. There's candle wax on the page, a great deal of it, as if someone had stood here and held a light over it and waited for a very long time.",
+        ]),
+        "robing": (text: [
+            "Order of the day. Bride to robe here from three o'clock. Nan to see to the train. On the first bell she goes up. She'll go in by the west door, so as to have the length of it.",
+            "The west door to be barred on the chapel side till she's sent for, so she isn't seen.",
+            "She was never sent for. She let herself in the other way, round by the passage, at a quarter to four, and stood at the front by herself with the flowers.",
+        ]),
+        "groom": (text: [
+            "Elspeth,",
+            "The bridge at Sallow's down, and the carriage has gone with it. Nobody's hurt. I've sent the others back, and I'm coming over the top on foot. They tell me it can't be done till March. I'll be late. I'm so sorry. Don't let them start being kind to you.",
+            "The rest is in pencil, and it's hard to read.",
+            "They won't open. I can see the chapel light down the well. I think if I go down the rope I can call to you from there.",
+            "I've got the ring in my glove so as not to drop it.",
+            "Forty steps. Look at me, and not at them.",
+        ]),
+        "vault": (on: Wall, upright: true, text: [
+            "HERE LIE THE CARROWS",
+            "WHAT IS SHUT HERE IS SHUT",
+            "Below, the newest name, cut deeper than the rest:",
+            "ELSPETH\nBELOVED WIFE",
+        ]),
+    },
+)

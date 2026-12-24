@@ -93,6 +93,7 @@
         // goo (a slap and spray).
         "grass_cut": (make: Swish(low: 1400, high: 5200, length: 0.1, q: 1.1, whistle: 0.0), variants: 4, pitch: 0.12, volume: 0.22, every: 0.06),
         "splash": (make: Step(scuff: 700, q: 1.0, grit: 0.5, length: 0.28, muffle: 2600), variants: 4, pitch: 0.1, volume: 0.45, every: 0.08),
+        "swing_light": (make: Swish(low: 420, high: 2600, length: 0.15, q: 2.2, whistle: 0.55), variants: 5, pitch: 0.08, volume: 0.5),
         "swing_heavy": (make: Swish(low: 120, high: 800, length: 0.34, q: 1.2, whistle: 0.15), variants: 4, pitch: 0.06, volume: 0.6),
         "clang": (make: Clang(pitch: 750, ring: 0.05, length: 0.16, grit: 1.0, muffle: 3500), variants: 5, pitch: 0.08, volume: 0.55),
         "bounce": (make: Clang(pitch: 1100, ring: 0.06, length: 0.15, grit: 0.4, muffle: 5000), variants: 3, pitch: 0.05, volume: 0.45),
@@ -287,6 +288,17 @@
         "crow": (make: Nature(kind: "crow", length: 0.78), variants: 4, pitch: 0.12, reverb: 0.34, room: 2.6, volume: 0.32, every: 5.0),
         "owl": (make: Nature(kind: "owl", length: 1.20), variants: 3, pitch: 0.08, reverb: 0.38, room: 3.0, volume: 0.28, every: 6.0),
         "stone_shift": (make: Nature(kind: "stone_shift", length: 1.05), variants: 5, pitch: 0.14, echo: 0.22, reverb: 0.55, room: 3.8, volume: 0.38, every: 4.0),
+        // The manor's (manor/): its harpsichord (re-pitched note by note),
+        // its bell, a bar lifted off a door, one that won't move, a page.
+        "harpsichord": (make: Pluck(pitch: 440, length: 1.5, bright: 0.85), variants: 3, reverb: 0.42, room: 2.8, volume: 0.42),
+        "harpsichord_low": (make: Pluck(pitch: 146.83, length: 2.0, bright: 0.7), variants: 3, reverb: 0.42, room: 2.8, volume: 0.42),
+        "strings_break": (make: Smash(wood: 0.5, hollow: 0.7, metal: 0.8, length: 0.6), variants: 3, reverb: 0.5, room: 2.8, volume: 0.6),
+        "tower_bell": (make: Clang(pitch: 128, ring: 0.85, length: 5.5, grit: 0.0, muffle: 2600), variants: 2, pitch: 0.01, reverb: 0.6, room: 5.0, volume: 0.95),
+        "bar_lift": (make: Clang(pitch: 210, ring: 0.25, length: 0.5, grit: 0.7, muffle: 1500), variants: 3, pitch: 0.05, reverb: 0.4, room: 3.0, volume: 0.75),
+        "door_barred": (make: Thud(pitch: 92, drop: 0.3, noise: 0.35, length: 0.24, bright: 700), variants: 4, pitch: 0.06, reverb: 0.35, room: 2.6, volume: 0.75, every: 0.3),
+        "page_turn": (make: Burst(cutoff: 3400, length: 0.16, q: 0.5, grit: 0.55), variants: 4, pitch: 0.1, volume: 0.4),
+        "pen": (make: Burst(cutoff: 4200, length: 0.12, q: 1.4, grit: 0.9), variants: 6, pitch: 0.14, volume: 0.16, every: 0.08),
+        "hand_bell": (make: Chime(pitch: 1480, notes: [0, 0.1, 0, 0.1, 0], length: 0.5), variants: 2, reverb: 0.4, room: 2.4, volume: 0.5),
         "wood_creak": (make: Nature(kind: "wood_creak", length: 0.72), variants: 5, pitch: 0.12, reverb: 0.28, room: 1.8, volume: 0.34, every: 3.5),
         "hall_draft": (make: Nature(kind: "hall_draft", length: 1.90), variants: 4, pitch: 0.10, reverb: 0.46, room: 3.2, volume: 0.30, every: 5.0),
         // Heart & Steel Armour combat/forge foley (player hits route direct/unmuffled).

@@ -1,0 +1,36 @@
+// The Reverend Ware, the house's chaplain, in the library, among the books
+// that told him how. (A necromancer: custom/necro.rs.)
+(
+    name: "The chaplain",
+    size: (12, 50),
+    health: 190,
+    // (A robed caster behind its dead: shoot it first. Arrows go in as
+    // into anyone, not glancing off bone as the skeletons'.)
+    profile: {pierce: 1.0},
+    heft: 2,
+    poise: 25,
+    team: Enemy,
+    faction: "undead",
+    kind: "undead",
+    loot: "necromancer",
+    // (Floating, its rags damp with the grave: slower to catch.)
+    catches: 0.6,
+    blood: "ash",
+    art: "necromancer",
+    eyes: (150, 255, 160),
+    movement: (
+        run_speed: 60,
+        ground_accel: 600,
+        ground_decel: 800,
+        air_accel: 300,
+        jump_height: 20,
+        air_jumps: 0,
+        step_height: 8,
+        dash_speed: 0,
+        fly_speed: 70,
+        fly_accel: 260,
+    ),
+    brain: (kind: "hunter", params: (aggro: 360, close: Range(near: 130, far: 230))),
+    custom: (name: "necro", params: (storey: 120)),
+    z: 11.2,
+)

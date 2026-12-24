@@ -50,6 +50,9 @@ pub enum Make {
     /// length, wavering) through two vowel bands, with a dry rattle in it
     /// (`rasp`, 0..1): the dead's groan, or (high, short) its snarl.
     Groan { pitch: f32, length: f32, #[serde(default = "half")] sag: f32, #[serde(default = "half")] rasp: f32 },
+    /// A wire plucked by a quill (a harpsichord's): two strings a hair out
+    /// of tune, brighter with `bright` (0..1), a click as the quill falls.
+    Pluck { pitch: f32, length: f32, #[serde(default = "half")] bright: f32 },
     /// Bell-like notes (semitones above `pitch`), one after another.
     Chime { pitch: f32, notes: Vec<f32>, length: f32 },
     /// A sweep between two pitches (UI, pickups).
@@ -354,6 +357,7 @@ pub fn render(make: &Make, sr: f32, seed: u64, loops: f32) -> Buf {
         Make::Zap { pitch, length } => Buf::mono(zap(*pitch, *length, sr, rng)),
         Make::Groan { pitch, length, sag, rasp } => Buf::mono(groan(*pitch, *length, *sag, *rasp, sr, rng)),
         Make::Chime { pitch, notes, length } => Buf::mono(chime(*pitch, notes, *length, sr, rng)),
+        Make::Pluck { pitch, length, bright } => Buf::mono(pluck(*pitch, *length, *bright, sr, rng)),
         Make::Blip { pitch, to, length } => Buf::mono(blip(*pitch, *to, *length, sr)),
         Make::Step { heel, scuff, q, grit, length, muffle } => Buf::mono(step(*heel, *scuff, *q, *grit, *length, *muffle, sr, rng)),
         Make::Swish { low, high, length, q, whistle } => Buf::mono(swish(*low, *high, *length, *q, *whistle, sr, rng)),
@@ -704,6 +708,53 @@ fn chime(pitch: f32, notes: &[f32], length: f32, sr: f32, rng: &mut Rng) -> Vec<
             let tone = (TAU * hz * t).sin() + 0.3 * (TAU * hz * 2.0 * t).sin() + 0.1 * (TAU * hz * 3.01 * t).sin();
             *o += tone * env(t, 0.003, length) * 0.5;
         }
+    }
+    out
+}
+
+/// Karplus and Strong's string: a burst of noise going round a delay a
+/// period long, losing its brightness each time round.
+fn pluck(pitch: f32, length: f32, bright: f32, sr: f32, rng: &mut Rng) -> Vec<f32> {
+    let n = frames(length, sr);
+    let mut out = vec![0.0; n];
+    for (tune, share) in [(1.0, 0.6), (1.0028, 0.4)] {
+        let hz = pitch * tune;
+        let period = (sr / hz - 0.5).max(2.0);
+        let len = period.ceil() as usize + 1;
+        let mut line: Vec<f32> = Vec::with_capacity(len);
+        let mut last = 0.0;
+        for _ in 0..len {
+            last += (rng.range(-1.0, 1.0) - last) * (0.25 + 0.7 * bright);
+            line.push(last);
+        }
+        // (Plucked near its end: the even harmonics thinned.)
+        let at = (len / 7).max(1);
+        let line0 = line.clone();
+        for i in 0..len {
+            line[i] = line0[i] - 0.85 * line0[(i + len - at) % len];
+        }
+        // (So long in dying to a thousandth, whatever its pitch.)
+        let keep = 0.001f32.powf(1.0 / (hz * length * 0.9));
+        let mut held = 0.0;
+        let damp = 0.5 - 0.42 * bright;
+        let (mut w, mut before) = (0usize, 0.0);
+        let part = period.fract();
+        for o in out.iter_mut() {
+            let x = line[w % len];
+            let y = x * (1.0 - part) + before * part;
+            before = x;
+            held = y * (1.0 - damp) + held * damp;
+            line[w % len] = held * keep;
+            w += 1;
+            *o += x * share;
+        }
+    }
+    let quill = frames(0.004, sr);
+    for (i, o) in out.iter_mut().enumerate() {
+        if i < quill {
+            *o += rng.range(-0.5, 0.5) * bright;
+        }
+        *o *= env(i as f32 / sr, 0.0008, length);
     }
     out
 }
@@ -2969,6 +3020,7 @@ mod tests {
             Make::Zap { pitch: 200.0, length: 0.3 },
             Make::Groan { pitch: 70.0, length: 1.2, sag: 0.3, rasp: 0.6 },
             Make::Chime { pitch: 800.0, notes: vec![0.0, 7.0, 12.0], length: 0.8 },
+            Make::Pluck { pitch: 440.0, length: 1.2, bright: 0.8 },
             Make::Blip { pitch: 600.0, to: 1200.0, length: 0.1 },
             Make::Step { heel: 80.0, scuff: 900.0, q: 0.8, grit: 0.3, length: 0.1, muffle: 1500.0 },
             Make::Swish { low: 350.0, high: 2600.0, length: 0.22, q: 1.8, whistle: 0.4 },

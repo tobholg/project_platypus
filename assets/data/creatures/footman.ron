@@ -1,0 +1,27 @@
+// A footman of the house, in its livery, with the long snuffer. He stands to
+// attention in the servants' passages till you've gone by; then he comes
+// after you, and the lights go out as he comes.
+// (custom/household.rs; its picture: crates/art/src/clay/household.rs.)
+(
+    name: "Footman",
+    size: (10, 37),
+    health: 95,
+    team: Enemy,
+    // (Dead, and dressed; frozen through: fire's what they mind.)
+    faction: "undead",
+    kind: "undead",
+    profile: {fire: 1.35, frost: 0.0, blunt: 1.2},
+    catches: 1.4,
+    blood: "",
+    art: "footman",
+    eyes: (198, 236, 255),
+    movement: (run_speed: 104, ground_accel: 620, ground_decel: 900, air_accel: 300, jump_height: 34, air_jumps: 0, step_height: 10, dash_speed: 0),
+    loot: "footman",
+    poise: 26,
+    // (Lights fail as he comes; no cold with it.)
+    haunt: Some((reach: 170, chill: (0, 0))),
+    custom: (name: "footman", params: ()),
+    moves: ["footman_thrust"],
+    brain: (kind: "hunter", params: (aggro: 360, close: Walk(keep: 42), senses: (dark: 1.0, hearing: 1.4, memory: 14), tactics: (dodge: 0.2))),
+    z: 11.0,
+)
