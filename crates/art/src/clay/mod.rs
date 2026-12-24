@@ -12,6 +12,7 @@ use std::ops::{Add, Mul, Neg, Sub};
 pub mod bat;
 pub mod bride;
 pub mod centipede;
+pub mod household;
 pub mod rat;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -216,6 +217,7 @@ pub fn prepare(name: &str, file: &mut crate::ArtFile) {
     bat::prepare(name, file);
     bride::prepare(name, file);
     centipede::prepare(name, file);
+    household::prepare(name, file);
     rat::prepare(name, file);
 }
 
@@ -271,7 +273,7 @@ mod tests {
     /// and its clips sampled finely enough to move, not flick.
     #[test]
     fn modelled_creatures_fit_their_frames() {
-        for name in ["cave_bat", "vampire_bat", "ember_bat", "rat", "rat_lithe", "plague_rat", "centipede_head", "venom_centipede_head", "ghost_bride"] {
+        for name in ["cave_bat", "vampire_bat", "ember_bat", "rat", "rat_lithe", "plague_rat", "centipede_head", "venom_centipede_head", "ghost_bride", "guest_lady", "guest_dowager", "guest_lord", "footman", "manor_cook", "manor_father", "poltergeist"] {
             let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../assets/art/{name}.ron"));
             let mut file = crate::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
             super::prepare(name, &mut file);
