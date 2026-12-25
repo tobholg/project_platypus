@@ -10,7 +10,7 @@
 //! - **Her wail**: she lifts her veil with both hands, the air drawn in to
 //!   her. Then she screams: rings of it, out as far as the ring of motes
 //!   shows. Rock stops it: get something between you; or be further off;
-//!   or strike her hard enough, before it comes, and she never does.
+//!   or strike her very hard indeed before it comes, and she never does.
 //! - **Her flowers**, thrown up, burn away to lances of cold fire: they hang
 //!   over her, turning to keep you in their sights, and go one by one, each
 //!   drawing itself in first. They bend after you a little as they start.
@@ -44,7 +44,8 @@
 //! she waits, crying (`talk/bride_chapel.ron`). Before that, and while
 //! she's gone, there's nothing there to hit.
 //!
-//! Struck enough, she reels. (Her figure:
+//! Struck enough, she reels; but what she's begun she sees through first,
+//! and only then reels, or turns to her next verse. (Her figure:
 //! crates/art/src/clay/bride.rs. Her train and her long veil are cloth.)
 
 mod tomb;
@@ -102,8 +103,8 @@ pub struct Bride {
     /// What she'll do as she comes out of the air.
     #[serde(skip)]
     after: Option<Act>,
-    /// What she's taken since she last reeled; good blows since she began
-    /// her wail.
+    /// What she's taken since she last reeled; and since she began to lift
+    /// her veil.
     #[serde(skip)]
     taken: f32,
     #[serde(skip)]
@@ -297,6 +298,15 @@ impl Doing {
         matches!(self, Doing::Rouse(_) | Doing::Stalk(_) | Doing::Fade(_) | Doing::Rise(_) | Doing::Turn(_))
     }
 
+    /// Whether she's in the middle of doing something to you: she isn't put
+    /// off it by being struck.
+    fn striking(self) -> bool {
+        matches!(
+            self,
+            Doing::Draw(..) | Doing::Rake(..) | Doing::Lift(_) | Doing::Wail(_) | Doing::Toss(_) | Doing::Coil(_) | Doing::Sweep(..) | Doing::Open(_) | Doing::Lunge(..) | Doing::Hold(..) | Doing::Call(_)
+        )
+    }
+
     /// Whether there's anything there to hit.
     fn away(self) -> bool {
         matches!(self, Doing::Wait | Doing::Speak(..) | Doing::Gone(..))
@@ -400,14 +410,14 @@ const DRAW: (f32, f32, f32) = (0.68, 0.42, 0.78);
 const RUSH: (f32, f32) = (440.0, 62.0);
 const NAILS: f32 = 30.0;
 /// Her wail: her veil lifted this long, then three rings, this far apart (s),
-/// each going farther than the last; how fast, how far; what one does. This many good blows
-/// while she lifts it, and it's stopped (a blow that takes this much or
-/// more is one, whatever's swung; less, so much of one).
+/// each going farther than the last; how fast, how far; what one does. This
+/// share of her health taken off her while she lifts it, and it's stopped:
+/// more than a sword's few blows in that time, whatever it's of.
 const LIFT: f32 = 1.15;
 const RINGS: f32 = 0.55;
 const RING: (f32, [f32; 3]) = (310.0, [160.0, 215.0, 270.0]);
 const WAIL: f32 = 30.0;
-const HUSHED: (f32, f32) = (2.0, 10.0);
+const HUSHED: f32 = 0.08;
 /// Her flowers: thrown in this long, this many by verse; the first goes
 /// this long after, the rest this far apart; how long each
 /// draws itself in first (s); what it does.
@@ -445,14 +455,15 @@ const VANISH: (f32, f32, f32) = (0.34, 0.62, 0.2);
 /// they are; what one does.
 const PARTY: ([usize; 3], f32) = ([4, 5, 7], 1.05);
 const GUEST_FROM: f32 = 250.0;
-const GUEST: f32 = 150.0;
+const GUEST: f32 = 185.0;
 const CRAWLS: f32 = 19.0;
 const DRIFTS: (f32, f32) = (38.0, 74.0);
 const GUEST_WIDE: f32 = 7.0;
 const GUEST_HIT: f32 = 24.0;
 /// (Lights fail round each, this far.)
 const GUEST_HAUNTS: f32 = 170.0;
-/// This share of her health taken off her and she reels, this long.
+/// This share of her health taken off her and she reels, this long (once
+/// she's done with what she's begun).
 const POSTURE: f32 = 0.15;
 /// And not again for this long.
 const STEELED: f32 = 14.0;
@@ -751,10 +762,10 @@ fn think(
         let v = (b.verse as usize - 1).min(2);
         let haste = HASTE[v];
         let share = health.hp / health.max;
-        // Another verse: she'll have it said, whatever she was doing (not
-        // with someone in her arms).
+        // Another verse: she'll have it said, as soon as she's done with what
+        // she's begun.
         let next_verse = verse_at(share, b.verse);
-        if next_verse > b.verse && !matches!(b.doing, Doing::Hold(..) | Doing::Gone(..) | Doing::Wait | Doing::Speak(..)) {
+        if next_verse > b.verse && !b.doing.striking() && !b.doing.away() {
             b.verse = next_verse;
             b.doing = Doing::Turn(0.0);
             b.rings.clear();
@@ -765,12 +776,12 @@ fn think(
             trauma.0 = (trauma.0 + 0.5).min(1.0);
             sparks.emit(&MOTES, 60, pos + mouth(facing), Vec2::Y, Vec2::ZERO);
         }
-        // Struck enough, she reels.
-        if b.taken > health.max * POSTURE && !matches!(b.doing, Doing::Reel(_) | Doing::Turn(_) | Doing::Gone(..) | Doing::Fade(_) | Doing::Hold(..) | Doing::Wait | Doing::Speak(..) | Doing::Rouse(_)) {
+        // Struck enough, she reels: between one thing and the next, never
+        // out of the middle of one. (What she's sent out comes on.)
+        if b.taken > health.max * POSTURE && matches!(b.doing, Doing::Stalk(_) | Doing::Rest(_)) {
             b.doing = Doing::Reel(REEL);
             b.steeled = STEELED;
             b.taken = 0.0;
-            b.rings.clear();
             sounds.write(PlaySound::at("bride_shriek", pos).pitch(0.82));
         }
         let mut vel = Vec2::ZERO;
@@ -935,7 +946,7 @@ fn think(
                         sparks.emit(&DRAWN_IN, 1, from, m - from, Vec2::ZERO);
                     }
                 }
-                if b.lifted >= HUSHED.0 {
+                if b.lifted >= health.max * HUSHED {
                     b.taken = 0.0;
                     sounds.write(PlaySound::at("bride_gasp", pos).pitch(1.1).volume(1.4));
                     Doing::Reel(REEL)
@@ -1388,7 +1399,7 @@ fn struck(mut felt: MessageReader<crate::combat::Felt>, mut brides: Query<&mut B
                 sounds.write(PlaySound::at("bride_gasp", f.at).volume(0.9));
             }
             b.taken += f.dealt.max(0.0);
-            b.lifted += (f.dealt / HUSHED.1).clamp(0.0, 1.0);
+            b.lifted += f.dealt.max(0.0);
             b.pressed += f.dealt.max(0.0);
         }
     }
@@ -1886,9 +1897,11 @@ mod tests {
         let way = Vec2::X;
         for d in [Doing::Draw(0.0, 0, 0.5), Doing::Rake(0.0, 0, way, 0.5, false), Doing::Lift(0.0), Doing::Wail(0.0), Doing::Toss(0.0), Doing::Coil(0.0), Doing::Sweep(0.0, false), Doing::Open(0.0), Doing::Lunge(0.0, way), Doing::Hold(0.0, Entity::PLACEHOLDER), Doing::Call(0.0), Doing::Rest(0.5), Doing::Reel(1.0)] {
             assert!(!d.guards() && !d.away(), "{}: anything hurts her", d.name());
+            assert_eq!(d.striking(), !matches!(d, Doing::Rest(_) | Doing::Reel(_)), "{}: seen through", d.name());
         }
         for d in [Doing::Rouse(0.0), Doing::Stalk(1.0), Doing::Rise(0.0)] {
             assert!(d.guards() && !d.away(), "{}: magic comes back, a blade doesn't", d.name());
+            assert!(!d.striking());
         }
         for d in [Doing::Wait, Doing::Speak(0.0, true), Doing::Gone(0.0, way)] {
             assert!(d.away(), "{}: nothing there to hit", d.name());
