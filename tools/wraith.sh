@@ -3,7 +3,8 @@
 #   tools/wraith.sh chain        in the manor's long gallery
 #   tools/wraith.sh frost        in the manor's cistern, on the ice
 #   tools/wraith.sh hall KIND    in a bare stone hall (chain, frost)
-#   tools/wraith.sh test         every attack and every answer to it
+#   tools/wraith.sh test         every attack and every answer to it; walking
+#                                through one; how they die; the bride's look
 set -eu
 cd "$(dirname "$0")/.."
 game="${CARGO_TARGET_DIR:-target}/release/platypus"
@@ -33,6 +34,15 @@ case "${1:-chain}" in
             for want in "$@"; do
                 grep -Eq "wraith: $want" "$log" || { echo "$name: no '$want'"; return 1; }
             done
+            ! grep -q "struck while they were frozen" "$log" || { echo "$name: struck while frozen"; return 1; }
+            echo "$name: well"
+        }
+        # NAME HOW-THEY-TAKE-IT WHAT-ITS-LOG-MUST-HOLD WHAT-IT-MUSTN'T
+        bride_case() {
+            log="$logs/$1.log" name="$1"
+            PLATYPUS_WORLD=arena PLATYPUS_ARENA=chapel PLATYPUS_SCENARIO=bride PLATYPUS_VERSE=2 PLATYPUS_ACT=look PLATYPUS_BRIDE="$2" PLATYPUS_SCENARIO_SECS=20 "$game" >"$log" 2>&1 || { echo "$name: it fell over"; return 1; }
+            grep -Eq "bride: t .* $3" "$log" || { echo "$name: no '$3'"; return 1; }
+            ! grep -Eq "bride: t .* $4" "$log" || { echo "$name: '$4'"; return 1; }
             echo "$name: well"
         }
         hit='[1-9][0-9]* lost in all'
@@ -56,8 +66,18 @@ case "${1:-chain}" in
         wait
         (run_case haul_parry chain haul parry 9 't .* hurt' "$none" || touch "$bad") &
         (run_case wall_parry chain drive parry 9 't .* hurt' "$none" || touch "$bad") &
-        (run_case wall_frost frost drive stand 9 't .* under' 't .* burst' "$hit" || touch "$bad") &
+        (run_case wall_frost frost drive stand 16 't .* under' 't .* burst' "$hit" || touch "$bad") &
         (run_case raise_unstopped chain raise strike 9 't .* rake' "$hit" || touch "$bad") &
+        wait
+        (run_case through chain none through 7 't .* terrified' 't .* over it, after 0\.[89]' 'terrified 1 times' "$hit" || touch "$bad") &
+        (run_case dashed chain none dive 3 'terrified 0 times' "$none" || touch "$bad") &
+        (run_case spared chain '' through 14 't .* terrified' "$hit" || touch "$bad") &
+        (run_case spared_frost frost '' through 14 't .* terrified' "$hit" || touch "$bad") &
+        wait
+        (run_case dies chain none kill 6 't .* torn apart; lights out .0\.9' 'gone; lights out \[\]' || touch "$bad") &
+        (run_case shatters frost none kill 6 't .* torn apart; lights out .0\.9' 'gone; lights out \[\]' || touch "$bad") &
+        (bride_case look stand 'TERRIFIED' 'STRUCK by her cold' || touch "$bad") &
+        (bride_case look_away away 'rest \(.* of look' 'TERRIFIED' || touch "$bad") &
         wait
         [ ! -e "$bad" ]
         exit ;;

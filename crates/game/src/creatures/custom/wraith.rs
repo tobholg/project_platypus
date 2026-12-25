@@ -38,10 +38,12 @@ use crate::cloth::{ClothDef, Drapes};
 use crate::combat::{Hit, Invulnerable, LiveBlades, Stamina};
 use crate::creatures::body::animation::Animator;
 use crate::creatures::body::elements::{Chilled, chill};
+use crate::creatures::ghosts::{Shade, Terrified, dying};
 use crate::creatures::haunt::Haunting;
-use crate::creatures::{Controls, Died, Disguised, Harm, Health, Kinematics, Phasing, Team, Took};
+use crate::creatures::{Controls, Disguised, Harm, Health, Kinematics, Phasing, Team, Took};
 use crate::fx::{Flare, Trauma};
 use crate::gear::shield::{Guard, RIPOSTE_WINDOW};
+use crate::light::{Haze, LightSource};
 use crate::magic::runes::Emitter;
 use crate::magic::{CastRequest, Spellbook};
 use crate::sound::PlaySound;
@@ -134,6 +136,9 @@ pub struct Wraith {
     hitched: f32,
     #[serde(skip)]
     nicked: f32,
+    /// How bright it is with what it's about to do (0..1).
+    #[serde(skip)]
+    lit: f32,
     #[serde(skip)]
     ice: frost::Ice,
     #[serde(skip)]
@@ -174,6 +179,7 @@ impl Default for Wraith {
             hitch: 0.0,
             hitched: 0.0,
             nicked: 0.0,
+            lit: 0.0,
             only: String::new(),
         }
     }
@@ -237,6 +243,7 @@ impl CustomCreature for Wraith {
         app.init_resource::<irons::ChainCanvas>()
             .init_resource::<Lying>()
             .add_observer(on_spawn)
+            .add_observer(let_fall)
             .add_systems(FixedUpdate, (tick, irons::lie).in_set(CustomSet::Think))
             .add_systems(FixedUpdate, on_death.in_set(crate::world::TickSet::Bodies))
             .add_systems(Update, (fade_in, irons::draw.after(crate::creatures::body::animation::animate)).after(crate::creatures::body::elements::tint));
@@ -373,6 +380,44 @@ impl Wraith {
         [0, 1].map(|i| self.chains[i].iron.max(0.0).min(self.chains[i].grown))
     }
 
+    /// How far on it is with what it's winding up to (0..1); nothing, if
+    /// it's winding up to nothing.
+    fn winding(&self) -> Option<f32> {
+        let secs = match self.act {
+            Act::Raise => RAISE,
+            Act::Whirl => WHIRL,
+            Act::Drive => DRIVE,
+            Act::Cast(_) => CAST,
+            Act::Crouch => CROUCH.0,
+            Act::Reach => REACH,
+            Act::Inhale(_) => frost::INHALE,
+            Act::Aim => frost::AIM,
+            _ => return None,
+        };
+        Some((self.time / secs).min(1.0))
+    }
+
+    /// In the middle of striking.
+    fn striking(&self) -> bool {
+        self.body_blow() || matches!(self.act, Act::Lash | Act::Sweep | Act::Bite(_) | Act::Tug | Act::Breathe(_) | Act::Thrust)
+    }
+
+    /// Striking with itself, or with its hands on them.
+    fn body_blow(&self) -> bool {
+        matches!(self.act, Act::Drag | Act::Rake | Act::Reach | Act::Hold | Act::Burst | Act::Haul | Act::Pounce)
+    }
+
+    /// Its light: a cold glow off it, unsteady; more as it winds up, and
+    /// most as it strikes.
+    fn glow(&self) -> [f32; 3] {
+        let of = if self.death == Death::Drowned { [0.10, 0.34, 0.62] } else { [0.22, 0.31, 0.46] };
+        // (A slow swell, and quick failings.)
+        let t = self.clock;
+        let sway = 0.82 + 0.18 * (t * 2.3).sin() * (t * 0.9 + 1.0).sin();
+        let fails = (0.5 + 0.5 * (t * 9.1).sin() + 0.4 * (t * 21.0).sin()).clamp(0.0, 1.0).powi(4);
+        of.map(|c| c * self.alpha * (sway - 0.35 * fails * (1.0 - self.lit)) * (1.0 + 2.6 * self.lit))
+    }
+
     fn enter(&mut self, act: Act) {
         self.act = act;
         self.time = 0.0;
@@ -380,11 +425,23 @@ impl Wraith {
         self.struck = false;
     }
 
+    /// They're frozen with fright: it looms over them, and lets go of what
+    /// it was winding up to; what's coming up through the rock waits.
+    fn spare(&mut self) {
+        self.wait = self.wait.max(0.4);
+        match self.act {
+            Act::Crack | Act::Under => self.time = self.time.min(0.21),
+            Act::Drive => {}
+            Act::Reach if self.time >= REACH * 0.78 => {}
+            _ if self.winding().is_some() => self.enter(Act::Stalk),
+            _ => {}
+        }
+    }
+
     /// Struck, or burning: whatever it's winding up to waits a moment, so
     /// long in all (nothing stops it).
     fn hitch(&mut self) {
-        let winding = matches!(self.act, Act::Raise | Act::Whirl | Act::Drive | Act::Cast(_) | Act::Crouch | Act::Reach | Act::Inhale(_) | Act::Aim);
-        if winding && self.hitch <= 0.0 {
+        if self.winding().is_some() && self.hitch <= 0.0 {
             let by = HITCH.0.min(HITCH.1 - self.hitched);
             self.hitch = by;
             self.hitched += by;
@@ -497,7 +554,7 @@ impl Wraith {
 /// Spawned: it phases, its rags hang on it.
 fn on_spawn(add: On<Add, Wraith>, mut commands: Commands, wraiths: Query<&Wraith>) {
     let Ok(w) = wraiths.get(add.entity) else { return };
-    commands.entity(add.entity).insert((Phasing, Haunting::default(), rags(w.death, add.entity.to_bits())));
+    commands.entity(add.entity).insert((Phasing, Shade::default(), Haze(0.3), Haunting::default(), rags(w.death, add.entity.to_bits())));
 }
 
 /// Rags off its waist, trailing behind it; the drowned one's hair.
@@ -666,8 +723,8 @@ fn tick(
     mut commands: Commands,
     mut sim: ResMut<SimWorld>,
     day: Res<crate::light::Daylight>,
-    mut ghosts: Query<(Entity, &mut Wraith, &mut Animator, &mut Kinematics, &mut Health, &mut Drapes, &mut Haunting, Has<Disguised>)>,
-    mut prey: Query<(Entity, &mut Kinematics, &Team, &Health, Option<&Controls>, Option<&Chilled>, Option<&Invulnerable>, Option<&mut Guard>, Option<&mut Stamina>), Without<Wraith>>,
+    mut ghosts: Query<(Entity, &mut Wraith, &mut Animator, &mut Kinematics, &mut Health, &mut Drapes, &mut Haunting, Has<Disguised>, &mut Shade, Option<&mut LightSource>)>,
+    mut prey: Query<(Entity, &mut Kinematics, &Team, &Health, Option<&Controls>, Option<&Chilled>, Option<&Invulnerable>, Option<&mut Guard>, Option<&mut Stamina>, Option<&Terrified>), Without<Wraith>>,
     blades: Res<LiveBlades>,
     spells: Res<Spellbook>,
     (mut lying, mut ridges, mut trauma): (ResMut<Lying>, ResMut<frost::Ridges>, ResMut<Trauma>),
@@ -687,7 +744,7 @@ fn tick(
         }
     }
     let night = !(0.22..0.8).contains(&day.time);
-    for (e, mut w, mut anim, mut k, mut h, mut cloth, mut haunt, waiting) in &mut ghosts {
+    for (e, mut w, mut anim, mut k, mut h, mut cloth, mut haunt, waiting, mut shade, light) in &mut ghosts {
         if h.hp <= 0.0 {
             continue;
         }
@@ -785,7 +842,10 @@ fn tick(
             if t >= 1.85 {
                 w.enter(Act::Stalk);
             }
-        } else if let Some((who, mut tk, _, th, controls, cold, inv, mut guard, mut stam)) = target {
+        } else if let Some((who, mut tk, _, th, controls, cold, inv, mut guard, mut stam, terror)) = target {
+            if terror.is_some_and(|t| t.held()) {
+                w.spare();
+            }
             let (tp, half) = (tk.body.pos, tk.body.half);
             let delta = tp - p;
             let range = delta.length();
@@ -863,7 +923,9 @@ fn tick(
                     let dest = if solid_at(&sim, at(side)) && !solid_at(&sim, at(-side)) { at(-side) } else { at(side) };
                     let off = if rock || solid_at(&sim, dest) || !clear(&sim, p, tp) { delta } else { dest - p };
                     let beat = (w.clock * 0.62).fract();
-                    let lurch = if rock { 1.0 } else if beat < 0.42 { 1.5 * (beat / 0.42 * std::f32::consts::PI).sin() + 0.12 } else { 0.12 };
+                    let frozen = terror.is_some_and(|t| t.held());
+                    // (Off them, a little way, to look at what it's done.)
+                    let lurch = if rock || frozen { 1.0 } else if beat < 0.42 { 1.5 * (beat / 0.42 * std::f32::consts::PI).sin() + 0.12 } else { 0.12 };
                     let pace = if rock { PACE.1 } else if loose { PACE.2 } else { PACE.0 };
                     vel = (off * 3.2).clamp_length_max(pace) * lurch;
                     if !rock && beat < DT * 0.62 * 1.01 && vel.length() + off.length() > 20.0 {
@@ -1560,6 +1622,12 @@ fn tick(
         };
         let quick = if matches!(w.act, Act::Under | Act::Burst) { 22.0 } else { 7.0 };
         w.alpha = if hidden { 0.0 } else { w.alpha + (shows - w.alpha) * (DT * quick).min(1.0) };
+        shade.set(rock || hidden || waiting || w.alpha < 0.5, w.body_blow(), w.striking());
+        let lit = w.winding().map_or(if w.striking() { 1.0 } else { 0.0 }, |u| u * u);
+        w.lit += (lit - w.lit) * (DT * if lit > w.lit { 14.0 } else { 4.0 }).min(1.0);
+        if let Some(mut l) = light {
+            l.color = w.glow();
+        }
         for (i, d) in cloth.0.iter_mut().enumerate() {
             d.alpha = w.alpha * 0.92;
             if d.anchor == Some("mantle") {
@@ -1590,17 +1658,29 @@ fn fade_in(wraiths: Query<(&Wraith, &Children)>, mut sprites: Query<&mut Sprite,
     }
 }
 
-/// Dead: it comes apart in mist, and leaves its chains.
-fn on_death(mut commands: Commands, mut died: MessageReader<Died>, items: Option<Res<crate::hands::items::Items>>, mut sounds: MessageWriter<crate::sound::PlaySound>) {
-    for d in died.read() {
+/// Dead: its chains hang on it while it's seized, and then they fall.
+fn let_fall(gone: On<Remove, Wraith>, mut wraiths: Query<(&mut Wraith, &Health)>, mut lying: ResMut<Lying>) {
+    let Ok((mut w, h)) = wraiths.get_mut(gone.entity) else { return };
+    if h.hp > 0.0 {
+        return;
+    }
+    let ice = w.death == Death::Drowned;
+    for c in w.chains.iter_mut().filter(|c| c.pts.len() > 1) {
+        lying.0.push(c.dropped(dying::SEIZED, ice));
+    }
+}
+
+/// Torn apart: its iron rings on the floor.
+fn on_death(mut commands: Commands, mut torn: MessageReader<dying::Torn>, items: Option<Res<crate::hands::items::Items>>, mut sounds: MessageWriter<crate::sound::PlaySound>) {
+    for d in torn.read() {
         if !matches!(d.kind.as_str(), "chain_wraith" | "frost_wraith") {
             continue;
         }
-        sounds.write(crate::sound::PlaySound::at("clank", d.body.pos).pitch(0.45));
+        sounds.write(crate::sound::PlaySound::at("clank", d.at).pitch(0.45));
         if let Some(items) = items.as_ref()
             && let Some(id) = items.id("wraith_chain")
         {
-            crate::hands::spawn_drop(&mut commands, items, d.body.pos, crate::hands::items::Stack::new(id, 2));
+            crate::hands::spawn_drop(&mut commands, items, d.at, crate::hands::items::Stack::new(id, 2));
         }
     }
 }

@@ -25,6 +25,13 @@
 //!   (`souls.rs`) cross the room out of the wall, screaming: jump the ones that crawl, stay down
 //!   under the ones that drift, or cut them down.
 //!
+//! - From then too, **her look**: she stops, her head bowed, and the lights
+//!   die; her eyes come up, burning. Meet them, face to face with her as
+//!   they do, and you're frozen (`ghosts::Terrified`), longer than by any
+//!   other ghost, while she comes right up to you; and when you've your
+//!   wits back, her arms are opening. Look away: turn your back on her, or
+//!   get something between you, or dash. Then she's open.
+//!
 //! Under her the ground freezes, and thaws where she's been. Lights fail
 //! round her as round any ghost (`haunt.rs`), and go out as she screams, as
 //! she vanishes, as her verse turns.
@@ -66,10 +73,11 @@ use crate::cloth::{ClothDef, Drapes};
 use crate::combat::{Hit, Invulnerable, LiveBlades, Untouched};
 use crate::converse::{Begin, Ended};
 use crate::creatures::body::animation::Animator;
+use crate::creatures::ghosts::{Shade, Terrified, Terrify, dying};
 use crate::creatures::haunt::Haunting;
 use crate::creatures::moves::unwalled;
 use crate::creatures::player::LocalPlayer;
-use crate::creatures::{Controls, Died, Harm, Health, Kinematics, Phasing, Shut, Team};
+use crate::creatures::{Controls, Harm, Health, Kinematics, Phasing, Shut, Team};
 use crate::magic::runes::Emitter;
 use crate::magic::ward::{Warded, Wards};
 use crate::progress::Progress;
@@ -207,10 +215,11 @@ pub enum Act {
     Arms,
     Vanish,
     Party,
+    Look,
 }
 
-const ACTS: usize = 7;
-const ALL: [Act; ACTS] = [Act::Nails, Act::Wail, Act::Flowers, Act::Train, Act::Arms, Act::Vanish, Act::Party];
+const ACTS: usize = 8;
+const ALL: [Act; ACTS] = [Act::Nails, Act::Wail, Act::Flowers, Act::Train, Act::Arms, Act::Vanish, Act::Party, Act::Look];
 
 impl Act {
     pub fn parse(s: &str) -> Option<Act> {
@@ -227,6 +236,7 @@ impl Act {
             Act::Arms => 7.0,
             Act::Vanish => 5.0,
             Act::Party => 24.0,
+            Act::Look => 17.0,
         }
     }
 }
@@ -259,6 +269,10 @@ enum Doing {
     Gone(f32, Vec2),
     Rise(f32),
     Call(f32),
+    /// Her head bowed, then her eyes on you; and on her way to one she's
+    /// caught.
+    Look(f32),
+    Near(f32, Entity),
     /// Done with it: open (for how long).
     Rest(f32),
     Reel(f32),
@@ -287,6 +301,8 @@ impl Doing {
             Doing::Gone(..) => "gone",
             Doing::Rise(_) => "rise",
             Doing::Call(_) => "call",
+            Doing::Look(_) => "look",
+            Doing::Near(..) => "near",
             Doing::Rest(_) => "rest",
             Doing::Reel(_) => "reel",
             Doing::Turn(_) => "turn",
@@ -304,7 +320,7 @@ impl Doing {
     fn striking(self) -> bool {
         matches!(
             self,
-            Doing::Draw(..) | Doing::Rake(..) | Doing::Lift(_) | Doing::Wail(_) | Doing::Toss(_) | Doing::Coil(_) | Doing::Sweep(..) | Doing::Open(_) | Doing::Lunge(..) | Doing::Hold(..) | Doing::Call(_)
+            Doing::Draw(..) | Doing::Rake(..) | Doing::Lift(_) | Doing::Wail(_) | Doing::Toss(_) | Doing::Coil(_) | Doing::Sweep(..) | Doing::Open(_) | Doing::Lunge(..) | Doing::Hold(..) | Doing::Call(_) | Doing::Look(_) | Doing::Near(..)
         )
     }
 
@@ -330,6 +346,8 @@ impl Doing {
             Doing::Open(_) => "open",
             Doing::Hold(..) => "clasp",
             Doing::Call(_) => "call",
+            Doing::Look(_) => "look",
+            Doing::Near(..) => "stare",
             Doing::Reel(_) => "reel",
         }
     }
@@ -449,6 +467,12 @@ const HOLD: f32 = 1.15;
 const STRUGGLE: u32 = 4;
 const KISS: f32 = 46.0;
 const MENDS: f32 = 0.03;
+/// Her look: her head bowed, and up (s); how far it reaches; how long it
+/// holds you, and how near she's come by then.
+const LOOK: f32 = 1.2;
+const LOOKS: f32 = 300.0;
+const FROZEN: f32 = 1.5;
+const NEAR: f32 = 40.0;
 /// Gone: fading, away (motes where she'll be), back.
 const VANISH: (f32, f32, f32) = (0.34, 0.62, 0.2);
 /// The party: how many by verse, this far apart (s), from this far off, how
@@ -496,6 +520,8 @@ static MOTES: std::sync::LazyLock<Emitter> = std::sync::LazyLock::new(|| Emitter
     jitter: 6.0,
     glow: true,
 });
+/// What burns in her eyes, when she'll look at you.
+static EYES: std::sync::LazyLock<Emitter> = std::sync::LazyLock::new(|| Emitter { count: 1.0, life: (0.05, 0.2), colors: vec![(255, 255, 255), (150, 226, 255), (40, 96, 190)], speed: 26.0, spread: 0.12, gravity: -30.0, drag: 1.5, size: 1.0, jitter: 0.0, glow: true });
 static DRAWN_IN: std::sync::LazyLock<Emitter> = std::sync::LazyLock::new(|| Emitter { count: 1.0, life: (0.3, 0.4), colors: vec![(84, 108, 150), (190, 220, 240), (255, 255, 255)], speed: 190.0, spread: 0.05, gravity: 0.0, drag: 0.0, size: 1.0, jitter: 0.0, glow: true });
 static DEAD_ROSE: std::sync::LazyLock<Emitter> = std::sync::LazyLock::new(|| Emitter { count: 5.0, life: (0.25, 0.7), colors: vec![(150, 50, 60), (90, 24, 38), (40, 12, 22)], speed: 70.0, spread: 3.14, gravity: 120.0, drag: 2.5, size: 1.0, jitter: 0.0, glow: false });
 static COLD_FIRE: std::sync::LazyLock<Emitter> = std::sync::LazyLock::new(|| Emitter { count: 1.0, life: (0.2, 0.55), colors: vec![(240, 253, 255), (110, 190, 255), (90, 70, 210), (30, 18, 80)], speed: 55.0, spread: 0.9, gravity: -20.0, drag: 2.4, size: 1.0, jitter: 10.0, glow: true });
@@ -514,6 +540,7 @@ fn choose(verse: u8, dist: f32, above: f32, ready: &[f32; ACTS], last: Option<Ac
         Act::Arms => if above < 40.0 { 2.0 * near(0.0, 118.0) } else { 0.0 },
         Act::Vanish => 0.7 + 3.0 * near(230.0, 9999.0) + if above > 60.0 { 2.5 } else { 0.0 },
         Act::Party => if verse >= 2 { 2.6 } else { 0.0 },
+        Act::Look => if verse >= 2 { 2.4 * near(36.0, LOOKS - 40.0) } else { 0.0 },
     };
     let weigh = |i: usize| {
         if ready[i] > 0.0 {
@@ -586,6 +613,7 @@ impl Bride {
                 Doing::Fade(0.0)
             }
             Act::Party => Doing::Call(0.0),
+            Act::Look => Doing::Look(0.0),
         }
     }
 }
@@ -606,7 +634,7 @@ impl CustomCreature for Bride {
 }
 
 fn on_spawn(add: On<Add, Bride>, mut commands: Commands) {
-    commands.entity(add.entity).insert((Phasing, Haunting::default()));
+    commands.entity(add.entity).insert((Phasing, Shade::default(), Haunting::default()));
     dress(&mut commands, add.entity);
 }
 
@@ -656,6 +684,15 @@ fn sounding(sim: &SimWorld, at: Vec2) -> Vec<f32> {
 }
 const SPOKES: usize = 180;
 
+/// Her eyes alight, this far (0..1).
+fn burning(sparks: &mut crate::vfx::Sparks, pos: Vec2, face: f32, how: f32, tick: u64) {
+    for x in [-0.5, 3.5] {
+        if how > 0.0 && tick.is_multiple_of(if how > 0.6 { 2 } else { 4 }) {
+            sparks.emit(&EYES, 1, pos + Vec2::new(x * face, 18.5 + if x > 0.0 { 1.0 } else { 0.0 }), Vec2::Y, Vec2::ZERO);
+        }
+    }
+}
+
 /// Her mouth, from her middle.
 fn mouth(face: f32) -> Vec2 {
     Vec2::new(3.0 * face, 19.0)
@@ -668,22 +705,23 @@ fn think(
     (mut sparks, mut trauma, mut shocks): (ResMut<crate::vfx::Sparks>, ResMut<crate::fx::Trauma>, ResMut<crate::fx::Shocks>),
     (mut wards, spells): (ResMut<Wards>, Query<&crate::magic::Spell>),
     (player, mut begin, mut ended): (Query<(Entity, &Progress), With<LocalPlayer>>, MessageWriter<Begin>, MessageReader<Ended>),
-    mut brides: Query<(Entity, &mut Bride, &mut Animator, &mut Health, &mut Boss, &mut Drapes, &mut Haunting, Has<Untouched>)>,
-    mut bodies: Query<(Entity, &mut Kinematics, Option<&Team>, Option<&Controls>, Option<&Invulnerable>), Or<(With<Health>, With<Bride>)>>,
+    mut brides: Query<(Entity, &mut Bride, &mut Animator, &mut Health, &mut Boss, &mut Drapes, &mut Haunting, Has<Untouched>, &mut Shade)>,
+    mut bodies: Query<(Entity, &mut Kinematics, Option<&Team>, Option<&Controls>, Option<&Invulnerable>, Option<&Terrified>), Or<(With<Health>, With<Bride>)>>,
     mut swings: MessageReader<crate::combat::MeleeRequest>,
     mut hits: MessageWriter<Hit>,
     mut sounds: MessageWriter<PlaySound>,
-    mut flares: MessageWriter<crate::fx::Flare>,
+    (mut flares, mut frights): (MessageWriter<crate::fx::Flare>, MessageWriter<Terrify>),
 ) {
     let swung: Vec<Entity> = swings.read().filter(|s| s.fresh).map(|s| s.attacker).collect();
     let tick = sim.world.tick();
     let over: Vec<Entity> = ended.read().filter_map(|e| e.with).collect();
     let met = std::mem::take(&mut wards.met);
-    for (e, mut b, mut anim, mut health, mut boss, mut drapes, mut haunting, untouched) in &mut brides {
+    for (e, mut b, mut anim, mut health, mut boss, mut drapes, mut haunting, untouched, mut shade) in &mut brides {
         let b = &mut *b;
         // (Free: `tomb::laid` has her.)
         if b.freed.is_some() {
             health.shut = Shut::All;
+            shade.set(true, false, false);
             continue;
         }
         let Ok((_, k, ..)) = bodies.get(e) else { continue };
@@ -693,8 +731,16 @@ fn think(
         let target = bodies
             .iter()
             .filter(|(o, _, t, ..)| *o != e && t.is_some_and(|t| t.hunted()))
-            .map(|(o, ok, _, c, i)| (o, ok.body.pos, ok.body.half, c.is_some_and(|c| c.0.dash || c.0.jump), i.is_some_and(|i| i.dodge)))
+            .map(|(o, ok, _, c, i, _)| (o, ok.body.pos, ok.body.half, c.is_some_and(|c| c.0.dash || c.0.jump), i.is_some_and(|i| i.dodge)))
             .min_by(|x, y| x.1.distance(pos).total_cmp(&y.1.distance(pos)));
+        // (Frozen with fright: she lets them be, but to come nearer. And
+        // nobody's terrified twice running.)
+        let terror = target.and_then(|t| bodies.get(t.0).ok()?.5.copied());
+        let frozen = terror.is_some_and(|t| t.held());
+        if terror.is_some() || !b.lances.is_empty() || !b.guests.is_empty() {
+            let look = &mut b.ready[Act::Look as usize];
+            *look = look.max(0.1);
+        }
         let mut face = facing;
         let toward = target.map_or(facing, |(_, tp, ..)| if tp.x < pos.x { -1.0 } else { 1.0 });
         // Not fought (yet, or any more): home, whole, waiting.
@@ -872,7 +918,8 @@ fn think(
                     vel *= 0.3;
                     face = if b.faces.x < 0.0 { -1.0 } else { 1.0 };
                 }
-                let answer = b.pressed > health.max * PRESSED && !inside && b.only.is_none();
+                let left = if frozen { left.max(0.35) } else { left };
+                let answer = !frozen && b.pressed > health.max * PRESSED && !inside && b.only.is_none();
                 if answer {
                     let act = if b.ready[Act::Vanish as usize] <= 0.0 && roll(11) < 0.5 { Act::Vanish } else { Act::Train };
                     b.begin(act, roll(12))
@@ -1182,6 +1229,54 @@ fn think(
                 let last = 0.9 + PARTY.1 * haste * n as f32;
                 if t + DT >= last { Doing::Rest(0.7) } else { Doing::Call(t + DT) }
             }
+            Doing::Look(t) => {
+                // (All's still; what light there is goes; then her eyes.)
+                let up = LOOK * haste;
+                face = toward;
+                vel.y = settle(pos);
+                if t == 0.0 {
+                    sounds.write(PlaySound::at("bride_breath", pos).pitch(0.8).volume(1.5));
+                }
+                if t < up * 0.5 && t + DT >= up * 0.5 {
+                    sounds.write(PlaySound::at("bride_whisper", pos).pitch(0.72).volume(2.0));
+                }
+                burning(&mut sparks, pos, face, ((t / up - 0.6) / 0.4).clamp(0.0, 1.0), tick);
+                if t + DT < up {
+                    Doing::Look(t + DT)
+                } else {
+                    let eyes = pos + mouth(face) + Vec2::Y * 3.0;
+                    flares.write(crate::fx::Flare { at: eyes, color: [1.0, 1.5, 2.0], life: 0.35 });
+                    sparks.emit(&MOTES, 18, eyes, Vec2::X * face, Vec2::ZERO);
+                    sounds.write(PlaySound::at("bride_shriek", pos).pitch(0.62).volume(0.9));
+                    let met = target.filter(|&(who, tp, _, _, dodges)| {
+                        let theirs = bodies.get(who).map_or(0.0, |x| x.1.loco.facing);
+                        !dodges && terror.is_none() && (pos.x - tp.x) * theirs > 0.0 && tp.distance(pos) < LOOKS && unwalled(&sim, eyes, tp)
+                    });
+                    match met {
+                        Some((who, ..)) => {
+                            frights.write(Terrify { who, of: eyes, secs: FROZEN });
+                            Doing::Near(0.0, who)
+                        }
+                        None => Doing::Rest(1.3),
+                    }
+                }
+            }
+            Doing::Near(t, who) => {
+                face = toward;
+                burning(&mut sparks, pos, face, 1.0, tick);
+                let to = target.filter(|x| x.0 == who).map(|(_, tp, th, ..)| Vec2::new(tp.x - face * NEAR, ground(&sim, tp).filter(|f| tp.y - th.y - f < 60.0).unwrap_or(tp.y - th.y) + half.y + HOVER));
+                if let Some(to) = to {
+                    // (There as they come to themselves, however far it was.)
+                    vel = ((to - pos) / (FROZEN - t).max(0.25) * 1.6).clamp_length_max(330.0);
+                }
+                if t + DT < FROZEN {
+                    Doing::Near(t + DT, who)
+                } else if to.is_some_and(|to| to.distance(pos) < 60.0) {
+                    Doing::Open(0.0)
+                } else {
+                    Doing::Stalk(PAUSE[v])
+                }
+            }
             Doing::Rest(left) => {
                 b.pressed = 0.0;
                 vel.y = settle(pos);
@@ -1215,6 +1310,7 @@ fn think(
             let mut her = commands.entity(e);
             if untouched { her.remove::<Untouched>() } else { her.insert(Untouched) };
         }
+        shade.set(next.away() || b.alpha < 0.5, matches!(next, Doing::Rake(..) | Doing::Sweep(..) | Doing::Lunge(..) | Doing::Hold(..) | Doing::Near(..)), next.striking());
         health.shut = if next.away() { Shut::All } else if next.guards() { Shut::Magic } else { Shut::Open };
         if next.guards() {
             wards.up.push(Warded { who: e, at: pos, r: WARD });
@@ -1227,6 +1323,8 @@ fn think(
             Doing::Turn(t) => if t < 1.0 { 1.0 } else { 0.5 },
             Doing::Fade(t) => t / VANISH.0,
             Doing::Gone(..) => 0.95,
+            Doing::Look(t) => 0.97 * (t / 0.4).min(1.0),
+            Doing::Near(..) => 0.9,
             Doing::Rouse(t) if t > ROUSED => 0.9,
             _ => 0.0,
         };
@@ -1835,23 +1933,23 @@ fn draw(
     }
 }
 
-/// Dead: she comes apart in motes, and leaves a heart.
-fn on_death(mut commands: Commands, mut died: MessageReader<Died>, items: Option<Res<crate::hands::items::Items>>, mut sparks: ResMut<crate::vfx::Sparks>, mut sounds: MessageWriter<PlaySound>, mut flares: MessageWriter<crate::fx::Flare>, mut trauma: ResMut<crate::fx::Trauma>) {
-    for d in died.read() {
+/// Torn apart: motes, dead roses, and she leaves a heart.
+fn on_death(mut commands: Commands, mut torn: MessageReader<dying::Torn>, items: Option<Res<crate::hands::items::Items>>, mut sparks: ResMut<crate::vfx::Sparks>, mut sounds: MessageWriter<PlaySound>, mut flares: MessageWriter<crate::fx::Flare>, mut trauma: ResMut<crate::fx::Trauma>) {
+    for d in torn.read() {
         if d.kind != "ghost_bride" {
             continue;
         }
-        let at = d.body.pos;
+        let at = d.at;
         sounds.write(PlaySound::at("bride_scream", at).pitch(0.72));
         sounds.write(PlaySound::at("bride_moan", at).pitch(0.7));
         sounds.write(PlaySound::at("frost_set", at).pitch(0.5).volume(1.0));
         trauma.0 = (trauma.0 + 0.6).min(1.0);
         flares.write(crate::fx::Flare { at, color: [0.9, 1.2, 1.6], life: 0.8 });
         for i in 0..9 {
-            let y = d.body.half.y * (i as f32 / 4.0 - 1.0);
+            let y = 26.0 * (i as f32 / 4.0 - 1.0);
             sparks.emit(&MOTES, 16, at + Vec2::Y * y, Vec2::Y, Vec2::Y * 20.0);
         }
-        sparks.emit(&DEAD_ROSE, 24, at + Vec2::Y * d.body.half.y * 0.8, Vec2::Y, Vec2::ZERO);
+        sparks.emit(&DEAD_ROSE, 24, at + Vec2::Y * 20.0, Vec2::Y, Vec2::ZERO);
         if let Some(items) = items.as_ref()
             && let Some(id) = items.id("heart_vessel")
         {
@@ -1879,6 +1977,8 @@ mod tests {
         assert!(near[Act::Train as usize] > 200 && near[Act::Arms as usize] > 50 && near[Act::Wail as usize] > 50, "{near:?}");
         assert_eq!(near[Act::Party as usize], 0);
         assert!(tally(2, 60.0, 0.0, None)[Act::Party as usize] > 80);
+        // So does her look; and from no further than it reaches.
+        assert!(near[Act::Look as usize] == 0 && tally(2, 120.0, 0.0, None)[Act::Look as usize] > 80 && tally(3, LOOKS, 0.0, None)[Act::Look as usize] == 0);
         // Far off, she closes, or throws; up on something, not her train.
         let far = tally(1, 260.0, 0.0, None);
         assert!(far[Act::Train as usize] == 0 && far[Act::Arms as usize] == 0 && far[Act::Vanish as usize] > 200, "{far:?}");
@@ -1896,7 +1996,7 @@ mod tests {
     #[test]
     fn she_turns_magic_only_with_a_hand_free_and_isnt_there_till_spoken_to() {
         let way = Vec2::X;
-        for d in [Doing::Draw(0.0, 0, 0.5), Doing::Rake(0.0, 0, way, 0.5, false), Doing::Lift(0.0), Doing::Wail(0.0), Doing::Toss(0.0), Doing::Coil(0.0), Doing::Sweep(0.0, false), Doing::Open(0.0), Doing::Lunge(0.0, way), Doing::Hold(0.0, Entity::PLACEHOLDER), Doing::Call(0.0), Doing::Rest(0.5), Doing::Reel(1.0)] {
+        for d in [Doing::Draw(0.0, 0, 0.5), Doing::Rake(0.0, 0, way, 0.5, false), Doing::Lift(0.0), Doing::Wail(0.0), Doing::Toss(0.0), Doing::Coil(0.0), Doing::Sweep(0.0, false), Doing::Open(0.0), Doing::Lunge(0.0, way), Doing::Hold(0.0, Entity::PLACEHOLDER), Doing::Call(0.0), Doing::Look(0.0), Doing::Near(0.0, Entity::PLACEHOLDER), Doing::Rest(0.5), Doing::Reel(1.0)] {
             assert!(!d.guards() && !d.away(), "{}: anything hurts her", d.name());
             assert_eq!(d.striking(), !matches!(d, Doing::Rest(_) | Doing::Reel(_)), "{}: seen through", d.name());
         }
@@ -1923,7 +2023,7 @@ mod tests {
     fn each_thing_she_does_shows_itself_long_enough_to_answer() {
         let quick = HASTE[2];
         // (A quick eye and hand want about a third of a second.)
-        for (what, secs) in [("nails", DRAW.0), ("nails again", DRAW.1), ("train", COIL), ("arms", OPEN), ("wail", LIFT), ("coming back", VANISH.1)] {
+        for (what, secs) in [("nails", DRAW.0), ("nails again", DRAW.1), ("train", COIL), ("arms", OPEN), ("wail", LIFT), ("coming back", VANISH.1), ("her look", LOOK)] {
             assert!(secs * quick > 0.33, "{what}: {:.2} s", secs * quick);
         }
         // Every blow of hers is one heart; her kiss, two.

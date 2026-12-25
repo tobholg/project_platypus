@@ -68,6 +68,8 @@ pub struct Haunts {
     pub out: Vec<(Vec2, f32, f32)>,
 }
 
+/// How far round someone terrified the lights gutter.
+const FRIGHT: f32 = 70.0;
 /// How often a ghost chills the air round it (s).
 const CHILL_EVERY: f32 = 0.25;
 
@@ -247,7 +249,8 @@ pub fn haunt(
     mut sounds: MessageWriter<crate::sound::PlaySound>,
     mut last: Local<f32>,
     mut breath_t: Local<f32>,
-    player: Query<&Kinematics, With<super::player::LocalPlayer>>,
+    deaths: Res<super::ghosts::dying::Deaths>,
+    player: Query<(&Kinematics, Option<&super::ghosts::Terrified>), With<super::player::LocalPlayer>>,
     ghosts: Query<(Entity, &Animator, &Kinematics, Option<&Haunting>), Without<super::Dormant>>,
 ) {
     haunts.at.clear();
@@ -292,9 +295,19 @@ pub fn haunt(
             sparks.emit(&mist, 2, k.body.pos, Vec2::Y, k.body.vel * 0.25);
         }
     }
+    // One dying takes the lights with it, and they come back.
+    for (at, reach, out) in deaths.put_out().filter(|d| d.1 > 1.0) {
+        haunts.at.push((at, reach));
+        haunts.out.push((at, reach, out));
+    }
+    // (Frightened stiff: your own torch shakes, and all but goes.)
+    if let Some((k, t)) = player.iter().find_map(|(k, t)| Some((k, t.filter(|t| t.held())?))) {
+        haunts.at.push((k.body.pos, FRIGHT));
+        haunts.out.push((k.body.pos, FRIGHT, t.gutter()));
+    }
     // Visible cold breath puff from the player when standing inside a ghost's chill!
     if cold
-        && let Ok(pk) = player.single()
+        && let Ok((pk, _)) = player.single()
         && haunts.at(pk.body.pos) > 0.22
         && now - *breath_t >= 1.25
     {

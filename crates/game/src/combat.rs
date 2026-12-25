@@ -947,15 +947,16 @@ pub struct Graced(f32);
 /// How fast the grace blinks (seconds a blink).
 const BLINK: f32 = 0.09;
 
-fn blink(mut commands: Commands, time: Res<Time>, mut q: Query<(Entity, &mut Graced, &mut Visibility)>) {
-    for (e, mut g, mut vis) in &mut q {
+fn blink(mut commands: Commands, time: Res<Time>, mut q: Query<(Entity, &mut Graced, &mut Visibility, Option<&crate::creatures::ghosts::Terrified>)>) {
+    for (e, mut g, mut vis, terror) in &mut q {
         g.0 -= time.delta_secs();
         if g.0 <= 0.0 {
             *vis = Visibility::Inherited;
             commands.entity(e).remove::<Graced>();
             continue;
         }
-        *vis = if (g.0 / BLINK) as i32 % 2 == 0 { Visibility::Inherited } else { Visibility::Hidden };
+        // (Frozen with fright, it's seen to be.)
+        *vis = if (g.0 / BLINK) as i32 % 2 == 0 || terror.is_some_and(|t| t.held()) { Visibility::Inherited } else { Visibility::Hidden };
     }
 }
 

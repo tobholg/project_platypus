@@ -257,11 +257,12 @@ pub(crate) fn sample_input(
     open: Res<InventoryOpen>,
     ui: Res<crate::dev::PointerOverUi>,
     dying: Res<crate::death::Dying>,
+    terror: Query<&crate::creatures::ghosts::Terrified, With<LocalPlayer>>,
     mut input: ResMut<HandInput>,
 ) {
     // With the inventory open (or the pointer on a panel) the mouse is for
-    // the UI; dead, for nothing.
-    let free = !open.0 && !ui.0 && dying.0.is_none();
+    // the UI; dead, or frightened stiff, for nothing.
+    let free = !open.0 && !ui.0 && dying.0.is_none() && !terror.iter().any(|t| t.held());
     input.primary = free && mouse.pressed(MouseButton::Left);
     input.secondary = free && mouse.pressed(MouseButton::Right);
     input.clicked |= free && mouse.just_pressed(MouseButton::Left);

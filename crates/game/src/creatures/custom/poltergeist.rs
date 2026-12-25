@@ -15,6 +15,7 @@ use crate::combat::Hit;
 use crate::craft::{Crafting, Mount, Station};
 use crate::creatures::body::animation::Animator;
 use crate::creatures::brain::senses::Alert;
+use crate::creatures::ghosts::{Shade, Terrified};
 use crate::creatures::player::LocalPlayer;
 use crate::creatures::{Harm, Kinematics, Phasing};
 use crate::sound::PlaySound;
@@ -73,7 +74,7 @@ impl CustomCreature for Poltergeist {
     const NAME: &'static str = "poltergeist";
     fn build(app: &mut App) {
         app.add_observer(|add: On<Add, Poltergeist>, mut c: Commands| {
-            c.entity(add.entity).insert(Phasing);
+            c.entity(add.entity).insert((Phasing, Shade::default()));
         })
         .add_systems(FixedUpdate, think.in_set(CustomSet::Think))
         .add_systems(FixedUpdate, fly.in_set(TickSet::Bodies));
@@ -96,13 +97,13 @@ fn think(
     crafting: Res<Crafting>,
     mut images: ResMut<Assets<Image>>,
     mut plates: Local<Option<Handle<Image>>>,
-    player: Query<&Kinematics, (With<LocalPlayer>, Without<Poltergeist>)>,
+    player: Query<(&Kinematics, Option<&Terrified>), (With<LocalPlayer>, Without<Poltergeist>)>,
     mut q: Query<(Entity, &mut Poltergeist, &Kinematics, &mut Animator, Option<&Alert>)>,
     stations: Query<(Entity, &Station, &Kinematics, &Sprite), (Without<Poltergeist>, Without<LocalPlayer>)>,
     up: Query<&Hurled>,
     mut sounds: MessageWriter<PlaySound>,
 ) {
-    let Ok(pk) = player.single() else { return };
+    let Ok((pk, terror)) = player.single() else { return };
     let you = pk.body.pos;
     for (e, mut p, k, mut anim, alert) in &mut q {
         let me = k.body.pos;
@@ -117,6 +118,9 @@ fn think(
             continue;
         }
         p.wait -= DT;
+        if terror.is_some_and(|t| t.held()) {
+            p.wait = p.wait.max(0.4);
+        }
         if p.wait > 0.0 || up.iter().any(|h| h.by == e && !h.flying) {
             continue;
         }

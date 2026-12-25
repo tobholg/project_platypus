@@ -94,6 +94,22 @@
             ".HHSSWWWW...",
             "...ZSWWWS...",
         ]),
+        // Frightened out of its wits (`terrified`): its hair on end, its
+        // eyes all white round a pinprick, its mouth open.
+        "hero_head_scared": (points: { "brow": (9, 6) }, rows: [
+            "...j..H.....",
+            ".h.jH.jh.j..",
+            ".jjhj.Jj.Hh.",
+            "..jjJjjjjH..",
+            "HJHjJjJhhJH.",
+            ".HjJjHhsJjK.",
+            ".jHjHhKssKj.",
+            ".HHswwwsww..",
+            "HHHSwkwskw..",
+            ".HHSSwwSww..",
+            "..HSSWkkW...",
+            "...ZSWkkS...",
+        ]),
         // The tunic: the scarf wound round the neck and bunched in front, a
         // pack strap across the chest, the belt, and the tunic long below
         // it, over the hips (the near arm covers its back).

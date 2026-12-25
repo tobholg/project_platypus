@@ -293,6 +293,48 @@ pub(super) fn prepare(file: &mut ArtFile) {
             layers
         });
     }
+    // A deer in headlights: it jolts back, and there it stays, its hands
+    // half up, its knees knocking, all of it shaking.
+    if let Some(base) = poses.get("stand")
+        && file.parts.contains_key("hero_head_scared")
+    {
+        bake(file, "terrified", 36, 1.5, false, |p| {
+            let jolt = ease(0., 0.05, p) + 0.5 * (ease(0.02, 0.06, p) - ease(0.06, 0.16, p));
+            let shake = (TAU * p * 18.).sin();
+            let knock = (TAU * p * 9.).sin();
+            let hip = vec2(21. - jolt, 33.5 + 1.5 * jolt);
+            let mut layers = base.clone();
+            for l in &mut layers {
+                match l.part.as_str() {
+                    "hero_torso" => {
+                        l.part = "hero_torso_hip".into();
+                        l.at = point(hip);
+                        l.turn = 9. * jolt + 0.8 * shake;
+                    }
+                    "hero_head" => {
+                        l.part = "hero_head_scared".into();
+                        l.at = (17 - (2.4 * jolt + 0.6 * shake).round() as i32, 8 + jolt.round() as i32);
+                    }
+                    "pack" => {
+                        l.at = (17 - (2. * jolt).round() as i32, 20);
+                        l.turn = 8. * jolt + 2. * knock;
+                    }
+                    "arm_near" => {
+                        l.part = "arm_lantern".into();
+                        l.at = (17 - (2. * jolt).round() as i32, 23);
+                        l.turn = 14. * jolt + 5. * shake;
+                    }
+                    "arm_lantern" => {
+                        l.at = (24 - (2.6 * jolt).round() as i32, 23);
+                        l.turn = 28. * jolt - 6. * shake;
+                    }
+                    _ => {}
+                }
+            }
+            articulate(&mut layers, hip, vec2(25. - 0.9 * knock, 46.), vec2(17. + 0.9 * knock, 46.), 0.);
+            layers
+        });
+    }
     // The striking boot arrives at 1/16s and the planted one never moves.
     if let (Some(wind), Some(out)) = (poses.get("kick_wind"), poses.get("kick_out")) {
         bake(file, "kick", 16, 0.25, false, |p| {

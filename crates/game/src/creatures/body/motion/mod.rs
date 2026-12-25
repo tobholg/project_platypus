@@ -79,6 +79,7 @@ mod tests {
                     "wall",
                     "hurt",
                     "dash",
+                    "terrified",
                 ]
             } else {
                 &["idle", "run", "rush", "drag", "jump", "fall", "tell", "lunge", "hurt"]

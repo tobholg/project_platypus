@@ -13,6 +13,7 @@
 //!   till `PLATYPUS_AFTER` (s; then they go up, and on with it).
 //! What's said before it is read through.
 //! - `held`: as `stand`, but fight her hold.
+//! - `away`: as `stand`, but they turn their back on her look.
 //! - `mortal`: as `stand`, two hearts left and not mended: they die of it, and she's to be
 //!   whole again and waiting (with `PLATYPUS_RESPAWN=1`: else they're
 //!   healed where they stand).
@@ -24,7 +25,7 @@
 //!   `PLATYPUS_AFTER=8`: only after they've fought her that long (s).
 //!
 //! `PLATYPUS_ACT`: only that of hers, over and over (nails, wail, flowers,
-//! train, arms, vanish, party). `PLATYPUS_VERSE=2|3`: begun there.
+//! train, arms, vanish, party, look). `PLATYPUS_VERSE=2|3`: begun there.
 //! `PLATYPUS_BLADE`: with that in hand (an item: `longsword`). They're
 //! mended all along: what strikes them is counted, by what she was at; so
 //! is what's done to her, her verses, how long she took.
@@ -49,6 +50,7 @@ pub(super) struct Run {
     lost: f32,
     stuck: f32,
     hp: f32,
+    frozen: bool,
     /// `grave`: when it was last pressed; how often something's been said.
     pressed: f32,
     said: usize,
@@ -59,7 +61,7 @@ pub(super) fn bride_script(
     s: Res<Scenario>,
     (talk, panel, crafting, mut toggles): (Res<crate::converse::Converse>, Res<crate::converse::panel::Panel>, Res<crate::craft::Crafting>, ResMut<crate::light::LightToggles>),
     stations: Query<(&crate::craft::Station, &Kinematics), Without<LocalPlayer>>,
-    mut player: Query<(Entity, &Kinematics, &mut Health, &mut Inventory), With<LocalPlayer>>,
+    mut player: Query<(Entity, &Kinematics, &mut Health, &mut Inventory, Option<&crate::creatures::ghosts::Terrified>), With<LocalPlayer>>,
     items: Option<Res<Items>>,
     mut her: Query<(Entity, &mut Bride, &Kinematics, &mut Health, &Creature), Without<LocalPlayer>>,
     mut felt: MessageReader<Felt>,
@@ -75,7 +77,7 @@ pub(super) fn bride_script(
     menu.open = false;
     let (t, run) = (s.elapsed, &mut *run);
     let mode = std::env::var("PLATYPUS_BRIDE").unwrap_or_else(|_| "stand".into());
-    let Ok((me, k, mut h, mut inv)) = player.single_mut() else { return };
+    let Ok((me, k, mut h, mut inv, terror)) = player.single_mut() else { return };
     if mode != "mortal" {
         run.lost += h.max - h.hp;
         h.hp = h.max;
@@ -185,6 +187,7 @@ pub(super) fn bride_script(
             // (What's flying is told by its harm.)
             let what = match f.harm {
                 crate::creatures::Harm::Pierce => "lance",
+                crate::creatures::Harm::Frost if (f.meant - crate::creatures::ghosts::COLD).abs() < 0.5 => "her cold",
                 crate::creatures::Harm::Frost if f.meant < 40.0 => "guest",
                 crate::creatures::Harm::Frost => "kiss",
                 crate::creatures::Harm::Slash => "nails",
@@ -201,6 +204,11 @@ pub(super) fn bride_script(
         }
     }
     let doing = b.doing();
+    let frozen = terror.is_some_and(|t| t.held());
+    if frozen != run.frozen {
+        run.frozen = frozen;
+        info!("bride: t {t:.2} {}", if frozen { "TERRIFIED" } else { "over it" });
+    }
     if doing != run.doing {
         info!("bride: t {t:.2} {doing} ({:.2} s of {}), {:.0} off, she's at {:.0}", t - run.since, run.doing, (bk.body.pos.x - k.body.pos.x).abs(), bh.hp);
         run.doing = doing;
@@ -230,6 +238,11 @@ pub(super) fn bride_script(
                     "rake" => {
                         go = side;
                         dash = off < 95.0;
+                    }
+                    "look" => {
+                        go = 0.0;
+                        strike = false;
+                        aim = k.body.pos - Vec2::X * side * 60.0;
                     }
                     "coil" => {
                         go = -side * 0.0;
@@ -278,6 +291,7 @@ pub(super) fn bride_script(
                 0.0
             };
         }
+        "away" if doing == "look" => aim = k.body.pos - Vec2::X * side * 60.0,
         "held" if doing == "hold" => jump = (t * 14.0) as u32 % 2 == 0,
         _ => go = if off > 45.0 && t > 1.0 { side } else { 0.0 },
     }

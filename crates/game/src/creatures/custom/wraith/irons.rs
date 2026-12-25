@@ -128,7 +128,13 @@ impl Chain {
         self.iron = 0.0;
         let at = STUB.min(self.pts.len().saturating_sub(1));
         let (pts, prev) = (self.pts.split_off(at), self.prev.split_off(at));
-        Fallen { chain: Chain { pts, prev, ..default() }, left: LIES, ice: false }
+        Fallen { chain: Chain { pts, prev, ..default() }, left: LIES, ice: false, held: None }
+    }
+
+    /// All of it, off one that's dead: held up still, so long.
+    pub fn dropped(&mut self, held: f32, ice: bool) -> Fallen {
+        let (pts, prev) = (std::mem::take(&mut self.pts), std::mem::take(&mut self.prev));
+        Fallen { held: Some((pts[0], held)), chain: Chain { pts, prev, ..default() }, left: LIES + held, ice }
     }
 }
 
@@ -143,6 +149,8 @@ pub(super) struct Fallen {
     chain: Chain,
     left: f32,
     pub ice: bool,
+    /// Not let go of yet: from where, for how long.
+    held: Option<(Vec2, f32)>,
 }
 
 /// Those lying about.
@@ -152,7 +160,9 @@ pub(super) struct Lying(pub Vec<Fallen>);
 pub(super) fn lie(mut lying: ResMut<Lying>, sim: Res<SimWorld>) {
     for f in &mut lying.0 {
         f.left -= DT;
-        f.chain.fall(None, |p| solid_at(&sim, p));
+        let from = f.held.map(|h| h.0);
+        f.held = f.held.map(|(at, left)| (at, left - DT)).filter(|h| h.1 > 0.0);
+        f.chain.fall(from, |p| solid_at(&sim, p));
     }
     lying.0.retain(|f| f.left > 0.0 && !f.chain.pts.is_empty());
 }

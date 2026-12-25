@@ -52,8 +52,8 @@ const STUN: f32 = 0.3;
 #[derive(Message, Clone, Copy, Debug)]
 pub struct Kick;
 
-fn kick_key(keys: Res<ButtonInput<KeyCode>>, open: Res<crate::hands::InventoryOpen>, mut kicks: MessageWriter<Kick>) {
-    if keys.just_pressed(KeyCode::KeyF) && !open.0 {
+fn kick_key(keys: Res<ButtonInput<KeyCode>>, open: Res<crate::hands::InventoryOpen>, terror: Query<&crate::creatures::ghosts::Terrified, With<LocalPlayer>>, mut kicks: MessageWriter<Kick>) {
+    if keys.just_pressed(KeyCode::KeyF) && !open.0 && !terror.iter().any(|t| t.held()) {
         kicks.write(Kick);
     }
 }

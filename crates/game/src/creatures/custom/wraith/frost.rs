@@ -17,6 +17,7 @@
 //! through you. Parry it and it shatters; it's a while growing back.
 
 use super::*;
+use dying::Torn;
 
 pub(super) fn build(app: &mut App) {
     app.init_resource::<Ridges>().add_systems(FixedUpdate, thaw.in_set(CustomSet::Think)).add_systems(FixedUpdate, shatter.in_set(crate::world::TickSet::Bodies));
@@ -258,30 +259,14 @@ fn thaw(mut ridges: ResMut<Ridges>, mut sim: ResMut<SimWorld>, blades: Res<LiveB
     ridges.0.retain(|c| c.h > 0);
 }
 
-/// Dead: frozen through, a moment; and in pieces.
-#[derive(Component)]
-struct Frozen(Vec2, f32);
-
-fn shatter(mut commands: Commands, mut died: MessageReader<Died>, mut frozen: Query<(Entity, &mut Frozen)>, mut sparks: ResMut<Sparks>, mut sounds: MessageWriter<PlaySound>) {
-    for d in died.read().filter(|d| d.kind == "frost_wraith") {
-        let p = d.body.pos;
-        sounds.write(PlaySound::at("frost_set", p).pitch(0.67));
-        let mut body = commands.spawn(Frozen(p, 0.16));
-        if let Some((sprite, offset)) = &d.sprite {
-            let mut s = sprite.clone();
-            s.color = Color::srgb(0.7, 1.3, 1.8);
-            body.insert((s, Transform::from_translation(p.extend(d.def.z) + offset.with_z(0.0))));
+/// Dead: it's frozen through as it seizes; and it goes in pieces.
+fn shatter(mut torn: MessageReader<Torn>, mut sparks: ResMut<Sparks>, mut sounds: MessageWriter<PlaySound>) {
+    for d in torn.read().filter(|d| d.kind == "frost_wraith") {
+        for y in [-12.0, -3.0, 6.0, 16.0] {
+            sparks.emit(&SHARDS, 16, d.at + Vec2::Y * y, Vec2::Y, Vec2::ZERO);
         }
-    }
-    for (e, mut f) in &mut frozen {
-        f.1 -= DT;
-        if f.1 <= 0.0 {
-            for y in [-9.0, 3.0, 16.0] {
-                sparks.emit(&SHARDS, 11, f.0 + Vec2::Y * y, Vec2::Y, Vec2::ZERO);
-            }
-            sparks.emit(&RIME, 22, f.0, Vec2::Y, Vec2::ZERO);
-            sounds.write(PlaySound::at("wound_crack", f.0).pitch(1.3));
-            commands.entity(e).despawn();
-        }
+        sparks.emit(&RIME, 26, d.at, Vec2::Y, Vec2::ZERO);
+        sounds.write(PlaySound::at("wound_crack", d.at).pitch(1.3));
+        sounds.write(PlaySound::at("chain_snap", d.at).pitch(1.7));
     }
 }

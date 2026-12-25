@@ -5,7 +5,9 @@
 //! `PLATYPUS_YOU`: play (it's all yours); stand (nothing); walk (to and fro); parry (their guard
 //! up as each blow comes); cut (a blade swung at what chain's out); dash
 //! (out of a drag); crowd (at it, all the time); strike (it's
-//! struck, over and over, as it winds up: nothing should stop it).
+//! struck, over and over, as it winds up: nothing should stop it);
+//! through (to and fro, through it: its cold, and their fright); dive (the
+//! same, but dashed); kill (it's struck dead at 3 s).
 //! `PLATYPUS_LEFT=1`: it's on their left. `PLATYPUS_OPEN=1`: no hall, bare ground and sky; `PLATYPUS_WATER=1`: a
 //! pool between them; `PLATYPUS_CHAINS=0`: it's lost them already.
 //! `PLATYPUS_HP`: its health when it begins. Logs what it does and where,
@@ -31,6 +33,10 @@ pub(super) struct Run {
     /// What's hurt it, by kind.
     drained: std::collections::BTreeMap<String, f32>,
     way: f32,
+    /// Since when they've been frozen with fright, and where; how often.
+    froze: Option<(f32, Vec2)>,
+    frights: u32,
+    killed: bool,
 }
 
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
@@ -46,6 +52,7 @@ pub(super) fn wraith_script(
     mut cursor: ResMut<crate::camera::CursorOverride>,
     mut hits: MessageWriter<crate::combat::Hit>,
     mut took: MessageReader<crate::creatures::Took>,
+    (terror, mut torn, lying): (Query<&crate::creatures::ghosts::Terrified, With<LocalPlayer>>, MessageReader<crate::creatures::ghosts::dying::Torn>, Res<crate::creatures::haunt::Haunts>),
     mut run: Local<Run>,
 ) {
     if s.name != "wraith" {
@@ -101,10 +108,36 @@ pub(super) fn wraith_script(
     let left: f32 = all.iter().filter(|t| t.target == me).map(|t| t.dealt).sum();
     h.hp = h.max;
     run.lost += left;
+    let frozen = terror.iter().any(|t| t.held());
+    if frozen && run.froze.is_none() {
+        info!("wraith: t {t:.2} terrified, at {:.0}", k.body.pos.x);
+        (run.froze, run.frights) = (Some((t, k.body.pos)), run.frights + 1);
+    } else if let (false, Some((since, _))) = (frozen, run.froze) {
+        info!("wraith: t {t:.2} over it, after {:.2} s", t - since);
+        run.froze = None;
+    }
+    if left > 0.0 && run.froze.is_some_and(|f| t - f.0 > 0.05) {
+        info!("wraith: t {t:.2} struck while they were frozen ({left:.0})");
+    }
+    for d in torn.read() {
+        info!("wraith: t {t:.2} {} torn apart; lights out {:?}", d.kind, lying.out.iter().map(|o| o.2).collect::<Vec<_>>());
+    }
+    if you == "kill" && run.killed {
+        if t > s.duration - 0.3 && !run.said {
+            run.said = true;
+            info!("wraith: gone; lights out {:?}", lying.out.iter().map(|o| o.2).collect::<Vec<_>>());
+        }
+        return;
+    }
     let attack = run.attack;
     run.took.entry(attack).or_default().1 += left;
     for button in [KeyCode::KeyA, KeyCode::KeyD, KeyCode::ShiftLeft] {
         keys.release(button);
+    }
+    // (Any other ghost: only to see it die.)
+    if you == "kill" && t > 3.0 && let Some(x) = them.iter().find(|x| x.1.kind == kind && x.4.is_none()) {
+        run.killed = true;
+        hits.write(crate::combat::Hit { by: Some(me), target: x.0, damage: 9999.0, harm: crate::creatures::Harm::Slash, knock: Vec2::ZERO, stun: 0.0, at: x.2.body.pos, dir: Vec2::X, weight: 1.0, crit: false });
     }
     let Some((e, _, wk, mut wh, Some(mut w))) = them.iter_mut().find(|x| x.1.kind == kind) else { return };
     if run.doing.is_empty() {
@@ -130,7 +163,9 @@ pub(super) fn wraith_script(
     if doing == "drag" {
         debug!("wraith: dragged {:?} at {:?}, dash {}", k.body.vel, k.body.pos, k.loco.is_dashing());
     }
-    k.loco.facing = if off.x < 0.0 { -1.0 } else { 1.0 };
+    if !frozen {
+        k.loco.facing = if off.x < 0.0 { -1.0 } else { 1.0 };
+    }
     cursor.0 = Some(wk.body.pos);
     match you.as_str() {
         "walk" => {
@@ -168,6 +203,20 @@ pub(super) fn wraith_script(
                 keys.press(if off.x > 0.0 { KeyCode::KeyD } else { KeyCode::KeyA });
             }
         }
+        "through" | "dive" => {
+            // (Out past it, a way, and back.)
+            if off.x.abs() > 46.0 {
+                run.way = off.x.signum();
+            }
+            keys.press(if run.way > 0.0 { KeyCode::KeyD } else { KeyCode::KeyA });
+            if you == "dive" && off.x * run.way > 0.0 && off.x.abs() < 30.0 {
+                keys.press(KeyCode::ShiftLeft);
+            }
+        }
+        "kill" if t > 3.0 && !run.killed => {
+            run.killed = true;
+            hits.write(crate::combat::Hit { by: Some(me), target: e, damage: 9999.0, harm: crate::creatures::Harm::Slash, knock: Vec2::ZERO, stun: 0.0, at: wk.body.pos, dir: Vec2::X, weight: 1.0, crit: false });
+        }
         "dash" if doing == "drag" && since > 0.06 => keys.press(KeyCode::ShiftLeft),
         "strike" if ["inhale", "aim", "raise", "whirl", "drive", "cast"].contains(&doing) && (t * 6.0).fract() < 0.1 => {
             hits.write(crate::combat::Hit { by: Some(me), target: e, damage: 6.0, harm: crate::creatures::Harm::Slash, knock: Vec2::ZERO, stun: 0.0, at: wk.body.pos, dir: Vec2::X, weight: 1.0, crit: false });
@@ -179,6 +228,7 @@ pub(super) fn wraith_script(
         for (what, (n, lost)) in run.took.iter().filter(|(w, _)| !w.is_empty()) {
             info!("wraith: {what}: {n} times, {lost:.0} lost, {:.1} each", lost / (*n).max(1) as f32);
         }
+        info!("wraith: terrified {} times", run.frights);
         info!("wraith: {:.0} lost in all; it has {:.0} left, chains {:?}; hurt by {:?}", run.lost, wh.hp, w.irons_left(), run.drained);
     }
 }

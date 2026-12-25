@@ -20,6 +20,7 @@ pub mod brain;
 pub mod custom;
 pub mod def;
 pub mod factions;
+pub mod ghosts;
 pub mod haunt;
 pub mod moves;
 pub mod nature;
@@ -47,6 +48,7 @@ impl Plugin for CreaturesPlugin {
             .add_message::<Died>()
             .add_message::<Rocketed>()
             .add_plugins((def::CreaturePlugin, brain::BrainPlugin, spawn::SpawnPlugin, body::animation::AnimationPlugin, factions::FactionsPlugin))
+            .add_plugins(ghosts::GhostsPlugin)
             .add_plugins((player::PlayerPlugin, brain::ai::AiPlugin, brain::critters::CrittersPlugin, brain::hunter::HunterPlugin, body::legs::LegsPlugin, body::spine::SpinePlugin, swim::SwimPlugin, custom::CustomPlugin, brain::villager::VillagerPlugin, moves::MovesPlugin, brain::way::WayPlugin, body::sight::SightPlugin))
             .add_systems(FixedUpdate, (move_creatures, fall_damage, body::elements::expose, tick_heart_pool, crate::combat::guard, body::hurt::spells, body::hurt::notice, nature::regenerate, tally, crate::observe::observe, body::rise::crush, body::rise::collapse, body::rise::shatter, deaths, body::rise::stand).chain().in_set(TickSet::Bodies))
             .insert_resource(body::elements::Coatings::load())
@@ -2036,11 +2038,12 @@ pub(crate) fn blink_alpha(h: &Health) -> f32 {
 /// Crisp Silksong-style translucency pulse on the player sprite during post-hit
 /// invulnerability frames so the player immediately feels their safe window.
 fn invuln_blink(
-    player: Query<(&Health, &Children), With<player::LocalPlayer>>,
+    player: Query<(&Health, &Children, Option<&ghosts::Terrified>), With<player::LocalPlayer>>,
     mut sprites: Query<&mut Sprite, body::elements::BodySprites>,
 ) {
-    let Ok((h, children)) = player.single() else { return };
-    let alpha = blink_alpha(h);
+    let Ok((h, children, terror)) = player.single() else { return };
+    // (Frozen with fright, it's all there: you see it shake.)
+    let alpha = if terror.is_some_and(|t| t.held()) { 1.0 } else { blink_alpha(h) };
     for child in children.iter() {
         if let Ok(mut s) = sprites.get_mut(child) {
             s.color = s.color.with_alpha(alpha);

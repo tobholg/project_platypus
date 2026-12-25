@@ -200,7 +200,7 @@ fn toss(
     cursor: Res<crate::camera::CursorWorld>,
     items: Option<Res<Items>>,
     tools: Res<crate::tools::ToolsConfig>,
-    (taken, open, dying): (Res<crate::dev::KeyboardTaken>, Res<super::InventoryOpen>, Res<crate::death::Dying>),
+    (taken, open, dying, terror): (Res<crate::dev::KeyboardTaken>, Res<super::InventoryOpen>, Res<crate::death::Dying>, Query<&crate::creatures::ghosts::Terrified, With<crate::creatures::player::LocalPlayer>>),
     mut hand: ResMut<super::Hand>,
     mut commands: Commands,
     mut player: Query<(Entity, &Kinematics, &mut crate::gear::Equipment), With<crate::creatures::player::LocalPlayer>>,
@@ -209,7 +209,7 @@ fn toss(
     let (Some(items), Ok((me, k, mut eq))) = (items, player.single_mut()) else { return };
     let off = eq.worn[crate::gear::OFF_HAND];
     let light = off.and_then(|s| throwable(items.def(s.item).light).map(|kind| (s, kind)));
-    if taken.0 || open.0 || dying.0.is_some() || light.is_none() {
+    if taken.0 || open.0 || dying.0.is_some() || light.is_none() || terror.iter().any(|t| t.held()) {
         hand.tossing = false;
         return;
     }

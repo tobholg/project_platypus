@@ -38,6 +38,8 @@ struct Pose {
     rise: f32,
     /// She carries her flowers.
     flowers: bool,
+    /// Her eyes, burning through her veil (0..1).
+    burn: f32,
 }
 
 impl Default for Pose {
@@ -57,6 +59,7 @@ impl Default for Pose {
             sway: 0.0,
             rise: 0.0,
             flowers: false,
+            burn: 0.0,
         }
     }
 }
@@ -214,7 +217,19 @@ fn bride(clay: &mut Clay, p: Pose) {
     // Behind it, all you see of her: two lights.
     if p.veil <= 0.25 {
         for side in [-1.0f32, 1.0] {
-            clay.dot(head(V(2.8, 4.3, 1.2 * side)) + V(0.0, 0.0, 5.0), 'K');
+            let eye = head(V(2.8, 4.3 - 1.2 * p.burn, (1.2 + 0.9 * p.burn) * side)) + V(0.0, 0.0, 5.0);
+            // (Burning: in the dark of their holes, and running up off them.)
+            if p.burn > 0.3 {
+                for (dx, dy) in [(-1.0, 0.0), (0.0, -1.0), (1.0, 0.0), (-1.0, 1.0), (1.0, 1.0), (0.0, 2.0)] {
+                    clay.dot(eye + V(dx, dy, -0.3), 'x');
+                }
+            }
+            clay.dot(eye, 'K');
+            for (from, dy) in [(0.3, 1.0), (0.7, 2.0), (0.9, 3.0)] {
+                if p.burn > from {
+                    clay.dot(eye + V(0.0, dy, 0.0), 'K');
+                }
+            }
         }
     }
 }
@@ -293,6 +308,25 @@ pub fn prepare(name: &str, file: &mut crate::ArtFile) {
         let w = swing(p).sin();
         bride(c, Pose { lean: -8.0, head: 26.0 + 2.0 * w, near: V(-4.0, 24.0 + 0.7 * w, 10.0), far: V(9.0, 24.0 - 0.7 * w, -8.0), point: V(0.2, 1.0, 0.0), claw: 0.7, veil: 1.0, gape: 0.55, flare: 1.08, sway: swing(p), ..Pose::default() })
     });
+    // Her look: her arms let fall, her head going down on her breast; and,
+    // when it's quite still, up, and her eyes with it, burning.
+    let look = |down: f32, up: f32, w: f32, sway: f32| Pose {
+        lean: 2.0 + 9.0 * down - 3.0 * up,
+        head: -4.0 - 32.0 * down + 36.0 * up,
+        turn: 26.0 * up,
+        near: V(5.0, 4.6, 1.2).to(V(2.0, -5.0 + 0.3 * w, 5.6), down),
+        far: V(5.2, 4.2, -1.0).to(V(3.4, -5.0 - 0.3 * w, -5.0), down),
+        point: V(0.1, -1.0, 0.0),
+        claw: 0.25 * down + 0.6 * up,
+        burn: up,
+        stream: 1.5 - 1.2 * down,
+        flare: 1.0 + 0.12 * up,
+        sway,
+        rise: -1.0 * down + 2.2 * up,
+        ..Pose::default()
+    };
+    bake(file, "look", 24, 1.05, false, |p, c| bride(c, look(ease(0.0, 0.34, p), ease(0.66, 0.96, p), 0.0, p * 1.4)));
+    bake(file, "stare", 12, 0.8, true, |p, c| bride(c, look(1.0, 1.0, swing(p).sin(), 1.4 + swing(p))));
     // One hand up, flat, to what's coming: it stops there. The other drawn
     // in at her heart; her head down, looking out from under her crown. (Up
     // it goes, then it's held, shivering.)

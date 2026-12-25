@@ -121,11 +121,11 @@ pub fn ward(
     (open, over, dev): (Res<crate::hands::ui::InventoryOpen>, Res<crate::dev::PointerOverUi>, Res<crate::hands::DevTools>),
     mut fields: ResMut<crate::magic::field::Fields>,
     mut sparks: ResMut<crate::vfx::Sparks>,
-    mut player: Query<(Entity, &Equipment, &Inventory, &Kinematics, Option<&mut crate::magic::Mana>, Has<Warding>), With<LocalPlayer>>,
+    mut player: Query<(Entity, &Equipment, &Inventory, &Kinematics, Option<&mut crate::magic::Mana>, Has<Warding>, Option<&crate::creatures::ghosts::Terrified>), With<LocalPlayer>>,
     mut spent: Local<bool>,
 ) {
     let Some(items) = items else { return };
-    let Ok((e, eq, inv, k, mana, warding)) = player.single_mut() else { return };
+    let Ok((e, eq, inv, k, mana, warding, terror)) = player.single_mut() else { return };
     let Some(def) = ward_worn(&items, eq) else {
         if warding {
             commands.entity(e).remove::<Warding>();
@@ -138,7 +138,7 @@ pub fn ward(
     let dt = time.delta_secs();
     // (Run dry, it won't rise again till the button's let go, or there's a
     // quarter of the mana back: no flicker on the last drops.)
-    let held = mouse.pressed(MouseButton::Right);
+    let held = mouse.pressed(MouseButton::Right) && !terror.is_some_and(|t| t.held());
     if !held || mana.cur >= mana.max * WARD_AGAIN {
         *spent = false;
     }
@@ -171,10 +171,10 @@ pub fn raise(
     sim: Res<crate::world::SimWorld>,
     (open, over, dev): (Res<crate::hands::ui::InventoryOpen>, Res<crate::dev::PointerOverUi>, Res<crate::hands::DevTools>),
     open_doors: Query<&crate::hands::DoorVisual>,
-    mut player: Query<(Entity, &Kinematics, &Equipment, &Inventory, Option<&mut Guard>, Option<&mut Stamina>), With<LocalPlayer>>,
+    mut player: Query<(Entity, &Kinematics, &Equipment, &Inventory, Option<&mut Guard>, Option<&mut Stamina>, Option<&crate::creatures::ghosts::Terrified>), With<LocalPlayer>>,
 ) {
     let Some(items) = items else { return };
-    let Ok((e, k, eq, inv, guard, stamina)) = player.single_mut() else { return };
+    let Ok((e, k, eq, inv, guard, stamina, terror)) = player.single_mut() else { return };
     let Some(mut guard) = guard else {
         commands.entity(e).insert(Guard::default());
         return;
@@ -198,7 +198,7 @@ pub fn raise(
     let def = shield.or_else(|| melee_in_hand.then_some(SWORD_GUARD));
     let can_raise = def.is_some() && !busy && !open.0 && !over.0 && !dev.0 && !on_door;
     let was_raised = guard.raised;
-    let want = can_raise && mouse.pressed(MouseButton::Right);
+    let want = can_raise && mouse.pressed(MouseButton::Right) && !terror.is_some_and(|t| t.held());
     guard.raised = want && guard.broken <= 0.0 && stamina.cur > 0.0;
     guard.sword = guard.raised && shield.is_none() && melee_in_hand;
     if guard.raised && !was_raised && mouse.just_pressed(MouseButton::Right) {
