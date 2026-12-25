@@ -312,7 +312,7 @@ fn straight_on_is_no_lip_no_pit_and_no_lava() {
         w
     };
     let dread = [f32::INFINITY, 1.0, 1.0];
-    let to = |w: &World, rise: f32, dread| straight(w, Vec2::new(60.0, 20.0), Vec2::new(160.0, 20.0 + rise), Vec2::new(6.0, 12.5), 3.0, dread);
+    let to = |w: &World, rise: f32, dread| straight(w, Vec2::new(60.0, 20.0), Vec2::new(160.0, 20.0 + rise), Vec2::new(6.0, 12.5), 3.0, dread, false);
     assert!(to(&floor(&|_| (20, "stone")), 0.0, &dread));
     assert!(to(&floor(&|x| (20 + ((x - 60) / 16).clamp(0, 6), "stone")), 6.0, &dread), "up a slope");
     assert!(to(&floor(&|x| (if x < 110 { 20 } else { 23 }, "stone")), 3.0, &dread), "up a step");

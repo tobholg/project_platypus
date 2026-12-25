@@ -257,6 +257,27 @@ const LEASH_NEAR: f32 = 120.0;
 const LEASH_PAST: f32 = 100.0;
 const LEASH_TOUCH: f32 = 50.0;
 
+/// Gone through a door, it's looked for so far on as it'd have got in this
+/// long (s).
+const WENT_ON: f32 = 0.6;
+
+/// A shut door on the line from one to the other.
+fn door_between(sim: &SimWorld, from: Vec2, to: Vec2) -> bool {
+    let Some(door) = sim.world.materials().id("door") else { return false };
+    let n = (from.distance(to) / 3.0).ceil().max(1.0) as i32;
+    (0..=n).any(|i| {
+        let p = from.lerp(to, i as f32 / n as f32);
+        sim.world.get(platypus_sim::CellPos::from_world(p.x, p.y)).is_some_and(|c| c.material == door)
+    })
+}
+
+/// Along from there, as far as it's open.
+fn onward(sim: &SimWorld, at: Vec2, along: f32) -> Vec2 {
+    let open = |d: f32| !sim.world.is_solid(platypus_sim::CellPos::from_world(at.x + d, at.y));
+    let far = (1..=(along.abs() / 2.0) as i32).map(|i| i as f32 * 2.0 * along.signum()).take_while(|&d| open(d)).last();
+    at + Vec2::X * far.unwrap_or(0.0)
+}
+
 /// Each hunter senses what's about it and grows more or less wary.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn perceive(
@@ -275,7 +296,7 @@ pub fn perceive(
     display: Res<crate::display::Display>,
     shroud: Res<crate::light::VisibilityShroud>,
     mut exposure: ResMut<Exposure>,
-    blind: Query<(), With<crate::creatures::body::wounds::Blind>>,
+    (blind, creatures): (Query<(), With<crate::creatures::body::wounds::Blind>>, Res<crate::creatures::def::Creatures>),
 ) {
     let dt = (1.0 / crate::world::TICK_HZ) as f32;
     let lights: Vec<(Vec2, f32)> = lights.iter().map(|(t, l)| (t.translation().truncate(), l.color.iter().copied().fold(0.0f32, f32::max))).filter(|(_, b)| *b > 0.05).collect();
@@ -380,6 +401,16 @@ pub fn perceive(
                 }
             }
             None => {
+                // (A door shut between them, that it can open: it saw which
+                // way you went through it.)
+                if a.senses_it
+                    && a.wary == Wary::Hunting
+                    && kind.and_then(|c| creatures.get(&c.kind)).is_some_and(|d| d.opens_doors())
+                    && let Some(&(_, at, _, vel, ..)) = hunted.iter().find(|h| Some(h.0) == a.target)
+                    && door_between(&sim, eye, at)
+                {
+                    a.last = onward(&sim, at, vel.x * WENT_ON);
+                }
                 a.senses_it = false;
                 a.unseen += dt;
                 a.glimpse = (a.glimpse - dt * 0.4).max(0.0);

@@ -268,6 +268,10 @@ impl HunterMind {
     }
 }
 
+/// After what's out of its sight, one that opens doors goes this near where
+/// it last knew it to be (cells).
+const AFTER_KEEP: f32 = 8.0;
+
 /// What hunters go after (a villager hiding at home is let be).
 type Hunted<'w, 's> = Query<'w, 's, (&'static Kinematics, &'static Team), Without<super::villager::Hiding>>;
 
@@ -443,13 +447,24 @@ fn hunt(
         let route = |ways: &mut super::way::Ways, way: &mut super::way::Way, goal: Vec2| ways.steer(&sim.world, &creatures, &tempo, kind, k, way, goal, burrowing, tick);
         let def = creatures.get(&kind.kind);
         let dread = def.map_or([0.0; 3], |d| d.dread());
-        let walkable = |t: Vec2, th: Vec2| super::way::straight(&sim.world, feet, t - Vec2::Y * th.y, k.body.half, k.body.step_height as f32, &dread);
+        let opens = def.is_some_and(|d| d.opens_doors());
+        let walkable = |t: Vec2, th: Vec2| super::way::straight(&sim.world, feet, t - Vec2::Y * th.y, k.body.half, k.body.step_height as f32, &dread, opens);
+        // After what went out of its sight, and it opens doors: right to
+        // where that went, through whatever door it shut behind it.
+        let after = opens && blind && alert.is_some_and(|a| matches!(a.wary, super::senses::Wary::Hunting | super::senses::Wary::Searching));
         let mut steer: Option<super::way::Steer> = None;
         let contacts = k.loco.contacts;
         let grounded = k.loco.grounded();
         // (Stunned, or busy with a move of its own: no swing, no shot.)
         let stunned = k.loco.state == platypus_physics::MoveState::Stunned || moves.is_some_and(|m| m.busy()) || blind || shy;
         c.0.aim = target.map_or(Vec2::ZERO, |t| t.0);
+        // (A shut door just ahead: whether it's one it can open.)
+        let door_ahead = target.and_then(|(t, ..)| {
+            let door = sim.world.materials().id("door")?;
+            let face = if (t.x - pos.x).abs() > 0.5 { (t.x - pos.x).signum() } else { k.loco.facing };
+            let cell = [3.0, 9.0, 15.0].into_iter().find_map(|off| sim.world.get(platypus_sim::CellPos::from_world(pos.x + face * (k.body.half.x + off), pos.y)).filter(|c| c.material == door))?;
+            Some(opens && cell.marks & platypus_sim::cell::marks::PLAYER_BUILT == 0)
+        });
         let mut jump = false;
         let mut move_y = 0.0;
         let mut rushing = 0.0;
@@ -518,6 +533,7 @@ fn hunt(
                     Attack::Swing { reach, .. } if reach > 0.0 => keep.max(reach * 0.88).min(reach - 1.5).max(min_stance),
                     _ => keep.max(min_stance),
                 };
+                let (ideal_keep, min_stance) = if after { (AFTER_KEEP, 0.0) } else { (ideal_keep, min_stance) };
                 // (Far across, or out of reach above or below, and not a
                 // straight walk: the way there.)
                 // (And a jump of its way's, begun, is seen through: up level with
@@ -536,20 +552,10 @@ fn hunt(
                 if steer.is_some() && !way.whole && d.y > *jump_to_reach && d.x.abs() < OUT_FROM_UNDER as f32 {
                     steer = None;
                 }
-                let door_id = sim.world.materials().id("door");
-                let face_dir = if d.x.abs() > 0.5 { d.x.signum() } else { k.loco.facing };
-                let door_ahead = door_id.is_some_and(|did| {
-                    let probe_y = pos.y;
-                    [k.body.half.x + 3.0, k.body.half.x + 9.0, k.body.half.x + 15.0].into_iter().any(|off| {
-                        sim.world
-                            .get(platypus_sim::CellPos::from_world(pos.x + face_dir * off, probe_y))
-                            .is_some_and(|cell| cell.material == did)
-                    })
-                });
                 // (Jumped up at you and got nowhere (`REACH_TRIES`): it backs
                 // off a while, eyes on you, and tries again later.)
                 let resting = tick < m.reach_rest && steer.is_none() && d.y > *jump_to_reach;
-                let reaching = !door_ahead && !resting && steer.is_none() && d.y > *jump_to_reach && d.x.abs() < keep + JUMP_ACROSS;
+                let reaching = door_ahead.is_none() && !resting && steer.is_none() && d.y > *jump_to_reach && d.x.abs() < keep + JUMP_ACROSS;
                 let open = |x: f32| {
                     let head = pos.y + k.body.half.y;
                     let up = (t.y - th.y + k.body.half.y * 2.0 - head).max(2.0) as i32;
@@ -564,7 +570,7 @@ fn hunt(
                 // of what you stand on, a blow under way or not.)
                 m.reaching = if grounded { jump } else { m.reaching && steer.is_none() };
                 // Never jump frantically against a closed door via pathfinder steer either!
-                if door_ahead && let Some(s) = &mut steer {
+                if door_ahead.is_some() && let Some(s) = &mut steer {
                     s.jump = false;
                 }
                 if let Attack::Swing { reach, every, combo } = h.attack {
@@ -611,9 +617,10 @@ fn hunt(
                     // (Swinging, it comes on in to `ideal_keep`, then stands
                     // its ground so its blade/claws land at proper reach.)
                     _ if swinging => if d.x.abs() > ideal_keep && d.y.abs() < *jump_to_reach { d.x.signum() * SWING_CLOSING } else { 0.0 },
-                    // Merely suspicious/searching near a closed door: hold poised
-                    // inside the room rather than pressing into the door wood.
-                    _ if door_ahead && blind => 0.0,
+                    // (Only suspicious, or it's no door it can open: it stands
+                    // poised inside, not pressed to the wood. After you, it
+                    // goes on, and through.)
+                    _ if blind && door_ahead.is_some_and(|can| !(can && after)) => 0.0,
                     _ if resting => {
                         let side = if pos.x >= t.x { 1.0 } else { -1.0 };
                         let gx = t.x + side * REACH_BACK - pos.x;
@@ -652,6 +659,9 @@ fn hunt(
             // On foot, at a distance: back off, close in, draw and loose.
             (Close::Range { near, far }, Some((t, tv, th))) => {
                 let d = t - pos;
+                // (Out of its sight, there's no shot to keep its distance for:
+                // after you.)
+                let (near, far) = if after { (&0.0, &AFTER_KEEP) } else { (near, far) };
                 // (Too far, and not straight there: the way round.)
                 if way.in_flight() || d.x.abs() > *far && (!walkable(t, th) || burrowing) {
                     steer = route(&mut ways, &mut way, t - Vec2::Y * th.y);
@@ -1182,7 +1192,8 @@ fn hunt(
         }
         // On foot or hopping, a wall it's walking into: jump it (unless a
         // way's being followed: it knows when to).
-        if steer.is_none() && matches!(h.close, Close::Walk { .. } | Close::Range { .. }) && ((move_x > 0.0 && contacts.wall_right) || (move_x < 0.0 && contacts.wall_left)) {
+        // (Not at a door: that's opened, not jumped.)
+        if steer.is_none() && door_ahead.is_none() && matches!(h.close, Close::Walk { .. } | Close::Range { .. }) && ((move_x > 0.0 && contacts.wall_right) || (move_x < 0.0 && contacts.wall_left)) {
             jump = grounded;
         }
         // (Jumping where it stands and coming down where it was, over and

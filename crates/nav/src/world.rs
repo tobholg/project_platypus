@@ -11,6 +11,81 @@ use crate::NavWorld;
 /// The cell world, as bodies and the planner see it.
 pub struct WorldGrid<'a>(pub &'a World);
 
+/// The cell world as one who opens doors sees it (`opens`: the door's
+/// material): a shut one's no wall to them, unless a player built it.
+pub struct ByDoors<'a> {
+    pub grid: WorldGrid<'a>,
+    pub opens: Option<platypus_sim::MaterialId>,
+}
+
+impl<'a> ByDoors<'a> {
+    pub fn new(world: &'a World, opens: bool) -> ByDoors<'a> {
+        ByDoors { grid: WorldGrid(world), opens: opens.then(|| world.materials().id("door")).flatten() }
+    }
+
+    #[inline]
+    fn door(&self, x: i32, y: i32) -> bool {
+        self.opens.is_some_and(|m| self.grid.0.get(CellPos::new(x, y)).is_some_and(|c| c.material == m && c.marks & platypus_sim::cell::marks::PLAYER_BUILT == 0))
+    }
+}
+
+impl Grid for ByDoors<'_> {
+    #[inline]
+    fn grip(&self, x: i32, y: i32) -> f32 {
+        self.grid.grip(x, y)
+    }
+
+    #[inline]
+    fn occupancy(&self, x: i32, y: i32) -> Occupancy {
+        match self.grid.occupancy(x, y) {
+            Occupancy::Solid if self.door(x, y) => Occupancy::Empty,
+            o => o,
+        }
+    }
+}
+
+impl NavWorld for ByDoors<'_> {
+    fn backed(&self, x: i32, y: i32) -> bool {
+        self.grid.backed(x, y)
+    }
+
+    fn webbed(&self, x: i32, y: i32) -> bool {
+        self.grid.webbed(x, y)
+    }
+
+    fn solid_cell(&self, x: i32, y: i32) -> Option<(u8, bool)> {
+        self.grid.solid_cell(x, y).filter(|_| !self.door(x, y))
+    }
+
+    fn harm(&self, x: i32, y: i32) -> u8 {
+        self.grid.harm(x, y)
+    }
+
+    fn harms(&self, x: i32, y0: i32, out: &mut [u8]) -> bool {
+        self.grid.harms(x, y0, out)
+    }
+
+    fn solid_column(&self, x: i32, y0: i32, out: &mut [Option<(u8, bool)>]) {
+        self.grid.solid_column(x, y0, out);
+        if self.opens.is_some() {
+            for (i, o) in out.iter_mut().enumerate() {
+                *o = o.filter(|_| !self.door(x, y0 + i as i32));
+            }
+        }
+    }
+
+    fn column(&self, x: i32, y0: i32, out: &mut [Occupancy]) {
+        self.grid.column(x, y0, out);
+        if self.opens.is_some() {
+            for (i, o) in out.iter_mut().enumerate() {
+                if *o == Occupancy::Solid && self.door(x, y0 + i as i32) {
+                    *o = Occupancy::Empty;
+                }
+            }
+        }
+    }
+}
+
 /// A wall behind this point (the background layer: a cave's wall, a built
 /// one, a trunk) to climb on.
 pub fn backed(world: &World, at: Vec2) -> bool {
@@ -367,5 +442,33 @@ mod tests {
             platypus_physics::move_and_collide(&g, &mut body, 0.05);
         }
         assert!(body.pos.y - body.half.y < 10.0, "holding down drops cleanly through ash and platform (bottom={})", body.pos.y - body.half.y);
+    }
+
+    /// A shut door's a wall, but to one who opens doors; one a player built
+    /// is a wall to them too. A cell at a time or a column, the same.
+    #[test]
+    fn a_shut_door_is_no_wall_to_one_who_opens_doors() {
+        let mats = MaterialTable::from_ron(include_str!("../../../assets/data/materials.ron")).unwrap();
+        let (door, stone) = (mats.expect_id("door"), mats.expect_id("stone"));
+        let mut w = World::new(1, std::sync::Arc::new(mats));
+        w.insert_chunk(Chunk::filled(ChunkPos::new(0, 0), Cell::AIR));
+        let mut built = Cell::new(door, 0);
+        built.marks |= platypus_sim::cell::marks::PLAYER_BUILT;
+        for y in 0..8 {
+            w.set(CellPos::new(5, y), Cell::new(door, 0));
+            w.set(CellPos::new(6, y), built);
+            w.set(CellPos::new(7, y), Cell::new(stone, 0));
+        }
+        for (opens, solid) in [(false, [true, true, true]), (true, [false, true, true])] {
+            let g = ByDoors::new(&w, opens);
+            for (x, solid) in (5..8).zip(solid) {
+                let of = if solid { Occupancy::Solid } else { Occupancy::Empty };
+                let (mut col, mut dug) = ([Occupancy::Liquid; 8], [None; 8]);
+                g.column(x, 0, &mut col);
+                g.solid_column(x, 0, &mut dug);
+                assert!(col.iter().all(|o| *o == of) && dug.iter().all(|d| d.is_some() == solid), "{x}, opens {opens}");
+                assert!((0..8).all(|y| g.occupancy(x, y) == of && g.solid_cell(x, y).is_some() == solid), "{x}, opens {opens}");
+            }
+        }
     }
 }

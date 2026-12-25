@@ -680,7 +680,7 @@ fn think(
                 c.0.move_x = wall * pace;
                 c.0.move_y = pace;
             } else if k.loco.grounded()
-                && crate::creatures::brain::way::straight(&sim.world, pos - Vec2::Y * k.body.half.y, goal, k.body.half, stats.0.step_height as f32, &anim.def.dread())
+                && crate::creatures::brain::way::straight(&sim.world, pos - Vec2::Y * k.body.half.y, goal, k.body.half, stats.0.step_height as f32, &anim.def.dread(), false)
             {
                 c.0.move_x = to.x.signum() * pace;
             } else if let Some(s) = ways.steer(&sim.world, &defs, &tempo, creature, k, &mut way, goal, false, sim.world.tick()) {

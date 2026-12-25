@@ -318,6 +318,13 @@ pub struct CreatureDef {
 }
 
 impl CreatureDef {
+    /// It has hands for a door, and the wits: people and the walking dead.
+    /// (After someone, it opens what's shut in its way, `hands::auto_doors`,
+    /// and its ways go through it, `brain::way`.)
+    pub fn opens_doors(&self) -> bool {
+        matches!(self.kind.as_deref(), Some("humanoid" | "undead" | "rotting")) && (self.rig.is_some() || self.legs.is_some())
+    }
+
     /// How it minds lava, fire and acid, as its nature takes them (seconds
     /// a node of each is worth going round; lava it won't go into at all).
     pub fn dread(&self) -> platypus_nav::Dread {

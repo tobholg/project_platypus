@@ -947,7 +947,7 @@ pub(crate) fn gripped(world: &World, at: Vec2) -> Option<Vec2> {
 }
 
 /// The cell world as bodies (and the planner) see it: `platypus_nav`.
-pub use platypus_nav::world::{WorldGrid, backed};
+pub use platypus_nav::world::{ByDoors, WorldGrid, backed};
 
 /// Where a box of `half` round `center` sits clear of solid ground: there,
 /// or the nearest place within `reach` cells (up first, then aside, then

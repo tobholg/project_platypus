@@ -281,6 +281,9 @@
 //!   `PLATYPUS_KIND`: another (`phase_spider`);
 //!   `PLATYPUS_SPIDER_SHOTS=dir`: pictures of each web's tell, its flight,
 //!   the player reeled in, the bite, a miss
+//! - `doors`      (`PLATYPUS_WORLD=arena PLATYPUS_ARENA=flat`) a skeleton (or
+//!   `PLATYPUS_KIND`) after the player through a door that shuts behind
+//!   them, over and over: does it follow (`scenario/doors.rs`)
 //! - `hold`       (`PLATYPUS_WORLD=arena PLATYPUS_ARENA=flat`) the player stands
 //!   still, `PLATYPUS_HOLD` in its hand (an item id; the iron shortsword) and
 //!   `PLATYPUS_CARRY` in the off hand (lantern; torch, flashlight, none)
@@ -320,6 +323,7 @@ mod bride;
 mod caverun;
 mod gait;
 mod hollow;
+mod doors;
 mod ladder;
 mod manor;
 mod restless;
@@ -426,6 +430,7 @@ impl Plugin for ScenarioPlugin {
             .add_systems(PreUpdate, campfire_script.after(InputSystems).before(crate::creatures::player::sample_keys))
             .add_systems(PreUpdate, crouch_script.after(InputSystems).before(crate::creatures::player::sample_keys))
             .add_systems(PreUpdate, groundbuild_script.after(InputSystems).before(crate::camera::track_cursor))
+            .add_systems(PreUpdate, doors::doors_script.after(InputSystems).before(crate::creatures::player::sample_keys))
             .add_systems(PreUpdate, ladder::ladder_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(Update, chaos_script)
             .add_systems(Update, (camp_script, spiderdeath_script, camplook_script, reset_script, forestfire_script, regrow_script, wildfire_script, refill_script, gold_script, goldheap_script, kick_script, boulder_script))

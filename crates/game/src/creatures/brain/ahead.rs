@@ -175,7 +175,7 @@ impl Ahead<'_> {
         let v = self.stats.run_speed;
         let stop = v * BRIEF as f32 * DT + v * v / (2.0 * self.stats.ground_decel.max(1.0)) + 4.0;
         let on = wish.move_x.signum() * (b.half.x + GLANCE.max(stop));
-        self.k.loco.grounded() && wish.jump == 0 && !wish.down && super::way::straight(self.world, feet, feet + Vec2::X * on, b.half, b.step_height as f32, &self.dread)
+        self.k.loco.grounded() && wish.jump == 0 && !wish.down && super::way::straight(self.world, feet, feet + Vec2::X * on, b.half, b.step_height as f32, &self.dread, false)
     }
 
     /// How it goes, pressed for so many ticks and then let go (given up on

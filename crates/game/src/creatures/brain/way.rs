@@ -19,7 +19,7 @@ use bevy::prelude::*;
 use platypus_nav::{Kind, Move, NODE, Nav, NodePos, Profile, Search, node_feet, node_of};
 
 use crate::creatures::def::{CreatureDef, Creatures};
-use crate::creatures::{Creature, Kinematics, WorldGrid};
+use crate::creatures::{ByDoors, Creature, Kinematics, WorldGrid};
 use crate::world::{SimWorld, TickSet};
 
 /// Ticks a chunk's tiles are kept, at least, once made again.
@@ -77,6 +77,8 @@ impl Plugin for WayPlugin {
 pub struct Ways {
     off: bool,
     pub nav: Nav,
+    /// The same, for those who open doors: a shut one's no wall to them.
+    pub by_doors: Nav,
     /// (By kind, gravity in eighths (`zerog::eighths`), and whether it may
     /// dig.)
     profiles: HashMap<String, HashMap<(u8, bool), Arc<Profile>>>,
@@ -101,7 +103,7 @@ pub struct Ways {
 
 impl Default for Ways {
     fn default() -> Self {
-        Ways { off: std::env::var("PLATYPUS_NONAV").is_ok_and(|v| !v.is_empty()), nav: Nav::default(), profiles: HashMap::new(), pace: 1.0, remade: HashMap::new(), searches: 0, looked: 0, micros: 0, spent: (0, 0), tick_budget: TICK_BUDGET, load: 0 }
+        Ways { off: std::env::var("PLATYPUS_NONAV").is_ok_and(|v| !v.is_empty()), nav: Nav::default(), by_doors: Nav::default(), profiles: HashMap::new(), pace: 1.0, remade: HashMap::new(), searches: 0, looked: 0, micros: 0, spent: (0, 0), tick_budget: TICK_BUDGET, load: 0 }
     }
 }
 
@@ -288,12 +290,14 @@ impl Ways {
         // (Its feet at a floor, near enough: on a slope the planner has it
         // up to a step higher than it stands.)
         let rough = p.step.max(NODE - 1) as f32 + 0.5;
-        let grid = WorldGrid(world);
+        let opens = def.opens_doors();
+        let grid = ByDoors::new(world, opens);
+        let nav = if opens { &mut self.by_doors } else { &mut self.nav };
         // (Its feet at a node: on the floor there, to the cell, not the
         // node's bottom. A step climbed to that stopped up to three cells
         // short of a ledge's top, for good.)
         let mut feet_at = |n: NodePos| {
-            let floor = self.nav.view(&grid, p.size).stand(n);
+            let floor = nav.view(&grid, p.size).stand(n);
             Vec2::new(node_feet(n).x, floor.unwrap_or(n.y * NODE) as f32)
         };
         // Landed (or caught hold of something): that jump's over.
@@ -392,7 +396,7 @@ impl Ways {
                 way.fail(tick);
             }
             let dear = way.dear();
-            let mut v = self.nav.view(&grid, p.size);
+            let mut v = nav.view(&grid, p.size);
             // (No more than what's left of the tick's planning.)
             let deadline = started + std::time::Duration::from_micros(self.tick_budget.saturating_sub(self.spent.1).max(200));
             let mut search = way.search.take().unwrap_or_else(|| Box::new(Search::new(&mut v, &p, at, to, 1, BUDGET * way.wide.max(1)).avoiding(dear)));
@@ -459,7 +463,7 @@ impl Ways {
         }
         let (n, m) = *way.path.get(way.i)?;
         let mut feet_at = |n: NodePos| {
-            let floor = self.nav.view(&grid, p.size).stand(n);
+            let floor = nav.view(&grid, p.size).stand(n);
             Vec2::new(node_feet(n).x, floor.unwrap_or(n.y * NODE) as f32)
         };
         let aim = feet_at(n);
@@ -547,7 +551,7 @@ impl Ways {
                 // one step's a node, too near to steer by. Not past a turn:
                 // that cut its corners.)
                 let ahead = way.path[way.i..].iter().take(4).take_while(|(_, o)| matches!(o.kind, Kind::Climb | Kind::Dig) && o.d == m.d).last().map_or(aim, |(n, _)| feet_at(*n));
-                s = climb(&grid, k, held, on_feet, p.walls, ahead - feet);
+                s = climb(&grid.grid, k, held, on_feet, p.walls, ahead - feet);
                 // (A leap of its own: a new press, and seen through.)
                 if s.jump && way.flight == 0.0 && tick > way.landed + 2 {
                     way.flight = if s.move_x == 0.0 { f32::EPSILON } else { s.move_x };
@@ -663,12 +667,13 @@ fn climb(grid: &WorldGrid, k: &Kinematics, held: Option<Vec2>, on_feet: bool, le
 
 /// Whether a body could walk straight there: no more than a step up or
 /// down over the whole way, nothing in the way at its middle, ground under
-/// it all along (no gap wider than a node).
-pub fn straight(world: &platypus_sim::World, from: Vec2, to: Vec2, half: Vec2, step: f32, dread: &platypus_nav::Dread) -> bool {
+/// it all along (no gap wider than a node). `opens`: it opens doors, and
+/// one that's shut isn't in its way.
+pub fn straight(world: &platypus_sim::World, from: Vec2, to: Vec2, half: Vec2, step: f32, dread: &platypus_nav::Dread, opens: bool) -> bool {
     if (to.y - from.y).abs() > step * 2.0 + 2.0 {
         return false;
     }
-    let grid = WorldGrid(world);
+    let grid = ByDoors::new(world, opens);
     use platypus_physics::Grid;
     let n = ((to.x - from.x).abs() / 2.0).ceil() as i32;
     let (mut gap, mut last) = (0, None);
@@ -986,6 +991,7 @@ fn forget_changed(sim: Res<SimWorld>, mut ways: ResMut<Ways>) {
     }
     // (All at once: one pass over what's kept.)
     ways.nav.forget_all_of(&gone);
+    ways.by_doors.forget_all_of(&gone);
 }
 
 /// Every way, drawn with the arena's overlays (walking white, jumps gold,

@@ -1840,11 +1840,7 @@ fn auto_doors(
         let Some(alert) = alert.filter(|a| matches!(a.wary, crate::creatures::brain::senses::Wary::Hunting | crate::creatures::brain::senses::Wary::Searching)) else {
             continue;
         };
-        let humanoid = anim.is_some_and(|a| {
-            let kind = a.def.kind.as_deref().unwrap_or("");
-            (kind == "humanoid" || kind == "undead" || kind == "rotting") && (a.def.rig.is_some() || a.def.legs.is_some())
-        });
-        if !humanoid {
+        if !anim.is_some_and(|a| a.def.opens_doors()) {
             continue;
         }
         // Probe in the direction the monster is moving OR toward its quarry's
@@ -1858,9 +1854,12 @@ fn auto_doors(
         } else {
             continue;
         };
-        let reach = mk.body.half.x + DOOR_NEAR + 5.0;
-        let found = [0.0f32, -6.0, 6.0].into_iter().find_map(|dy| {
-            let ahead = mk.body.pos + Vec2::new(dir * reach, dy);
+        // (From right in front of it to its reach: a door's no thicker than
+        // that reach, and looking only at the end of it, one pressed to the
+        // wood looked out past the other side.)
+        let reach = [1.0, 0.5 * (DOOR_NEAR + 5.0), DOOR_NEAR + 5.0];
+        let found = reach.into_iter().flat_map(|on| [0.0f32, -6.0, 6.0].map(|dy| (on, dy))).find_map(|(on, dy)| {
+            let ahead = mk.body.pos + Vec2::new(dir * (mk.body.half.x + on), dy);
             let cell = CellPos::from_world(ahead.x, ahead.y);
             let (min, max, true) = span(&sim.world, cell)? else { return None };
             Some((cell, min, max))
