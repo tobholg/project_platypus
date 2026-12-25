@@ -183,6 +183,19 @@ pub fn within(sim: &SimWorld, a: Vec2, b: Vec2) -> bool {
     }) && crate::creatures::moves::unwalled(sim, a, b)
 }
 
+/// Pointed at within this of it (cells).
+pub const PAD: f32 = 5.0;
+
+/// How far `me` is from a thing (its middle, half its size).
+pub fn off(me: Vec2, at: Vec2, half: Vec2) -> f32 {
+    ((me - at).abs() - half).max(Vec2::ZERO).length()
+}
+
+/// Whether that's on it, or within `pad` of it.
+pub fn on(p: Vec2, at: Vec2, half: Vec2, pad: f32) -> bool {
+    ((p - at).abs() - half).max_element() <= pad
+}
+
 /// Using something in the world: a right click on it, or Q near it.
 #[derive(SystemParam)]
 pub struct Hands<'w, 's> {
@@ -217,11 +230,11 @@ impl Hands<'_, '_> {
             return false;
         }
         let Some(me) = self.me() else { return false };
-        let off = ((me - at).abs() - half).max(Vec2::ZERO).length();
+        let off = off(me, at, half);
         if off > reach {
             return false;
         }
-        let pointed = self.cursor.0.is_some_and(|c| ((c - at).abs() - half).max_element() <= 5.0);
+        let pointed = self.cursor.0.is_some_and(|c| on(c, at, half, PAD));
         if self.mouse.just_pressed(MouseButton::Right) { pointed } else { off < reach * 0.7 }
     }
 }

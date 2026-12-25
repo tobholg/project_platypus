@@ -32,7 +32,7 @@ const OPEN: &str = "bride_tomb_open";
 const ASH: &str = "bride_tomb_ash";
 
 /// How near you've to be to have the slab off (cells, from its middle).
-const REACH: f32 = 54.0;
+pub const REACH: f32 = 54.0;
 /// Where she lies in it, from its middle; how far that goes either way.
 const SHELF: (Vec2, Vec2) = (Vec2::new(0.0, -2.0), Vec2::new(24.0, 8.0));
 /// It burns this long (s); she comes this far into it.
@@ -59,7 +59,7 @@ pub(super) struct Freed {
 
 /// Her bones, burning.
 #[derive(Component)]
-pub(super) struct Pyre {
+pub struct Pyre {
     age: f32,
     tomb: Entity,
     feet: Vec2,
@@ -75,6 +75,11 @@ static TONGUES: std::sync::LazyLock<Emitter> = std::sync::LazyLock::new(|| Emitt
 
 fn flames(c: Carry) -> bool {
     matches!(c, Carry::Torch | Carry::Lantern | Carry::SafetyLamp)
+}
+
+/// Whether a station's her tomb.
+pub fn is_tomb(id: &str) -> bool {
+    id == SEALED || id == OPEN
 }
 
 /// The tomb, sealed or open, used; struck; or fire come to it.
@@ -101,7 +106,7 @@ pub(super) fn tombs(
     let asked = mouse.just_pressed(MouseButton::Right) && !dev.0 && !open.0 && !over_ui.0;
     let burns = |item| items.as_ref().and_then(|i| i.def(item).light).is_some_and(|l| flames(l.carry()));
     for (e, mut s, k) in &mut stations {
-        let Some(def) = crafting.stations.get(s.kind).filter(|d| d.id == SEALED || d.id == OPEN) else { continue };
+        let Some(def) = crafting.stations.get(s.kind).filter(|d| is_tomb(&d.id)) else { continue };
         let (at, feet) = (k.body.pos, k.body.pos - Vec2::Y * k.body.half.y);
         let struck = std::mem::take(&mut s.bypass_change_detection().struck);
         // (In reach, and pointed at, or near enough not to need it.)

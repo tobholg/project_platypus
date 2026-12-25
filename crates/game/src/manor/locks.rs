@@ -25,7 +25,9 @@ use crate::sound::PlaySound;
 use crate::world::SimWorld;
 
 /// How near you've to be to a door to be at it (cells, from its edge).
-const REACH: f32 = 42.0;
+pub const REACH: f32 = 42.0;
+pub const BELL_REACH: f32 = 34.0;
+pub const HOOK_REACH: f32 = 24.0;
 /// The vault's door goes up over this long (s).
 const GRIND: f32 = 4.2;
 /// The tolls that mean the bridegroom's at the gate, each within this long
@@ -51,7 +53,7 @@ struct Bell {
 
 /// The vault's door, going up.
 #[derive(Component)]
-struct Grind {
+pub struct Grind {
     lo: CellPos,
     hi: CellPos,
     t: f32,
@@ -72,6 +74,11 @@ pub fn door_of(sim: &SimWorld, at: CellPos, stuff: &str) -> Option<(CellPos, Cel
 fn nearest(sim: &SimWorld, me: Vec2, stuff: &str) -> Option<(CellPos, CellPos)> {
     let (x, y) = (me.x.floor() as i32, me.y.floor() as i32);
     (0..=(REACH as i32 + 12)).step_by(3).flat_map(|d| [d, -d]).find_map(|dx| door_of(sim, CellPos::new(x + dx, y), stuff))
+}
+
+/// The one that cell's part of: its middle, half its size.
+pub fn door_under(sim: &SimWorld, cell: CellPos, stuff: &str) -> Option<(Vec2, Vec2)> {
+    door_of(sim, cell, stuff).map(|(lo, hi)| middle(lo, hi))
 }
 
 fn middle(lo: CellPos, hi: CellPos) -> (Vec2, Vec2) {
@@ -200,7 +207,7 @@ fn bell(
             continue;
         }
         let struck = std::mem::take(&mut s.bypass_change_detection().struck);
-        if !(struck || hands.using(k.body.pos, k.body.half, 34.0)) || now - bell.last < 0.9 && bell.tolls > 0 {
+        if !(struck || hands.using(k.body.pos, k.body.half, BELL_REACH)) || now - bell.last < 0.9 && bell.tolls > 0 {
             continue;
         }
         bell.tolls = if now - bell.last > TOLLS.1 { 1 } else { bell.tolls + 1 };
@@ -235,7 +242,7 @@ fn hook(
             continue;
         }
         let gone = progress.done.contains(KEY) || progress.done.contains(TOLD);
-        if !gone && !hands.using(k.body.pos, k.body.half, 24.0) {
+        if !gone && !hands.using(k.body.pos, k.body.half, HOOK_REACH) {
             continue;
         }
         commands.entity(e).despawn();

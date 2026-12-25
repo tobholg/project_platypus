@@ -397,7 +397,7 @@ fn free(world: &World, block: CellPos, bodies: &[Body], material: platypus_sim::
 /// Where a block of this material would go (a wall: behind; air: a torch's
 /// spot, an empty block).
 fn place_spot(world: &World, from: Vec2, cursor: Vec2, bodies: &[Body], material: platypus_sim::MaterialId) -> Option<CellPos> {
-    let reach = 6.0 * BLOCK as f32;
+    let reach = DOOR_REACH;
     if world.materials().def(material).wall {
         target::place_target(from, cursor, reach, |b| free_back(world, b), |b| supported_back(world, b))
     } else {
@@ -1740,11 +1740,11 @@ pub fn doors(
         return;
     }
     let (Some(at), Ok(k)) = (cursor.0, player.single()) else { return };
-    let reach = 6.0 * BLOCK as f32;
+    let reach = DOOR_REACH;
     let under_world = (at.distance(k.body.pos) <= reach)
         .then(|| CellPos::from_world(at.x, at.y))
         .filter(|&c| sim.world.door_at(c).is_some());
-    let under_leaf = (at.distance(k.body.pos) <= reach + 24.0)
+    let under_leaf = (at.distance(k.body.pos) <= reach + LEAF_REACH)
         .then(|| visuals.iter().find(|(_, v)| v.contains(at)).map(|(_, v)| v.cell))
         .flatten();
     let under = under_world.or(under_leaf);
@@ -1787,6 +1787,11 @@ pub fn doors(
         }
     }
 }
+
+/// A door (or a bed, an anvil) is used from this near (cells); by its open
+/// leaf, so much further.
+pub const DOOR_REACH: f32 = 6.0 * BLOCK as f32;
+pub const LEAF_REACH: f32 = 24.0;
 
 /// How near a door (cells, from the player's side) opens it as they walk
 /// at it, and how far clear of it everyone must be before it swings shut.
@@ -1937,7 +1942,7 @@ pub fn beds(
         return;
     }
     let (Some(at), Ok((k, mut health))) = (cursor.0, player.single_mut()) else { return };
-    let reach = 6.0 * BLOCK as f32;
+    let reach = DOOR_REACH;
     let under = stations
         .iter()
         .filter(|(s, _)| crafting.stations.get(s.kind).is_some_and(|d| d.bed))
@@ -2005,7 +2010,7 @@ pub fn anvils(
         return;
     }
     let (Some(at), Ok((k, mut health))) = (cursor.0, player.single_mut()) else { return };
-    let reach = 6.0 * BLOCK as f32;
+    let reach = DOOR_REACH;
     let is_anvil = |s: &crate::craft::Station| crafting.stations.get(s.kind).is_some_and(|d| d.id == "anvil");
     let under = stations
         .iter()

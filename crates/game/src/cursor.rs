@@ -8,9 +8,10 @@
 //! - Brackets with a mining tool; a word under it for what's there, and in
 //!   red what it would take when it's too hard ("needs a gold pickaxe"; the
 //!   block is lit red: `hands::mark`).
-//! - A hand over what a right-click opens, near enough: a chest, a body,
-//!   one of the village folk (with its name, or the body's), or something
-//!   on the ground the pick-up filter leaves ("right-click to take").
+//! - Over what a right-click uses (`usable.rs`): a hand pointing (a door, a
+//!   chest, a body, a bed, a tomb), a hand open (what can be taken), a word
+//!   (who'll talk), a book (what can be read). Bobbing a little, in reach;
+//!   dimmed and still, out of it. Not while you strike, draw or guard.
 //! - Something to throw, readied (the left button held): where it will fly,
 //!   dotted (bright, edged dark: they show on snow and in caves), and a
 //!   mark where it lands.
@@ -31,6 +32,7 @@ use crate::creatures::brain::senses::Exposure;
 use crate::creatures::player::LocalPlayer;
 use crate::hands::items::{Inventory, Items, Use};
 use crate::hands::{DevTools, Hand, InventoryOpen};
+use crate::usable::{Does, Pointed};
 use crate::world::{SimWorld, TICK_HZ};
 
 /// Screen pixels to a picture's pixel.
@@ -68,6 +70,13 @@ const DT: f32 = (1.0 / TICK_HZ) as f32;
 const OUTLINE: [u8; 4] = [16, 16, 20, 255];
 const WHITE: [u8; 4] = [240, 240, 232, 255];
 const PUPIL: [u8; 4] = [40, 40, 52, 255];
+const SHADE: [u8; 4] = [188, 182, 172, 255];
+const LEATHER: [u8; 4] = [164, 108, 58, 255];
+/// What can be used: up and down by this (screen pixels), so often (s);
+/// pressed, down by this; out of reach, this dim.
+const BOBS: (f32, f32) = (1.5, 1.1);
+const PRESSED: f32 = 3.0;
+const DIMMED: Color = Color::srgba(0.72, 0.74, 0.8, 0.6);
 
 const ARROW: &[&str] = &[
     "o........", "oo.......", "owo......", "owwo.....", "owwwo....", "owwwwo...", "owwwwwo..", "owwwwwwo.", "owwwwoooo", "owoowo...", "oo..owo..", ".....oo..",
@@ -79,7 +88,77 @@ const BRACKETS: &[&str] = &[
     "oooo...oooo", "owwo...owwo", "owoo...oowo", "oo.......oo", "...........", ".....o.....", "...........", "oo.......oo", "owoo...oowo", "owwo...owwo", "oooo...oooo",
 ];
 const HAND: &[&str] = &[
-    "....oo......", "...owwo.....", "...owwo.....", "...owwooo...", "...owwowwoo.", "...owwowwowo", "ooooowwwwwwo", "owwowwwwwwwo", "owwwwwwwwwwo", ".owwwwwwwwwo", "..owwwwwwwo.", "...owwwwwwo.", "....oooooo..",
+    "....ooo.......",
+    "...owwso......",
+    "...owwso......",
+    "...owwso......",
+    "...owwsooo....",
+    "...owwsowsoo..",
+    "...owwsowsowso",
+    ".oowwwsowsowso",
+    "owwowwwwwwwwso",
+    "owwwwwwwwwwwso",
+    ".owwwwwwwwwwso",
+    "..owwwwwwwwso.",
+    "...owwwwwwwso.",
+    "...osssssssso.",
+    "...occcccccco.",
+    "...occcccccco.",
+    "....oooooooo..",
+];
+const TAKE: &[&str] = &[
+    "........oo........",
+    ".......owwooo.....",
+    ".....ooowsowwo....",
+    "....owwowsowso....",
+    "....owsowsowsooo..",
+    "....owsowsowsowwo.",
+    ".oo.owsowsowsowso.",
+    "owwoowsowsowsowso.",
+    "owwwowsowsowsowso.",
+    ".owwwwwwwwwwwwwso.",
+    "..owwwwwwwwwwwwso.",
+    "...owwwwwwwwwwwso.",
+    "....owwwwwwwwwwso.",
+    "....owwwwwwwwwwso.",
+    ".....ossssssssso..",
+    ".....occccccccco..",
+    ".....occccccccco..",
+    "......ooooooooo...",
+];
+const WORD: &[&str] = &[
+    "..ooooooooooooooo..",
+    ".owwwwwwwwwwwwwwwo.",
+    "owwwwwwwwwwwwwwwwso",
+    "owwwwwwwwwwwwwwwwso",
+    "owwwwwwwwwwwwwwwwso",
+    "owwwwppwwppwwppwwso",
+    "owwwwppwwppwwppwwso",
+    "owwwwwwwwwwwwwwwwso",
+    "owwwwwwwwwwwwwwwwso",
+    "owwwwwwwwwwwwwwwwso",
+    ".ossssssssssssssso.",
+    "..oowwwoooooooooo..",
+    "...owwo............",
+    "...owo.............",
+    "....o..............",
+    "...................",
+];
+const BOOK: &[&str] = &[
+    "..ooooo...ooooo..",
+    ".owwwwwoooswwwwo.",
+    "owwwwwwwowwwwwwwo",
+    "owppppwsoswppppwo",
+    "owwwwwwsoswwwwwwo",
+    "owppppwsoswppppwo",
+    "owwwwwwsoswwwwwwo",
+    "owppppwsoswppwwwo",
+    "owwwwwwsoswwwwwwo",
+    "owppwwwsoswwwwwwo",
+    "owwwwwwsoswwwwwwo",
+    "ocoooooswsoooooco",
+    ".occccccocccccco.",
+    "..ooooooooooooo..",
 ];
 const EYE_SHUT: &[&str] = &[".........", ".........", "ooooooooo", ".o.o.o.o.", "........."];
 const EYE_HALF: &[&str] = &[".........", ".ooooooo.", "owwwpwwwo", ".oowwwoo.", "...ooo..."];
@@ -91,6 +170,9 @@ enum Shape {
     Cross,
     Brackets,
     Hand,
+    Take,
+    Word,
+    Book,
 }
 
 impl Shape {
@@ -100,14 +182,18 @@ impl Shape {
             Shape::Arrow => Vec2::ZERO,
             Shape::Cross => Vec2::new(6.5, 6.5),
             Shape::Brackets => Vec2::new(5.5, 5.5),
-            Shape::Hand => Vec2::new(4.5, 0.5),
+            Shape::Hand => Vec2::new(5.0, 0.5),
+            Shape::Take => Vec2::new(9.5, 8.0),
+            // (Its tail at the point.)
+            Shape::Word => Vec2::new(4.5, 14.0),
+            Shape::Book => Vec2::new(8.5, 7.0),
         }
     }
 }
 
 #[derive(Resource)]
 struct Art {
-    shapes: [(Handle<Image>, Vec2); 4],
+    shapes: [(Handle<Image>, Vec2); 7],
     rings: Vec<Handle<Image>>,
     eyes: [(Handle<Image>, Vec2); 3],
     dot: Handle<Image>,
@@ -128,11 +214,12 @@ pub struct CursorPlugin;
 
 impl Plugin for CursorPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, (make_art, spawn).chain()).add_systems(Update, (hide_system_cursor, point, throw_arc));
+        app.add_systems(Startup, (make_art, spawn).chain()).add_systems(Update, (hide_system_cursor, point.after(crate::usable::Looked), throw_arc));
     }
 }
 
-/// A picture from text rows: 'o' outline, 'w' white, 'p' a pupil.
+/// A picture from text rows: 'o' outline, 'w' white, 'p' a pupil,
+/// 's' in shade, 'c' leather.
 fn draw(rows: &[&str], images: &mut Assets<Image>) -> (Handle<Image>, Vec2) {
     let (w, h) = (rows[0].len(), rows.len());
     let data = rows
@@ -142,6 +229,8 @@ fn draw(rows: &[&str], images: &mut Assets<Image>) -> (Handle<Image>, Vec2) {
             'o' => OUTLINE,
             'w' => WHITE,
             'p' => PUPIL,
+            's' => SHADE,
+            'c' => LEATHER,
             _ => [0; 4],
         })
         .collect();
@@ -182,7 +271,7 @@ fn ring(done: f32) -> Image {
 }
 
 fn make_art(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
-    let shapes = [draw(ARROW, &mut images), draw(CROSS, &mut images), draw(BRACKETS, &mut images), draw(HAND, &mut images)];
+    let shapes = [draw(ARROW, &mut images), draw(CROSS, &mut images), draw(BRACKETS, &mut images), draw(HAND, &mut images), draw(TAKE, &mut images), draw(WORD, &mut images), draw(BOOK, &mut images)];
     let rings = (0..=RING_STEPS).map(|i| images.add(ring(i as f32 / RING_STEPS as f32))).collect();
     let eyes = [draw(EYE_SHUT, &mut images), draw(EYE_HALF, &mut images), draw(EYE_OPEN, &mut images)];
     // (The throw arc's own white: on the shared default image the dots
@@ -240,7 +329,7 @@ fn needs(items: &Items, hardness: u8) -> Option<String> {
 }
 
 /// A material's name as shown ("iron_ore": "Iron ore").
-fn shown_name(name: &str) -> String {
+pub fn shown_name(name: &str) -> String {
     let mut s = name.replace('_', " ");
     if let Some(f) = s.get_mut(0..1) {
         f.make_ascii_uppercase();
@@ -264,12 +353,7 @@ fn point(
     exposure: Res<Exposure>,
     (wands, book, weapons): (Res<crate::magic::Wands>, Res<crate::magic::Spellbook>, Option<Res<crate::combat::Weapons>>),
     player: Query<(Entity, &Kinematics, &Inventory, Option<&crate::archery::Nocked>, Option<&crate::magic::Mana>), With<LocalPlayer>>,
-    (found, folk, drops, filter): (
-        Query<(&crate::hands::chests::Container, &Kinematics), Without<LocalPlayer>>,
-        Query<(&crate::creatures::brain::villager::Villager, &Kinematics), Without<LocalPlayer>>,
-        Query<(Entity, &crate::hands::Dropped, &Kinematics), Without<LocalPlayer>>,
-        Query<&crate::hands::filter::PickupFilter, With<LocalPlayer>>,
-    ),
+    (pointed, mouse, time): (Res<Pointed>, Res<ButtonInput<MouseButton>>, Res<Time<Real>>),
     (mut pointer, mut ring, mut eye, mut label): (
         Query<Placed, (With<Pointer>, Without<Ring>, Without<Eye>, Without<Label>)>,
         Query<Placed, (With<Ring>, Without<Pointer>, Without<Eye>, Without<Label>)>,
@@ -293,6 +377,7 @@ fn point(
     let mut shape = Shape::Arrow;
     let mut fill: Option<(f32, Color)> = None;
     let mut words: Option<(String, Color)> = None;
+    let (mut tint, mut sits) = (Color::WHITE, 0.0);
     let menus = open.0 || dev.0;
     if let (false, Some(items), Some(at), Ok((me, k, inv, nocked, mana))) = (menus, items.as_ref(), cursor.0, player.single()) {
         let held = inv.slots.get(hand.active()).copied().flatten();
@@ -335,21 +420,22 @@ fn point(
             }
             _ => {}
         }
-        // What a right-click opens, near enough: a hand (over anything held).
-        let over = |ck: &Kinematics| ((ck.body.pos - at).abs() - ck.body.half).max_element() <= 4.5;
-        if let Some((c, _)) = found.iter().find(|(_, ck)| over(ck) && ck.body.pos.distance(k.body.pos) <= crate::hands::chests::REACH) {
-            shape = Shape::Hand;
+        // What a right-click uses, over anything held.
+        if let Some(u) = &pointed.0 {
+            shape = match u.does {
+                Does::Use => Shape::Hand,
+                Does::Take => Shape::Take,
+                Does::Talk => Shape::Word,
+                Does::Read => Shape::Book,
+            };
             fill = None;
-            words = Some((c.name.clone(), Color::WHITE));
-        } else if let Some((v, _)) = folk.iter().find(|(_, vk)| over(vk) && vk.body.pos.distance(k.body.pos) <= crate::creatures::brain::villager::TALK_NEAR) {
-            shape = Shape::Hand;
-            fill = None;
-            words = Some((shown_name(&v.role), Color::WHITE));
-        } else if let Some((_, s)) = filter.single().ok().and_then(|f| crate::hands::filter::left_under(at, k.body.pos, items, f, drops.iter())) {
-            // Something its filter leaves: it can be taken anyway.
-            shape = Shape::Hand;
-            fill = None;
-            words = Some((format!("{}: right-click to take", items.def(s.item).name), Color::srgba(1.0, 1.0, 1.0, 0.85)));
+            words = u.words.clone().map(|w| (w, Color::WHITE));
+            if u.near {
+                let bob = (time.elapsed_secs() * std::f32::consts::TAU / BOBS.1).sin() * BOBS.0;
+                sits = if mouse.pressed(MouseButton::Right) { PRESSED } else { bob };
+            } else {
+                tint = DIMMED;
+            }
         }
         // The eye, out of the light (or crouched).
         if exposure.light < EYE_UNDER || exposure.crouched {
@@ -377,7 +463,8 @@ fn point(
         p.0.width = px(size.x * SCALE);
         p.0.height = px(size.y * SCALE);
     }
-    let top_left = screen - shape.hotspot() * SCALE;
+    p.1.color = tint;
+    let top_left = screen - shape.hotspot() * SCALE + Vec2::Y * sits;
     p.0.left = px(top_left.x);
     p.0.top = px(top_left.y);
     *p.2 = Visibility::Inherited;

@@ -67,6 +67,13 @@ pub struct PlacedLight {
     pub fallen: bool,
 }
 
+impl PlacedLight {
+    /// Where it's taken by: the handle, wherever its light comes from.
+    pub fn grip(&self, torch: bool) -> Vec2 {
+        self.at + if self.fallen { self.dir * 3.0 } else if torch { Vec2::Y * 3.0 } else { Vec2::Y * 6.0 }
+    }
+}
+
 /// Lights down in a save, to put back once their pictures are loaded: what,
 /// where, which way.
 #[derive(Resource, Default)]
@@ -130,8 +137,8 @@ const TORCH_IGNITES: i32 = 2;
 const LANTERN_OIL: usize = 36;
 const LANTERN_SPLASH: f32 = 2.2;
 /// Taken back: right-clicked this near it, it this near you (cells).
-const PICK_NEAR: f32 = 10.0;
-const PICK_REACH: f32 = 56.0;
+pub const PICK_NEAR: f32 = 10.0;
+pub const PICK_REACH: f32 = 56.0;
 
 /// Its picture as a child of `e`, turned `angle` (mirrored facing left).
 fn picture(commands: &mut Commands, art: &crate::light::torch::OffHandArt, kind: LightKind, angle: f32, left: bool) -> Option<(Entity, Vec2)> {
@@ -432,11 +439,7 @@ fn pick_up(
     let (Some(items), Some(at), Ok((k, mut inv))) = (items, cursor.0, player.single_mut()) else { return };
     let near = placed
         .iter()
-        // Pick up by the handle, independently of where the light originates.
-        .map(|(e, p, torch)| {
-            let handle = if p.fallen { p.dir * 3.0 } else if torch { Vec2::Y * 3.0 } else { Vec2::Y * 6.0 };
-            (e, p, p.at + handle)
-        })
+        .map(|(e, p, torch)| (e, p, p.grip(torch)))
         .filter(|(_, _, pos)| pos.distance(at) < PICK_NEAR && pos.distance(k.body.pos) < PICK_REACH)
         .min_by(|a, b| a.2.distance(at).total_cmp(&b.2.distance(at)));
     let Some((e, p, pos)) = near else { return };

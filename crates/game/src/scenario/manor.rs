@@ -13,6 +13,8 @@
 //! - `note FLAG`, `kill KIND` (as if it had been); `give ITEM N`.
 //! - `hurt KIND N`: the nearest of them struck, for that much.
 //! - `count MATERIAL X Y W H`: how many cells of it are there.
+//! - `shows WHAT NAME`: the cursor's to show that (`use`, `take`, `talk`,
+//!   `read`, with `-far` out of reach; `none`).
 //! - `cook ANSWER`: his charge is met so, each time: jump, dash, parry; or not.
 //! - `torch`: lit. `tally`: who's about, and what they're at.
 //! - `stamp MATERIAL X Y W H`, `boom X Y R`, `acid X Y R`: done to the world.
@@ -52,7 +54,7 @@ const DOOR: Vec2 = Vec2::new(548.0, 1024.0);
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub(super) fn manor_script(
     s: Res<Scenario>,
-    (manor, talk, panel): (Res<Manor>, Res<crate::converse::Converse>, Res<crate::converse::panel::Panel>),
+    (manor, talk, panel, pointed): (Res<Manor>, Res<crate::converse::Converse>, Res<crate::converse::panel::Panel>, Res<crate::usable::Pointed>),
     mut sim: ResMut<SimWorld>,
     mut player: Query<(Entity, &mut Kinematics, &mut Health, &mut Inventory, &mut Progress), With<LocalPlayer>>,
     others: Query<(Entity, &Creature, &Kinematics, &Health, &Animator, Has<Disguised>), Without<LocalPlayer>>,
@@ -137,6 +139,14 @@ pub(super) fn manor_script(
                 run.let_go.push(KeyCode::Space);
             }
             "at" => cursor.0 = Some(here),
+            "shows" => {
+                let is = match &pointed.0 {
+                    None => "none".into(),
+                    Some(u) => format!("{:?}{}", u.does, if u.near { "" } else { "-far" }).to_lowercase(),
+                };
+                let what = w.get(2).copied().unwrap_or("it");
+                if is == w[1] { info!("cursor: {what}: {is}, well") } else { warn!("cursor: {what}: {is}, not {}", w[1]) }
+            }
             "use" => {
                 cursor.0 = Some(here);
                 mouse.press(MouseButton::Right);

@@ -338,6 +338,18 @@ pub struct Father {
     spoken: bool,
 }
 
+/// Spoken to from this near (cells): Lord Carrow; Lady Honoria.
+pub const FATHER_HEARS: f32 = 46.0;
+pub const SITTER_HEARS: f32 = 44.0;
+
+impl Father {
+    /// Whether he'd have a word with someone there (sat, and not from
+    /// behind him).
+    pub fn hears(&self, me: Vec2, k: &Kinematics) -> bool {
+        self.at != Desk::Up && me.x < k.body.pos.x + 8.0
+    }
+}
+
 impl CustomCreature for Father {
     const NAME: &'static str = "father";
     fn build(app: &mut App) {
@@ -450,7 +462,7 @@ fn speak_to_him(hands: Hands, player: Me<&Progress>, q: Query<(Entity, &Father, 
     }
     let Ok(progress) = player.single() else { return };
     for (e, f, k) in &q {
-        if f.at != Desk::Up && hands.using(k.body.pos, k.body.half, 46.0) && hands.me().is_some_and(|m| m.x < k.body.pos.x + 8.0) {
+        if hands.using(k.body.pos, k.body.half, FATHER_HEARS) && hands.me().is_some_and(|m| f.hears(m, k)) {
             let is = if progress.done.contains(TOLD) { vec!["told".into()] } else { vec!["again".into()] };
             begin.write(Begin { id: "father".into(), with: Some(e), is });
         }
@@ -514,7 +526,7 @@ fn sit(mut commands: Commands, player: Me<&Kinematics>, mut q: Query<(Entity, &S
 
 fn talk_to(hands: Hands, q: Query<(Entity, &Sitter, &Kinematics)>, mut begin: MessageWriter<Begin>) {
     for (e, s, k) in &q {
-        if hands.using(k.body.pos, k.body.half, 44.0) {
+        if hands.using(k.body.pos, k.body.half, SITTER_HEARS) {
             begin.write(Begin { id: s.talk.clone(), with: Some(e), is: Vec::new() });
         }
     }

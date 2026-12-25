@@ -196,19 +196,30 @@ fn lie(
     }
 }
 
+/// A page's half size, to be pointed at.
+pub const HALF: Vec2 = Vec2::new(6.0, 5.0);
+
+/// Where they lie; how near is near enough to each, for `me`.
+fn lying<'a>(me: Vec2, manor: &'a Manor, sim: &'a SimWorld) -> impl Iterator<Item = (&'a String, Vec2, f32)> {
+    manor.pages.iter().map(move |(id, at)| {
+        let at = seen(sim, *at) + Vec2::Y * 4.0;
+        (id, at, REACH + if at.y > me.y { 14.0 } else { 6.0 })
+    })
+}
+
+/// The page under the cursor, and its reach.
+pub fn under(cursor: Vec2, me: Vec2, manor: &Manor, sim: &SimWorld) -> Option<(Vec2, f32)> {
+    lying(me, manor, sim).filter(|(_, at, _)| crate::manor::on(cursor, *at, HALF, crate::manor::PAD)).min_by(|a, b| a.1.distance(me).total_cmp(&b.1.distance(me))).map(|(_, at, reach)| (at, reach))
+}
+
 fn take_up(hands: Hands, manor: Res<Manor>, sim: Res<SimWorld>, pages: Res<Pages>, mut r: ResMut<Reading>, mut player: Query<&mut Progress, With<LocalPlayer>>, mut sounds: MessageWriter<PlaySound>) {
     if r.open.is_some() || r.up > 0.0 || !hands.asking() {
         return;
     }
     let (Some(me), Ok(mut progress)) = (hands.me(), player.single_mut()) else { return };
     // (The nearest of those it might be.)
-    let found = manor
-        .pages
-        .iter()
-        .map(|(id, at)| (id, seen(&sim, *at) + Vec2::Y * 4.0))
-        .filter(|(_, at)| hands.using(*at, Vec2::new(6.0, 5.0), REACH + if at.y > me.y { 14.0 } else { 6.0 }))
-        .min_by(|a, b| a.1.distance(me).total_cmp(&b.1.distance(me)));
-    let Some((id, at)) = found else { return };
+    let found = lying(me, &manor, &sim).filter(|(_, at, reach)| hands.using(*at, HALF, *reach)).min_by(|a, b| a.1.distance(me).total_cmp(&b.1.distance(me)));
+    let Some((id, at, _)) = found else { return };
     let Some((id, _)) = pages.at(id, &progress) else {
         warn!("pages: nothing written for `{id}`");
         return;

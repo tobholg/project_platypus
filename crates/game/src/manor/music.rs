@@ -21,6 +21,9 @@ pub const BAR: f32 = 1.8;
 /// Heard this far off (cells), and no further.
 const HEARD: f32 = 640.0;
 
+/// The harpsichord's stopped from this near (cells).
+pub const KEYS_REACH: f32 = 26.0;
+
 /// The dance, as it stands.
 #[derive(Resource, Default)]
 pub struct Ball {
@@ -102,7 +105,7 @@ fn play(
     let kind = crafting.and_then(|c| c.station("harpsichord"));
     for (mut s, k) in &mut stations {
         if Some(s.kind) == kind {
-            stop |= std::mem::take(&mut s.bypass_change_detection().struck) || hands.using(k.body.pos, k.body.half, 26.0);
+            stop |= std::mem::take(&mut s.bypass_change_detection().struck) || hands.using(k.body.pos, k.body.half, KEYS_REACH);
         }
     }
     if stop && !progress.done.contains(WOKEN) && !progress.done.contains(FREED) {

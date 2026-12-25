@@ -49,6 +49,7 @@
 //! crates/art/src/clay/bride.rs. Her train and her long veil are cloth.)
 
 mod tomb;
+pub use tomb::{Pyre, REACH as TOMB_REACH, is_tomb};
 
 use std::sync::Arc;
 
