@@ -8,6 +8,8 @@
 //! into water or over it; inside rock it can't be hurt (and can't attack);
 //! out of the deep dark, it fades at dawn. Dead, it leaves its chains.
 
+mod frost;
+
 use bevy::prelude::*;
 use platypus_sim::{CellPos, Kind};
 use serde::Deserialize;
@@ -36,8 +38,6 @@ pub struct Wraith {
     /// A cold round it this far (cells; 0: none): it cools what's near
     /// (water freezes where it drifts over), and chills what comes near.
     pub aura: f32,
-    #[serde(skip)]
-    aura_tick: f32,
     #[serde(skip)]
     doing: Doing,
     #[serde(skip)]
@@ -72,7 +72,7 @@ impl Wraith {
 
 impl Default for Wraith {
     fn default() -> Self {
-        Wraith { reach: 132.0, keep: 82.0, sweep: 44.0, rake: RAKE_HIT, cold: 0.78, cold_secs: 3.2, aura: 0.0, aura_tick: 0.0, doing: Doing::Drift, chains: Default::default(), whip_ready: 0.0, sweep_ready: 0.0, alpha: 0.0, deep: None }
+        Wraith { reach: 132.0, keep: 82.0, sweep: 44.0, rake: RAKE_HIT, cold: 0.78, cold_secs: 3.2, aura: 0.0, doing: Doing::Drift, chains: Default::default(), whip_ready: 0.0, sweep_ready: 0.0, alpha: 0.0, deep: None }
     }
 }
 
@@ -106,11 +106,12 @@ impl CustomCreature for Wraith {
     const NAME: &'static str = "wraith";
 
     fn build(app: &mut App) {
+        frost::build(app);
         app.init_resource::<ChainCanvas>()
             .add_observer(on_spawn)
             .add_systems(FixedUpdate, think.in_set(CustomSet::Think))
             .add_systems(FixedUpdate, on_death.in_set(crate::world::TickSet::Bodies))
-            .add_systems(Update, (fade_in, draw).after(crate::creatures::body::elements::tint));
+            .add_systems(Update, (fade_in, draw.after(crate::creatures::body::animation::animate)).after(crate::creatures::body::elements::tint));
     }
 }
 
@@ -156,19 +157,6 @@ static RIME: std::sync::LazyLock<crate::magic::runes::Emitter> = std::sync::Lazy
     jitter: 10.0,
     glow: true,
 });
-/// Frost in its palms (its breath, gathered and breathed).
-static PALM: std::sync::LazyLock<crate::magic::runes::Emitter> = std::sync::LazyLock::new(|| crate::magic::runes::Emitter {
-    count: 1.0,
-    life: (0.2, 0.45),
-    colors: vec![(255, 255, 255), (205, 238, 255), (140, 200, 250)],
-    speed: 18.0,
-    spread: 0.9,
-    gravity: -20.0,
-    drag: 3.0,
-    size: 1.0,
-    jitter: 0.0,
-    glow: true,
-});
 /// The clips it plays itself (a move's it leaves be).
 const OWN_CLIPS: [&str; 4] = ["raise", "lash", "claw", "whirl"];
 const SWEEP_HIT: f32 = 20.0;
@@ -180,7 +168,10 @@ const DEEP: i32 = 200;
 const SHOWS: (f32, f32, f32) = (0.72, 0.92, 0.3);
 
 /// Spawned: it phases.
-fn on_spawn(add: On<Add, Wraith>, mut commands: Commands) {
+fn on_spawn(add: On<Add, Wraith>, mut commands: Commands, shades: Query<&Wraith>) {
+    if shades.get(add.entity).is_ok_and(|w| w.aura > 0.) {
+        commands.entity(add.entity).insert((frost::Frost::default(), crate::creatures::haunt::Haunting::default(), frost::rags(add.entity.to_bits())));
+    }
     commands.entity(add.entity).insert(Phasing);
 }
 
@@ -313,16 +304,14 @@ fn lay(c: &mut Chain, at: impl Fn(usize) -> Vec2) {
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn think(
     mut commands: Commands,
-    mut sim: ResMut<SimWorld>,
+    sim: Res<SimWorld>,
     day: Res<crate::light::Daylight>,
-    mut sparks: ResMut<crate::vfx::Sparks>,
-    mut wraiths: Query<(Entity, &mut Wraith, &mut crate::creatures::body::animation::Animator, &Health, Option<&crate::creatures::moves::Moves>)>,
+    mut wraiths: Query<(Entity, &mut Wraith, &mut crate::creatures::body::animation::Animator, &Health, Option<&crate::creatures::moves::Moves>), Without<frost::Frost>>,
     mut bodies: Query<(Entity, &mut Kinematics, Option<&Team>, Option<&Controls>, Has<Wraith>)>,
     natures: Query<&Health, Without<Wraith>>,
     mut swings: MessageReader<crate::combat::MeleeRequest>,
     mut hits: MessageWriter<crate::combat::Hit>,
     mut sounds: MessageWriter<crate::sound::PlaySound>,
-    mut flares: MessageWriter<crate::fx::Flare>,
 ) {
     let struck_at: Vec<Entity> = swings.read().map(|s| s.attacker).collect();
     let night = !(0.22..0.8).contains(&day.time);
@@ -340,45 +329,6 @@ fn think(
             .map(|(o, ok, ..)| (o, ok.body.pos, ok.body.half))
             .filter(|(_, p, _)| p.distance(pos) < AGGRO)
             .min_by(|a, b| a.1.distance(pos).total_cmp(&b.1.distance(pos)));
-        // Its cold (a frost wraith's): creeping hoarfrost glazing exposed floors,
-        // walls, and water underneath it rather than circles inside solid rock!
-        w.aura_tick -= DT;
-        if w.aura > 0.0 && w.aura_tick <= 0.0 && !in_rock {
-            w.aura_tick = AURA_EVERY;
-            let tick = (day.time * 1000.0) as u64;
-            crate::creatures::haunt::creep_surface_frost(&mut sim, &mut sparks, &mut sounds, pos, me.body.vel, w.aura * 1.45, AURA_COLD, e.to_bits(), tick);
-            let near: Vec<Entity> = bodies.iter().filter(|(o, ok, t, _, wraith)| *o != e && !wraith && t.is_some_and(|t| t.hunted()) && ok.body.pos.distance(pos) < w.aura).map(|(o, ..)| o).collect();
-            for who in near {
-                if let Ok(h) = natures.get(who) {
-                    crate::creatures::body::elements::chill(&mut commands, who, &h.nature, None, AURA_CHILL.0, AURA_CHILL.1);
-                }
-            }
-            sparks.emit(&RIME, RIME.count as usize, pos, Vec2::NEG_Y, Vec2::ZERO);
-        }
-        // Its breath (a frost wraith's: `frost_breath`): frost gathering in
-        // its raised palms, then blazing out of them as it breathes, a cold
-        // light on what's near.
-        let breath = match anim.force.as_deref() {
-            Some("gather") => Some(false),
-            Some("breathe") => Some(true),
-            _ => None,
-        };
-        if let Some(blazing) = breath {
-            let f = if facing < 0.0 { -1.0 } else { 1.0 };
-            // (Its palms as its picture has them, the gaunt design's; else
-            // where the round design's were.)
-            let drawn = frame_anchor(&anim, &me, "palm_f", "").zip(frame_anchor(&anim, &me, "palm_b", "")).map(|(a, b)| [a - pos, b - pos]);
-            let palms = drawn.unwrap_or(if blazing { [Vec2::new(13.0 * f, 8.5), Vec2::new(13.0 * f, 5.5)] } else { [Vec2::new(-11.5 * f, 18.5), Vec2::new(11.5 * f, 18.5)] });
-            let way = if blazing { Vec2::X * f } else { Vec2::Y };
-            for (i, p) in palms.into_iter().enumerate() {
-                // (Every other tick or so, each.)
-                if platypus_sim::rng::hash(&[e.to_bits(), (day.time * 1.0e7) as u64, i as u64]) & 1 == 0 {
-                    sparks.emit(&PALM, 1, pos + p, way, Vec2::ZERO);
-                }
-            }
-            let color = if blazing { [0.75, 1.05, 1.6] } else { [0.3, 0.5, 0.85] };
-            flares.write(crate::fx::Flare { at: pos + (palms[0] + palms[1]) / 2.0, color, life: 0.06 });
-        }
         // Dawn, out of the deep dark: it fades.
         if !deep && !night && !matches!(w.doing, Doing::Fade(_)) {
             w.doing = Doing::Fade(0.0);
@@ -661,23 +611,32 @@ fn draw(
     mut canvas: ResMut<ChainCanvas>,
     mut images: ResMut<Assets<Image>>,
     camera: Query<(&GlobalTransform, &ChunkLoader), With<MainCamera>>,
-    wraiths: Query<&Wraith>,
+    wraiths: Query<(&Wraith, Option<&frost::Frost>, &Animator, &Kinematics)>,
     mut sprites: CanvasSprites,
 ) {
     let Ok((cam, loader)) = camera.single() else { return };
-    let any = wraiths.iter().any(|w| w.chains[0].pts.len() == LINKS);
+    let any = wraiths.iter().any(|(w, ..)| w.chains[0].pts.len() == LINKS);
     let Some(mut px) = canvas.0.frame(&mut commands, &mut images, &mut sprites, cam.translation().truncate(), loader.half_extent, any) else { return };
-    for w in &wraiths {
+    for (w, ice, anim, k) in &wraiths {
+        // Rendering may already have advanced to the next pose since the
+        // physics tick. Pin the visible cuff to that wrist, leaving the hook put.
+        let wrists = ice.map(|_| hands_at(anim, k, Doing::Drift));
         // (The iron's more there than the shade.)
         let a = ((w.alpha * 1.25).clamp(0.0, 1.0) * 255.0) as u8;
         let (light, dark, cuff) = ([186, 194, 214, a], [92, 98, 120, a], [210, 212, 222, a]);
-        for c in &w.chains {
+        for (hand, c) in w.chains.iter().enumerate() {
             if c.pts.len() != LINKS {
                 continue;
             }
+            let correction = wrists.map_or(Vec2::ZERO, |at| at[hand] - c.pts[0]);
+            let point = |i: usize| c.pts[i] + correction * (1. - i as f32 / (LINKS - 1) as f32);
             let mut n = 0u32;
             let mut last = IVec2::MAX;
-            for pair in c.pts.windows(2) {
+            for link in 0..LINKS - 1 {
+                let pair = [point(link), point(link + 1)];
+                let (light, dark) = if hand == 0 && ice.is_some_and(|f| f.frozen(link)) {
+                    ([224, 255, 255, a], [76, 170, 216, a])
+                } else { (light, dark) };
                 let steps = (pair[0].distance(pair[1]) * 1.5).ceil().max(1.0) as i32;
                 for s in 0..=steps {
                     let p = pair[0].lerp(pair[1], s as f32 / steps as f32).floor().as_ivec2();
@@ -692,7 +651,13 @@ fn draw(
                     px.put(p.x, p.y - 1, dark);
                 }
             }
-            let w0 = c.pts[0].floor().as_ivec2();
+            if ice.is_some() {
+                let tip = c.pts[LINKS - 1].floor().as_ivec2();
+                for (x, y) in [(-1, 0), (-1, -1), (0, -2), (1, -1), (1, 0), (1, 1)] {
+                    px.put(tip.x + x, tip.y + y, cuff);
+                }
+            }
+            let w0 = point(0).floor().as_ivec2();
             for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1), (-1, 0), (-1, 1)] {
                 px.put(w0.x + dx, w0.y + dy, cuff);
             }
@@ -703,7 +668,7 @@ fn draw(
 /// Dead: it comes apart in mist, and leaves its chains.
 fn on_death(mut commands: Commands, mut died: MessageReader<Died>, items: Option<Res<crate::hands::items::Items>>, mut sounds: MessageWriter<crate::sound::PlaySound>) {
     for d in died.read() {
-        if d.kind != "chain_wraith" {
+        if !matches!(d.kind.as_str(), "chain_wraith" | "frost_wraith") {
             continue;
         }
         sounds.write(crate::sound::PlaySound::at("clank", d.body.pos).pitch(0.45));

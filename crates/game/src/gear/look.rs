@@ -25,7 +25,7 @@ use crate::hands::items::Items;
 pub struct Wardrobe(HashMap<String, Arc<CreatureDef>>);
 
 /// The order skins go on: what's under first.
-const LAYERS: [Slot; 7] = [Slot::Back, Slot::Feet, Slot::Legs, Slot::Body, Slot::Hands, Slot::Head, Slot::Trinket];
+const LAYERS: [Slot; 7] = [Slot::Feet, Slot::Legs, Slot::Body, Slot::Back, Slot::Hands, Slot::Head, Slot::Trinket];
 
 /// The tag of the layers that are the pack on the player's back: off it
 /// while something else is worn there (a cape, a thruster pack).
@@ -39,8 +39,8 @@ pub fn unpacked(file: &mut platypus_art::ArtFile) {
 }
 
 /// Is any of these (what a body wore) worn on the back?
-pub fn backed(items: &Items, stacks: &[crate::hands::items::Stack]) -> bool {
-    stacks.iter().any(|s| items.def(s.item).gear.as_ref().is_some_and(|g| g.slot == Slot::Back && g.look.is_none()))
+pub fn backed<'a>(items: &Items, stacks: impl IntoIterator<Item = &'a crate::hands::items::Stack>) -> bool {
+    stacks.into_iter().any(|s| items.def(s.item).gear.as_ref().is_some_and(|g| g.slot == Slot::Back && (g.cape.is_some() || g.look.is_none())))
 }
 
 /// The skins of what's worn, under to over, and a name for the outfit
@@ -63,10 +63,9 @@ fn outfit<'a>(items: &'a Items, eq: &Equipment, bare_head: bool) -> (Vec<&'a Ski
             }
         }
     }
-    // (Something on the back with no look of its own (a cape: it hangs,
-    // `cloth`): the pack off. One with a look is drawn as the pack, its
-    // colours: a thruster pack.)
-    let back = eq.worn.iter().zip(WORN).any(|(s, slot)| slot == Slot::Back && s.is_some_and(|s| items.def(s.item).gear.as_ref().is_none_or(|g| g.look.is_none())));
+    // A cape's skin adds its collar over the armour. Only a pack skin
+    // (e.g. a thruster) needs the original pack layers.
+    let back = backed(items, eq.worn.iter().flatten());
     if back {
         name.push_str("+back");
     }
@@ -237,6 +236,31 @@ pub fn icon(mannequin: &platypus_art::ArtFile, skin: &Skin) -> Option<platypus_a
 mod tests {
     use super::*;
     use crate::gear::GearFile;
+
+    #[test]
+    fn capes_meet_the_collar_in_motion() {
+        let gear: GearFile = crate::data::parse_ron(include_str!("../../../../assets/data/gear.ron")).unwrap();
+        let mut player = platypus_art::parse(include_str!("../../../../assets/art/player.ron")).unwrap();
+        crate::creatures::body::motion::prepare("player", &mut player);
+        unpacked(&mut player);
+        for item in &gear.items {
+            let Some(g) = item.gear.as_ref().filter(|g| g.cape.is_some()) else { continue };
+            let skin = g.look.as_ref().expect("a worn cape has a collar");
+            let dressed = platypus_art::dress::dress(&player, &[skin]).unwrap();
+            let art = platypus_art::compile(&dressed).unwrap();
+            for (clip, poses) in &art.clips {
+                for &i in &poses.frames {
+                    let (x, y) = art.anchors["cape_outer"][&i];
+                    let (u, v) = art.anchors["cape_inner"][&i];
+                    let contact = |x: i32, y: i32| {
+                        [(0, 0), (-1, 0), (1, 0), (0, -1), (0, 1)].iter().any(|&(dx, dy)| art.frames[i].opaque(x + dx, y + dy))
+                    };
+                    assert!(contact(x, y) && contact(u, v), "{} {clip} frame {i} detached", item.id);
+                    assert!((6.0..=8.5).contains(&((x - u) as f32).hypot((y - v) as f32)), "{} {clip} frame {i} pin span", item.id);
+                }
+            }
+        }
+    }
 
     /// Every piece's look goes on every humanoid, and changes something
     /// (what's worn on the legs and feet, where it has legs drawn: a lanky

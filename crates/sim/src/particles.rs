@@ -36,6 +36,12 @@ pub enum Landing {
     Snow,
 }
 
+/// Starting lifetimes are also the renderer's clock for fading in.
+pub const RAIN_LIFE: u16 = 900;
+pub const SNOW_LIFE: u16 = 1_500;
+pub const RAIN_FADE: u16 = 10;
+pub(crate) const RAIN_GRAVITY: f32 = 0.12;
+
 /// One raindrop in this many lands as water: enough for puddles and rising
 /// lakes in a downpour (~4.5 cells a minute), not a flood.
 pub const RAIN_KEEP: u64 = 100;
@@ -281,9 +287,13 @@ fn fly_one(p: &mut Particle, world: &impl ParticleView) -> Flight {
                     // Snow melts falling through air above freezing.
                     Landing::Snow if world.ambient(at.x, at.y) > 1 => {
                         if let Some(water) = world.water() {
+                            // A melted flake is already visible. Carrying the
+                            // longer snow lifetime over would make the rain
+                            // renderer hide it for up to ten seconds.
+                            p.life = p.life.min(RAIN_LIFE - RAIN_FADE);
                             p.landing = Landing::Rain;
                             p.cell = water;
-                            p.gravity = 1.0;
+                            p.gravity = RAIN_GRAVITY;
                         }
                     }
                     _ => {}

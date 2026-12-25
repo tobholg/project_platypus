@@ -84,6 +84,7 @@ impl Plugin for CustomPlugin {
             .register_custom::<mimic::Mimic>()
             .register_custom::<wraith::Wraith>()
             .register_custom::<dread::Dread>()
+            .register_custom::<dread::captain::Captain>()
             .register_custom::<olmer::Olmer>()
             .register_custom::<templar::Templar>()
             .register_custom::<toad::Toad>()

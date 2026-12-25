@@ -167,15 +167,6 @@
             (name: "lunge", secs: 0.28, clip: Some("lunge"), acts: [Lunge(speed: 260, up: 35), Strike((at: 15, reach: 11, damage: 22, harm: pierce, knock: 240, up: 0.3, stun: 0.25, from: 0.4))]),
             (name: "recover", secs: 0.6),
         ]),
-        // A frost wraith's breath: it lifts its arms, frost gathering in
-        // its palms (a rising chime), thrusts them at you, and breathes a
-        // cone of ice out of them that leaves tight and flares
-        // (`frost_breath`: the rimebreath staff's spell).
-        (id: "frost_breath", every: 4.5, when: (range: (20, 120), line: true), phases: [
-            (name: "gather", secs: 0.6, clip: Some("gather"), acts: [Sound("cast")]),
-            (name: "breathe", secs: 0.6, clip: Some("breathe"), acts: [Cast(spell: "frost_breath", at: 14, up: 7, count: 6, every: 0.1)]),
-            (name: "recover", secs: 0.45, clip: Some("breathe")),
-        ]),
         // A zombie warlock's bolt: it raises both hands ahead of its hood,
         // green grave-light gathering between them, its eyes flaring (the
         // tell, most of a second), then thrusts them at you and the light

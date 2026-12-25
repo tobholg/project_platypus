@@ -8,6 +8,7 @@
 
 use bevy::prelude::*;
 use platypus_sim::cell::flags;
+use platypus_sim::particles::{RAIN_FADE, RAIN_LIFE, SNOW_LIFE};
 use platypus_sim::{Landing, MaterialId};
 
 use crate::camera::MainCamera;
@@ -63,12 +64,18 @@ fn draw(
         let mut tall = 1;
         match p.landing {
             Landing::Rain => {
-                // Fading in as it leaves the cloud (rain drops live 900 ticks).
-                let age = 900u16.saturating_sub(p.life);
-                rgba = [168, 184, 212, (130 * age.min(10) / 10) as u8];
+                // Faster drops catch more light. Gravity is fixed for
+                // each particle, so this variation travels with it.
+                let age = RAIN_LIFE.saturating_sub(p.life);
+                let alpha = (p.gravity * 840.).clamp(72., 135.) as u16;
+                rgba = [168, 184, 212, (alpha * age.min(RAIN_FADE) / RAIN_FADE) as u8];
                 tall = (1.0 + p.vel[1].abs()).min(6.0) as i32;
             }
-            Landing::Snow => rgba = [244, 246, 250, 230],
+            Landing::Snow => {
+                let age = SNOW_LIFE.saturating_sub(p.life);
+                let alpha = (p.gravity * 11_000. - 165.).clamp(88., 234.) as u16;
+                rgba = [244, 246, 250, (alpha * age.min(22) / 22) as u8];
+            }
             // A drip (water, oil off a ceiling): a glint of a streak as it
             // falls, so it's seen in the dark.
             Landing::Vanish if !hot && mats.phys(p.cell.material).kind == platypus_sim::Kind::Liquid => {

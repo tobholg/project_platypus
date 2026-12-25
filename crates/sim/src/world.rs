@@ -2868,12 +2868,6 @@ impl World {
                 open.contains(&true).then_some((p, open))
             })
             .collect();
-        // Rain leaves room for everything else (and never makes the cap evict
-        // drops already falling, which cut rain off mid-air); when it has to
-        // hold back, it holds back evenly across the sky.
-        let wanted: f32 = out.iter().map(|(p, _)| p.amount * DROPS_PER_MOISTURE).sum();
-        let room = RAIN_BUDGET.saturating_sub(self.particles.len() as u32) as f32;
-        let share = if wanted > room { room / wanted } else { 1.0 };
         let mut bolts = Vec::new();
         for (p, open) in &out {
             // Severe storms throw lightning now and then (rain, however
@@ -2888,6 +2882,13 @@ impl World {
         for (x, y) in bolts {
             self.lightning(x, y);
         }
+        // Reserve room for a full column in flight. Spending the entire
+        // budget on the first few ticks creates a dense horizontal sheet
+        // followed by empty sky until that sheet lands. Slow flakes need
+        // more time than rain. Spread the remaining capacity over several
+        // ticks too, in case debris or a moving camera changes the estimate.
+        let mut flights = Vec::with_capacity(out.len());
+        let mut load = 0.;
         for (p, open) in out {
             // Snow or rain: whatever it would be when it lands. (The cloud
             // itself is nearly always below freezing.)
@@ -2901,7 +2902,21 @@ impl World {
             };
             let frozen = self.climate.ambient(p.x, ground) <= 0;
             let Some(id) = (if frozen { snow } else { water }) else { continue };
-            let n = stochastic_round(p.amount * DROPS_PER_MOISTURE * share, &mut rng);
+            let floor = self.view.map_or(ground, |(_, bottom)| ground.max(bottom - RAIN_UNDER_VIEW));
+            let fall = (p.y - floor).max(1) as f32;
+            let ticks = if frozen { fall / 0.65 } else { fall / 2.55 };
+            // Use the cloud's full output until its projected load
+            // reaches the budget. In particular, a small local shower
+            // must still be able to quench a fire quickly.
+            let rate = p.amount * DROPS_PER_MOISTURE;
+            load += rate * ticks.max(1.);
+            flights.push((p, open, frozen, id, rate));
+        }
+        let budget = RAIN_BUDGET as f32;
+        let room = (budget - self.particles.len() as f32).max(0.);
+        let share = (0.84 * budget / load.max(1.)).min(1.).min(room / (budget * 0.16));
+        for (p, open, frozen, id, rate) in flights {
+            let n = stochastic_round(rate * share, &mut rng);
             // (It comes in at a slant: with the wind, a little even in a
             // still one, more in a storm.)
             let storm = (p.amount / weather::STORM_RAIN).min(1.5);
@@ -2919,11 +2934,15 @@ impl World {
                     continue;
                 }
                 let cell = self.materials.spawn(id, &mut rng);
+                // A little spread in both terminal speed and slant
+                // breaks up the leading edge and the sides of a shower.
+                let pace = 0.79 + 0.42 * rng.next_u8() as f32 / 255.;
+                let drift = rng.next_u8() as f32 / 255. - 0.5;
                 let particle = if frozen {
-                    let drift = (rng.next_u8() as f32 / 255.0 - 0.5) * 0.45;
-                    Particle { gravity: 0.03, ..Particle::new([x, y], [drift + lean * 0.35, -0.45], cell, 1_500, Landing::Snow) }
+                    Particle { gravity: 0.03 * pace, ..Particle::new([x, y], [drift * 0.65 + lean * 0.35, -0.45 * pace], cell, particles::SNOW_LIFE, Landing::Snow) }
                 } else {
-                    Particle { gravity: RAIN_GRAVITY, ..Particle::new([x, y], [lean, -2.25], cell, 900, Landing::Rain) }
+                    let slant = lean * pace + drift * 0.38;
+                    Particle { gravity: particles::RAIN_GRAVITY * pace, ..Particle::new([x, y], [slant, -2.25 * pace], cell, particles::RAIN_LIFE, Landing::Rain) }
                 };
                 self.particles.push(particle);
             }
@@ -3971,8 +3990,6 @@ impl World {
     }
 }
 
-/// Raindrops fall at this share of gravity: with air drag, ~2 cells a tick.
-const RAIN_GRAVITY: f32 = 0.12;
 /// Rain's slant in a still wind (cells a tick across, against 2.25 down).
 const RAIN_LEAN: f32 = 0.35;
 /// A body faster than this (cells/tick) splashes liquid out instead of

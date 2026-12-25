@@ -88,7 +88,7 @@ mod tests {
                 assert!(frames.len() >= 8);
                 for f in frames {
                     let anchors: &[&str] = if name == "player" {
-                        &["foot_near", "foot_far", "brow", "hand", "back_arm.hand"]
+                        &["foot_near", "foot_far", "brow", "hand", "back_arm.hand", "cape_outer", "cape_inner"]
                     } else {
                         &["hand", "mouth", "back_arm.hand"]
                     };

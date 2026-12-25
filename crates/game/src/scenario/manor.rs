@@ -7,7 +7,9 @@
 //!   `to NAME [DX]`: to a named place.
 //! - `walk a`, `walk d`, `walk -`; `jump`; `down` (held till the next walk).
 //! - `use X Y`: a right click there. `at X Y`: pointed at. `strike`: a click.
+//! - `guard`, `lower`: hold and release the right button.
 //! - `say N`: that answer; whatever's only read is read through.
+//! - `equip ITEM`: put in the first hotbar slot. `attack`, `stop`: hold and release.
 //! - `note FLAG`, `kill KIND` (as if it had been); `give ITEM N`.
 //! - `hurt KIND N`: the nearest of them struck, for that much.
 //! - `count MATERIAL X Y W H`: how many cells of it are there.
@@ -48,6 +50,7 @@ pub(super) fn manor_script(
     mut sim: ResMut<SimWorld>,
     mut player: Query<(Entity, &mut Kinematics, &mut Health, &mut Inventory, &mut Progress), With<LocalPlayer>>,
     others: Query<(Entity, &Creature, &Kinematics, &Health, &Animator, Has<Disguised>), Without<LocalPlayer>>,
+    flails: Query<&crate::creatures::custom::dread::Dread>,
     items: Option<Res<Items>>,
     mut hits: MessageWriter<Hit>,
     (mut keys, mut mouse): (ResMut<ButtonInput<KeyCode>>, ResMut<ButtonInput<MouseButton>>),
@@ -56,7 +59,14 @@ pub(super) fn manor_script(
     mut toggles: ResMut<crate::light::LightToggles>,
     mut run: Local<Run>,
 ) {
-    if s.name != "manor" {
+    // The interactive Strake preview only uses the script to place and
+    // equip the player. Hand over input, damage and dialogue immediately.
+    let castle = matches!(s.name.as_str(), "crown" | "crown_test");
+    let preview = matches!(s.name.as_str(), "strake" | "crown" | "frost");
+    if preview && run.began.is_some() && run.held.is_none() {
+        return;
+    }
+    if !preview && !castle && s.name != "manor" {
         return;
     }
     menu.open = false;
@@ -64,7 +74,15 @@ pub(super) fn manor_script(
     let Ok((me, mut k, mut h, mut inv, mut progress)) = player.single_mut() else { return };
     run.lost += (h.max - h.hp).max(0.0);
     h.hp = h.max;
-    let Some(origin) = manor.place(&sim, "door:front").map(|d| d - DOOR) else { return };
+    let origin = if castle {
+        // The same aligned origin used by build_ruined_citadel.
+        let Some((p,_))=sim.generator.landmarks().into_iter().filter(|(_,kind)|kind=="ruined_citadel")
+            .min_by_key(|(p,_)|(p.x as f32-k.body.pos.x).abs() as i32) else {return};
+        Vec2::new(((p.x-1920)/8*8) as f32, ((p.y-1024)/8*8) as f32)
+    } else {
+        let Some(at)=manor.place(&sim, "door:front") else {return};
+        at-DOOR
+    };
     let t = s.elapsed - *run.began.get_or_insert(s.elapsed);
     for key in run.let_go.drain(..) {
         keys.release(key);
@@ -118,6 +136,17 @@ pub(super) fn manor_script(
                 mouse.press(MouseButton::Right);
                 run.clicked = Some(MouseButton::Right);
             }
+            "guard" => mouse.press(MouseButton::Right),
+            "lower" => mouse.release(MouseButton::Right),
+            "attack" => mouse.press(MouseButton::Left),
+            "stop" => mouse.release(MouseButton::Left),
+            "equip" => {
+                if let Some((items, id)) = items.as_ref().and_then(|i| Some((i, i.id(w[1])?))) {
+                    if let Some(old) = inv.slots[0].replace(Stack::new(id, 1)) {
+                        inv.add(items, old);
+                    }
+                }
+            }
             "strike" => {
                 mouse.press(MouseButton::Left);
                 run.clicked = Some(MouseButton::Left);
@@ -159,8 +188,12 @@ pub(super) fn manor_script(
             "tally" => {
                 let at = k.body.pos - origin;
                 info!("manor: they're at ({:.0}, {:.0}), {:.0} lost; noted {:?}", at.x, at.y - k.body.half.y, run.lost, progress.done.iter().filter(|d| !d.starts_with("read:")).collect::<Vec<_>>());
-                for (_, who, ok, oh, a, still) in others.iter().filter(|o| o.2.body.pos.distance(k.body.pos) < 420.0) {
+                for (entity, who, ok, oh, a, still) in others.iter().filter(|o| o.2.body.pos.distance(k.body.pos) < 420.0) {
                     let p = ok.body.pos - origin;
+                    if castle && let Ok(knight) = flails.get(entity) {
+                        let head = knight.ball() - origin;
+                        info!("manor: flail {} x={:.0} y={:.0}", knight.doing(), head.x, head.y);
+                    }
                     info!("manor:   {} ({:.0}, {:.0}) {:.0}hp {}{}", who.kind, p.x, p.y - ok.body.half.y, oh.hp, a.force.as_deref().unwrap_or("-"), if still { " still" } else { "" });
                 }
             }
@@ -173,6 +206,7 @@ pub(super) fn manor_script(
     if run.down {
         keys.press(KeyCode::KeyS);
     }
+    if preview { return; }
     // What's said is read through; answers wait for `say` (or the last).
     if let Some(waits) = talk.waits() {
         if panel.typing() {

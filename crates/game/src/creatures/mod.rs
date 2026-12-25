@@ -1056,7 +1056,12 @@ fn separate_creatures(
             Has<moves::Held>,
             Has<player::LocalPlayer>,
             Option<&crate::combat::Invulnerable>,
-            (Option<&brain::hunter::Hunter>, Option<&moves::Moves>, Has<crate::combat::Touch>),
+            (
+                Option<&brain::hunter::Hunter>,
+                Option<&moves::Moves>,
+                Has<crate::combat::Touch>,
+                Option<&custom::dread::captain::Captain>,
+            ),
         ),
         (
             With<Creature>,
@@ -1081,6 +1086,7 @@ fn separate_creatures(
         wall_r: bool,
         team: Team,
         player: bool,
+        rushing: bool,
         style: AttackStyle,
         ranged: bool,
         /// In the air; and with nothing to stand on a little to its left,
@@ -1093,7 +1099,7 @@ fn separate_creatures(
         rooted: bool,
     }
     let mut list: Vec<Entry> = Vec::new();
-    for (e, k, team, stats, phasing, held, is_player, inv, (hunter, mv, has_touch)) in &q {
+    for (e, k, team, stats, phasing, held, is_player, inv, (hunter, mv, has_touch, captain)) in &q {
         if phasing || held || stats.0.fly_speed > 0.0 {
             continue;
         }
@@ -1124,6 +1130,7 @@ fn separate_creatures(
             wall_r: k.loco.contacts.wall_right,
             team: *team,
             player: is_player,
+            rushing: captain.is_some_and(|a| a.rushing()),
             style,
             ranged,
             air: !k.loco.grounded(),
@@ -1146,6 +1153,11 @@ fn separate_creatures(
     for i in 0..list.len() {
         for j in (i + 1)..list.len() {
             let (a, b) = (&list[i], &list[j]);
+            // The shoulder hit handles the shove. Body separation would
+            // clamp Strake's velocity and trap him on the near side.
+            if (a.player && b.rushing) || (b.player && a.rushing) {
+                continue;
+            }
             // Friendly/Neutral NPCs never block the player!
             if (a.player && b.team != Team::Enemy) || (b.player && a.team != Team::Enemy) {
                 continue;

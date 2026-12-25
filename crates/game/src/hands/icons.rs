@@ -170,8 +170,9 @@ fn build(file: &IconsFile, items: &Items, mats: &MaterialTable, mannequin: Optio
             {
                 return Some(images.add(image(fit(&p))));
             }
-            // Gear: what it looks like on.
-            if let (Some(look), Some(m)) = (def.gear.as_ref().and_then(|g| g.look.as_ref()), mannequin)
+            // A cape's skin alone would show just the collar.
+            if !def.gear.as_ref().is_some_and(|g| g.cape.is_some())
+                && let (Some(look), Some(m)) = (def.gear.as_ref().and_then(|g| g.look.as_ref()), mannequin)
                 && let Some(p) = crate::gear::look::icon(m, look)
             {
                 return Some(images.add(image(fit(&p))));

@@ -1,0 +1,28 @@
+// The order can be answered with what was found at either end of the house.
+(
+ who: {"s":(name:"Captain Strake",color:(216,189,146))},
+ start:"stop",
+ parts:{
+  "stop":(
+    says:[
+      (says:"A white rose, brown at the edges, is pinned to his breast. The ribbon is still clean."),
+      (who:"s",says:"The chapel is closed."),
+      (who:"s",says:"I heard the bell. I know what three means.",when:Done("manor:rung")),
+    ],
+    asks:[
+      (say:"He asked you if she was well.",to:"orders",when:Any([Done("read:orders"),Done("read:captain"),Done("read:groom"),Done("father_told")])),
+      (say:"I rang for the bridegroom. Will you turn him away twice?",to:"bell",when:Done("manor:rung")),
+      (say:"I am going in.",to:"refuse"),
+      (say:"[Step back.]"),
+    ],
+  ),
+  "orders":(
+    says:[(who:"s",says:"He was trying to warm his hands on the bars. It was six in the morning."),
+          (who:"s",says:"I told him I had no orders concerning that.")],
+    asks:[(say:"And now?",to:"stand"),(say:"Then I will go through you.",to:"refuse")],
+  ),
+  "bell":(says:[(says:"The fingers of his left hand close, one at a time, on an absent key.")],then:"stand"),
+  "stand":(says:[(who:"s",says:"I have had no orders for a very long time."),(says:"He lays down his chain.")],does:[Note("strake:pass")]),
+  "refuse":(says:[(who:"s",says:"Then you will have to go by me.")],does:[Note("strake:challenge")]),
+ }
+)

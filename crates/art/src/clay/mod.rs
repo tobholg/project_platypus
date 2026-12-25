@@ -12,7 +12,10 @@ use std::ops::{Add, Mul, Neg, Sub};
 pub mod bat;
 pub mod bride;
 pub mod centipede;
+pub mod empty_crown;
+pub mod frost;
 pub mod household;
+pub mod knight;
 pub mod rat;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -217,7 +220,10 @@ pub fn prepare(name: &str, file: &mut crate::ArtFile) {
     bat::prepare(name, file);
     bride::prepare(name, file);
     centipede::prepare(name, file);
+    empty_crown::prepare(name, file);
+    frost::prepare(name, file);
     household::prepare(name, file);
+    knight::prepare(name, file);
     rat::prepare(name, file);
 }
 

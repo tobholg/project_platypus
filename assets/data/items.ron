@@ -169,6 +169,8 @@
         // Swords: a shortsword and a longsword of each metal (weapons.ron
         // `tiers`), each better than the last. (The starting one keeps the
         // id `shortsword`, the iron longsword `longsword`: saves keep theirs.)
+        (id: "strake_flail", name: "Strake's flail", color: (174, 141, 98), gear: (slot: Held),
+            about: "Cast the iron head. It strikes again on the way back."),
         (id: "shortsword",     name: "Rusty copper shortsword", color: (150, 100, 68), use: Melee("shortsword"), gear: (slot: Held),
             about: "Pitted and dull, but it's a blade. Quick: slash, backslash, thrust (a thrust finds the gaps: more crits). Strike down in the air to bounce off what you hit."),
         (id: "copper_shortsword", name: "Copper shortsword", color: (205, 127, 50), use: Melee("copper_shortsword"), gear: (slot: Held),

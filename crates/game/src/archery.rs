@@ -277,6 +277,7 @@ fn fly(
     mut sim: ResMut<SimWorld>,
     mut hits: MessageWriter<Hit>,
     mut arrows: Query<(Entity, &mut Arrow, &mut Transform)>,
+    mut flails: Query<(Entity, &mut crate::creatures::custom::dread::Dread)>,
     (targets, already): (Query<Target>, Query<&lodged::Lodged>),
     factions: Query<&crate::creatures::factions::Faction>,
     mut guards: Query<(&mut crate::gear::shield::Guard, &mut Stamina, &crate::gear::Equipment)>,
@@ -334,6 +335,15 @@ fn fly(
             let prev_tip = pos + dir * 6.0;
             pos += step / n as f32;
             let tip = pos + dir * 6.0;
+            if a.damage > 0.0 && flails.iter_mut().any(|(owner, mut d)| owner != a.shooter
+                && crate::creatures::custom::dread::flail::arrow(&mut d, tip, dir))
+            {
+                a.vel = Vec2::new(-dir.x * 63.0, 89.0);
+                a.damage = 0.0;
+                a.spin = 820.0;
+                sounds.write(crate::sound::PlaySound::at("clink", tip).pitch(1.1));
+                break 'flight;
+            }
             // Active melee weapon swing (`LiveBlades`): bats incoming arrows
             // harmlessly out of the air with sparks, a crisp clink, and a micro hitstop!
             if a.damage > 0.0
