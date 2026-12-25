@@ -884,7 +884,7 @@ fn waters(c: &mut Canvas, seed: u64) {
     c.wooden_door(896, y + 48, M::StoneWall);
     c.wooden_door(1704, y + 48, M::StoneWall);
     c.stair_shaft(1624, 1664, ice + 8, OSSUARY, M::StoneWall);
-    c.cellar(1720, 2064, y, top, 18, M::StoneWall);
+    c.cellar(1720, 2272, y, top, 18, M::StoneWall);
     c.rect(1720, y, 1736, y + 48, M::CryptStone, M::StoneWall);
     c.stair_run(1732, y + 48, 1804, y, M::CryptStone);
     c.cave_intrusion(seed ^ 0xA1, 1870, top - 6, 46, 20, M::Stone);
@@ -895,13 +895,31 @@ fn waters(c: &mut Canvas, seed: u64) {
 /// door; and west, past the bar, the way back up.
 fn chapel(c: &mut Canvas, seed: u64) {
     let (y, top) = (CHAPEL, CHAPEL + 176);
-    c.cellar(1848, 2080, y, y + 104, 18, M::KeepWall);
-    c.stair_shaft(1992, 2040, y, CISTERN, M::StoneWall);
-    c.put(1876, y, "brazier");
-    c.put(1964, y, "brazier");
-    c.put(1920, y + 40, "royal_standard");
-    c.page(1948, y, "captain");
-    c.foe(1910, y, "guard_captain");
+    // Both approaches land beyond the sentry. Keep the centre clear for
+    // the chain. Low broken plinths can stop it, or be mined away.
+    c.cellar(1848, 2296, y, y + 168, 28, M::KeepWall);
+    c.stair_shaft(2200, 2248, y, CISTERN, M::StoneWall);
+    for x in [1880, 1976, 2072, 2168, 2264] {
+        c.classical_column(x, y, 148, 8, None, true, seed ^ x as u64);
+    }
+    c.arcade(1880, 2072, y + 120, 30);
+    c.arcade(2072, 2264, y + 120, 30);
+    for x in [1928, 2024, 2120] {
+        c.put(x, y + 60, if x == 1928 { "royal_standard" } else { "banner_red" });
+    }
+    for x in [1880, 2168] {
+        c.classical_column(x, y, 132, 5, Some(16), false, seed ^ x as u64);
+    }
+    for x in [1976, 2136] {
+        c.spawn(x, y + 166, Spawn::Hanging(HangingKind::Chandelier, 68));
+    }
+    for (x,what) in [(1900,"brazier"),(1914,"pew"),(2048,"crate"),(2072,"brazier"),(2260,"weapon_rack")] {
+        c.put(x,y,what);
+    }
+    c.page(2190, y, "captain");
+    c.place(1844, y + 16, "door:chapel");
+    c.place(1920, y, "strake");
+    c.foe(1920, y, "guard_captain");
 
     // (`mid`: where she stands, before the altar.)
     let (west, mid) = (712, 1272);
@@ -1019,7 +1037,7 @@ fn mine(c: &mut Canvas, seed: u64) {
     c.vaulted_chamber(1688, MINE - 8, 2160, 240, 10, 22, M::Stone, M::Basalt);
     c.wooden_door(1688, MINE, M::WoodWall);
     // Up into the captain's room.
-    c.stair_shaft(1856, 1904, MINE, CHAPEL, M::WoodWall);
+    c.stair_shaft(2096, 2144, MINE, CHAPEL, M::WoodWall);
     c.rock_cut(seed ^ 0xA18, 2016, 132, 115, 92);
     c.shoring(&[1740, 1832, 1936, 2088], floor, 230);
     c.spawn(1960, 221, Spawn::Hanging(HangingKind::Lantern, 122));

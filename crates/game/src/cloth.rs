@@ -21,6 +21,7 @@ use serde::Deserialize;
 use crate::camera::MainCamera;
 use crate::canvas::{Canvas, CanvasSprites};
 use crate::creatures::Kinematics;
+use crate::creatures::body::animation::{Animator, animate, body_at};
 use crate::gear::Equipment;
 use crate::hands::items::Items;
 use crate::world::{ChunkLoader, SimWorld, TickSet};
@@ -31,13 +32,13 @@ impl Plugin for ClothPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ClothCanvas>()
             .init_resource::<ClothFront>()
-            .add_systems(Update, (wear, draw))
+            .add_systems(Update, (wear, draw.after(animate).after(wear)))
             .add_systems(FixedUpdate, hang.in_set(TickSet::Bodies).after(crate::creatures::move_creatures));
     }
 }
 
 /// A piece of cloth, as written (gear.ron `cape`, or a creature's code).
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct ClothDef {
     /// Its outside and its lining.
@@ -78,6 +79,7 @@ pub struct Drape {
     pub def: Arc<ClothDef>,
     /// Worn (from its gear: replaced as its gear changes) or its own.
     worn: bool,
+    idle_lift: f32,
     pts: Vec<Vec2>,
     prev: Vec<Vec2>,
     /// Each column's tear (quads off its hem); its seed.
@@ -86,12 +88,23 @@ pub struct Drape {
     facing: f32,
     /// How much of it shows (a ghost's: less than all).
     pub alpha: f32,
+    /// If set, measure the pin span from this moving point on the sprite.
+    pub anchor: Option<&'static str>,
+    /// Fraction of gravity offset at the hem, tapering to zero at the pins.
+    pub lift: f32,
 }
 
 impl Drape {
+    fn cape(def: &ClothDef, lift: f32, seed: u64) -> Self {
+        let mut d = Self::new(Arc::new(def.clone()), seed);
+        d.worn = true;
+        d.idle_lift = lift;
+        d
+    }
+
     pub fn new(def: Arc<ClothDef>, seed: u64) -> Drape {
         let tears = (0..def.cols).map(|i| ((hash(&[seed, i as u64, 0xC107]) % 1000) as f32 / 1000.0 * def.torn * (def.rows - 1) as f32) as usize).collect();
-        Drape { def, worn: false, pts: Vec::new(), prev: Vec::new(), tears, facing: 1.0, alpha: 1.0 }
+        Drape { def, worn: false, idle_lift: 0., pts: Vec::new(), prev: Vec::new(), tears, facing: 1.0, alpha: 1.0, anchor: None, lift: 0.0 }
     }
 
 }
@@ -121,29 +134,23 @@ impl Drapes {
 fn wear(mut commands: Commands, items: Option<Res<Items>>, mut q: Query<(Entity, &Equipment, Option<&mut Drapes>), Changed<Equipment>>) {
     let Some(items) = items else { return };
     for (e, eq, drapes) in &mut q {
-        let capes: Vec<Arc<ClothDef>> = eq.pieces(&items).filter_map(|s| items.def(s.item).gear.as_ref()?.cape.clone()).map(Arc::new).collect();
-        let seed = e.to_bits();
-        match drapes {
-            Some(mut d) => {
-                d.0.retain(|x| !x.worn);
-                for c in capes {
-                    let mut x = Drape::new(c, seed);
-                    x.worn = true;
-                    d.0.push(x);
-                }
+        let cape = eq.pieces(&items).find_map(|s| {
+            let gear = items.def(s.item).gear.as_ref()?;
+            Some((gear.cape.as_ref()?, gear.cape_lift))
+        });
+        // Switching weapons must not reset a cape in mid-swing.
+        if let Some(mut d) = drapes {
+            if let Some((def, lift)) = cape
+                && d.0.iter().any(|x| x.worn && *x.def == *def && x.idle_lift == lift)
+            {
+                continue;
             }
-            None if !capes.is_empty() => {
-                let list = capes
-                    .into_iter()
-                    .map(|c| {
-                        let mut x = Drape::new(c, seed);
-                        x.worn = true;
-                        x
-                    })
-                    .collect();
-                commands.entity(e).insert(Drapes(list));
+            d.0.retain(|x| !x.worn);
+            if let Some((def, lift)) = cape {
+                d.0.push(Drape::cape(def, lift, e.to_bits()));
             }
-            None => {}
+        } else if let Some((def, lift)) = cape {
+            commands.entity(e).insert(Drapes(vec![Drape::cape(def, lift, e.to_bits())]));
         }
     }
 }
@@ -173,24 +180,61 @@ fn pin_at(def: &ClothDef, pos: Vec2, turn: Vec2, facing: f32, i: usize) -> Vec2 
     pos + turn.rotate(Vec2::new(x * facing, def.pin.2))
 }
 
+// The ends of the collar are authored on both torso parts. Their angle
+// follows the player's lean, independent of the weapon arm and hitbox.
+fn collar(a: &Animator, k: &Kinematics, turn: Vec2) -> Option<(Vec2, Vec2)> {
+    let def = &a.def;
+    let rig = def.rig.as_ref()?;
+    let facing = a.drawn_facing(k);
+    let (w, h) = def.sprite.frame;
+    let point = |key: &str| {
+        let &(x, y) = rig.anchors.get(key)?.get(&a.shown)?;
+        let local = Vec2::new((x as f32 + 0.5 - w as f32 * 0.5) * facing, h as f32 * 0.5 - y as f32 - 0.5);
+        Some(k.body.pos + turn.rotate(body_at(def, k) + local * def.scale))
+    };
+    Some((point("cape_outer")?, point("cape_inner")?))
+}
+
+fn seam((a, b): (Vec2, Vec2), cols: usize, i: usize) -> Vec2 {
+    a.lerp(b, i as f32 / (cols - 1).max(1) as f32)
+}
+
 /// Each drape falls, swings and settles, pinned to its wearer (weightless,
 /// it floats, nothing to blow it: `zerog`).
-fn hang(sim: Res<SimWorld>, time: Res<Time>, mut q: Query<(&mut Drapes, &Kinematics, Option<&crate::zerog::Turning>)>) {
+fn hang(
+    sim: Res<SimWorld>,
+    time: Res<Time>,
+    mut q: Query<(&mut Drapes, &Kinematics, Option<&crate::zerog::Turning>, Option<&Animator>)>,
+) {
     let t = time.elapsed_secs();
     let solid = |p: Vec2| sim.world.get(CellPos::from_world(p.x, p.y)).is_some_and(|c| !c.is_air() && matches!(sim.world.materials().phys(c.material).kind, Kind::Static | Kind::Powder));
-    for (mut drapes, k, turning) in &mut q {
+    for (mut drapes, k, turning, anim) in &mut q {
         let (pos, facing) = (k.body.pos, k.loco.facing);
         let turn = Vec2::from_angle(turning.map_or(0.0, |t| t.angle));
         let g = crate::zerog::gravity_at(&sim, pos.y);
         // (Rushing through the air, it flaps: as hard as it goes.)
         let rush = (k.body.vel.length() / FLUTTER.0).min(1.5);
         for d in drapes.0.iter_mut() {
+            let pos = d.anchor.zip(anim)
+                .and_then(|(name, a)| crate::creatures::custom::frame_anchor(a, k, name, ""))
+                .unwrap_or(pos);
             let def = d.def.clone();
             let (cols, rows, gap) = (def.cols, def.rows, def.gap);
             let idx = |i: usize, j: usize| j * cols + i;
-            let fresh = d.pts.len() != cols * rows || d.pts.first().is_some_and(|p| p.distance(pin_at(&def, pos, turn, facing, 0)) > JUMP);
+            let shoulders = anim.filter(|_| d.worn).and_then(|a| collar(a, k, turn));
+            let facing = if d.worn { anim.map_or(facing, |a| a.drawn_facing(k)) } else { facing };
+            let pin = |i| match shoulders {
+                Some(span) => seam(span, cols, i),
+                None => pin_at(&def, pos, turn, facing, i),
+            };
+            if d.idle_lift > 0. {
+                // Briefly lift the loose ends in still air, with a long quiet interval.
+                let pulse = ((t * 1.09 + 0.6 * (t * 0.47).sin()).cos() - 0.57).max(0.) / 0.43;
+                d.lift = d.idle_lift * pulse * pulse * (1. - rush * 6.).max(0.);
+            }
+            let fresh = d.pts.len() != cols * rows || d.pts.first().is_some_and(|p| p.distance(pin(0)) > JUMP);
             if fresh {
-                d.pts = (0..rows).flat_map(|j| (0..cols).map(move |i| (i, j))).map(|(i, j)| pin_at(&def, pos, turn, facing, i) - Vec2::Y * gap * j as f32).collect();
+                d.pts = (0..rows).flat_map(|j| (0..cols).map(move |i| (i, j))).map(|(i, j)| pin(i) - Vec2::Y * gap * j as f32).collect();
                 d.prev = d.pts.clone();
             }
             d.facing = facing;
@@ -204,7 +248,8 @@ fn hang(sim: Res<SimWorld>, time: Res<Time>, mut q: Query<(&mut Drapes, &Kinemat
                     let away = -facing * def.behind * (j as f32 / rows as f32);
                     let up = (j as f32 / rows as f32) * rush * FLUTTER.1;
                     let flap = Vec2::new((t * 19.0 + j as f32 * 1.3 + i as f32 * 0.7).sin(), (t * 23.0 + j as f32 * 0.9).cos() * 0.5) * up;
-                    d.pts[n] += v + (Vec2::new(breeze * g + away, -FALL * def.weight * g) + flap) * DT * DT;
+                    let weight = def.weight * (1.0 - d.lift * j as f32 / (rows - 1) as f32);
+                    d.pts[n] += v + (Vec2::new(breeze * g + away, -FALL * weight * g) + flap) * DT * DT;
                 }
             }
             // Ties pulled true; the top row held where it's pinned.
@@ -222,9 +267,16 @@ fn hang(sim: Res<SimWorld>, time: Res<Time>, mut q: Query<(&mut Drapes, &Kinemat
                     }
                 }
             };
+            // Narrow gathers at the shoulder open into full-width pleats.
+            let collar_gap = pin(0).distance(pin(cols - 1)) / (cols - 1).max(1) as f32;
+            let width = |j: usize| {
+                if !d.worn { return gap; }
+                let u = j as f32 / (rows - 1) as f32;
+                collar_gap + (gap - collar_gap) * (u * 1.45).min(1.)
+            };
             for _ in 0..PASSES {
                 for i in 0..cols {
-                    d.pts[idx(i, 0)] = pin_at(&def, pos, turn, facing, i);
+                    d.pts[idx(i, 0)] = pin(i);
                 }
                 // (Out of rock as it's pulled true, too: what lies on the
                 // ground slides along it.)
@@ -232,15 +284,17 @@ fn hang(sim: Res<SimWorld>, time: Res<Time>, mut q: Query<(&mut Drapes, &Kinemat
                     lift_out(&solid, &mut d.pts[n], &mut d.prev[n]);
                 }
                 for j in 0..rows {
+                    let across = width(j);
+                    let diag = if d.worn { gap.hypot((across + width(j + 1)) * 0.5) } else { gap * std::f32::consts::SQRT_2 };
                     for i in 0..cols {
                         if i + 1 < cols {
-                            ties(idx(i, j), idx(i + 1, j), gap, 1.0, &mut d.pts, cols);
+                            ties(idx(i, j), idx(i + 1, j), across, 1.0, &mut d.pts, cols);
                         }
                         if j + 1 < rows {
                             ties(idx(i, j), idx(i, j + 1), gap, 1.0, &mut d.pts, cols);
                             if i + 1 < cols {
-                                ties(idx(i, j), idx(i + 1, j + 1), gap * std::f32::consts::SQRT_2, 0.5, &mut d.pts, cols);
-                                ties(idx(i + 1, j), idx(i, j + 1), gap * std::f32::consts::SQRT_2, 0.5, &mut d.pts, cols);
+                                ties(idx(i, j), idx(i + 1, j + 1), diag, 0.5, &mut d.pts, cols);
+                                ties(idx(i + 1, j), idx(i, j + 1), diag, 0.5, &mut d.pts, cols);
                             }
                         }
                         if j + 2 < rows {
@@ -254,10 +308,13 @@ fn hang(sim: Res<SimWorld>, time: Res<Time>, mut q: Query<(&mut Drapes, &Kinemat
             // swing that way gone.
             // (Fanned: the rearmost column may go furthest up, the rest a
             // little less each: at its edge it's still cloth, not a line.)
-            let lo = def.arc.0.to_radians();
+            // In a crawl the back lies nearly flat. Route the first folds
+            // over the hips so the hem trails along the floor behind them.
+            let low = d.worn && k.loco.crouching;
+            let lo = if low { def.arc.0.max(48.) } else { def.arc.0 }.to_radians();
             for j in 1..rows {
                 for i in 0..cols {
-                    let hi = (def.arc.1 - (i as f32) * FAN).to_radians();
+                    let hi = (def.arc.1 - i as f32 * FAN).max(lo.to_degrees()).to_radians();
                     let n = idx(i, j);
                     let o = d.pts[idx(i, 0)];
                     // (Its down: the wearer's, turned as it's turned.)
@@ -364,30 +421,41 @@ fn draw(
     mut front: ResMut<ClothFront>,
     mut images: ResMut<Assets<Image>>,
     camera: Query<(&GlobalTransform, &ChunkLoader), With<MainCamera>>,
-    q: Query<&Drapes>,
+    q: Query<(&Drapes, Option<&Animator>, Option<&Kinematics>, Option<&crate::zerog::Turning>)>,
     mut sprites: CanvasSprites,
 ) {
     let Ok((cam, loader)) = camera.single() else { return };
     let (centre, half) = (cam.translation().truncate(), loader.half_extent);
     for (canvas, in_front) in [(&mut canvas.0, false), (&mut front.0, true)] {
-        let any = q.iter().any(|d| d.0.iter().any(|x| x.def.front == in_front));
+        let any = q.iter().any(|(d, ..)| d.0.iter().any(|x| x.def.front == in_front));
         let Some(mut px) = canvas.frame(&mut commands, &mut images, &mut sprites, centre, half, any) else { continue };
-        for drapes in &q {
+        for (drapes, anim, k, turning) in &q {
             for d in drapes.0.iter().filter(|x| x.def.front == in_front) {
-                draw_drape(&mut px, d);
+                let span = anim.zip(k).filter(|_| d.worn).and_then(|(a, k)| {
+                    collar(a, k, Vec2::from_angle(turning.map_or(0., |t| t.angle)))
+                });
+                draw_drape(&mut px, d, span);
             }
         }
     }
 }
 
-fn draw_drape(px: &mut crate::canvas::Pixels, d: &Drape) {
+fn draw_drape(px: &mut crate::canvas::Pixels, d: &Drape, span: Option<(Vec2, Vec2)>) {
     let def = &d.def;
     let (cols, rows) = (def.cols, def.rows);
     if d.pts.len() != cols * rows || d.alpha <= 0.01 {
         return;
     }
     let thin = |c: [u8; 4]| [c[0], c[1], c[2], (c[3] as f32 * d.alpha.min(1.0)) as u8];
-    let p = |i: usize, j: usize| d.pts[j * cols + i];
+    // Animation can advance between physics ticks. Meet this frame's
+    // collar exactly, tapering the adjustment through the first folds.
+    let p = |i: usize, j: usize| {
+        let at = d.pts[j * cols + i];
+        if j < 4 && let Some(span) = span {
+            return at + (seam(span, cols, i) - d.pts[i]) * (1. - j as f32 * 0.25);
+        }
+        at
+    };
     let kept = |i: usize, j: usize| j + 1 < rows - d.tears[i].min(rows - 2);
     for j in 0..rows - 1 {
         for i in 0..cols - 1 {
@@ -399,6 +467,10 @@ fn draw_drape(px: &mut crate::canvas::Pixels, d: &Drape) {
             // showing.)
             let wide = ((b.x - a.x).abs() + (c.x - e.x).abs()) * 0.5 / def.gap;
             let fold = 0.55 + 0.45 * wide.clamp(0.0, 1.0);
+            let fold = if d.worn {
+                let ridge = [0.92, 1.24, 0.73, 1.09, 0.85, 1.12, 0.77][i % 7];
+                (0.75 + 0.25 * wide.clamp(0., 1.)) * ridge
+            } else { fold };
             let down = 1.0 - 0.18 * j as f32 / rows as f32;
             let inside = (b - a).perp_dot(e - a) * d.facing > 0.0;
             let col = thin(shade(if inside { def.lining } else { def.color }, fold * down));

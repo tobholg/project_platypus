@@ -1677,17 +1677,69 @@
             look: (recolor: [(colors: { 'B': (95, 191, 204), 'U': (150, 236, 242), 'C': (66, 149, 166), 'o': (30, 84, 100) })]))),
 
         // ---- capes (cloth.rs): worn on the back, they hang and swing ----
-        // cape: its outside and lining, points across and down and how far
-        // apart, where it's pinned (from the middle: across, + the way it
-        // faces, and up), how torn its hem, how heavy, how hard it falls
-        // away behind you.
+        // The seam tucks behind the arm at cape_outer and cape_inner.
+        // Keep the neck clear. pin is the fallback on simpler rigs.
         (id: "travelers_cape", name: "Traveler's cape", color: (150, 38, 36),
             gear: (slot: Back, stats: { Armor: 1 },
-            cape: (color: (150, 38, 36), lining: (92, 24, 28), cols: 5, rows: 10, gap: 2.5, pin: (-5.5, -1.5, 5.5), torn: 0.2, behind: 140))),
+            look: (palette: { 'r': (150, 38, 36), 's': (94, 23, 26), 'd': (52, 17, 23), 'g': (195, 142, 77) },
+                over: [(parts: ["hero_torso", "hero_torso_hip"], at: (-3, 2), rows: [
+                    "srs.....", "......sg", ".......d",
+                ]), (parts: ["hero_torso_low"], at: (-4, 4), rows: [
+                    "...s", "..rs", "..rs", ".sr.", ".sr.", ".sr.", ".sr.", ".sr.", ".sr.", ".sr.", ".s..",
+                ])]),
+            cape: (color: (155, 42, 35), lining: (92, 24, 28), cols: 6, rows: 11, gap: 2.45, pin: (-9.5, -2.5, 12), torn: 0.13, weight: 0.82, behind: 245))),
+        // Strake's commission. He leaves his arms at the chapel, however he was relieved.
+        (id: "strake_helm", name: "Captain's greathelm", color: (111, 105, 102),
+            gear: (slot: Head, weight: Heavy, stats: { Armor: 14, Poise: 9, MoveSpeed: -5 },
+            look: (palette: { 'w': (216, 207, 189), 'm': (145, 141, 134), 'M': (85, 79, 80), 'n': (48, 44, 51), 'd': (17, 15, 21), 'y': (197, 145, 78) },
+            over: [
+            (parts: ["hero_head*"], at: (0,-2), rows: [
+                "...nMmmmM...",
+                "..nMMwmwwm..",
+                ".nMMmmwmwMm.",
+                ".nMMmmwmwMm.",
+                ".nyyyyyyyyy.",
+                ".nMdMdddddd.",
+                ".nMMmMMmMww.",
+                ".nMMmMdMdMm.",
+                "..nMmMdMdMm.",
+                "...nMMmmMy..",
+                "....nyyyy...",
+            ]),
+            (parts:["head","blink","head_roar"],at:(0,-2),rows:[
+                "...nMmmwwmM..",
+                "..nMmmmmwwm..",
+                ".nMMmmmwwMMm.",
+                ".nmyyyyyyyyy.",
+                ".nMdMddddddd.",
+                ".nMmMMmMwwMm.",
+                ".nMmMdMdMdMm.",
+                "..nMMmmmmyy..",
+                "...nyyyyy....",
+            ])]))),
+        (id:"captain_mantle",name:"Carrow guard's mantle",color:(119,33,44),
+            gear:(slot:Back,stats:{Armor:4,FrostResist:18},
+              look: (palette: { 'r': (119, 33, 44), 's': (76, 23, 35), 'd': (39, 18, 27), 'g': (181, 124, 65), 'w': (246, 210, 146) },
+                over: [(parts: ["hero_torso", "hero_torso_hip"], at: (-3, 2), rows: [
+                    "srs...s.", "......gw", "......ds",
+                ]), (parts: ["hero_torso_low"], at: (-4, 4), rows: [
+                    "...s", "..rg", "..rs", ".sr.", ".sr.", ".sr.", ".sr.", ".sr.", ".sr.", ".sr.", ".s..",
+                ])]),
+              cape: (color: (122, 33, 45), lining: (63, 23, 36), cols: 7, rows: 13, gap: 2.42, pin: (-9.5, -2.5, 12), torn: 0.17, weight: 1.35, behind: 235))),
+        (id:"last_order", name:"The Last Order",color:(216,190,153),
+            gear:(slot:Trinket,stats:{Poise:4}),
+            about:"Stand your ground to resist knockback and stun."),
         // A dread knight's cloak: long, black, torn to rags at the hem.
         (id: "dread_cloak", name: "Dread cloak", color: (34, 32, 42),
             gear: (slot: Back, stats: { Armor: 4, FrostResist: 15 },
-            cape: (color: (28, 28, 36), lining: (62, 22, 28), cols: 6, rows: 12, gap: 2.4, pin: (-6.0, -1.0, 5.5), torn: 0.55, weight: 1.2, behind: 120))),
+            look: (palette: { 'r': (46, 45, 62), 's': (29, 27, 41), 'd': (14, 13, 22), 'g': (162, 63, 49) },
+                over: [(parts: ["hero_torso", "hero_torso_hip"], at: (-3, 2), rows: [
+                    "srs.....", "......sg", ".......d",
+                ]), (parts: ["hero_torso_low"], at: (-4, 4), rows: [
+                    "...s", "..rs", "..rs", ".sr.", ".sr.", ".sr.", ".sr.", ".sr.", ".sr.", ".sr.", ".s..",
+                ])]),
+            cape_lift: 1.36,
+            cape: (color: (41, 39, 55), lining: (72, 26, 38), cols: 8, rows: 14, gap: 2.36, pin: (-9.5, -2.5, 12), torn: 0.42, weight: 0.78, behind: 225))),
         // ---- boots with a trick ----
         // rocket: Terraria's rocket boots. Hold jump in the air (once the
         // jump's rise slows, any air jumps spent): thrust up for `time` s,

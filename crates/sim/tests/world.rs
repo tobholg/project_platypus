@@ -2119,6 +2119,41 @@ fn a_freezing_floor_leaves_feet_alone_and_a_hot_one_burns_them() {
 
 // ---- weather -----------------------------------------------------------------
 
+/// A severe front used to spend the entire particle budget at once, leaving
+/// a visible band of empty sky before any of the first drops could land.
+#[test]
+fn a_storm_keeps_emitting_rain_and_snow_throughout_the_fall() {
+    use platypus_sim::particles::{RAIN_LIFE, SNOW_LIFE};
+    for (temp, landing, life) in [(12, Landing::Rain, RAIN_LIFE), (-12, Landing::Snow, SNOW_LIFE)] {
+        let mut w = boxed_world(12, 4, 93);
+        w.set_climate(platypus_sim::Climate { surface_temp: temp, ..Default::default() });
+        w.set_weather(platypus_sim::Weather::new(93, 768, 200, 264).rain_from(250));
+        w.set_view(210, 20);
+        w.apply_edit(&WorldEdit::Weather { x: 384, radius: 380, storm: true });
+        let mut counts = Vec::new();
+        for _ in 0..100 {
+            w.step();
+            counts.push(w.particles().iter().filter(|p| p.landing == landing && p.life == life).count());
+        }
+        let rates: Vec<usize> = counts.chunks_exact(4).map(|batch| batch.iter().sum()).collect();
+        let low = *rates.iter().min().unwrap();
+        let high = *rates.iter().max().unwrap();
+        assert!(low > 0 && high < low * 3, "{landing:?} per weather step {rates:?}");
+    }
+}
+
+#[test]
+fn melting_snow_keeps_the_drop_visible() {
+    use platypus_sim::particles::{RAIN_FADE, RAIN_LIFE, SNOW_LIFE};
+    let mut w = boxed_world(1, 1, 94);
+    w.set_climate(platypus_sim::Climate { surface_temp: 12, ..Default::default() });
+    let snow = Cell::new(w.materials().expect_id("snow"), 0);
+    w.emit(Particle::new([25., 40.], [0., -0.6], snow, SNOW_LIFE - 50, Landing::Snow));
+    w.step();
+    let p = w.particles().iter().find(|p| p.landing == Landing::Rain).expect("melted flake");
+    assert!(p.life <= RAIN_LIFE - RAIN_FADE && p.life > 0);
+}
+
 /// Three background trees under a band of sky, the first set alight; `rain`
 /// feeds the clouds over them. Returns (leaves, water) after 20 s.
 fn forest_fire_under_sky(rain: bool) -> (usize, usize) {

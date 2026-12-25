@@ -112,6 +112,11 @@ impl Animator {
         Animator { def, clip: String::new(), frame: 0, timer: 0.0, force: None, by_fire: None, air: 0.0, running: false, slow: false, done: false, settle: 0., stride: 0.0, shown: 0 }
     }
 
+    /// A seated pose can face the fire independently of movement.
+    pub fn drawn_facing(&self, k: &Kinematics) -> f32 {
+        self.by_fire.filter(|(pose, _)| *pose == self.clip).map_or(k.loco.facing, |(_, f)| f)
+    }
+
     /// Pick the clip (and its image) again next frame (the art changed).
     pub fn refresh(&mut self) {
         self.clip.clear();
@@ -309,7 +314,7 @@ pub fn animate(
             anim.frame = ((p * n as f32) as usize).min(n - 1);
         }
 
-        let facing = anim.by_fire.filter(|(pose, _)| *pose == anim.clip).map_or(k.loco.facing, |(_, f)| f);
+        let facing = anim.drawn_facing(k);
         let (fw, fh) = (def.sprite.frame.0 as f32, def.sprite.frame.1 as f32);
         // The frame's `feet` pixel under the centre of the collision box.
         let body_at = body_at(&def, k).extend(0.0);

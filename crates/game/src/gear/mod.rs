@@ -129,6 +129,9 @@ pub struct GearDef {
     /// Worn on the back: cloth that hangs and swings (`cloth.rs`).
     #[serde(default)]
     pub cape: Option<crate::cloth::ClothDef>,
+    /// Occasional lift at a haunted cloak's hem, in fractions of gravity.
+    #[serde(default)]
+    pub cape_lift: f32,
     /// A grappling hook's rope (`hook.rs`).
     #[serde(default)]
     pub hook: Option<hook::HookDef>,

@@ -358,6 +358,18 @@ pub(super) fn prepare(file: &mut ArtFile) {
             layers
         });
     }
+    // When the back is almost horizontal, the collar lies flat across
+    // the shoulder blades. Keep the same tunic and armour underneath.
+    if let Some(mut low) = file.parts.get("hero_torso_hip").cloned() {
+        low.points.insert("cape_outer".into(), (-3, 13));
+        low.points.insert("cape_inner".into(), (0, 6));
+        file.parts.insert("hero_torso_low".into(), low);
+        for layer in file.poses.values_mut().flatten() {
+            if layer.part == "hero_torso_hip" && layer.turn < -50. {
+                layer.part = "hero_torso_low".into();
+            }
+        }
+    }
 }
 
 pub(crate) fn frame(clip: &str, vel: Vec2, facing: f32, dt: f32, stride: &mut f32, stroke: Option<f32>, n: usize) -> Option<usize> {

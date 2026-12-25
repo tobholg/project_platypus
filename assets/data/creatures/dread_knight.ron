@@ -1,16 +1,10 @@
-// A dread knight: nearly three times your height, crowned and hooded,
-// hung all over with rags, chains at its belt, a great spiked ball on a
-// long chain. It walks at you, never hurrying; shrieks when it sees you.
-// In reach, it whirls the ball over its head and brings it down where you
-// stand (the ground cratered); near, it draws the ball back and sweeps it
-// along the ground (jump it); further, it draws you in with the void (run
-// against it, dash to break it), or looses three slow void orbs, fanned
-// (weave between). Hard to stagger, hard to kill; light burns it. Its
-// cloak can be worn. (custom/dread.rs)
+// The Empty Crown in the citadel. The diadem opens at half health,
+// when it can also tear stones out of the room (custom/dread.rs).
 (
     name: "Dread knight",
-    size: (18, 62),
-    health: 560,
+    size: (22, 74),
+    health: 980,
+    boss: Some((title: "Dread Knight, the Empty Crown", reach: 380)),
     team: Enemy,
     faction: "undead",
     strike: ArmoredBone,
@@ -20,7 +14,10 @@
     profile: {fire: 0.4},
     catches: 0.3,
     blood: "",
-    art: "dread_knight",
+    art: "empty_crown",
+    eyes: (255, 106, 58),
+    // A cold light under the ribs keeps the casting gesture legible.
+    light: (color: (154, 187, 255), strength: 0.84, flicker: 0.04),
     heft: 10,
     poise: 120,
     movement: (
@@ -34,6 +31,6 @@
         dash_speed: 0,
     ),
     brain: (kind: "hunter", params: (aggro: 360, close: Walk(keep: 60))),
-    custom: (name: "dread", params: ()),
+    custom: (name: "dread", params: (crowned: true)),
     z: 11.2,
 )

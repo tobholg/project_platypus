@@ -2,7 +2,7 @@
 // between you and the chapel. (A dread knight: custom/dread.rs.)
 (
     name: "Captain Strake",
-    size: (18, 62),
+    size: (22, 62),
     health: 820,
     team: Enemy,
     faction: "undead",
@@ -13,8 +13,8 @@
     profile: {fire: 0.4},
     catches: 0.3,
     blood: "",
-    boss: Some((title: "Strake, Captain of the Guard", reach: 210)),
-    art: "dread_knight",
+    boss: Some((title: "Strake, Captain of the Guard", reach: 270)),
+    art: "guard_captain",
     heft: 10,
     poise: 120,
     movement: (
@@ -24,10 +24,10 @@
         air_accel: 300,
         jump_height: 24,
         air_jumps: 0,
-        step_height: 12,
+        step_height: 21,
         dash_speed: 0,
     ),
     brain: (kind: "hunter", params: (aggro: 360, close: Walk(keep: 60))),
-    custom: (name: "dread", params: ()),
+    custom: (name: "captain", params: ()),
     z: 11.2,
 )

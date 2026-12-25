@@ -97,7 +97,7 @@
         // The tunic: the scarf wound round the neck and bunched in front, a
         // pack strap across the chest, the belt, and the tunic long below
         // it, over the hips (the near arm covers its back).
-        "hero_torso": (rows: [
+        "hero_torso": (points: { "cape_outer": (-3, 2), "cape_inner": (4, 3) }, rows: [
             "gffZZZZZZ..",
             "ggfFZZZZgg.",
             "TLgfFgggff.",
@@ -118,7 +118,7 @@
         ]),
         // The torso again, its pivot at the hips: turned, it leans (a
         // sprint, a crouch).
-        "hero_torso_hip": (pivot: (5, 14), rows: [
+        "hero_torso_hip": (pivot: (5, 14), points: { "cape_outer": (-3, 2), "cape_inner": (4, 3) }, rows: [
             "gffZZZZZZ..",
             "ggfFZZZZgg.",
             "TLgfFgggff.",

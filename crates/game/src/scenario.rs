@@ -8543,7 +8543,7 @@ fn voidlook_script(
 /// A look at the backdrops: the player put on the surface in the middle of
 /// a biome (`PLATYPUS_BIOME`, the nearest wide stretch of it; default where
 /// it starts), the hour as `PLATYPUS_HOUR` has it; then it walks a little.
-fn backdrop_script(s: Res<Scenario>, sim: Res<SimWorld>, mut player: Query<&mut Kinematics, With<LocalPlayer>>, mut keys: ResMut<ButtonInput<KeyCode>>, mut done: Local<bool>) {
+fn backdrop_script(s: Res<Scenario>, mut sim: ResMut<SimWorld>, mut player: Query<&mut Kinematics, With<LocalPlayer>>, mut keys: ResMut<ButtonInput<KeyCode>>, mut done: Local<bool>) {
     if s.name != "backdrop" {
         return;
     }
@@ -8598,7 +8598,13 @@ fn backdrop_script(s: Res<Scenario>, sim: Res<SimWorld>, mut player: Query<&mut 
                 None => info!("backdrop: no {want} found"),
             }
         }
+        // Hold a fixed shot of a storm in the selected biome. A signed
+        // offset lets the camera sit on either edge of the front.
+        if let Ok(dx) = std::env::var("PLATYPUS_BACKDROP_STORM") {
+            sim.queue(WorldEdit::Weather { x: k.body.pos.x as i32 + dx.parse::<i32>().unwrap_or(0), radius: 600, storm: true });
+        }
     }
+    if std::env::var_os("PLATYPUS_BACKDROP_STORM").is_some() { return; }
     // (A walk right from 4 s: the layers slide at their own speeds. Not by
     // a lake: it'd walk in.)
     if s.elapsed > 4.0 && std::env::var("PLATYPUS_LAKE").is_err() && !keys.pressed(KeyCode::KeyD) {

@@ -50,7 +50,7 @@ impl Plugin for CombatPlugin {
             .add_systems(Startup, load)
             .add_systems(PreUpdate, hit_stop)
             .add_systems(FixedUpdate, (start_swings, dodge, stamina, windows).chain().after(TickSet::Intent).before(TickSet::Bodies))
-            .add_systems(FixedUpdate, (touch, swing, end_dashes, apply_hits).chain().in_set(Hits).after(TickSet::Bodies).before(TickSet::Cells))
+            .add_systems(FixedUpdate, (touch, swing, crate::creatures::custom::dread::flail::contacts, end_dashes, apply_hits).chain().in_set(Hits).after(TickSet::Bodies).before(TickSet::Cells))
             .add_systems(Update, blink)
             .add_systems(Update, down_pose.before(crate::creatures::body::animation::animate))
             .add_systems(Update, (reload, draw).chain().after(crate::creatures::body::animation::animate));
@@ -1935,6 +1935,7 @@ fn apply_hits(
     mut stop: ResMut<HitStop>,
     mut trauma: ResMut<crate::fx::Trauma>,
     mut q: Query<Struck>,
+    mut knights: Query<(&mut crate::creatures::custom::dread::Dread, Option<&mut crate::creatures::custom::dread::captain::Captain>)>,
     tempo: Res<crate::tempo::Tempo>,
     mut sounds: MessageWriter<crate::sound::PlaySound>,
     mut felt: MessageWriter<Felt>,
@@ -1992,6 +1993,14 @@ fn apply_hits(
         };
         let mult = part.or_else(zone).unwrap_or(1.0);
         let mut damage = h.damage * mult;
+        if h.harm == crate::creatures::Harm::Blunt && h.by.is_some_and(|by| knights.get(by).is_ok_and(|(d, _)| d.repelled)) {
+            continue;
+        }
+        if let Ok((_, Some(captain))) = knights.get(h.target) {
+            let front = attacker_x.is_some_and(|x| (x - k.body.pos.x) * k.loco.facing > 0.0);
+            damage = captain.damage(damage, &health, front, h, &k, h.by.is_some_and(|by| guards.contains(by)));
+            if damage <= 0.0 { continue; }
+        }
         // A shield or sword guard raised against it, from the side it faces:
         // - Inside the fresh `parry` window: PERFECT DEFLECT! Zero damage, +12
         //   stamina, earns a critical Riposte window, and staggers the attacker!
@@ -1999,7 +2008,11 @@ fn apply_hits(
         //   paid), or guard broken if stamina runs dry.
         let mut guarded: Option<bool> = None;
         let mut parried_by: Option<(Entity, Vec2)> = None;
-        let from_front = if let Some(ax) = attacker_x {
+        // The returning head can come from behind its owner’s target.
+        let flail = h.by.and_then(|by| knights.get(by).ok()).is_some_and(|(d,_)| d.contact.is_some());
+        let from_front = if flail {
+            (h.at.x - k.body.pos.x) * k.loco.facing >= -1.0
+        } else if let Some(ax) = attacker_x {
             (ax - k.body.pos.x) * k.loco.facing >= -1.0 && h.dir.x * k.loco.facing <= 0.25
         } else {
             (h.at.x - k.body.pos.x) * k.loco.facing >= 0.0 && h.dir.x * k.loco.facing <= 0.15
@@ -2044,6 +2057,9 @@ fn apply_hits(
                 if let Some(ref mut s) = ast {
                     s.left = s.poise;
                 }
+                if let Ok((mut d, mut a)) = knights.get_mut(attacker) {
+                    crate::creatures::custom::dread::flail::guard(&mut d, a.as_deref_mut(), h.target, ak.body.pos);
+                }
                 let ak = &mut *ak;
                 ak.loco.knock(&mut ak.body, (push_dir.normalize_or(Vec2::X) + Vec2::new(0.0, 0.25)).normalize() * 145.0, 0.72);
             }
@@ -2066,6 +2082,13 @@ fn apply_hits(
         // much: a longsword's cleave shoves a skeleton back a few steps, not
         // across the cave. The player takes it all.)
         let (mut knock, mut stun) = (if player { h.knock } else { (h.knock * KNOCK_TAKEN).clamp_length_max(KNOCK_MOST) }, h.stun);
+        if player && k.loco.grounded() && k.body.vel.x.abs() < 1.0
+            && let (Ok((_, _, eq)), Some(items)) = (guards.get(h.target), items.as_deref())
+            && eq.worn.iter().flatten().any(|s| items.def(s.item).id == "last_order")
+        {
+            knock *= 0.35;
+            stun *= 0.5;
+        }
         // (A killing blow throws the body: no shrugging it off, harder, a
         // little up; it dies next tick, flying.)
         let lethal = health.hp <= 0.0 && !player;
