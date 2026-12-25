@@ -1077,6 +1077,7 @@ fn separate_creatures(
                 Option<&moves::Moves>,
                 Has<crate::combat::Touch>,
                 Option<&custom::dread::captain::Captain>,
+                Option<&custom::household::cook::Cook>,
             ),
         ),
         (
@@ -1115,7 +1116,7 @@ fn separate_creatures(
         rooted: bool,
     }
     let mut list: Vec<Entry> = Vec::new();
-    for (e, k, team, stats, phasing, held, is_player, inv, (hunter, mv, has_touch, captain)) in &q {
+    for (e, k, team, stats, phasing, held, is_player, inv, (hunter, mv, has_touch, captain, cook)) in &q {
         if phasing || held || stats.0.fly_speed > 0.0 {
             continue;
         }
@@ -1146,7 +1147,7 @@ fn separate_creatures(
             wall_r: k.loco.contacts.wall_right,
             team: *team,
             player: is_player,
-            rushing: captain.is_some_and(|a| a.rushing()),
+            rushing: captain.is_some_and(|a| a.rushing()) || cook.is_some_and(|c| c.act == custom::household::cook::Act::Run),
             style,
             ranged,
             air: !k.loco.grounded(),

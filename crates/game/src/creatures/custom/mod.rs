@@ -101,7 +101,7 @@ impl Plugin for CustomPlugin {
             .register_custom::<rat::Rat>()
             .register_custom::<household::Guest>()
             .register_custom::<household::Footman>()
-            .register_custom::<household::Cook>()
+            .register_custom::<household::cook::Cook>()
             .register_custom::<household::Father>()
             .register_custom::<household::Sitter>()
             .register_custom::<household::Glimpse>()

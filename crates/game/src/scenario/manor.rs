@@ -13,6 +13,7 @@
 //! - `note FLAG`, `kill KIND` (as if it had been); `give ITEM N`.
 //! - `hurt KIND N`: the nearest of them struck, for that much.
 //! - `count MATERIAL X Y W H`: how many cells of it are there.
+//! - `cook ANSWER`: his charge is met so, each time: jump, dash, parry; or not.
 //! - `torch`: lit. `tally`: who's about, and what they're at.
 //! - `stamp MATERIAL X Y W H`, `boom X Y R`, `acid X Y R`: done to the world.
 //!
@@ -37,6 +38,11 @@ pub(super) struct Run {
     say: Option<usize>,
     wait: f32,
     lost: f32,
+    /// What the cook's charge is met with (`cook`); it's been, this one.
+    answer: String,
+    answered: bool,
+    held_keys: Vec<(KeyCode, f32)>,
+    took: f32,
     began: Option<f32>,
 }
 
@@ -50,7 +56,7 @@ pub(super) fn manor_script(
     mut sim: ResMut<SimWorld>,
     mut player: Query<(Entity, &mut Kinematics, &mut Health, &mut Inventory, &mut Progress), With<LocalPlayer>>,
     others: Query<(Entity, &Creature, &Kinematics, &Health, &Animator, Has<Disguised>), Without<LocalPlayer>>,
-    flails: Query<&crate::creatures::custom::dread::Dread>,
+    (flails, cooks, mut took): (Query<&crate::creatures::custom::dread::Dread>, Query<(&crate::creatures::custom::household::cook::Cook, &Kinematics), Without<LocalPlayer>>, MessageReader<crate::creatures::Took>),
     items: Option<Res<Items>>,
     mut hits: MessageWriter<Hit>,
     (mut keys, mut mouse): (ResMut<ButtonInput<KeyCode>>, ResMut<ButtonInput<MouseButton>>),
@@ -165,6 +171,7 @@ pub(super) fn manor_script(
                     hits.write(Hit { by: Some(me), target: e, damage: num(w, 2).max(1.0), harm: Harm::Slash, knock: Vec2::ZERO, stun: 0.0, at: ok.body.pos, dir: Vec2::X, weight: 0.5, crit: false });
                 }
             }
+            "cook" => run.answer = w[1].into(),
             "torch" => toggles.carry = crate::light::Carry::Torch,
             "stamp" => {
                 if let Some(material) = sim.world.materials().id(w[1]) {
@@ -200,6 +207,52 @@ pub(super) fn manor_script(
             other => warn!("manor: no step `{other}`"),
         }
     }
+    for hit in took.read().filter(|m| m.target == me && m.dealt > 0.0) {
+        run.took += hit.dealt;
+        info!("manor: struck for {:.0} ({:?}), {:.0} in all", hit.dealt, hit.harm, run.took);
+    }
+    if let Some((cook, ck)) = cooks.iter().next().filter(|_| !run.answer.is_empty()) {
+        use crate::creatures::custom::household::cook::Act;
+        let off = k.body.pos.x - ck.body.pos.x;
+        // (Turned to him, the button up till it's time.)
+        cursor.0 = Some(ck.body.pos);
+        let near = match run.answer.as_str() {
+            "jump" => 92.0,
+            "dash" => 66.0,
+            _ => 48.0,
+        };
+        if cook.act != Act::Run {
+            run.answered = false;
+            mouse.release(MouseButton::Right);
+            // (Till he comes, put well off him, on the side there's more room.)
+            if matches!(cook.act, Act::No | Act::Bellow) && let Some(mid) = manor.place(&sim, "kitchen") {
+                let side = if cook.act == Act::Bellow { off.signum() } else if ck.body.pos.x > mid.x { -1.0 } else { 1.0 };
+                k.body.pos.x = ck.body.pos.x + side * 130.0;
+                k.body.vel.x = 0.0;
+            }
+        } else if !run.answered && off.abs() < near && ck.body.vel.x * off > 0.0 {
+            run.answered = true;
+            let press = match run.answer.as_str() {
+                "jump" => vec![KeyCode::Space],
+                "dash" => vec![if off > 0.0 { KeyCode::KeyA } else { KeyCode::KeyD }, KeyCode::ShiftLeft],
+                "parry" => {
+                    mouse.press(MouseButton::Right);
+                    Vec::new()
+                }
+                _ => Vec::new(),
+            };
+            for key in press {
+                keys.press(key);
+                run.held_keys.push((key, t + 0.3));
+            }
+        }
+    }
+    run.held_keys.retain(|(key, till)| {
+        if t >= *till {
+            keys.release(*key);
+        }
+        t < *till
+    });
     if let Some(key) = run.walk {
         keys.press(key);
     }

@@ -4,7 +4,8 @@
 //! whirl, reach, drive, haul, tug; inhale, aim), else as it likes.
 //! `PLATYPUS_YOU`: play (it's all yours); stand (nothing); walk (to and fro); parry (their guard
 //! up as each blow comes); cut (a blade swung at what chain's out); dash
-//! (out of a drag); crowd (at it, all the time); choke (it's struck as it breathes in).
+//! (out of a drag); crowd (at it, all the time); strike (it's
+//! struck, over and over, as it winds up: nothing should stop it).
 //! `PLATYPUS_LEFT=1`: it's on their left. `PLATYPUS_OPEN=1`: no hall, bare ground and sky; `PLATYPUS_WATER=1`: a
 //! pool between them; `PLATYPUS_CHAINS=0`: it's lost them already.
 //! `PLATYPUS_HP`: its health when it begins. Logs what it does and where,
@@ -168,9 +169,8 @@ pub(super) fn wraith_script(
             }
         }
         "dash" if doing == "drag" && since > 0.06 => keys.press(KeyCode::ShiftLeft),
-        "choke" if doing == "inhale" && since > 0.4 && !run.acted => {
-            run.acted = true;
-            hits.write(crate::combat::Hit { by: Some(me), target: e, damage: 40.0, harm: crate::creatures::Harm::Slash, knock: Vec2::ZERO, stun: 0.0, at: wk.body.pos, dir: Vec2::X, weight: 1.0, crit: false });
+        "strike" if ["inhale", "aim", "raise", "whirl", "drive", "cast"].contains(&doing) && (t * 6.0).fract() < 0.1 => {
+            hits.write(crate::combat::Hit { by: Some(me), target: e, damage: 6.0, harm: crate::creatures::Harm::Slash, knock: Vec2::ZERO, stun: 0.0, at: wk.body.pos, dir: Vec2::X, weight: 1.0, crit: false });
         }
         _ => {}
     }

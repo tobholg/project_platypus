@@ -496,6 +496,72 @@ pub fn prepare(name: &str, file: &mut crate::ArtFile) {
                 let k = ease(0.0, 0.4, p);
                 person(c, who, Pose { lean: -13.0 + 47.0 * k, head: 10.0 - 24.0 * k, near: V(-7.0, 20.0, 9.0).to(V(12.0, -1.0, 2.0), k), far: V(9.0, 8.0, -4.0).to(V(3.0, 0.0, -6.0), k), held: 110.0 - 145.0 * k, gape: 1.0, step: [(4.2 + 2.6 * k, 0.0), (-4.4 - 1.6 * k, 0.0)], sink: 1.6 * k, sway: p * 2.0, ..rest })
             });
+            // His charge: down over his knife, ground along the floor behind
+            // him, his head coming up to bellow; and down to it.
+            bake(file, "bellow", 24, 0.85, false, |p, c| {
+                let back = ease(0.0, 0.28, p);
+                let low = ease(0.72, 0.95, p);
+                let shake = (p * 90.0).sin() * back * (1.0 - low);
+                person(c, who, Pose {
+                    lean: 9.0 - 24.0 * back + 50.0 * low,
+                    head: -4.0 + 32.0 * back - 44.0 * low + 1.6 * shake,
+                    near: rest.near.to(V(-9.0, -3.0, 8.0), back).to(V(-11.0, 1.0, 7.0), low) + V(4.0 * ease(0.3, 0.7, p) * (1.0 - low), 0.0, 0.0),
+                    far: rest.far.to(V(8.0, 9.0 + shake, -10.0), back).to(V(11.0, 3.0, -7.0), low),
+                    held: -40.0 - 98.0 * back - 6.0 * low,
+                    gape: 0.15 + 1.1 * back,
+                    claw: back,
+                    step: [(1.6 + 4.0 * back, 0.0), (-1.8 - 3.6 * back, 0.0)],
+                    sink: 1.0 * back + 2.0 * low,
+                    stream: -3.0 * back + 5.0 * low,
+                    sway: p * 9.0,
+                    ..rest
+                })
+            });
+            // The run: the knife round and round in front of him, over his
+            // head and through the floor (a turn: `cook.rs` `HACK`); a
+            // stride to a turn.
+            bake(file, "frenzy", 12, 0.24, true, |p, c| {
+                let w = wave(p);
+                let hand = |t: f32| (115.0 - 360.0 * t).to_radians();
+                let at = |t: f32| V(4.0 + 9.5 * hand(t).cos(), 9.5 + 10.0 * hand(t).sin(), 7.0);
+                person(c, who, Pose {
+                    lean: 27.0 - 7.0 * w,
+                    head: -20.0 + 10.0 * w,
+                    turn: 9.0 * w,
+                    near: at(p),
+                    far: V(7.0 - 8.0 * w, 9.0 + 5.0 * w, -9.0),
+                    held: 115.0 - 360.0 * p,
+                    gape: 1.2,
+                    claw: 1.0,
+                    step: walk(p, 8.4, 4.6),
+                    sink: 1.4 + 0.8 * w,
+                    stream: 9.0,
+                    sway: TAU * p,
+                    ..rest
+                });
+            });
+            // The knife in the wall to its handle: a foot up against it, and
+            // he hauls, and hauls.
+            let caught = Pose { lean: 14.0, head: -8.0, near: V(13.0, 8.0, 4.0), far: V(12.0, 6.0, -2.0), held: 4.0, gape: 0.5, claw: 1.0, step: [(8.0, 0.0), (-3.4, 0.0)], sink: 0.8, ..rest };
+            let hauls = |k: f32, p: f32| Pose { lean: 14.0 - 32.0 * k, head: -8.0 + 22.0 * k, sink: 0.8 + 2.4 * k, gape: 0.5 + 0.6 * k, stream: -3.0 * k, sway: p * 6.0, ..caught };
+            bake(file, "stuck", 26, 1.4, false, |p, c| {
+                let pull = (p * 3.1).fract();
+                person(c, who, hauls(ease(0.1, 0.5, pull) * (1.0 - ease(0.75, 1.0, pull)), p))
+            });
+            // Out, in one.
+            bake(file, "wrench", 14, 0.5, false, |p, c| {
+                let k = ease(0.1, 0.5, p);
+                let out = ease(0.55, 0.85, p);
+                let hauled = hauls(k, p);
+                person(c, who, Pose { near: hauled.near.to(V(-8.0, 17.0, 8.0), out) + V(0.0, 7.0 * (std::f32::consts::PI * out).sin(), 0.0), far: hauled.far.to(V(-6.0, 9.0, -8.0), out), held: 4.0 + 130.0 * out, turn: 30.0 * out, gape: 1.2, ..hauled })
+            });
+            // Parried: the knife flung back over his shoulder, and him after
+            // it; his arms come down by the end.
+            bake(file, "reel", 26, 1.5, false, |p, c| {
+                let k = ease(0.0, 0.08, p) * (1.0 - ease(0.72, 1.0, p));
+                let w = (p * 16.0).sin() * k * (1.0 - p);
+                person(c, who, Pose { lean: 9.0 - 34.0 * k + 6.0 * w, head: -4.0 + 26.0 * k - 6.0 * w, near: rest.near.to(V(-13.0, 6.0, 9.0), k), far: rest.far.to(V(-4.0, 15.0, -11.0), k) + V(0.0, 3.0 * w, 0.0), held: -40.0 - 120.0 * k, gape: 0.15 + 0.9 * k, claw: k, step: [(1.6 + 5.0 * k, 1.4 * k * (1.0 - p)), (-1.8 - 4.0 * k, 0.0)], sink: 1.4 * k, stream: -4.0 * k, sway: p * 6.0, ..rest })
+            });
             // A ladle of it out of the pot, and slung.
             bake(file, "scoop", 14, 0.7, false, |p, c| {
                 let k = ease(0.0, 0.8, p);

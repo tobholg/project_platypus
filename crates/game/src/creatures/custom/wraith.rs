@@ -126,6 +126,14 @@ pub struct Wraith {
     /// In the deep dark (it stays at dawn), decided where it first was.
     #[serde(skip)]
     deep: Option<bool>,
+    /// Held up by a blow so much longer; so much already, this attack; no
+    /// blade counts on its chain again till then (one swing, one cut).
+    #[serde(skip)]
+    hitch: f32,
+    #[serde(skip)]
+    hitched: f32,
+    #[serde(skip)]
+    nicked: f32,
     #[serde(skip)]
     ice: frost::Ice,
     #[serde(skip)]
@@ -163,6 +171,9 @@ impl Default for Wraith {
             alpha: 0.0,
             deep: None,
             ice: default(),
+            hitch: 0.0,
+            hitched: 0.0,
+            nicked: 0.0,
             only: String::new(),
         }
     }
@@ -209,10 +220,9 @@ enum Act {
     Pounce,
     Pant,
     /// The drowned one's: a breath in, and out, from the floor up (`true`)
-    /// or the roof down; choked on; its chain stiffening, and thrust.
+    /// or the roof down; its chain stiffening, and thrust.
     Inhale(bool),
     Breathe(bool),
-    Choke,
     Aim,
     Thrust,
     Rest,
@@ -276,6 +286,10 @@ const HURT: f32 = 0.65;
 const REST: f32 = 0.7;
 /// What a parry takes off a chain.
 const PARRIED: f32 = 30.0;
+/// A blow holds up what it's winding up to so long (s); all of them, so
+/// long at most. And a chain pulled taut parts this much easier.
+const HITCH: (f32, f32) = (0.08, 0.24);
+const TAUT: f32 = 1.8;
 /// Fading at dawn this long (s); deeper than this (cells under the
 /// surface) it's in the deep dark and doesn't.
 const FADE: f32 = 2.0;
@@ -338,7 +352,6 @@ impl Wraith {
             Act::Pant => "pant",
             Act::Inhale(_) => "inhale",
             Act::Breathe(_) => "breathe",
-            Act::Choke => "choke",
             Act::Aim => "aim",
             Act::Thrust => "thrust",
             Act::Rest => "rest",
@@ -363,7 +376,19 @@ impl Wraith {
     fn enter(&mut self, act: Act) {
         self.act = act;
         self.time = 0.0;
+        (self.hitch, self.hitched) = (0.0, 0.0);
         self.struck = false;
+    }
+
+    /// Struck, or burning: whatever it's winding up to waits a moment, so
+    /// long in all (nothing stops it).
+    fn hitch(&mut self) {
+        let winding = matches!(self.act, Act::Raise | Act::Whirl | Act::Drive | Act::Cast(_) | Act::Crouch | Act::Reach | Act::Inhale(_) | Act::Aim);
+        if winding && self.hitch <= 0.0 {
+            let by = HITCH.0.min(HITCH.1 - self.hitched);
+            self.hitch = by;
+            self.hitched += by;
+        }
     }
 
     /// Open, a while.
@@ -419,7 +444,6 @@ impl Wraith {
             Act::Pant => "pant",
             Act::Inhale(up) => if up { "inhale_up" } else { "inhale_down" },
             Act::Breathe(up) => if up { "breathe_up" } else { "breathe_down" },
-            Act::Choke => "choke",
             Act::Aim => "aim",
             Act::Thrust => "thrust",
             _ if self.loose() => "loose",
@@ -654,12 +678,12 @@ fn tick(
     mut sparks: ResMut<Sparks>,
     mut flares: MessageWriter<Flare>,
 ) {
-    // What's hurt the drowned one, whatever it was: a blade, a spell, a torch.
+    // Hurt, whatever by: it's held up a moment in what it's begun, and goes on.
     for hit in took.read().filter(|t| t.dealt > 0.0) {
-        let Ok((_, mut w, _, mut k, h, ..)) = ghosts.get_mut(hit.target) else { continue };
-        if w.death == Death::Drowned && w.felt(hit.harm, hit.dealt / h.max) {
-            frost::choked(k.body.pos, &mut sparks, &mut sounds, &mut flares);
-            k.body.vel.x -= k.loco.facing * 90.0;
+        let Ok((_, mut w, ..)) = ghosts.get_mut(hit.target) else { continue };
+        w.hitch();
+        if w.death == Death::Drowned && hit.harm == Harm::Fire {
+            w.ice.melt = 1.25;
         }
     }
     let night = !(0.22..0.8).contains(&day.time);
@@ -672,7 +696,12 @@ fn tick(
         let first = w.deep.is_none();
         let deep = *w.deep.get_or_insert_with(|| sim.generator.surface_hint(p.x as i32).is_some_and(|s| s - p.y as i32 > DEEP));
         let drowned = w.death == Death::Drowned;
-        w.time += DT;
+        if w.hitch > 0.0 {
+            w.hitch -= DT;
+        } else {
+            w.time += DT;
+        }
+        w.nicked -= DT;
         w.clock += DT;
         w.wait -= DT;
         w.ice.melt -= DT;
@@ -714,11 +743,23 @@ fn tick(
             Act::Whirl | Act::Sweep => &[0, 1],
             _ => &[],
         };
-        let met = using.iter().find_map(|&hand| cut(&blades, &w.chains[hand].pts, e).map(|(b, at)| (hand, b.damage.clamp(12.0, 45.0), at)));
+        let taut = if matches!(w.act, Act::Drag | Act::Haul | Act::Tug) { TAUT } else { 1.0 };
+        let met = using.iter().filter(|_| w.nicked <= 0.0).find_map(|&hand| cut(&blades, &w.chains[hand].pts, e).map(|(b, at)| (hand, b.damage.clamp(12.0, 45.0) * taut, at)));
         let target = w.victim.and_then(|who| prey.get_mut(who).ok()).filter(|(_, tk, _, th, ..)| th.hp > 0.0 && p.distance(tk.body.pos) < AGGRO + 60.0);
         // What stops it, on its way: a chain cut or parried (`struck`: which,
         // how hard, where).
         let mut struck: Option<(usize, f32, Vec2)> = met;
+        if let Some((hand, by, at)) = met {
+            // (A cut that doesn't part it stops nothing.)
+            w.nicked = 0.3;
+            if w.chains[hand].iron > by / w.irons {
+                w.chains[hand].iron -= by / w.irons;
+                w.hitch();
+                sounds.write(PlaySound::at("clang", at));
+                sparks.emit(if drowned { &frost::SHARDS } else { &GLINT }, 10, at, Vec2::Y, Vec2::ZERO);
+                struck = None;
+            }
+        }
 
         if waiting {
             if w.act != Act::Sleep {
@@ -866,14 +907,18 @@ fn tick(
                                 if open && range < 150.0 && frost::roof(&sim, tp).is_some_and(|r| clear(&sim, p, r)) {
                                     could.push((Act::Cast(true), 1.8));
                                 }
-                                if let Some(set) = way_in(&sim, p, 84.0) {
-                                    let above = set.1.y < -0.5;
-                                    if way_out(&sim, tp, delta.x.signum(), above, 0.0).is_some() && !watery(&sim, tp, half) {
-                                        (w.set, w.above) = (set.0, above);
-                                        w.out.1 = set.1;
-                                        could.push((Act::Drive, if open && range < 200.0 { 2.2 } else { 6.0 }));
-                                    }
-                                }
+                            }
+                        }
+                        // Any of them, through the rock and out behind you
+                        // (the hanged one hauls itself in: a chain it needs).
+                        if (drowned || w.chains[1].whole())
+                            && let Some(set) = way_in(&sim, p, 84.0)
+                        {
+                            let above = set.1.y < -0.5;
+                            if way_out(&sim, tp, delta.x.signum(), above, 0.0).is_some() && (drowned || !watery(&sim, tp, half)) {
+                                (w.set, w.above) = (set.0, above);
+                                w.out.1 = set.1;
+                                could.push((Act::Drive, if open && range < 200.0 { 2.2 } else { 6.0 }));
                             }
                         }
                         w.choose(e, &could)
@@ -1120,11 +1165,10 @@ fn tick(
                             if n.is_multiple_of(2) {
                                 sparks.emit(&DUST, 3, at, way, Vec2::ZERO);
                                 sparks.emit(&RUBBLE, 1, at, way, Vec2::ZERO);
-                                if drowned {
-                                    sparks.emit(&frost::RIME, 1, at, way, Vec2::ZERO);
-                                }
                             }
-                            if n.is_multiple_of(7) {
+                            if drowned {
+                                frost::creep(&mut sim, &mut sparks, &mut sounds, (at, way), n);
+                            } else if n.is_multiple_of(7) {
                                 sounds.write(PlaySound::at("chain_clink", at).pitch(0.55 + 0.1 * (n % 3) as f32));
                             }
                         }
@@ -1346,10 +1390,6 @@ fn tick(
                     if u >= 1.0 {
                         w.rest(REST + 0.2);
                     }
-                }
-                Act::Choke if t >= frost::CHOKE => {
-                    w.wait = 0.4;
-                    w.enter(Act::Stalk);
                 }
                 Act::Aim => {
                     // Drawn back level across it, and freezing, cuff to hook:

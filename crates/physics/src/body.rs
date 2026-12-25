@@ -88,6 +88,9 @@ pub struct Contacts {
     pub snapped: f32,
     /// Fraction of the box inside liquid, 0..=1.
     pub submerged: f32,
+    /// In liquid: how many cells of it are over its head before open air (0:
+    /// its head's out); None: too many to tell (`LOOKS_UP`), or a lid on it.
+    pub over: Option<i32>,
     /// Standing on something, how much grip it gives (the least under its
     /// feet: one foot on ice slips); 1 off the ground.
     pub grip: f32,
@@ -211,6 +214,7 @@ fn collide(grid: &impl Grid, body: &mut Body, dt: f32) -> Contacts {
         }
     }
     c.submerged = submerged(grid, body);
+    c.over = if c.submerged > 0.0 { air_over(grid, body) } else { None };
     c.grip = if c.ground { grip_under(grid, body) } else { 1.0 };
     c
 }
@@ -337,6 +341,23 @@ pub fn depenetrate(grid: &impl Grid, body: &mut Body) -> bool {
         }
     }
     false
+}
+
+/// How far up it looks for air over its head (cells).
+const LOOKS_UP: i32 = 24;
+
+/// The liquid over its head: how many cells of it, to open air.
+fn air_over(grid: &impl Grid, body: &Body) -> Option<i32> {
+    let (_, max) = body.cells_at(body.pos);
+    let x = body.pos.x.floor() as i32;
+    for up in 0..=LOOKS_UP {
+        match grid.occupancy(x, max.y + up) {
+            Occupancy::Liquid => {}
+            Occupancy::Solid => return None,
+            Occupancy::Empty | Occupancy::Platform => return Some(up),
+        }
+    }
+    None
 }
 
 pub fn submerged(grid: &impl Grid, body: &Body) -> f32 {

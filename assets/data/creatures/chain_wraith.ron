@@ -10,6 +10,9 @@
     haunt: Some((reach: 260, chill: (22, -12))),
     size: (15, 34),
     health: 170,
+    // (Nothing knocks it off what it's at.)
+    poise: 100000,
+    heft: 10,
     team: Enemy,
     kind: "spirit",
     profile: {slash: 0.5, pierce: 0.5, blunt: 0.5, frost: 0.0},

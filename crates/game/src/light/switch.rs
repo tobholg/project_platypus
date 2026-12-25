@@ -122,6 +122,34 @@ impl Lit {
 }
 
 impl Switch {
+    /// A flame in the off hand (or not), `under` liquid (or not): whether
+    /// that's put it out (false) or it's alight again (true).
+    fn douse(&mut self, flame: bool, under: bool, dt: f32) -> Option<bool> {
+        if !flame {
+            // (Put away wet, for a shield: lit, when it's next in hand.)
+            if self.doused.take().is_some() {
+                self.hand.flip(true);
+            }
+            return None;
+        }
+        if self.hand.on {
+            // (Lit again with L, out of it: nothing more to wait for.)
+            self.doused = under.then_some(0.0);
+            if under {
+                self.hand.flip(false);
+            }
+            return under.then_some(false);
+        }
+        let dry = self.doused.as_mut()?;
+        *dry = if under { 0.0 } else { *dry + dt };
+        if *dry < RELIGHT {
+            return None;
+        }
+        self.doused = None;
+        self.hand.flip(true);
+        Some(true)
+    }
+
     /// How much light the off hand gives, as its kind goes (0: none: out, or
     /// nothing held).
     pub fn hand_level(&self, carry: Carry) -> f32 {
@@ -194,31 +222,17 @@ pub fn quench(
 ) {
     let flame = matches!(toggles.carry, Carry::Torch | Carry::Lantern | Carry::SafetyLamp);
     let Ok(k) = player.single() else { return };
-    if !flame {
-        switch.doused = None;
-        return;
-    }
     // (Where its flame is: the held flame's, else about the hand.)
     let at = flames.iter().next().map_or(k.body.pos + Vec2::new(k.loco.facing * 5.0, 2.0), |tf| tf.translation().truncate());
-    let under = drowns_flame(&sim, at);
-    if under && switch.hand.on {
-        switch.hand.flip(false);
-        switch.doused = Some(0.0);
-        sounds.write(PlaySound::at("sizzle", at).volume(0.8));
-        sparks.emit(&STEAM, STEAM.count as usize, at, Vec2::Y, Vec2::ZERO);
-        return;
-    }
-    // (Lit again with L, out of it: nothing more to wait for.)
-    if switch.hand.on {
-        switch.doused = None;
-        return;
-    }
-    let Some(dry) = switch.doused.as_mut() else { return };
-    *dry = if under { 0.0 } else { *dry + time.delta_secs() };
-    if *dry >= RELIGHT {
-        switch.hand.flip(true);
-        switch.doused = None;
-        sounds.write(PlaySound::at("ignite", at).volume(0.5));
+    match switch.douse(flame, flame && drowns_flame(&sim, at), time.delta_secs()) {
+        Some(false) => {
+            sounds.write(PlaySound::at("sizzle", at).volume(0.8));
+            sparks.emit(&STEAM, STEAM.count as usize, at, Vec2::Y, Vec2::ZERO);
+        }
+        Some(true) => {
+            sounds.write(PlaySound::at("ignite", at).volume(0.5));
+        }
+        None => {}
     }
 }
 
@@ -253,6 +267,28 @@ mod tests {
         l.flip(false);
         let glow = |t: f32| Lit { since: t, ..l }.electric().0;
         assert!(glow(0.0) > 0.1 && glow(0.3) < glow(0.0) && glow(1.5) < 0.01);
+    }
+
+    /// In water a torch goes out; a moment out of it, it lights again by
+    /// itself. Put away while it's out (a shield taken up), it's lit when
+    /// it's next in hand; turned down with L, it stays down.
+    #[test]
+    fn a_doused_torch_always_comes_back() {
+        let dry_for = |s: &mut Switch, secs: f32| (0..(secs * 60.0) as i32).any(|_| s.douse(true, false, 1.0 / 60.0) == Some(true));
+        let mut s = Switch::default();
+        assert_eq!(s.douse(true, true, 0.1), Some(false), "out, in water");
+        assert!(!s.hand.on && !dry_for(&mut s, RELIGHT * 0.8), "not yet");
+        assert_eq!(s.douse(true, true, 0.1), None, "in again: wet through");
+        assert!(!dry_for(&mut s, RELIGHT * 0.8) && dry_for(&mut s, 0.5) && s.hand.on, "alight again");
+
+        s.douse(true, true, 0.1);
+        assert_eq!(s.douse(false, false, 0.1), None);
+        assert!(s.hand.on, "a shield up, and the torch back in hand: lit");
+
+        s.hand.flip(false);
+        assert!(!dry_for(&mut s, 5.0) && !s.hand.on, "turned down on purpose, it stays down");
+        s.douse(false, false, 0.1);
+        assert!(!s.hand.on);
     }
 
     #[test]

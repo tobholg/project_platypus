@@ -52,6 +52,7 @@ mod guns;
 mod healing;
 mod hearts;
 mod hud;
+mod icebreak;
 mod kick;
 mod light;
 mod load;
@@ -223,7 +224,7 @@ fn main() {
         .add_plugins(sky::SkyPlugin)
         .add_plugins(zerog::ZeroGPlugin)
         .add_plugins(space::SpacePlugin)
-        .add_plugins((reset::ResetPlugin, clock::ClockPlugin, gold::GoldPlugin, hearts::HeartsPlugin, breath::BreathPlugin, kick::KickPlugin, traps::TrapsPlugin, hazards::HazardsPlugin, death::DeathPlugin, (talk::TalkPlugin, converse::ConversePlugin, manor::ManorPlugin), events::EventsPlugin, show::ShowPlugin, display::DisplayPlugin, pickups::PickupsPlugin, cursor::CursorPlugin))
+        .add_plugins((reset::ResetPlugin, clock::ClockPlugin, gold::GoldPlugin, hearts::HeartsPlugin, (breath::BreathPlugin, icebreak::IceBreakPlugin), kick::KickPlugin, traps::TrapsPlugin, hazards::HazardsPlugin, death::DeathPlugin, (talk::TalkPlugin, converse::ConversePlugin, manor::ManorPlugin), events::EventsPlugin, show::ShowPlugin, display::DisplayPlugin, pickups::PickupsPlugin, cursor::CursorPlugin))
         .add_plugins((tempo::TempoPlugin, potion::PotionPlugin, screen_fx::ScreenFxPlugin, cloth::ClothPlugin, healing::HealingPlugin, hanging::HangingPlugin))
         .add_plugins((settings::SettingsPlugin, sound::SoundPlugin))
         .add_plugins(backdrop::BackdropPlugin)

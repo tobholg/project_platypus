@@ -7,14 +7,16 @@
 //! - **Footmen** stand to attention in the dark of the servants' passages.
 //!   Go by one, and he comes after you, and every light he passes goes out;
 //!   he shuts doors.
-//! - **The cook**, half done with, kicks his fat pot over and lights it.
+//! - **The cook** (`household/cook.rs`) charges the length of his kitchen,
+//!   hacking; and half done with, kicks his fat pot over and lights it.
 //! - **Lord Carrow** (`Father`) writes, his back to the hook the vault's
 //!   key's on, and stops now and then for ink, and looks round.
 //! - **Lady Honoria** (`Sitter`) sits. She's there to be talked to.
 //! - The bride, **glimpsed**: `Glimpse`, seen to by `manor/glimpse.rs`.
 
+pub mod cook;
+
 use bevy::prelude::*;
-use platypus_sim::{CellPos, WorldEdit};
 use serde::Deserialize;
 
 use super::{CustomCreature, CustomSet};
@@ -295,65 +297,6 @@ fn snuffed(mut hits: MessageReader<Hit>, mut q: Query<&mut Footman>, players: Qu
             && let Some(mut f) = h.by.and_then(|b| q.get_mut(b).ok())
         {
             f.dark = 1.6;
-        }
-    }
-}
-
-// -------------------------------------------------------------- the cook
-
-#[derive(Component, Deserialize, Clone, Debug, Default)]
-#[serde(default)]
-pub struct Cook {
-    /// Since he kicked the pot over (s).
-    #[serde(skip)]
-    tipped: Option<f32>,
-}
-
-impl CustomCreature for Cook {
-    const NAME: &'static str = "cook";
-    fn build(app: &mut App) {
-        app.add_systems(FixedUpdate, cooks.in_set(CustomSet::Think));
-    }
-}
-
-/// The fat runs this far either way (cells), and catches this long after (s).
-const SPILL: i32 = 84;
-const CATCHES: f32 = 1.5;
-
-fn cooks(mut sim: ResMut<SimWorld>, mut q: Query<(&mut Cook, &Kinematics, &Health)>, mut sounds: MessageWriter<PlaySound>, mut trauma: ResMut<crate::fx::Trauma>) {
-    for (mut cook, k, health) in &mut q {
-        let feet = CellPos::from_world(k.body.pos.x, k.body.pos.y - k.body.half.y + 3.0);
-        let face = k.loco.facing as i32;
-        match cook.tipped {
-            None if health.hp < health.max * 0.5 && health.hp > 0.0 && k.loco.contacts.ground => {
-                info!("manor: the cook tips the pot");
-                cook.tipped = Some(0.0);
-                sounds.write(PlaySound::at("strings_break", k.body.pos).pitch(0.6));
-                sounds.write(PlaySound::at("groan", k.body.pos).pitch(0.7).volume(1.6));
-                trauma.0 = (trauma.0 + 0.3).min(1.0);
-            }
-            Some(t) if t < CATCHES + 0.1 => {
-                let was = t;
-                cook.tipped = Some(t + DT);
-                // It runs out ahead of him first, then behind.
-                let step = |t: f32| (t / 0.05) as i32;
-                if step(t + DT) != step(was) && was < 0.95 {
-                    let out = (step(t + DT) * SPILL / 19).min(SPILL);
-                    if let Some(oil) = sim.world.materials().id("oil") {
-                        for (dx, r) in [(out * face, 3), (-out / 2 * face, 2)] {
-                            sim.world.apply_edit(&WorldEdit::Paint { center: feet.offset(dx, 1), radius: r, material: oil, overwrite: false });
-                        }
-                    }
-                }
-                if was < CATCHES && t + DT >= CATCHES {
-                    for dx in [SPILL - 8, SPILL / 2, -SPILL / 3] {
-                        sim.world.apply_edit(&WorldEdit::Ignite { center: feet.offset(dx * face, 0), radius: 5 });
-                    }
-                    sounds.write(PlaySound::at("ignite", k.body.pos));
-                    sounds.write(PlaySound::at("cast_fire", k.body.pos).pitch(0.6).volume(1.4));
-                }
-            }
-            _ => {}
         }
     }
 }

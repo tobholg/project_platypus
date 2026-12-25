@@ -50,7 +50,7 @@ impl Plugin for CombatPlugin {
             .add_systems(Startup, load)
             .add_systems(PreUpdate, hit_stop)
             .add_systems(FixedUpdate, (start_swings, dodge, stamina, windows).chain().after(TickSet::Intent).before(TickSet::Bodies))
-            .add_systems(FixedUpdate, (touch, swing, crate::creatures::custom::dread::flail::contacts, end_dashes, apply_hits).chain().in_set(Hits).after(TickSet::Bodies).before(TickSet::Cells))
+            .add_systems(FixedUpdate, (touch, swing, crate::creatures::custom::dread::flail::contacts, crate::creatures::custom::household::cook::sweep, end_dashes, apply_hits).chain().in_set(Hits).after(TickSet::Bodies).before(TickSet::Cells))
             .add_systems(Update, blink)
             .add_systems(Update, down_pose.before(crate::creatures::body::animation::animate))
             .add_systems(Update, (reload, draw).chain().after(crate::creatures::body::animation::animate));
@@ -844,6 +844,11 @@ const TOUCH_KNOCK: f32 = 150.0;
 const TOUCH_KNOCK_HEFT: f32 = 40.0;
 
 impl Touch {
+    /// Not for so long (s): at something it can be got through.
+    pub fn hold(&mut self, secs: f32) {
+        self.rest = self.rest.max(secs);
+    }
+
     pub fn of(health: f32, heft: f32) -> Touch {
         Touch {
             damage: (health * TOUCH_SHARE).clamp(TOUCH_LEAST, TOUCH_MOST).round(),
@@ -1153,6 +1158,11 @@ pub struct Sturdy {
 }
 
 impl Sturdy {
+    /// Nothing worn off it: at an attack it's to finish.
+    pub fn brace(&mut self) {
+        self.left = self.poise;
+    }
+
     pub fn new(poise: f32, heft: f32, after_hit: f32) -> Self {
         Sturdy { poise, left: poise, heft: heft.max(0.1), after_hit, since: 0.0 }
     }

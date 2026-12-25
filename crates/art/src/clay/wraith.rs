@@ -370,11 +370,6 @@ fn pose(key: &str, t: f32) -> Pose {
             let k = if key == "breathe_up" { ease(0.0, 1.0, t) } else { 1.0 - ease(0.0, 1.0, t) };
             Pose { lean: 26.0 - 20.0 * k, head: V(3.0 - 2.0 * k, -5.0 + 8.0 * k, 0.0), nod: -42.0 + 74.0 * k, near: V(-6.0, -13.0, 3.0), far: V(-10.0, -10.0, -3.0), point: V(-0.6, -0.6, 0.0), claw: 1.0, jaw: 1.0, lit: 0.95 - 0.5 * t, stream: 7.0, sway: (t * 50.0).sin(), ..Pose::default() }
         }
-        // It chokes on it.
-        "choke" => {
-            let bent = Pose { lean: 44.0, head: V(0.0, -5.0, 0.0), nod: -30.0, near: V(11.0, 3.0, 2.0), far: V(10.0, 4.0, -2.0), point: V(0.1, 1.0, 0.0), claw: 0.6, jaw: 1.0, lit: 0.9 * (1.0 - t), stream: 0.0, sway: (t * 44.0).sin() * 1.6, ..Pose::default() };
-            hurt.to(bent, ease(0.1, 0.32, t)).to(watch, ease(0.82, 1.0, t))
-        }
         // The chain drawn back, level, as it stiffens; and put through you.
         "aim" => watch.to(Pose { lean: -6.0, head: V(0.6, 0.0, 0.0), nod: -2.0, near: V(-15.0, -1.0, 2.0), far: V(17.0, 1.0, -2.0), point: V(1.0, 0.0, 0.0), claw: 0.0, jaw: 0.25, stream: 2.0, sway: wave * 0.4, ..Pose::default() }, ease(0.0, 0.6, t)),
         "thrust" => Pose { lean: 34.0, near: V(25.0, 0.0, 2.0), far: V(-14.0, -6.0, -2.0), claw: 0.0, stream: 8.0, ..lashed },
@@ -383,11 +378,12 @@ fn pose(key: &str, t: f32) -> Pose {
 }
 
 /// Clips (frames, seconds, looping): every wraith's; the drowned one's own.
-const ALL: [(&str, usize, f32, bool); 11] = [
+const ALL: [(&str, usize, f32, bool); 12] = [
     ("idle", 32, 3.4, true),
     ("wake", 24, 1.0, false),
     ("watch", 32, 2.4, true),
     ("lash", 8, 0.32, true),
+    ("drive", 20, 0.62, false),
     ("burst", 14, 0.42, false),
     ("reach", 15, 0.52, false),
     ("hold", 10, 0.5, true),
@@ -396,22 +392,20 @@ const ALL: [(&str, usize, f32, bool); 11] = [
     ("hurt", 18, 0.65, false),
     ("pant", 24, 1.2, true),
 ];
-const CHAINED: [(&str, usize, f32, bool); 8] = [
+const CHAINED: [(&str, usize, f32, bool); 7] = [
     ("raise", 28, 0.62, false),
     ("haul", 12, 0.4, true),
     ("flung", 8, 0.32, true),
-    ("drive", 20, 0.62, false),
     ("cast", 20, 0.62, false),
     ("whirl", 12, 0.36, true),
     ("loose", 24, 1.1, true),
     ("crouch", 12, 0.34, false),
 ];
-const DROWNED: [(&str, usize, f32, bool); 7] = [
+const DROWNED: [(&str, usize, f32, bool); 6] = [
     ("inhale_up", 26, 0.95, false),
     ("inhale_down", 26, 0.95, false),
     ("breathe_up", 24, 1.15, false),
     ("breathe_down", 24, 1.15, false),
-    ("choke", 26, 1.3, false),
     ("aim", 20, 0.66, false),
     ("thrust", 8, 0.3, true),
 ];

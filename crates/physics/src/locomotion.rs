@@ -176,6 +176,14 @@ const ROCKET_GROUND_REFILL: f32 = 2.0;
 /// the water as a jump does, at this share of a jump's speed.
 const BREACH: f32 = 0.85;
 const BREACH_SPEED: f32 = 1.0;
+/// A breaststroker's (`swim_hold`): a jump with no more water than this over
+/// its head (of its own height; its feet on the bottom or not) is a leap
+/// out, its feet this high over the water (likewise), however deep it began;
+/// the water doesn't hold it back, this long at most (s). Jump held as it
+/// comes up does it too.
+const LEAPS_FROM: f32 = 0.45;
+const LEAPS_TO: f32 = 1.15;
+const LEAPS_FOR: f32 = 0.6;
 
 /// A creature turned round keeps facing so this long (s) by default
 /// (`MovementStats::turn_hold`); aiming, it turns only for what's this far
@@ -467,6 +475,10 @@ pub struct Locomotion {
     stroke_left: f32,
     /// Seconds since its last swim stroke.
     since_stroke: f32,
+    /// Leaping out of the water (seconds left at most); it's been right
+    /// under since it was last out of it, or leapt.
+    leaving: f32,
+    dived: bool,
     /// Where it is in its breaststroke (0 to 1; `swim_hold`), how hard
     /// this one's kick is, and whether it's stroking now.
     stroke_phase: f32,
@@ -537,6 +549,8 @@ impl Default for Locomotion {
             prev_dash: false,
             stroke_left: 0.0,
             since_stroke: 60.0,
+            leaving: 0.0,
+            dived: false,
             stroke_phase: 0.0,
             kick_boost: 1.0,
             stroking: false,
@@ -714,7 +728,14 @@ impl Locomotion {
             self.air_dash_used = false;
         }
 
-        let wet = self.contacts.submerged;
+        // (Leaping out of it, the water's nothing to it.)
+        self.leaving -= dt;
+        if self.contacts.submerged <= 0.0 || body.vel.y <= 0.0 || self.contacts.ceiling {
+            self.leaving = 0.0;
+        }
+        let leaving = self.leaving > 0.0;
+        self.dived = self.contacts.submerged >= 1.0 || self.dived && self.contacts.submerged > 0.0;
+        let wet = if leaving { 0.0 } else { self.contacts.submerged };
         // Swimming (jump held in water) you tread water: no sinking.
         // (Or, one that swims a breaststroke, a way held, off the bottom.)
         let swum = s.swim_hold && !grounded && (intent.move_x != 0.0 || intent.move_y > 0.0);
@@ -966,7 +987,7 @@ impl Locomotion {
         // Swim: in water jump is a stroke toward where it steers (up if
         // nowhere): one on the press, then another every so often while
         // it's held. Between strokes the water's drag slows you: a glide.
-        let swimming = self.contacts.submerged > 0.3;
+        let swimming = self.contacts.submerged > 0.3 && !leaving;
         // (Rocket boots with fuel: held jump under water fires them, not
         // strokes.)
         let rocket_ready = s.rocket_time > 0.0 && self.rocket_left > 0.0;
@@ -976,8 +997,15 @@ impl Locomotion {
         // A breaststroke (`swim_hold`): on the bottom it walks, till a way
         // up is held. (Held jump with rocket boots fuelled is theirs.)
         let boots = rocket_ready && intent.jump && !jump_pressed;
-        let strokes = s.swim_hold && self.contacts.submerged > 0.6 && (!grounded || intent.move_y > 0.3 || intent.jump) && !boots && (steer.length_squared() > 0.09 || intent.jump);
-        let breach = swimming && jump_pressed && self.contacts.submerged < BREACH;
+        let strokes = s.swim_hold && !leaving && self.contacts.submerged > 0.6 && (!grounded || intent.move_y > 0.3 || intent.jump) && !boots && (steer.length_squared() > 0.09 || intent.jump);
+        let tall = body.half.y * 2.0;
+        let leap = s.swim_hold
+            && swimming
+            && self.contacts.over.is_some_and(|over| {
+                let out = over == 0 && self.dived && !grounded && intent.jump && !rocket_ready;
+                out || jump_pressed && over as f32 <= tall * LEAPS_FROM
+            });
+        let breach = leap || !s.swim_hold && swimming && jump_pressed && self.contacts.submerged < BREACH;
         if strokes && !breach {
             let dir = if steer.length_squared() > 0.01 { steer.normalize() } else { Vec2::Y };
             if !self.stroking {
@@ -1023,7 +1051,17 @@ impl Locomotion {
         }
         // At the surface (its head out), a jump is a real jump: out of the
         // water, onto the bank.
-        if breach {
+        if leap {
+            let deep = self.contacts.over.unwrap_or(0) as f32 + self.contacts.submerged * tall;
+            body.vel.y = body.vel.y.max((2.0 * s.gravity * (deep + tall * LEAPS_TO)).sqrt());
+            self.leaving = LEAPS_FOR;
+            self.dived = false;
+            self.stroking = false;
+            self.stroke_left = s.swim_stroke_every;
+            self.since_stroke = 0.0;
+            self.buffer = 0.0;
+            ev.jumped = true;
+        } else if breach {
             body.vel.y = s.jump_speed() * BREACH_SPEED;
             self.stroke_left = s.swim_stroke_every;
             self.since_stroke = 0.0;
@@ -2039,6 +2077,60 @@ mod tests {
         assert!(out > 15.0, "head out, a jump clears the surface by {out} cells");
         let under = rise(surface - 25.0);
         assert!(under < out - 5.0, "deep under, a stroke gets less far: {under} vs {out}");
+    }
+
+    /// Out of a hole in the ice onto it (water 40 deep, 8 of ice), from the
+    /// bottom, from under the surface and from floating: a press of jump at
+    /// the surface, or jump held all the way up, a way held.
+    #[test]
+    fn it_leaps_out_of_the_water_onto_the_bank() {
+        let mut rows = vec!["#                                                                                                  #"; 90];
+        rows.extend(vec!["#                        ##########################################################################"; 8]);
+        rows.extend(vec!["#~~~~~~~~~~~~~~~~~~~~~~~~##########################################################################"; 40]);
+        rows.push("####################################################################################################");
+        let g = Ascii::new(&rows);
+        let (water, bank) = (41.0, 49.0);
+        let out = |feet: f32, held: bool| {
+            let (mut s, mut l, mut b) = player();
+            // (As the player's: assets/data/creatures/player.ron.)
+            (s.swim_hold, s.gravity, s.jump_height, s.jump_cut, s.wall_jump, s.air_jumps) = (true, 1650.0, 94.0, 0.45, false, 0);
+            b.half = Vec2::new(8.0, 18.0);
+            b.pos = Vec2::new(12.0, feet + b.half.y);
+            for _ in 0..3 {
+                tick(&g, &s, &mut l, &mut b, Intent::default());
+            }
+            let mut top = f32::MIN;
+            for k in 0..240 {
+                let press = held || l.contacts.over.is_some_and(|o| o < 12) && k % 20 < 6;
+                tick(&g, &s, &mut l, &mut b, Intent { move_x: 1.0, jump: press, ..Default::default() });
+                top = top.max(b.bottom());
+                if l.grounded() && b.bottom() >= bank - 0.1 {
+                    println!("out from {feet} (held: {held}) in {:.2} s, {:.0} over the water", k as f32 / 60.0, top - water);
+                    return Some(top - water);
+                }
+            }
+            None
+        };
+        for feet in [1.0, 10.0, water - 24.0, water - 14.0] {
+            for held in [true, false] {
+                let high = out(feet, held);
+                assert!(high.is_some_and(|h| (12.0..60.0).contains(&h)), "from {feet}, held {held}: {high:?}");
+            }
+        }
+    }
+
+    /// Fallen in with jump held, it doesn't skip off the water like a stone.
+    #[test]
+    fn falling_in_it_doesnt_bounce_off_the_surface() {
+        let g = deep_pool();
+        let (mut s, mut l, mut b) = player();
+        s.swim_hold = true;
+        b.pos = Vec2::new(50.0, 98.0);
+        b.vel.y = -250.0;
+        for _ in 0..12 {
+            tick(&g, &s, &mut l, &mut b, Intent { jump: true, ..Default::default() });
+            assert!(b.vel.y < 120.0, "it bounced: {}", b.vel.y);
+        }
     }
 
     /// A climber walks up a wall, along the ceiling, and lets go when it

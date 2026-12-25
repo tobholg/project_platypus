@@ -40,7 +40,7 @@ case "${1:-chain}" in
         bad="$logs/bad"
         # Four at a time.
         (run_case lash chain raise stand 9 't .* drag' 't .* rake' "$hit" || touch "$bad") &
-        (run_case lash_cut chain raise cut 9 't .* drag' 't .* hurt' "$none" || touch "$bad") &
+        (run_case lash_cut chain raise cut 9 't .* drag' 't .* snap' "$none" || touch "$bad") &
         (run_case sweep chain whirl crowd 9 't .* sweep' "$hit" || touch "$bad") &
         (run_case haul chain haul stand 9 't .* bite' 't .* haul' "$hit" || touch "$bad") &
         wait
@@ -50,12 +50,14 @@ case "${1:-chain}" in
         (PLATYPUS_CHAINS=0 run_case loose chain '' stand 9 't .* pounce' 't .* pant' "$hit" || touch "$bad") &
         wait
         (run_case breath frost inhale stand 9 't .* breathe' "$hit" || touch "$bad") &
-        (run_case choke frost inhale choke 9 't .* choke' "$none" || touch "$bad") &
+        (run_case unstopped frost inhale strike 9 't .* breathe' "$hit" || touch "$bad") &
         (run_case spear frost aim stand 9 't .* thrust' "$hit" || touch "$bad") &
         (run_case spear_parry frost aim parry 9 't .* snap' "$none" || touch "$bad") &
         wait
         (run_case haul_parry chain haul parry 9 't .* hurt' "$none" || touch "$bad") &
         (run_case wall_parry chain drive parry 9 't .* hurt' "$none" || touch "$bad") &
+        (run_case wall_frost frost drive stand 9 't .* under' 't .* burst' "$hit" || touch "$bad") &
+        (run_case raise_unstopped chain raise strike 9 't .* rake' "$hit" || touch "$bad") &
         wait
         [ ! -e "$bad" ]
         exit ;;

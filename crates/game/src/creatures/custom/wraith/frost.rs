@@ -6,9 +6,12 @@
 //! The breath: a long one in (its head goes the way it'll start: bowed, it
 //! sweeps from the floor up; thrown back, from the roof down), then a cone
 //! that goes slowly over the room. Jump it, duck it, get behind it, take it
-//! on a shield; or strike it hard as it breathes in, or burn it, and it
-//! chokes. Where it's gone along the floor there's a ridge of rime: low
-//! teeth of it, and a wall at the end; in your way, or in its breath's.
+//! on a shield: nothing stops it once it's begun. Where it's gone along the
+//! floor there's a ridge of rime: low teeth of it, and a wall at the end; in
+//! your way, or in its breath's.
+//!
+//! Into the rock, as they all go; over it, going along, the rock frosts and
+//! cracks: you see where it is.
 //!
 //! The spear: its chain freezes straight, cuff to hook, and it's put
 //! through you. Parry it and it shatters; it's a while growing back.
@@ -21,7 +24,6 @@ pub(super) fn build(app: &mut App) {
 
 pub(super) const INHALE: f32 = 0.95;
 pub(super) const BREATHE: f32 = 1.15;
-pub(super) const CHOKE: f32 = 1.3;
 /// A cast of the breath every so many ticks.
 pub(super) const EVERY: u32 = 4;
 /// Where its sweep starts and ends (degrees off level).
@@ -33,8 +35,6 @@ pub(super) const THRUST: f32 = 22.0;
 pub(super) const GROWS: f32 = 9.0;
 /// Coming through a wall, the first time: frost over it, this long.
 pub(super) const ENTRY: f32 = 1.15;
-/// A blow while it's breathing in that chokes it: this share of its health.
-const CHOKES: f32 = 0.045;
 /// The rime: its teeth, and the wall at the end of them (cells); how far
 /// the breath raises it; it stands so long (s), then goes, a cell at a time.
 const TEETH: (i32, i32) = (2, 5);
@@ -70,40 +70,6 @@ pub(super) static RIME: LazyLock<Emitter> = LazyLock::new(|| Emitter { count: 5.
 pub(super) static MIST: LazyLock<Emitter> = LazyLock::new(|| Emitter { count: 1.0, life: (0.24, 0.52), colors: vec![(132, 173, 189), (67, 97, 117), (35, 56, 78)], speed: 16.0, spread: 0.7, gravity: -11.0, drag: 1.0, size: 1.5, jitter: 3.0, glow: false });
 pub(super) static SHARDS: LazyLock<Emitter> = LazyLock::new(|| Emitter { count: 20.0, life: (0.38, 0.85), colors: vec![(228, 249, 255), (117, 194, 222), (55, 93, 139)], speed: 98.0, spread: 1.95, gravity: 300.0, drag: 0.7, size: 2.0, jitter: 0.0, glow: true });
 
-impl Wraith {
-    /// The drowned one's been hurt (that much of its health): what that does
-    /// to it. Whether it choked. (Burning, it's hurt out of what it's doing
-    /// the once: fire's no way to hold it there.)
-    pub(super) fn felt(&mut self, harm: Harm, share: f32) -> bool {
-        let burnt = harm == Harm::Fire;
-        let fresh = burnt && self.ice.melt <= 0.0;
-        if burnt {
-            self.ice.melt = 1.25;
-        }
-        match self.act {
-            Act::Inhale(_) if burnt || share >= CHOKES => {
-                self.enter(Act::Choke);
-                true
-            }
-            Act::Stalk | Act::Aim | Act::Breathe(_) | Act::Reach if fresh => {
-                self.enter(Act::Hurt);
-                false
-            }
-            _ => false,
-        }
-    }
-}
-
-/// Its breath goes off in its own face.
-pub(super) fn choked(p: Vec2, sparks: &mut Sparks, sounds: &mut MessageWriter<PlaySound>, flares: &mut MessageWriter<Flare>) {
-    let at = p + Vec2::Y * 15.0;
-    sounds.write(PlaySound::at("frost_set", at).pitch(0.7).volume(1.4));
-    sounds.write(PlaySound::at("gasp", at).pitch(0.55).volume(1.4));
-    sparks.emit(&SHARDS, 22, at, Vec2::Y, Vec2::ZERO);
-    sparks.emit(&RIME, 26, at, Vec2::Y, Vec2::ZERO);
-    flares.write(Flare { at, color: [0.6, 1.1, 1.5], life: 0.22 });
-}
-
 /// The first ice under it, with water under that: it comes up through it. A
 /// floor between: no.
 pub(super) fn shelf(sim: &SimWorld, p: Vec2) -> Option<f32> {
@@ -128,6 +94,19 @@ pub(super) fn shelf(sim: &SimWorld, p: Vec2) -> Option<f32> {
 /// near it's no fall.
 pub(super) fn roof(sim: &SimWorld, tp: Vec2) -> Option<Vec2> {
     ray(sim, tp, Vec2::Y, 150.0).filter(|at| at.y - tp.y > 44.0)
+}
+
+/// It going along in the rock: the frost on the rock over it, cracking.
+pub(super) fn creep(sim: &mut SimWorld, sparks: &mut Sparks, sounds: &mut MessageWriter<PlaySound>, (at, way): (Vec2, Vec2), n: u32) {
+    let p = at - way * 2.0;
+    sim.queue(WorldEdit::Heat { center: CellPos::from_world(p.x, p.y), radius: 4, amount: -60 });
+    if n.is_multiple_of(2) {
+        sparks.emit(&RIME, 2, at + way * 2.0, way, Vec2::ZERO);
+    }
+    if n.is_multiple_of(5) {
+        sparks.emit(&SHARDS, 2, at + way, way, Vec2::ZERO);
+        sounds.write(PlaySound::at("frost_set", at).pitch(0.9 + 0.2 * (n % 4) as f32).volume(0.9));
+    }
 }
 
 /// Frost out over the rock from where it'll come through (`u`: 0..1).

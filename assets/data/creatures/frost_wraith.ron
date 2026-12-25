@@ -1,7 +1,7 @@
 // A frost wraith: a man drowned in his irons under ice. A breath that sweeps
 // the room and leaves rime standing, a chain that freezes to a spear; it
-// needs no water by it, nor ice. Strike it hard, or burn it, as it breathes
-// in, and it chokes. (custom/wraith.rs, custom/wraith/frost.rs)
+// needs no water by it, nor ice. Blows hold it up a moment; they don't stop
+// it. (custom/wraith.rs, custom/wraith/frost.rs)
 (
     name: "Frost wraith",
     // A ghost: the air round it chills hard (water freezes), flames gutter,
@@ -9,6 +9,9 @@
     haunt: Some((reach: 280, chill: (64, -55))),
     size: (16, 34),
     health: 180,
+    // (Nothing knocks it off what it's at.)
+    poise: 100000,
+    heft: 10,
     team: Enemy,
     kind: "spirit",
     profile: {slash: 0.5, pierce: 0.5, blunt: 0.5, frost: 0.0, fire: 1.6},
