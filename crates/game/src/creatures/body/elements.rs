@@ -13,7 +13,6 @@
 //!   wears off)... In a fluid its share rises towards how deep in it you
 //!   are; it pushes the others off to make room, so jumping in water washes
 //!   acid off, and a puddle at your feet wets them but won't put you out.
-//! - `Stony` (`stone.rs`): a gaze on it; heavy, then stone.
 //! - `Chilled`: touched something freezing; slowed (up to 60 %) for a moment.
 //!   Hard frost puts a fire out.
 //!
@@ -742,7 +741,7 @@ pub fn catch_fire(commands: &mut Commands, entity: Entity, health: &crate::creat
 
 pub(crate) type BodySprites = Or<(With<CreatureSprite>, With<super::animation::ArmSprite>, With<super::legs::LimbLayer>)>;
 
-type Statuses<'a> = (&'a Children, Option<&'a Burning>, Option<&'a Coated>, Option<&'a Chilled>, Option<&'a mut crate::creatures::body::hurt::Hurt>, Option<&'a super::stone::Stony>);
+type Statuses<'a> = (&'a Children, Option<&'a Burning>, Option<&'a Coated>, Option<&'a Chilled>, Option<&'a mut crate::creatures::body::hurt::Hurt>);
 
 /// Just hit: a red flash. Otherwise burning creatures flicker orange; what
 /// goes on hurting (heat, venom, acid) pulses its own colour; chilled ones
@@ -756,7 +755,7 @@ pub fn tint(
     mut sprites: Query<&mut Sprite, BodySprites>,
 ) {
     let t = time.elapsed_secs();
-    for (children, burning, coated, chilled, hurt, stony) in &mut creatures {
+    for (children, burning, coated, chilled, hurt) in &mut creatures {
         let dt = time.delta_secs();
         let (flash, glow, pulse) = hurt.map_or((None, None, None), |mut h| {
             // A brief hitstop should not stretch the white contact frame.
@@ -772,10 +771,6 @@ pub fn tint(
         } else if let Some(((r, g, b), f)) = glow {
             // (Drank it: its colour, fading.)
             Color::WHITE.mix(&Color::srgb_u8(r, g, b), 0.75 * f)
-        } else if let Some(s) = stony.filter(|s| s.load > 0.0) {
-            // (Greying as it grows heavy; stone, all grey.)
-            let grey = Color::srgb(0.74, 0.64, 0.54);
-            Color::WHITE.mix(&grey, if s.stone() { 1.0 } else { 0.7 * s.load })
         } else if let Some(b) = burning {
             // (Scorched and lit from within, flickering fast; as much as it
             // burns.)

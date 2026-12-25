@@ -1040,6 +1040,11 @@ impl Swing {
     pub fn downward(&self) -> bool {
         self.down
     }
+
+    /// Its blade on its way, not live yet.
+    pub fn coming(&self) -> bool {
+        !self.whooshed
+    }
 }
 
 /// A blade through grass flings the clippings this fast (cells/tick), the

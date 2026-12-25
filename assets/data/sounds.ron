@@ -264,6 +264,17 @@
         "ward_up": (make: Pane(turns: false, length: 0.8), variants: 3, pitch: 0.04, reverb: 0.35, room: 2.6, volume: 0.50),
         "ward_turn": (make: Pane(turns: true, length: 0.95), variants: 3, pitch: 0.05, reverb: 0.4, room: 3.0, volume: 0.85),
         // Something catching fire: a soft rush of flame.
+        // A watcher: swelling with blood (strained, wet), bursting, its jet
+        // (over and over as it goes), the vortex it charges in (so too),
+        // and in the dark: its lid shutting, its nerves dragged along wet
+        // stone, its lid peeled open.
+        "eye_swells": (make: Groan(pitch: 58, length: 0.95, sag: -0.55, rasp: 0.9), variants: 3, pitch: 0.06, reverb: 0.15, volume: 0.7),
+        "eye_bursts": (make: Slash(chop: 260, weight: 70, edge: 0.1, wet: 1.6, tear: 320, length: 0.55, muffle: 2600), variants: 3, pitch: 0.08, reverb: 0.2, volume: 0.95),
+        "blood_jet": (make: Fizz(pop: 0.12, hiss: 1.0, length: 0.46, bubbles: 90), variants: 4, pitch: 0.1, volume: 0.75),
+        "vortex": (make: Swish(low: 110, high: 520, length: 0.42, q: 2.6, whistle: 0.35), variants: 4, pitch: 0.05, reverb: 0.2, volume: 0.8),
+        "eye_shuts": (make: Slash(chop: 190, weight: 60, edge: 0.0, wet: 1.0, tear: 60, length: 0.4, muffle: 1200), variants: 2, pitch: 0.05, reverb: 0.4, room: 2.0, volume: 0.9),
+        "eye_drags": (make: Step(heel: 46, scuff: 420, q: 0.9, grit: 0.75, length: 0.3, muffle: 1100), variants: 6, pitch: 0.14, reverb: 0.25, room: 1.8, volume: 0.95),
+        "eye_opens": (make: Slash(chop: 420, weight: 90, edge: 0.2, wet: 1.5, tear: 180, length: 0.38, muffle: 3000), variants: 2, pitch: 0.05, reverb: 0.3, volume: 1.0),
         "thoom": (make: Boom(length: 0.55, sub: 1.5), variants: 3, pitch: 0.08, reverb: 0.2, volume: 0.75),
         "field_set": (make: Whoosh(from: 260, to: 700, length: 0.35, q: 3.5), variants: 2, pitch: 0.08, volume: 0.3),
         "slow_set": (make: Whoosh(from: 700, to: 140, length: 0.6, q: 4.5), variants: 2, pitch: 0.06, reverb: 0.3, volume: 0.3),

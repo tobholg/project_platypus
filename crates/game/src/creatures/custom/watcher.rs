@@ -3,28 +3,33 @@
 //! distance (its brain: `Range`). It has to see you: it looks one way, its
 //! iris there, and turns that look after you only so fast.
 //!
-//! - **Gaze**: its lids go wide and its sight shows, a cone of it, turning
-//!   slowly after you. In it you grow heavy, then turn to stone a moment
-//!   (`body::stone`: struggle, and you crack out sooner). Outrun its turn
-//!   (easier near it), or put something between: rock stops it, a block you
-//!   lay as well. Ice throws it back: its look resting on ice, the eye
-//!   turns to stone itself, and drops.
-//! - **Charge**: it winds its nerves about itself (the tell: where it will
-//!   go shows, its first bounce too), then shoots off, a ball, bouncing off
-//!   rock as a ball does. Struck, it's batted off the way the blow went.
-//!   Its bounces spent (or in a pool, or lava), it's dizzy a while, down
-//!   low. It likes to follow its gaze with this, you being slow.
+//! What it's about to do is to be read off the eye itself, never off the
+//! ground: nothing marks where anything will land.
+//!
+//! - **Blood jet** (`bloodjet.rs`): it swells, its veins standing out, shaking
+//!   (the tell), then bursts into a jet of boiling blood, and sweeps it after
+//!   you as fast as it can turn, bucking against it. It starts behind the way
+//!   you're going. Rock stops it, a dash goes through it. Struck hard while
+//!   it's swollen, it goes off early, all ways: hurt badly, and dizzy.
+//! - **Charge**: its nerves stream back from the way it will go, then wind
+//!   about it, a crack of light in its shut lids on that side (the tell);
+//!   then it shoots off, a ball in a vortex (`vortex.rs`) that draws you in
+//!   and grinds you, bouncing off rock as a ball does. It hangs a moment at
+//!   each bounce, and the vortex is less after it. Struck, it's batted off
+//!   the way the blow went, the vortex burst and it hurt by it. Its bounces
+//!   spent (or in a pool, or lava), it's dizzy a while, down low.
 //! - **Spit**: it squints (the tell) and lobs a glob of blight at what it's
 //!   looking at: glowing purple sludge that poisons, withers what grows,
 //!   and gives itself up as a toxic mist. Out of its look, it doesn't.
-//! - **Shards**: its iris splits, and a fan of it comes at you with one gap
-//!   (where each will go shows, first): be in the gap, or behind something.
-//!   They stick in rock, and burst a moment after (`eyefire.rs`).
-//! - **Tears**: it wells up and lobs them, one after another, each at where
-//!   you are as it's shed (marked on the ground): they splash, and pool.
-//!   Keep moving, and it floods its own ground behind you.
+//! - **Shards**: its iris splits, and what it will shoot stands before it,
+//!   splinters in a fan with one missing: there's the gap to be in, or be
+//!   behind something. They stick in rock, and burst a moment after
+//!   (`eyefire.rs`).
+//! - **Tears**: it wells up and sheds them one after another, each at where
+//!   you are as it's shed, lighting the ground under them as they fall: they
+//!   splash, and pool. Keep moving, and it floods its own ground behind you.
 //! - **Light**: a lamp near it (a torch, a glowstick) and it squints and
-//!   backs off, and won't gaze; a flash (a blast, a radiant spell, a flare)
+//!   backs off, and won't swell or charge; a flash (a blast, a radiant spell, a flare)
 //!   or a radiant blow blinds it: its eye shut, it reels, a while, open to
 //!   you.
 //! - Dead, it bursts: blight.
@@ -32,14 +37,18 @@
 //! An elder's besides:
 //! - **Eyes in the walls** (`eyes`; `wall_eye.rs`): it sheds them into the
 //!   rock round you, on the sides it can't see you from (their threads show
-//!   where, first). What they see, it sees; with rock between you and it,
-//!   its gaze comes out of one of them. One lost and it flinches; the last
+//!   where, first). What they see, it sees; as it jets, or with rock between
+//!   you and it, they swell too, and spit jets of their own, one by one. One lost and it flinches; the last
 //!   of them, it reels.
 //! - A second fan on the heels of the first, its gap moved (`fans`); its
 //!   tears acid, more of them, the last where you're running to (`acid`).
 //! - **Pupils** (`pupils`; `pupil.rs`): hurt enough, it lets two loose to
 //!   circle you, shooting in turns. Strike a bolt and it goes back; one
 //!   lost, it flinches.
+//! - **Lights out** (`dark`): once, badly hurt, it shuts, and every light
+//!   there is goes out. It comes through the dark at you, wet and dragging;
+//!   then it opens, beside you, and lunges. Struck before it does it reels;
+//!   a light thrown by it drives it back, and the lights come up.
 //! - **Shut, it listens** (`listens`): blinded, it reels only a moment, then
 //!   hunts by ear, its eye shut: feet running, a landing, a blow, a blast,
 //!   what's shot or thrown landing: it charges at it. Stand still or creep,
@@ -54,21 +63,26 @@ use crate::camera::MainCamera;
 use crate::canvas::{Canvas, CanvasSprites};
 use crate::cloth::Links;
 use crate::creatures::body::animation::Animator;
-use crate::creatures::body::stone::{Gazed, Stony};
+use crate::creatures::haunt::Haunting;
 use crate::creatures::{Controls, Died, Harm, Kinematics, Team};
 use crate::world::{ChunkLoader, SimWorld};
 
 #[derive(Component, Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct Watcher {
-    /// Its gaze: how wide (degrees to each side), how fast it turns (rad/s),
-    /// how far it reaches (cells); in it, how long to stone (s).
-    pub gaze: (f32, f32, f32),
-    pub petrify: f32,
-    /// Its charge: how fast (cells/s), how many bounces, what it does.
+    /// Its blood jet: how fast it turns it after you (rad/s), and what it
+    /// does a second to who's in it (a heart cracks by this × 0.6 / 20 a
+    /// second, Wayfarer).
+    pub jet: (f32, f32),
+    /// Its charge: how fast (cells/s), how many bounces, what it does; and
+    /// its vortex, a second.
     pub charge: f32,
     pub bounces: u32,
     pub charge_hit: f32,
+    pub vortex: f32,
+    /// Once, badly hurt, it puts the lights out; its lunge then does this
+    /// (0: it never does).
+    pub dark: f32,
     /// Every this many spits, instead a cloud (a spell: `cloud`) lobbed at
     /// you, that lingers (0: none).
     pub cloud_every: u32,
@@ -89,7 +103,8 @@ pub struct Watcher {
     pub listens: f32,
     /// Its iris, at its pupil (darker out to its rim).
     pub iris: (u8, u8, u8),
-    /// Only this of its shots (`fan`, `weep`, `loose`, `spit`): a scenario's.
+    /// Only this of what it does (`fan`, `weep`, `loose`, `spit`, `jet`,
+    /// `roll`, `dark`): a scenario's.
     #[serde(skip)]
     pub only: String,
     #[serde(skip)]
@@ -106,23 +121,52 @@ pub struct Watcher {
     batted: bool,
     #[serde(skip)]
     again: f32,
-    /// A blow that struck it this tick, the way it went.
+    /// A blow that struck it this tick: the way it went, whose.
     #[serde(skip)]
-    struck: Option<Vec2>,
+    struck: Option<(Vec2, Entity)>,
     /// Where it last saw what it's after.
     #[serde(skip)]
     seen: Vec2,
-    /// Its gaze's rays: how far each goes, whether it ends on ice.
+    /// Its jet: which it is, how fast it's turning; its health as it began
+    /// to swell; how many it's shot (its eyes in the walls go by that).
     #[serde(skip)]
-    rays: Vec<(f32, bool)>,
+    spurt: u32,
+    #[serde(skip)]
+    turning: f32,
+    #[serde(skip)]
+    whole: f32,
+    #[serde(skip)]
+    cross: u32,
+    /// Its vortex: how strong, how far out, how far round; hung at a bounce
+    /// this long yet; where it's been (and how long ago).
+    #[serde(skip)]
+    whirl: f32,
+    #[serde(skip)]
+    reach: f32,
+    #[serde(skip)]
+    spin: f32,
+    #[serde(skip)]
+    hang: f32,
+    #[serde(skip)]
+    trail: Vec<(Vec2, f32)>,
+    /// How far out it has the lights; whether it has had them out; where
+    /// it's coming to in the dark; its own light, as it was.
+    #[serde(skip)]
+    dusk: f32,
+    #[serde(skip)]
+    dusked: bool,
+    #[serde(skip)]
+    spot: Vec2,
+    /// (The lights that were there as it put them out: not thrown at it.)
+    #[serde(skip)]
+    lamps: Vec<Vec2>,
+    #[serde(skip)]
+    lit: Option<[f32; 3]>,
     /// How fast it goes, charging; how high it holds, busy.
     #[serde(skip)]
     go: Vec2,
     #[serde(skip)]
     hold: f32,
-    /// Where its charge will take it.
-    #[serde(skip)]
-    path: Vec<Vec2>,
     /// Spits since its last cloud.
     #[serde(skip)]
     spits: u32,
@@ -134,20 +178,15 @@ pub struct Watcher {
     /// Its pupils out.
     #[serde(skip)]
     loose: usize,
-    /// Its waits: its shots, gaze, charge, wall eyes, pupils.
+    /// Its waits: its shots, jet, charge, wall eyes, pupils.
     #[serde(skip)]
     ready: [f32; 5],
     /// Its eyes in the walls: how many there are; where it's setting them
-    /// (each, and the way out of the rock); the one its gaze comes out of.
+    /// (each, and the way out of the rock).
     #[serde(skip)]
     set: usize,
     #[serde(skip)]
     spots: Vec<(Vec2, Vec2)>,
-    #[serde(skip)]
-    via: Option<Entity>,
-    /// Its gaze: from where, along what, how far, from how far out.
-    #[serde(skip)]
-    beam: (Vec2, Vec2, f32, f32),
     /// Hunting by ear this long yet; what it's just heard; the last of it
     /// (where, how long ago).
     #[serde(skip)]
@@ -186,11 +225,12 @@ pub struct Watcher {
 impl Default for Watcher {
     fn default() -> Self {
         Watcher {
-            gaze: (12.0, 0.55, 210.0),
-            petrify: 1.0,
+            jet: (0.8, 50.0),
             charge: 235.0,
             bounces: 4,
             charge_hit: 14.0,
+            vortex: 80.0,
+            dark: 0.0,
             cloud_every: 0,
             cloud: String::new(),
             fans: 1,
@@ -211,10 +251,22 @@ impl Default for Watcher {
             again: 0.0,
             struck: None,
             seen: Vec2::ZERO,
-            rays: Vec::new(),
+            spurt: 0,
+            turning: 0.0,
+            whole: 0.0,
+            cross: 0,
+            whirl: 0.0,
+            reach: 0.0,
+            spin: 0.0,
+            hang: 0.0,
+            trail: Vec::new(),
+            dusk: 0.0,
+            dusked: false,
+            spot: Vec2::ZERO,
+            lamps: Vec::new(),
+            lit: None,
             go: Vec2::ZERO,
             hold: 0.0,
-            path: Vec::new(),
             spits: 0,
             shot: 0,
             gap: 1,
@@ -222,8 +274,6 @@ impl Default for Watcher {
             ready: [0.0; 5],
             set: 0,
             spots: Vec::new(),
-            via: None,
-            beam: (Vec2::ZERO, Vec2::X, 0.0, 0.0),
             hunts: 0.0,
             heard: None,
             ping: (Vec2::ZERO, 9.0),
@@ -248,8 +298,11 @@ enum Doing {
     Hover,
     /// Squinting to spit (the tell).
     Spit(f32),
-    /// Its gaze: opening (harmless: the tell), then on.
-    Gaze(f32),
+    /// Swelling with blood (the tell), then its jet; or, rock between,
+    /// swelling its eyes in the walls.
+    Swell(f32),
+    Jet(f32),
+    Strain(f32),
     /// Winding itself up to charge (the tell).
     Curl(f32),
     /// Shooting off, a ball.
@@ -268,6 +321,10 @@ enum Doing {
     Weep(f32),
     /// Straining (the tell), then its pupils are loose.
     Loose(f32),
+    /// Shut, the lights out, coming; open beside you (the tell); at you.
+    Dark(f32),
+    Loom(f32),
+    Lunge(f32),
 }
 
 impl CustomCreature for Watcher {
@@ -275,12 +332,14 @@ impl CustomCreature for Watcher {
 
     fn build(app: &mut App) {
         app.init_resource::<WatcherCanvas>()
-            .init_resource::<GazeCanvas>()
+            .init_resource::<OverCanvas>()
+            .init_resource::<super::bloodjet::Jets>()
+            .init_resource::<super::bloodjet::JetCanvas>()
             .init_resource::<super::eyefire::EyeShots>()
             .init_resource::<super::eyefire::EyeShotsCanvas>()
-            .add_systems(FixedUpdate, (dazzle, hark, think, super::eyefire::fly).chain().in_set(CustomSet::Think))
+            .add_systems(FixedUpdate, (dazzle, hark, think, super::eyefire::fly, super::bloodjet::fly, super::vortex::grind, super::vortex::sparks).chain().in_set(CustomSet::Think))
             .add_systems(FixedUpdate, burst.in_set(crate::world::TickSet::Bodies))
-            .add_systems(Update, (draw, draw_gaze, super::eyefire::draw));
+            .add_systems(Update, (draw, draw_over, super::eyefire::draw, super::bloodjet::draw, super::vortex::glow));
     }
 }
 
@@ -294,8 +353,9 @@ impl Watcher {
             Doing::Hover if self.glare.is_some() => "glare",
             Doing::Hover => "hover",
             Doing::Spit(_) => "spit",
-            Doing::Gaze(t) if t < OPENS => "opening",
-            Doing::Gaze(_) => "gaze",
+            Doing::Swell(_) => "swell",
+            Doing::Jet(_) => "jet",
+            Doing::Strain(_) => "strain",
             Doing::Curl(_) => "curl",
             Doing::Roll(_) => "roll",
             Doing::Dizzy(_) => "dizzy",
@@ -304,7 +364,53 @@ impl Watcher {
             Doing::Fan(_) => "fan",
             Doing::Weep(_) => "weep",
             Doing::Loose(_) => "loose",
+            Doing::Dark(_) => "dark",
+            Doing::Loom(_) => "loom",
+            Doing::Lunge(_) => "lunge",
         }
+    }
+
+    /// Its vortex, if it's wound up in one.
+    pub fn whirl(&self) -> Option<super::vortex::Whirl> {
+        let on = matches!(self.doing, Doing::Roll(_)) && !self.batted;
+        (self.whirl > 0.03).then(|| super::vortex::Whirl {
+            at: self.eye,
+            reach: self.reach,
+            much: self.whirl,
+            hurts: if on { self.vortex } else { 0.0 },
+            turn: self.spin,
+            color: self.iris,
+        })
+    }
+
+    /// What of it gives off light, and what light.
+    pub fn shines(&self) -> Vec<(Vec2, [f32; 3])> {
+        let (r, g, b) = self.iris;
+        let iris = |k: f32| [r as f32 / 255.0 * k, g as f32 / 255.0 * k, b as f32 / 255.0 * k];
+        let mut out = Vec::new();
+        if self.whirl > 0.03 {
+            out.push((self.eye, iris(1.7 * self.whirl)));
+        }
+        match self.doing {
+            Doing::Swell(t) => out.push((self.eye, [0.75 * t / SWELLS, 0.08, 0.05])),
+            Doing::Jet(_) => out.push((self.eye, [0.7, 0.12, 0.07])),
+            Doing::Fan(_) => {
+                if let Some((on, _)) = self.volley() {
+                    out.push((self.eye + self.aim * (WHITE * self.scale + 6.0), iris(0.9 * on)));
+                }
+            }
+            // (Its eye in the dark, all the light there is.)
+            Doing::Loom(t) => out.push((self.eye, iris(1.6 * (t / OPENS * 3.0).min(1.0)))),
+            Doing::Lunge(_) => out.push((self.eye, iris(1.6))),
+            _ => {}
+        }
+        out
+    }
+
+    /// Its jets' count (one more as each begins) and what one does a
+    /// second: its eyes in the walls spit theirs by it.
+    pub fn crossfire(&self) -> (u32, f32) {
+        (self.cross, self.jet.1 * CROSS)
     }
 
     /// Whether it can't see (its eyes in the walls no more than it).
@@ -339,15 +445,21 @@ impl Watcher {
         }
     }
 
-    /// How many eyes it has in the walls, and whether its gaze is one's.
-    pub fn walls(&self) -> (usize, bool) {
-        (self.set, self.via.is_some())
+    /// How many eyes it has in the walls, and how often they've been set
+    /// spitting.
+    pub fn walls(&self) -> (usize, u32) {
+        (self.set, self.cross)
+    }
+
+    /// How far out it has the lights (a scenario's log).
+    pub fn dusk(&self) -> f32 {
+        self.dusk
     }
 }
 
 const DT: f32 = (1.0 / crate::world::TICK_HZ) as f32;
 const SPIT_I: usize = 0;
-const GAZE_I: usize = 1;
+const JET_I: usize = 1;
 const ROLL_I: usize = 2;
 const SOW_I: usize = 3;
 const LOOSE_I: usize = 4;
@@ -377,7 +489,7 @@ const FAN: (i32, f32) = (7, 0.19);
 const FAN_TELL: f32 = 0.95;
 const FAN_LOCK: f32 = 0.5;
 const FAN_NEXT: f32 = 1.2;
-/// (The next's lines show only this long before it: the first is by you.)
+/// (The next's splinters show only this long before it: the first is by you.)
 const FAN_SHOWS: f32 = 0.65;
 /// (Nearer, its gap's too narrow to stand in.)
 const FAN_RANGE: (f32, f32) = (70.0, 220.0);
@@ -401,23 +513,52 @@ const LOOSE_EVERY: f32 = 16.0;
 /// near its look (rad).
 const LOOKS: f32 = 1.5;
 const SIGHT: f32 = 0.38;
-/// The gaze: opening this long, then on this long; at what's from this near
-/// to its reach; then it waits. Stone, you're stone this long; it, by ice,
-/// in this long, for this long.
-const OPENS: f32 = 0.65;
-const GAZE: f32 = 3.4;
-const GAZE_NEAR: f32 = 24.0;
-const GAZE_EVERY: f32 = 7.5;
-const STONE: f32 = 1.4;
-const SELF_STONE: (f32, f32) = (0.6, 3.2);
-/// (A ray of it every so often, in degrees; its middle, this near its look,
-/// more than half on ice: it's thrown back.)
-const RAY: f32 = 1.0;
-const MIDDLE: f32 = 5.0;
+/// The jet: swelling this long, its look on you till this long before it
+/// bursts (then off to the side it starts from: this far, rad), then on this
+/// long; at what's from this near to this far; then it waits.
+const SWELLS: f32 = 0.85;
+const SWELL_LOCK: f32 = 0.34;
+const STARTS: f32 = 0.5;
+const JETS: f32 = 2.0;
+const JET_RANGE: (f32, f32) = (24.0, 220.0);
+const JET_EVERY: f32 = 8.0;
+/// It leaves it this fast (cells/s), so thick (cells, half); it's this slow
+/// to turn the other way (rad/s²): it swings past you as you turn back.
+const JET_PACE: f32 = 330.0;
+const JET_WIDE: f32 = 3.5;
+const JET_HEAVE: f32 = 3.2;
+/// Struck for this share of its health while it swells, it bursts: that
+/// costs it this share more, and it's dizzy this long.
+const POPS: f32 = 0.09;
+const POP_COSTS: f32 = 0.22;
+const POPPED: f32 = 2.6;
+/// What an eye in a wall's jet does, of its own; straining to have them
+/// spit, rock between, it holds this long.
+const CROSS: f32 = 0.6;
+const STRAINS: f32 = 1.4;
+/// Lights out: once it's down to this share of its health. It shuts this
+/// long, comes this long (and so much longer if it isn't there), so far off
+/// to your side; opens this long, set for the last of it; and is at you this
+/// fast (cells/s), this long. Struck before that, it's dizzy this long; a
+/// light thrown by it, that long.
+const DARK_AT: f32 = 0.35;
+const SHUTS: f32 = 0.8;
+const CREEPS: (f32, f32) = (1.7, 0.9);
+const BESIDE: f32 = 48.0;
+const OPENS: f32 = 0.5;
+const LOOM_LOCK: f32 = 0.14;
+const LUNGES: (f32, f32) = (330.0, 0.34);
+const FOUND: (f32, f32) = (2.6, 1.5);
+/// How far off lights go out by it (cells); a light this near you is yours,
+/// not one thrown at it.
+const DARKENS: f32 = 760.0;
+const YOURS: f32 = 26.0;
 /// The charge: winding up this long, following you till this long before
 /// it's off; at what's from this near to this far; at most this long; then
 /// it's dizzy this long (batted, that long), and waits.
 const CURL: f32 = 0.8;
+/// (Its nerves streaming back for this share of it, then winding.)
+const STREAMS: f32 = 0.45;
 const LOCK: f32 = 0.35;
 const ROLL_RANGE: (f32, f32) = (26.0, 230.0);
 const ROLL: f32 = 3.2;
@@ -425,6 +566,14 @@ const DIZZY: (f32, f32) = (1.3, 2.4);
 const ROLL_EVERY: f32 = 6.5;
 /// (It falls as it goes, this much (cells/s²).)
 const DROP: f32 = 210.0;
+/// Its vortex is seen where it was every so far back (cells), this long (s).
+const TRAILS: (f32, f32) = (9.0, 0.3);
+/// It hangs this long at each bounce. Its vortex, this many times as far out
+/// as its eye with its last bounce gone, and so much more with all of them
+/// left. Batted, the vortex bursts: that costs it this share of its health.
+const HANGS: f32 = 0.11;
+const WHIRLS: (f32, f32) = (1.35, 0.85);
+const BURSTS: f32 = 0.16;
 /// (Hitting what it hits only this often; a blow from this near bats it.)
 const ROLL_AGAIN: f32 = 0.6;
 const BAT: f32 = 55.0;
@@ -437,11 +586,9 @@ const FLASH: (f32, f32, f32) = (90.0, 1.0, 2.6);
 const RADIANT_BLIND: f32 = 3.2;
 /// Its eyes in the walls: setting them this long (threads out for the first
 /// of it); each within this of who it's after, no nearer than that, and as
-/// far from the next; its gaze out of one reaches this far; more, this long
-/// after the last is gone. One lost, it flinches this long; the last, that.
+/// far from the next; more, this long after the last is gone. One lost, it flinches this long; the last, that.
 const SOW: (f32, f32) = (1.1, 0.7);
 const SOW_AT: (f32, f32, f32) = (150.0, 40.0, 60.0);
-const VIA: f32 = 170.0;
 const SOW_EVERY: f32 = 14.0;
 const LOSES: (f32, f32) = (0.7, 2.6);
 /// Hunting by ear: it reels this long first; hears feet, a landing, a blow
@@ -500,23 +647,14 @@ fn bounce(sim: &SimWorld, at: Vec2, half: Vec2, dir: Vec2) -> Option<Vec2> {
     Some(d.normalize_or(-dir))
 }
 
-/// Where a charge from `at` along `dir` goes: to its first bounce, and a
-/// way on from there (falling, as a ball does).
-fn foresee(sim: &SimWorld, at: Vec2, half: Vec2, dir: Vec2, speed: f32) -> Vec<Vec2> {
-    let (mut p, mut v, mut left, mut path, mut bounced) = (at, dir * speed, 1.6, vec![at], false);
-    while left > 0.0 {
-        if let Some(n) = bounce(sim, p, half, v) {
-            if bounced {
-                break;
-            }
-            (v, left, bounced) = (n * speed, 0.35, true);
-        }
-        v.y -= DROP * DT;
-        p += v * DT;
-        left -= DT;
-        path.push(p);
-    }
-    path
+/// Where it can come at who's at `tp` from, out of the dark: beside them,
+/// behind them first (they face `facing`), with room for it (`half`) and
+/// nothing between.
+fn beside(sim: &SimWorld, tp: Vec2, facing: f32, half: f32) -> Option<Vec2> {
+    [(-1.0, 10.0), (1.0, 10.0), (-0.8, 34.0), (0.8, 34.0), (0.0, 56.0)].into_iter().map(|(x, y)| tp + Vec2::new(x * facing * BESIDE, y)).find(|p| {
+        let room = (0..8).all(|i| !solid(sim, *p + Vec2::from_angle(i as f32 * std::f32::consts::FRAC_PI_4) * (half + 1.0)));
+        room && clear(sim, *p, tp)
+    })
 }
 
 /// How far along the ground (level with `tp`) it is from `tp` to a fan's
@@ -594,16 +732,15 @@ pub(super) fn think(
     mut commands: Commands,
     sim: Res<SimWorld>,
     book: Res<crate::magic::Spellbook>,
-    mut q: Query<(Entity, &mut Watcher, &mut Kinematics, &mut Controls, &mut Animator, Option<&Stony>, &crate::creatures::Health)>,
-    hunted: Query<(Entity, &Kinematics, &Team, Option<&Stony>, Option<&crate::combat::Invulnerable>), Without<Watcher>>,
-    lamps: Query<(&GlobalTransform, &crate::light::LightSource), (Without<crate::magic::Spell>, Without<super::wall_eye::WallEye>, Without<super::pupil::Pupil>)>,
-    (walls, pupils, mut shots): (Query<(Entity, &super::wall_eye::WallEye, &crate::creatures::Health)>, Query<(&super::pupil::Pupil, &crate::creatures::Health)>, ResMut<super::eyefire::EyeShots>),
-    (mut hits, mut casts, mut sounds, mut gazed): (MessageWriter<crate::combat::Hit>, MessageWriter<crate::magic::CastRequest>, MessageWriter<crate::sound::PlaySound>, MessageWriter<Gazed>),
+    mut q: Query<(Entity, &mut Watcher, &mut Kinematics, &mut Controls, &mut Animator, &crate::creatures::Health, Option<&mut Haunting>, Option<&mut crate::light::Glow>)>,
+    hunted: Query<(Entity, &Kinematics, &Team, Option<&crate::combat::Invulnerable>), Without<Watcher>>,
+    lamps: Query<(&GlobalTransform, &crate::light::LightSource), (Without<crate::magic::Spell>, Without<super::wall_eye::WallEye>, Without<super::pupil::Pupil>, Without<super::vortex::Eyeglow>, Without<Watcher>)>,
+    (walls, pupils, mut shots, mut jets): (Query<(Entity, &super::wall_eye::WallEye, &crate::creatures::Health)>, Query<(&super::pupil::Pupil, &crate::creatures::Health)>, ResMut<super::eyefire::EyeShots>, ResMut<super::bloodjet::Jets>),
+    (mut hits, mut casts, mut sounds): (MessageWriter<crate::combat::Hit>, MessageWriter<crate::magic::CastRequest>, MessageWriter<crate::sound::PlaySound>),
     (mut sparks, mut trauma): (ResMut<crate::vfx::Sparks>, ResMut<crate::fx::Trauma>),
 ) {
     let lamps: Vec<(Vec2, f32)> = lamps.iter().map(|(t, l)| (t.translation().truncate(), l.color.iter().copied().fold(0.0f32, f32::max))).filter(|(_, b)| *b >= GLARE.1).collect();
-    let ice = |p: Vec2| sim.world.get(CellPos::from_world(p.x, p.y)).is_some_and(|c| sim.world.materials().def(c.material).optics.as_ref().is_some_and(|o| o.mirror));
-    for (e, mut o, mut k, mut c, mut anim, stony, health) in &mut q {
+    for (e, mut o, mut k, mut c, mut anim, health, haunting, glow) in &mut q {
         let (pos, half) = (k.body.pos, k.body.half);
         o.eye = frame_anchor(&anim, &k, "eye", "").unwrap_or(pos);
         let eye = o.eye;
@@ -616,6 +753,9 @@ pub(super) fn think(
             o.blink = (3.0, 0.0);
             o.lids = 1.0;
             o.aim = Vec2::NEG_Y;
+            if o.dark > 0.0 {
+                commands.entity(e).insert(Haunting { dims: DARKENS, ..default() });
+            }
         }
         let (white, iris) = (WHITE * o.scale, IRIS * o.scale);
         // Its nerves trailing under it.
@@ -625,19 +765,6 @@ pub(super) fn think(
                 l.swing(eye + Vec2::new(x, -white + 1.5 + (i == 1) as u8 as f32 * -0.5), 300.0);
             }
         };
-        // Stone itself (its gaze thrown back): it drops, staring.
-        if stony.is_some_and(|s| s.stone()) {
-            if o.doing != Doing::Hover {
-                o.doing = Doing::Hover;
-                o.ready = [2.0, GAZE_EVERY, 1.5, o.ready[SOW_I], o.ready[LOOSE_I]];
-            }
-            if anim.force.as_deref() != Some("idle") {
-                anim.play("idle");
-            }
-            (c.0.move_x, c.0.move_y, o.lids) = (0.0, 0.0, 1.0);
-            hang(&mut o);
-            continue;
-        }
         o.clock += DT;
         for r in o.ready.iter_mut() {
             *r -= DT;
@@ -647,6 +774,7 @@ pub(super) fn think(
         // Blinded (`dazzle`): what it was doing's over.
         if o.blind > 0.0 && !matches!(o.doing, Doing::Hover | Doing::Dizzy(_)) {
             o.doing = Doing::Hover;
+            o.ready[JET_I] = o.ready[JET_I].max(2.0);
         }
         o.blind = (o.blind - DT).max(0.0);
         o.ping.1 += DT;
@@ -679,19 +807,19 @@ pub(super) fn think(
             if o.hunts <= 0.0 {
                 o.hunts = 0.0;
                 sounds.write(crate::sound::PlaySound::at("cast", eye).pitch(0.5).volume(0.8));
-                o.ready[GAZE_I] = o.ready[GAZE_I].max(1.2);
+                o.ready[JET_I] = o.ready[JET_I].max(1.2);
             } else if matches!(o.doing, Doing::Hover) {
                 o.doing = Doing::Listen(0.0);
             }
         }
         let shut = o.hunts > 0.0;
-        // A lamp near: it squints, backs off from it, won't gaze.
+        // A lamp near: it squints, backs off from it, won't swell or charge.
         o.glare = lamps.iter().filter(|(at, _)| at.distance(eye) < GLARE.0).map(|(at, _)| *at).next();
         let target = hunted
             .iter()
-            .filter(|(_, tk, t, ..)| t.hunted() && tk.body.pos.distance(pos) < AGGRO)
+            .filter(|(_, tk, t, _)| t.hunted() && tk.body.pos.distance(pos) < AGGRO)
             .min_by(|a, b| a.1.body.pos.distance(pos).total_cmp(&b.1.body.pos.distance(pos)))
-            .map(|(e, tk, _, st, _)| (e, tk.body.pos, st.is_some_and(|s| s.stone()), st.map_or(0.0, |s| s.load)));
+            .map(|(e, tk, ..)| (e, tk.body.pos, tk.body.vel, tk.loco.facing));
         // It looks where it last saw them, turning only so fast.
         // (Or one of its eyes in the walls sees them.)
         let sees = !shut && target.is_some_and(|(_, tp, ..)| clear(&sim, eye, tp));
@@ -707,7 +835,10 @@ pub(super) fn think(
             }
         }
         let turn = match o.doing {
-            Doing::Gaze(_) => o.gaze.1,
+            // (Swollen, its look goes off to where its jet will start.)
+            Doing::Swell(_) => 5.0,
+            Doing::Dark(_) => 14.0,
+            Doing::Loom(t) if t < OPENS - LOOM_LOCK => 14.0,
             Doing::Curl(t) if t < CURL - LOCK => if shut { 14.0 } else { 6.0 },
             Doing::Listen(_) => 0.0,
             // (Its fan follows you, then it's set.)
@@ -716,7 +847,16 @@ pub(super) fn think(
             _ => 0.0,
         };
         if (target.is_some() || shut) && turn > 0.0 {
-            let by = round(o.aim, (o.seen - eye).normalize_or(o.aim)).clamp(-turn * DT, turn * DT);
+            // (A jet starts behind the way they're going.)
+            let off = match (o.doing, target) {
+                (Doing::Swell(t), Some((_, tp, tv, _))) if t > SWELLS - SWELL_LOCK => {
+                    let going = (tp - eye).perp_dot(tv);
+                    STARTS * if going.abs() > 400.0 { -going.signum() } else if o.shot % 2 == 0 { 1.0 } else { -1.0 }
+                }
+                _ => 0.0,
+            };
+            let to = Vec2::from_angle(off).rotate((o.seen - eye).normalize_or(o.aim));
+            let by = round(o.aim, to).clamp(-turn * DT, turn * DT);
             o.aim = Vec2::from_angle(by).rotate(o.aim).normalize_or(Vec2::NEG_Y);
         }
         let ahead = target.is_some_and(|(_, tp, ..)| round(o.aim, tp - eye).abs() < SIGHT);
@@ -729,15 +869,12 @@ pub(super) fn think(
             o.blink = (3.0 + (o.clock * 7.3).sin().abs() * 3.0, 0.14);
         }
         o.blink.1 = (o.blink.1 - DT).max(0.0);
-        o.rays.clear();
         let mut next = o.doing;
         match o.doing {
             Doing::Hover if o.blind > 0.0 => {}
             Doing::Hover => {
-                if let Some((_, tp, stone, load)) = target.filter(|_| sees && ahead) {
+                if let Some((_, tp, ..)) = target.filter(|_| sees && ahead) {
                     let dist = tp.distance(eye);
-                    // (You slow, or stone: it comes for you.)
-                    let wait = if stone || load > 0.5 { 3.5 } else { 0.0 };
                     // (Its next shot, or the one after, if that can't be.)
                     let can = |s: &str| match s {
                         "fan" => o.fans > 0 && (FAN_RANGE.0..FAN_RANGE.1).contains(&dist),
@@ -746,17 +883,25 @@ pub(super) fn think(
                     };
                     let shot = (0..SHOTS.len()).map(|i| (o.shot + i) % SHOTS.len()).find(|&i| can(SHOTS[i]) && (o.only.is_empty() || o.only == SHOTS[i]));
                     if !o.only.is_empty() {
-                        (o.ready[ROLL_I], o.ready[GAZE_I], o.ready[SOW_I]) = (9.0, 9.0, 9.0);
+                        for (i, what) in [(ROLL_I, "roll"), (JET_I, "jet"), (SOW_I, "sow")] {
+                            o.ready[i] = if o.only == what { o.ready[i].min(1.5) } else { 9.0 };
+                        }
                     }
-                    if o.pupils > 0 && o.loose == 0 && o.ready[LOOSE_I] <= 0.0 && (health.hp < health.max * HURT || o.only == "loose") {
+                    if o.dark > 0.0 && !o.dusked && (health.hp < health.max * DARK_AT || o.only == "dark") && beside(&sim, tp, 1.0, half.x).is_some() {
+                        sounds.write(crate::sound::PlaySound::at("eye_shuts", eye));
+                        o.dusked = true;
+                        o.lamps = lamps.iter().map(|l| l.0).collect();
+                        next = Doing::Dark(0.0);
+                    } else if o.pupils > 0 && o.loose == 0 && o.ready[LOOSE_I] <= 0.0 && (health.hp < health.max * HURT || o.only == "loose") {
                         sounds.write(crate::sound::PlaySound::at("groan", eye).pitch(0.6).volume(1.0));
                         next = Doing::Loose(0.0);
-                    } else if o.glare.is_none() && o.ready[ROLL_I] <= wait && (ROLL_RANGE.0..ROLL_RANGE.1).contains(&dist) {
+                    } else if o.glare.is_none() && o.ready[ROLL_I] <= 0.0 && (ROLL_RANGE.0..ROLL_RANGE.1).contains(&dist) {
                         sounds.write(crate::sound::PlaySound::at("silk", eye).pitch(0.5).volume(0.9));
                         next = Doing::Curl(0.0);
-                    } else if o.glare.is_none() && o.ready[GAZE_I] <= 0.0 && (GAZE_NEAR..o.gaze.2 * 0.9).contains(&dist) {
-                        sounds.write(crate::sound::PlaySound::at("cast", eye).pitch(0.35).volume(0.9));
-                        next = Doing::Gaze(0.0);
+                    } else if o.glare.is_none() && o.ready[JET_I] <= 0.0 && (JET_RANGE.0..JET_RANGE.1).contains(&dist) {
+                        sounds.write(crate::sound::PlaySound::at("eye_swells", eye));
+                        o.whole = health.hp;
+                        next = Doing::Swell(0.0);
                     } else if let Some(i) = shot.filter(|_| o.ready[SPIT_I] <= 0.0) {
                         o.shot = (i + 1) % SHOTS.len();
                         next = match SHOTS[i] {
@@ -777,7 +922,7 @@ pub(super) fn think(
                     }
                 }
                 // Its eyes set in the walls round them, once it's seen them.
-                if !matches!(next, Doing::Curl(_) | Doing::Loose(_))
+                if !matches!(next, Doing::Curl(_) | Doing::Loose(_) | Doing::Dark(_))
                     && o.eyes > 0
                     && o.loose == 0
                     && mine.is_empty()
@@ -792,22 +937,22 @@ pub(super) fn think(
                         next = Doing::Sow(0.0);
                     }
                 }
-                // Rock between: its gaze, out of one of them.
+                // Rock between: it has them spit.
                 if next == Doing::Hover
                     && !sees
                     && o.glare.is_none()
-                    && o.ready[GAZE_I] <= 4.0
-                    && let Some((we, w, _)) = through
+                    && o.ready[JET_I] <= 4.0
+                    && through.is_some()
                 {
-                    sounds.write(crate::sound::PlaySound::at("cast", w.home).pitch(0.45).volume(0.9));
-                    (o.via, o.beam) = (Some(we), (w.home, w.look, VIA, 5.0));
-                    next = Doing::Gaze(0.0);
+                    sounds.write(crate::sound::PlaySound::at("eye_swells", eye).pitch(1.3).volume(0.7));
+                    o.cross += 1;
+                    next = Doing::Strain(0.0);
                 }
             }
             Doing::Sow(t) => {
                 if t < SOW.1 && t + DT >= SOW.1 {
-                    for &(at, out) in &o.spots {
-                        let eye = super::wall_eye::WallEye::new(e, at, out);
+                    for (i, &(at, out)) in o.spots.iter().enumerate() {
+                        let eye = super::wall_eye::WallEye::new(e, at, out, i, o.cross);
                         crate::creatures::def::spawn_creature(&mut commands, "wall_eye", at - Vec2::Y * 4.5, move |we| {
                             we.insert(eye);
                         });
@@ -922,62 +1067,121 @@ pub(super) fn think(
                     Doing::Loose(t + DT)
                 };
             }
-            Doing::Gaze(t) => {
-                // Its rays, each to the rock it meets.
-                // (Its own, or an eye's in the walls: from there, turning
-                // after them as slowly.)
-                if let Some(we) = o.via {
-                    if let Some((_, w)) = mine.iter().find(|m| m.0 == we) {
-                        let by = round(o.beam.1, (o.seen - w.home).normalize_or(o.beam.1)).clamp(-o.gaze.1 * DT, o.gaze.1 * DT);
-                        o.beam.1 = Vec2::from_angle(by).rotate(o.beam.1).normalize_or(w.out);
-                    } else {
-                        o.via = None;
-                    }
+            Doing::Swell(t) => {
+                if o.whole - health.hp >= health.max * POPS {
+                    // Struck while it's full: it goes off where it is.
+                    let by = struck.map(|s| s.1);
+                    jets.burst(e, eye, white, 26, 190.0, 2.4);
+                    hits.write(crate::combat::Hit { by, target: e, damage: health.max * POP_COSTS, harm: Harm::Blunt, knock: Vec2::ZERO, stun: 0.0, at: eye, dir: Vec2::ZERO, weight: 1.6, crit: false });
+                    sounds.write(crate::sound::PlaySound::at("eye_bursts", eye));
+                    sounds.write(crate::sound::PlaySound::at("groan", eye).pitch(2.0).volume(1.0));
+                    trauma.0 = (trauma.0 + 0.3).min(1.0);
+                    o.ready[JET_I] = JET_EVERY;
+                    next = Doing::Dizzy(POPPED);
+                } else if t + DT >= SWELLS {
+                    sounds.write(crate::sound::PlaySound::at("eye_bursts", eye).pitch(1.2).volume(0.8));
+                    trauma.0 = (trauma.0 + 0.12).min(1.0);
+                    o.spurt = jets.open();
+                    o.turning = 0.0;
+                    o.cross += 1;
+                    next = Doing::Jet(0.0);
                 } else {
-                    o.beam = (eye, o.aim, o.gaze.2, white);
+                    next = Doing::Swell(t + DT);
                 }
-                let (from, aim, reach, lip) = o.beam;
-                let wide = o.gaze.0;
-                let n = (wide / RAY) as i32;
-                let (mut on_ice, mut middle) = (0, 0);
-                for i in -n..=n {
-                    let dir = Vec2::from_angle((i as f32 * RAY).to_radians()).rotate(aim);
-                    let end = trace(&sim, from + dir * lip, dir, reach - lip);
-                    let (long, iced) = (end.distance(from), ice(end));
-                    if (i as f32 * RAY).abs() <= MIDDLE {
-                        middle += 1;
-                        on_ice += iced as i32;
-                    }
-                    o.rays.push((long, iced));
+            }
+            Doing::Jet(t) => {
+                // After them, only as fast as it can be turned; over them by
+                // how far it'll have dropped.
+                let to = o.seen - eye;
+                let to = to + Vec2::Y * super::bloodjet::drops(to.length() / JET_PACE);
+                let off = round(o.aim, to.normalize_or(o.aim));
+                let want = o.jet.0 * (off * 9.0).clamp(-1.0, 1.0);
+                o.turning += (want - o.turning).clamp(-JET_HEAVE * DT, JET_HEAVE * DT);
+                o.aim = Vec2::from_angle(o.turning * DT).rotate(o.aim).normalize_or(Vec2::NEG_Y);
+                // (It bucks; it comes on and dies away.)
+                let buck = (o.clock * 29.0).sin() * 0.022 + (o.clock * 17.3).sin() * 0.03;
+                let way = Vec2::from_angle(buck).rotate(o.aim);
+                let force = (t / 0.08).min((JETS - t) / 0.25).clamp(0.35, 1.0);
+                jets.spurt(e, o.spurt, eye + way * (white + 0.5), way * JET_PACE * force, o.jet.1 * DT, JET_WIDE * (0.8 + 0.25 * o.scale));
+                if (t / 0.28) as u32 != ((t + DT) / 0.28) as u32 || t == 0.0 {
+                    sounds.write(crate::sound::PlaySound::at("blood_jet", eye));
                 }
-                if t >= OPENS {
-                    // On ice, it meets its own eye.
-                    if on_ice * 2 > middle {
-                        gazed.write(Gazed { who: e, much: 1.0 / SELF_STONE.0, secs: SELF_STONE.1 });
-                    }
-                    for (who, tk, tt, ..) in &hunted {
-                        let b = &tk.body;
-                        let within = [0.0, 0.8, -0.8].iter().map(|f| b.pos + Vec2::Y * b.half.y * *f).any(|p| p.distance(from) < reach && round(aim, p - from).abs() < wide.to_radians() && clear(&sim, from + aim * lip.min(2.0), p));
-                        if tt.hunted() && within {
-                            gazed.write(Gazed { who, much: 1.0 / o.petrify.max(0.1), secs: STONE });
-                        }
-                    }
-                    if ((t + DT) / 0.45) as u32 != (t / 0.45) as u32 {
-                        sounds.write(crate::sound::PlaySound::at("cast", eye).pitch(0.28).volume(0.35));
-                    }
-                }
-                let caught = target.is_some_and(|(_, _, stone, _)| stone);
-                next = if t + DT >= OPENS + GAZE || o.glare.is_some() || caught {
-                    o.ready[GAZE_I] = GAZE_EVERY;
-                    o.via = None;
-                    o.ready[SPIT_I] = o.ready[SPIT_I].max(0.8);
+                next = if t + DT >= JETS {
+                    o.ready[JET_I] = JET_EVERY;
+                    o.ready[SPIT_I] = o.ready[SPIT_I].max(1.2);
+                    o.ready[ROLL_I] = o.ready[ROLL_I].max(0.8);
                     Doing::Hover
                 } else {
-                    Doing::Gaze(t + DT)
+                    Doing::Jet(t + DT)
                 };
             }
+            Doing::Strain(t) => {
+                next = if t + DT >= STRAINS {
+                    o.ready[JET_I] = JET_EVERY;
+                    Doing::Hover
+                } else {
+                    Doing::Strain(t + DT)
+                };
+            }
+            Doing::Dark(t) => {
+                let lamp = lamps.iter().any(|(at, _)| at.distance(eye) < GLARE.0 && !o.lamps.iter().any(|l| l.distance(*at) < 4.0) && target.is_none_or(|(_, tp, ..)| at.distance(tp) > YOURS));
+                if struck.is_some() || lamp && t > SHUTS {
+                    sounds.write(crate::sound::PlaySound::at("groan", eye).pitch(1.6).volume(1.0));
+                    next = Doing::Dizzy(if struck.is_some() { FOUND.0 } else { FOUND.1 });
+                } else {
+                    if let Some(p) = target.filter(|_| t < SHUTS + CREEPS.0).and_then(|(_, tp, _, facing)| beside(&sim, tp, facing, half.x)) {
+                        o.spot = p;
+                    }
+                    if t > SHUTS && ((t - SHUTS) / 0.31) as u32 != ((t + DT - SHUTS) / 0.31) as u32 {
+                        sounds.write(crate::sound::PlaySound::at("eye_drags", eye));
+                    }
+                    let there = pos.distance(o.spot) < 14.0;
+                    next = if t < SHUTS + CREEPS.0 || !there && t < SHUTS + CREEPS.0 + CREEPS.1 {
+                        Doing::Dark(t + DT)
+                    } else if target.is_some_and(|(_, tp, ..)| tp.distance(eye) < 110.0 && clear(&sim, eye, tp)) {
+                        sounds.write(crate::sound::PlaySound::at("eye_opens", eye));
+                        Doing::Loom(0.0)
+                    } else {
+                        Doing::Hover
+                    };
+                }
+            }
+            Doing::Loom(t) => {
+                next = if struck.is_some() {
+                    sounds.write(crate::sound::PlaySound::at("groan", eye).pitch(1.8).volume(1.0));
+                    trauma.0 = (trauma.0 + 0.15).min(1.0);
+                    Doing::Dizzy(FOUND.0)
+                } else if t + DT >= OPENS {
+                    sounds.write(crate::sound::PlaySound::at("swing_heavy", eye).pitch(0.7).volume(1.0));
+                    o.go = o.aim * LUNGES.0;
+                    Doing::Lunge(0.0)
+                } else {
+                    Doing::Loom(t + DT)
+                };
+            }
+            Doing::Lunge(t) => {
+                next = Doing::Lunge(t + DT);
+                for (who, tk, tt, safe) in &hunted {
+                    if tt.hunted() && safe.is_none() && ((tk.body.pos - pos).abs() - tk.body.half - half).max_element() < 1.0 {
+                        hits.write(crate::combat::Hit { by: Some(e), target: who, damage: o.dark, harm: Harm::Blunt, knock: Vec2::new(o.aim.x * 210.0, 110.0), stun: 0.25, at: (pos + tk.body.pos) * 0.5, dir: o.aim, weight: 1.6, crit: false });
+                        next = Doing::Hover;
+                    }
+                }
+                // (Along the ground, or a ceiling, it skims.)
+                if o.go.x.abs() > o.go.y.abs() * 0.6 && bounce(&sim, pos, half, Vec2::new(0.0, o.go.y)).is_some() {
+                    o.go.y = 0.0;
+                }
+                if t + DT >= LUNGES.1 || bounce(&sim, pos, half, o.go).is_some() {
+                    next = Doing::Hover;
+                }
+                if next == Doing::Hover {
+                    o.ready = [1.6, o.ready[JET_I].max(3.0), 3.0, o.ready[SOW_I], o.ready[LOOSE_I]];
+                }
+            }
             Doing::Curl(t) => {
-                o.path = foresee(&sim, pos, half, o.aim, o.charge);
+                if (t / 0.2) as u32 != ((t + DT) / 0.2) as u32 || t == 0.0 {
+                    sounds.write(crate::sound::PlaySound::at("vortex", eye).pitch(0.7 + 0.6 * t / CURL).volume(0.5 + 0.5 * t / CURL));
+                }
                 next = if t + DT >= CURL {
                     sounds.write(crate::sound::PlaySound::at("swing_heavy", eye).pitch(0.8).volume(1.0));
                     (o.left, o.batted, o.again) = (if shut { EAR_BOUNCES } else { o.bounces }, false, 0.0);
@@ -989,17 +1193,36 @@ pub(super) fn think(
             }
             Doing::Roll(t) => {
                 next = Doing::Roll(t + DT);
-                o.go.y -= DROP * DT;
-                // Struck: batted off the way the blow went.
-                if let Some(way) = struck {
+                if (t / 0.24) as u32 != ((t + DT) / 0.24) as u32 {
+                    sounds.write(crate::sound::PlaySound::at("vortex", eye).pitch(1.3).volume(0.7 * o.whirl));
+                }
+                // Struck: batted off the way the blow went, its vortex burst.
+                if let Some((way, by)) = struck.filter(|_| !o.batted) {
                     o.go = way * o.charge * 1.1;
-                    (o.batted, o.left) = (true, 1);
+                    (o.batted, o.left, o.hang) = (true, 1, 0.0);
+                    hits.write(crate::combat::Hit { by: Some(by), target: e, damage: health.max * BURSTS, harm: Harm::Void, knock: Vec2::ZERO, stun: 0.0, at: eye, dir: Vec2::ZERO, weight: 1.4, crit: false });
                     sounds.write(crate::sound::PlaySound::at("kick", eye).pitch(1.2).volume(1.0));
+                    sounds.write(crate::sound::PlaySound::at("parry", eye).pitch(0.8));
+                    sounds.write(crate::sound::PlaySound::at("thoom", eye).pitch(1.4).volume(0.9));
+                    for i in 0..12 {
+                        let out = Vec2::from_angle(i as f32 / 12.0 * std::f32::consts::TAU);
+                        sparks.emit(&sparkle(), 4, eye + out * o.reach * 0.7, out, out * 80.0);
+                    }
+                    trauma.0 = (trauma.0 + 0.3).min(1.0);
+                }
+                // (Hung a moment where it bounced.)
+                let hung = o.hang > 0.0;
+                if hung {
+                    o.hang -= DT;
+                } else {
+                    o.go.y -= DROP * DT;
                 }
                 // Off rock.
-                if let Some(d) = bounce(&sim, pos, half, o.go) {
+                if hung {
+                } else if let Some(d) = bounce(&sim, pos, half, o.go) {
                     let at = pos - (d - o.go.normalize_or_zero()).normalize_or_zero() * half;
                     o.go = d * o.charge;
+                    o.hang = if o.batted || o.left == 0 { 0.0 } else { HANGS };
                     sounds.write(crate::sound::PlaySound::at("land", at).pitch(1.5).volume(0.9));
                     sparks.emit(&sparkle(), 8, at, d, Vec2::ZERO);
                     trauma.0 = (trauma.0 + 0.08).min(1.0);
@@ -1009,7 +1232,7 @@ pub(super) fn think(
                     o.left = o.left.saturating_sub(1);
                 }
                 // Into you.
-                for (who, tk, tt, _, safe) in &hunted {
+                for (who, tk, tt, safe) in &hunted {
                     if !tt.hunted() || o.batted || o.again > 0.0 || safe.is_some() {
                         continue;
                     }
@@ -1027,7 +1250,7 @@ pub(super) fn think(
                     next = Doing::Dizzy(DIZZY.0);
                 }
                 if matches!(next, Doing::Dizzy(_)) {
-                    o.ready = [1.0, o.ready[GAZE_I].max(2.0), ROLL_EVERY, o.ready[SOW_I], o.ready[LOOSE_I]];
+                    o.ready = [1.0, o.ready[JET_I].max(2.0), ROLL_EVERY, o.ready[SOW_I], o.ready[LOOSE_I]];
                 }
             }
             Doing::Dizzy(t) => next = if t <= DT { Doing::Hover } else { Doing::Dizzy(t - DT) },
@@ -1036,15 +1259,48 @@ pub(super) fn think(
             o.hold = pos.y;
         }
         o.doing = next;
+        // Its vortex: up as it winds, less with each bounce, gone once it's
+        // struck or spent.
+        let (much, share, flare) = match next {
+            Doing::Curl(t) => (0.75 * (t / CURL).powi(2), 1.0, 1.0),
+            Doing::Roll(_) if !o.batted => (1.0, (o.left + 1) as f32 / (o.bounces.max(1) + 1) as f32, if o.hang > 0.0 { 1.25 } else { 1.0 }),
+            _ => (0.0, 0.3, 1.0),
+        };
+        if o.whirl < 0.02 {
+            o.reach = white * WHIRLS.0;
+        }
+        o.whirl += (much - o.whirl) * (1.0 - (-DT * if much > o.whirl { 12.0f32 } else { 7.0 }).exp());
+        let reach = white * (WHIRLS.0 + WHIRLS.1 * share.min(1.0)) * flare;
+        o.reach += (reach - o.reach) * (1.0 - (-DT * 14.0f32).exp());
+        let way = if o.go.x < 0.0 && matches!(next, Doing::Roll(_)) || o.aim.x < 0.0 && !matches!(next, Doing::Roll(_)) { 1.0 } else { -1.0 };
+        o.spin = way * (o.spin.abs() + DT * (4.0 + 10.0 * o.whirl)) % (std::f32::consts::TAU * 200.0);
+        for p in o.trail.iter_mut() {
+            p.1 += DT;
+        }
+        o.trail.retain(|p| p.1 < TRAILS.1);
+        if matches!(next, Doing::Roll(_)) && !o.batted && o.trail.last().is_none_or(|p| p.0.distance(eye) > TRAILS.0) {
+            o.trail.push((eye, 0.0));
+        }
+        // The lights, out while it's coming; its own too.
+        let want = if matches!(next, Doing::Dark(_) | Doing::Loom(_)) { 1.0 } else { 0.0 };
+        o.dusk = (o.dusk + (want - o.dusk).clamp(-DT * 2.5, DT * 1.8)).clamp(0.0, 1.0);
+        if let Some(mut h) = haunting {
+            h.out = o.dusk;
+        }
+        if let Some(mut g) = glow {
+            let lit = *o.lit.get_or_insert(g.color);
+            g.color = lit.map(|c| c * (1.0 - o.dusk));
+        }
         // Its lids: shut blinded, blinking or wound up; squinting at a lamp
         // or to spit; wide gazing.
         let (clip, lids) = match next {
             Doing::Curl(_) | Doing::Roll(_) | Doing::Listen(_) => ("shut", 0.0),
             _ if shut => ("shut", 0.0),
-            Doing::Gaze(_) if o.via.is_some() => ("squint", 0.35),
+            Doing::Strain(_) => ("squint", 0.35),
+            Doing::Dark(_) => ("shut", 0.0),
+            Doing::Swell(_) | Doing::Jet(_) | Doing::Loom(_) | Doing::Lunge(_) => ("idle", 1.0),
             Doing::Sow(_) | Doing::Loose(_) => ("glare", 1.0),
             Doing::Fan(_) => ("idle", 1.0),
-            Doing::Gaze(_) => ("idle", 1.0),
             _ if o.blind > 0.0 || o.blink.1 > 0.0 => ("shut", 0.0),
             Doing::Spit(_) | Doing::Weep(_) | Doing::Dizzy(_) => ("squint", 0.35),
             Doing::Hover if o.glare.is_some() => ("squint", 0.35),
@@ -1067,14 +1323,35 @@ pub(super) fn think(
         c.0.move_y = over.map_or(-0.5, |h| ((height - h) * 0.08).clamp(-1.0, 1.0));
         c.0.jump = false;
         match next {
-            Doing::Roll(_) => {
-                k.body.vel = o.go;
+            Doing::Roll(_) | Doing::Lunge(_) => {
+                k.body.vel = if o.hang > 0.0 && matches!(next, Doing::Roll(_)) { Vec2::ZERO } else { o.go };
                 (c.0.move_x, c.0.move_y) = (o.aim.x, o.aim.y);
             }
             Doing::Curl(t) => {
                 // Drawing back, trembling.
                 k.body.vel = k.body.vel.lerp(-o.aim * 22.0, 0.15);
                 k.body.pos.x += (o.clock * 70.0).sin() * 0.25 * (t / CURL);
+                (c.0.move_x, c.0.move_y) = (0.0, 0.0);
+            }
+            // Shaking, fuller and fuller.
+            Doing::Swell(t) => {
+                k.body.pos.x += (o.clock * 83.0).sin() * 0.45 * (t / SWELLS);
+                k.body.vel = k.body.vel.lerp(Vec2::ZERO, 0.1);
+                (c.0.move_x, c.0.move_y) = (0.0, 0.0);
+            }
+            // Shoved back by its jet, and holding against it.
+            Doing::Jet(_) => {
+                let back = -o.aim * 30.0 + Vec2::new((o.clock * 11.0).sin(), (o.clock * 13.7).cos()) * 26.0;
+                k.body.vel = k.body.vel.lerp(back, 0.12);
+                (c.0.move_x, c.0.move_y) = (0.0, 0.0);
+            }
+            Doing::Dark(t) => {
+                let to = o.spot - pos;
+                k.body.vel = if t < SHUTS { k.body.vel.lerp(Vec2::ZERO, 0.1) } else { k.body.vel.lerp(to.normalize_or_zero() * (to.length() * 3.0).min(250.0), 0.15) };
+                (c.0.move_x, c.0.move_y) = (0.0, 0.0);
+            }
+            Doing::Loom(_) => {
+                k.body.vel = k.body.vel.lerp(-o.aim * 14.0, 0.2);
                 (c.0.move_x, c.0.move_y) = (0.0, 0.0);
             }
             _ if reeling => c.0.move_x = (o.clock * 2.3).sin() * 0.6,
@@ -1108,7 +1385,7 @@ fn dazzle(sim: Res<SimWorld>, mut q: Query<(Entity, &mut Watcher)>, who: Query<&
         let eye = o.eye;
         // (A blow struck by hand, for its charge.)
         let near = |h: &crate::combat::Hit| h.by.is_some_and(|b| b != e && who.get(b).is_ok_and(|k| k.body.pos.distance(eye) < BAT));
-        o.struck = blows.iter().find(|h| h.target == e && h.dir != Vec2::ZERO && near(h)).map(|h| h.dir.normalize());
+        o.struck = blows.iter().find(|h| h.target == e && h.dir != Vec2::ZERO && near(h)).and_then(|h| Some((h.dir.normalize(), h.by?)));
         let flashed = flashes.iter().any(|(at, _)| at.distance(eye) < FLASH.0 && clear(&sim, *at, eye));
         let hit = radiant.contains(&e);
         if flashed || hit {
@@ -1119,7 +1396,6 @@ fn dazzle(sim: Res<SimWorld>, mut q: Query<(Entity, &mut Watcher)>, who: Query<&
             if o.listens > 0.0 {
                 o.blind = o.blind.max(REELS);
                 o.hunts = o.listens;
-                o.via = None;
             } else {
                 o.blind = o.blind.max(if hit { RADIANT_BLIND } else { FLASH.2 });
             }
@@ -1208,58 +1484,55 @@ fn burst(mut died: MessageReader<Died>, mut sim: ResMut<SimWorld>, mut sounds: M
     }
 }
 
-/// Its gaze, and where its charge will go: over the darkness, to be seen
-/// in it.
+/// What's seen of it over the darkness: its vortex, its splinters, the crack
+/// in its lids.
 #[derive(Resource)]
-pub struct GazeCanvas(Canvas);
+pub struct OverCanvas(Canvas);
 
-impl Default for GazeCanvas {
+impl Default for OverCanvas {
     fn default() -> Self {
-        GazeCanvas(Canvas::new("Watchers' gaze", 15.6))
+        OverCanvas(Canvas::new("Watchers, over the dark", 15.6))
     }
 }
 
-fn draw_gaze(mut commands: Commands, mut canvas: ResMut<GazeCanvas>, mut images: ResMut<Assets<Image>>, camera: Query<(&GlobalTransform, &ChunkLoader), With<MainCamera>>, q: Query<&Watcher>, (time, sim): (Res<Time>, Res<SimWorld>), mut sprites: CanvasSprites) {
+fn draw_over(mut commands: Commands, mut canvas: ResMut<OverCanvas>, mut images: ResMut<Assets<Image>>, camera: Query<(&GlobalTransform, &ChunkLoader), With<MainCamera>>, q: Query<&Watcher>, time: Res<Time>, mut bends: ResMut<crate::magic::warp::Bends>, mut sprites: CanvasSprites) {
+    bends.0.clear();
     let Ok((cam, loader)) = camera.single() else { return };
-    let any = q.iter().any(|o| matches!(o.doing, Doing::Gaze(_) | Doing::Curl(_) | Doing::Sow(_) | Doing::Fan(_) | Doing::Weep(_)) || o.hunts > 0.0);
+    let any = q.iter().any(|o| matches!(o.doing, Doing::Curl(_) | Doing::Sow(_) | Doing::Fan(_) | Doing::Weep(_)) || o.hunts > 0.0 || o.whirl > 0.03 || !o.trail.is_empty());
     let Some(mut px) = canvas.0.frame(&mut commands, &mut images, &mut sprites, cam.translation().truncate(), loader.half_extent, any) else { return };
     let now = time.elapsed_secs();
     for o in &q {
-        if let Doing::Gaze(t) = o.doing
-            && !o.rays.is_empty()
-        {
-            // (Opening, thin and still; on, bands of it drifting out.)
-            let on = t >= OPENS;
-            let (from, aim, reach, white) = o.beam;
-            let n = o.rays.len() as f32;
-            let steps = ((reach * (o.rays.len() as f32 * RAY).to_radians() * 1.3) as i32).max(1);
-            for i in 0..=steps {
-                let at = i as f32 / steps as f32 * (n - 1.0);
-                let (long, iced) = o.rays[at.round() as usize];
-                let dir = Vec2::from_angle(((at - (n - 1.0) * 0.5) * RAY).to_radians()).rotate(aim);
-                let edge = at < 0.6 || at > n - 1.6;
-                let far = if on { long } else { long.min(white + (reach - white) * t / OPENS) };
-                let mut d = white;
-                while d < far {
-                    let p = (from + dir * d).floor().as_ivec2();
-                    let fade = 1.0 - (d / reach).powi(2) * 0.7;
-                    let band = on && (d - now * 70.0).rem_euclid(26.0) < 5.0;
-                    let a = if edge { 120.0 } else if band { 74.0 } else if on { 40.0 } else { 16.0 } * fade;
-                    px.put(p.x, p.y, [226, 214, 176, a as u8]);
-                    d += 0.8;
+        let white = WHITE * o.scale;
+        // Its vortex, over what's left of where it was; the air bent by it.
+        if let Some(w) = o.whirl() {
+            for (at, age) in &o.trail {
+                let gone = age / TRAILS.1;
+                let ghost = super::vortex::Whirl { at: *at, reach: w.reach * (0.95 - 0.35 * gone), turn: w.turn - w.turn.signum() * age * 14.0, ..w };
+                if at.distance(o.eye) > 6.0 {
+                    super::vortex::paint(&mut px, &ghost, 1.0, 0.22 * (1.0 - gone));
                 }
-                // Where it's thrown back: a glint, and a pale ray of it.
-                if on && iced {
-                    let end = (from + dir * long).floor().as_ivec2();
-                    px.put(end.x, end.y, [235, 250, 255, 255]);
-                    if i % 3 == 0 {
-                        for b in 0..(long - white) as i32 {
-                            if (b as f32 + now * 120.0).rem_euclid(9.0) < 4.0 {
-                                let p = (from + dir * (long - b as f32)).floor().as_ivec2();
-                                px.put(p.x, p.y, [200, 240, 255, 150]);
-                            }
-                        }
-                    }
+            }
+            super::vortex::paint(&mut px, &w, white, 1.0);
+            bends.0.push((w.at, w.reach * 1.5, 0.55 * w.much));
+        }
+        // Wound up: a crack of light in its lids, on the side it'll go;
+        // white once it's set.
+        if let Doing::Curl(t) = o.doing {
+            let set = t >= CURL - LOCK;
+            let on = (t / 0.25).min(1.0);
+            let wide = 0.62 + 0.05 * (now * 40.0).sin();
+            let n = (white * 6.0) as i32;
+            for i in 0..=n {
+                let u = i as f32 / n as f32 * 2.0 - 1.0;
+                let way = Vec2::from_angle(u * wide).rotate(o.aim);
+                let thick = (1.0 - u * u) * if set { 3.2 } else { 2.0 } * o.scale.max(0.8);
+                let mut d = 0.0;
+                while d <= thick {
+                    let p = (o.eye + way * (white * 0.86 - d)).floor().as_ivec2();
+                    let (r, g, b) = o.iris;
+                    let c = if set || d < thick * 0.4 { [255, 250, 226] } else { [r, g, b] };
+                    px.over(p.x, p.y, c, on);
+                    d += 0.5;
                 }
             }
         }
@@ -1299,27 +1572,29 @@ fn draw_gaze(mut commands: Commands, mut canvas: ResMut<GazeCanvas>, mut images:
                     ring(o.eye, WHITE * o.scale + 6.0 + (1.0 - u) * 34.0, 150.0 * u, true);
                 }
             }
-            if o.ping.1 < 0.6 {
-                let u = o.ping.1 / 0.6;
-                ring(o.ping.0, 5.0 + 22.0 * u, 255.0 * (1.0 - u), false);
-                ring(o.ping.0, 3.0 + 10.0 * u, 200.0 * (1.0 - u), false);
-            }
         }
-        // Where each shard of its fan will go, running out to there; bright
-        // once it's set. (Its gap is where there's none.)
+        // Its next fan, before it: a splinter for each shard, standing out
+        // the way that'll go, and none in the gap. They shake till it's set.
         if let Some((on, gap)) = o.volley() {
             let set = !matches!(o.doing, Doing::Fan(t) if t < FAN_TELL - FAN_LOCK);
-            for way in super::eyefire::fan(o.aim, FAN.0, FAN.1, gap) {
-                let mut d = WHITE * o.scale + 2.0;
-                // (To the rock it'll stick in.)
-                let far = (210.0 * (on * 2.2).min(1.0)).min(trace(&sim, o.eye, way, 210.0).distance(o.eye));
-                while d < far {
-                    if (d - now * 60.0).rem_euclid(6.0) < 3.2 {
-                        let p = (o.eye + way * d).floor().as_ivec2();
-                        let fade = 1.0 - (d / 230.0).powi(2);
-                        px.put(p.x, p.y, if set { [255, 214, 130, (225.0 * fade) as u8] } else { [226, 176, 90, (110.0 * fade) as u8] });
+            let out = (on * 2.4).min(1.0);
+            let half = FAN.0 / 2;
+            for (i, way) in (-half..=half).filter(|i| *i != gap).zip(super::eyefire::fan(o.aim, FAN.0, FAN.1, gap)) {
+                let shake = if set { 0.0 } else { (now * 47.0 + i as f32 * 2.1).sin() * 0.8 };
+                // (From out of its iris to a ring before it.)
+                let from = white * 0.4 + (white * 0.6 + 5.0 + 3.0 * o.scale) * out + shake;
+                let long = (6.0 + 4.0 * o.scale) * out;
+                let n = (long * 2.0) as i32;
+                for s in 0..=n {
+                    let u = s as f32 / n.max(1) as f32;
+                    let half = (0.9 + 0.9 * o.scale) * (1.0 - u).powf(0.7) * (u * 6.0 + 0.4).min(1.0);
+                    let mut v = -half;
+                    while v <= half {
+                        let p = (o.eye + way * (from + long * u) + way.perp() * v).floor().as_ivec2();
+                        let c = if set || v.abs() < half * 0.4 { [255, 248, 220] } else if v < 0.0 { [180, 112, 40] } else { [240, 190, 90] };
+                        px.over(p.x, p.y, c, out);
+                        v += 0.5;
                     }
-                    d += 0.7;
                 }
             }
         }
@@ -1339,25 +1614,6 @@ fn draw_gaze(mut commands: Commands, mut canvas: ResMut<GazeCanvas>, mut images:
                 }
             }
         }
-        // Where it will go: dots, running along; bright once it's set.
-        if let Doing::Curl(t) = o.doing {
-            let set = t >= CURL - LOCK;
-            let mut gone = 0.0;
-            for w in o.path.windows(2) {
-                let long = w[0].distance(w[1]);
-                let mut d = 0.0;
-                while d < long {
-                    if gone + d > WHITE * o.scale && (gone + d - now * 90.0).rem_euclid(7.0) < 2.0 {
-                        let p = w[0].lerp(w[1], d / long).floor().as_ivec2();
-                        for (x, y) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                            px.put(p.x + x, p.y + y, if set { [255, 120, 110, 235] } else { [214, 150, 150, 120] });
-                        }
-                    }
-                    d += 0.5;
-                }
-                gone += long;
-            }
-        }
     }
 }
 
@@ -1365,7 +1621,7 @@ fn draw_gaze(mut commands: Commands, mut canvas: ResMut<GazeCanvas>, mut images:
 /// it, turning as it goes.
 fn wound(px: &mut crate::canvas::Pixels, o: &Watcher, much: f32) {
     let r = WHITE * o.scale + 0.5;
-    let spin = if let Doing::Roll(t) = o.doing { t * 14.0 * if o.aim.x < 0.0 { 1.0 } else { -1.0 } } else { 0.6 };
+    let spin = o.spin * 1.4;
     for i in 0..4 {
         let tilt = i as f32 * std::f32::consts::FRAC_PI_4;
         let n = (r * 9.0 * much) as i32;
@@ -1377,6 +1633,57 @@ fn wound(px: &mut crate::canvas::Pixels, o: &Watcher, much: f32) {
             let c = p.floor().as_ivec2();
             px.put(c.x, c.y, [150, 70, 84, 255]);
             px.put(c.x, c.y - 1, [84, 32, 46, 255]);
+        }
+    }
+}
+
+/// Its nerves streaming back from the way it's about to go, `left` of them
+/// not yet wound about it.
+fn stream(px: &mut crate::canvas::Pixels, o: &Watcher, t: f32, left: f32) {
+    let r = WHITE * o.scale;
+    let back = -o.aim;
+    let long = 34.0 * o.scale.max(0.8) * left * (t / (CURL * STREAMS)).min(1.0);
+    for i in -2..=2 {
+        let from = Vec2::from_angle(i as f32 * 0.42).rotate(back) * (r - 1.0);
+        for s in 0..(long * 2.0) as i32 {
+            let d = s as f32 * 0.5;
+            let wave = (d * 0.32 - o.clock * 26.0 + i as f32 * 1.7).sin() * (0.6 + d * 0.09);
+            let p = o.eye + from * (1.0 - d / long.max(1.0) * 0.35) + back * d + back.perp() * wave;
+            let c = p.floor().as_ivec2();
+            px.put(c.x, c.y, [128, 56, 70, 255]);
+            if d < long * 0.6 {
+                px.put(c.x, c.y - 1, [80, 30, 44, 255]);
+            }
+        }
+    }
+}
+
+/// Swollen by this much (0..1): the ball of it stretched and red, its veins
+/// standing out and beating.
+fn swollen(px: &mut crate::canvas::Pixels, o: &Watcher, full: f32) {
+    let beat = 0.5 + 0.5 * (o.clock * 24.0).sin();
+    let r = WHITE * o.scale * (1.0 + 0.24 * full + 0.03 * beat * full);
+    let n = r.ceil() as i32 + 1;
+    for y in -n..=n {
+        for x in -n..=n {
+            let d = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+            let u = d.length() / r;
+            // (Bulging here and there.)
+            let a = d.y.atan2(d.x);
+            if u > 1.0 + 0.05 * full * (a * 5.0 + o.clock * 9.0).sin() {
+                continue;
+            }
+            // Veins: forked, in from its rim toward its iris.
+            let vein = (0..7).any(|i| {
+                let at = i as f32 / 7.0 * std::f32::consts::TAU + 0.35 * (u * 7.0 + i as f32 * 2.0).sin();
+                let off = (a - at + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+                off.abs() * u * r < 0.55 + 0.75 * full * u + 0.35 * beat && u > 0.42 - 0.15 * full
+            });
+            let shade = 1.0 - 0.45 * u.powi(3);
+            let flesh = Vec3::new(226.0, 206.0, 190.0).lerp(Vec3::new(214.0, 52.0, 44.0), full * (0.35 + 0.5 * u)) * shade;
+            let c = if vein { Vec3::new(150.0 + 60.0 * beat * full, 8.0, 18.0) } else if u > 0.93 { Vec3::new(92.0, 14.0, 22.0) } else { flesh };
+            let p = (o.eye + d).floor().as_ivec2();
+            px.put(p.x, p.y, [c.x as u8, c.y as u8, c.z as u8, 255]);
         }
     }
 }
@@ -1398,14 +1705,20 @@ fn draw(mut commands: Commands, mut canvas: ResMut<WatcherCanvas>, mut images: R
     for o in q.iter().filter(|o| o.started) {
         // Its nerves: fleshy, thinning to their ends (or wound about it).
         let much = match o.doing {
-            Doing::Curl(t) => (t / CURL * 1.4).min(1.0),
+            // (Streaming back first, then wound.)
+            Doing::Curl(t) => ((t / CURL - STREAMS) / (0.9 - STREAMS)).clamp(0.0, 1.0),
             Doing::Roll(_) => 1.0,
             _ => 0.0,
         };
         if much > 0.0 {
             wound(&mut px, o, much);
         }
-        for l in o.nerves.iter().filter(|_| much < 0.6) {
+        if let Doing::Curl(t) = o.doing
+            && much < 1.0
+        {
+            stream(&mut px, o, t, 1.0 - much);
+        }
+        for l in o.nerves.iter().filter(|_| much < 0.6 && !matches!(o.doing, Doing::Curl(_))) {
             let pts = l.points();
             for i in 1..pts.len() {
                 let (a, b) = (pts[i - 1], pts[i]);
@@ -1420,18 +1733,23 @@ fn draw(mut commands: Commands, mut canvas: ResMut<WatcherCanvas>, mut images: R
                 }
             }
         }
-        // Its iris and pupil, where it looks, inside its lids.
-        let charge = match o.doing {
-            Doing::Gaze(t) => (t / OPENS).min(1.0) * 0.8,
+        // Swollen with blood.
+        let full = match o.doing {
+            Doing::Swell(t) => (t / SWELLS).powf(0.7),
+            Doing::Jet(t) => (1.0 - t / JETS).max(0.0) * 0.8,
             _ => 0.0,
         };
+        if full > 0.0 {
+            swollen(&mut px, o, full);
+        }
+        // Its iris and pupil, where it looks, inside its lids.
         let (white, iris_r) = (WHITE * o.scale, IRIS * o.scale);
         // (Splitting, to shoot its shards.)
         let split = o.volley().map_or(0.0, |v| v.0);
         if o.lids > 0.0 {
             let c = o.eye + o.look;
             let n = iris_r.ceil() as i32 + 1;
-            let pupil = PUPIL * o.scale * (1.0 - charge * 0.45);
+            let pupil = PUPIL * o.scale * if matches!(o.doing, Doing::Loom(_) | Doing::Lunge(_)) { 0.55 } else if matches!(o.doing, Doing::Jet(_)) { 1.7 } else { 1.0 };
             let (ir, ig, ib) = o.iris;
             let (inner, outer) = (Vec3::new(ir as f32, ig as f32, ib as f32), Vec3::new(ir as f32 * 0.7, ig as f32 * 0.6, ib as f32 * 0.5));
             for y in -n..=n {
@@ -1460,10 +1778,10 @@ fn draw(mut commands: Commands, mut canvas: ResMut<WatcherCanvas>, mut images: R
                     } else if r > iris_r - 1.0 {
                         [60, 30, 16, 255]
                     } else {
-                        // (Amber, darker out to its rim, in streaks; paling
-                        // to stone's grey-gold as it gazes.)
+                        // (Darker out to its rim, in streaks; drowned in
+                        // blood as it swells.)
                         let streak = ((r * 2.3 + (d.y.atan2(d.x) * 3.0).sin()) as i32 % 2) as f32 * 0.12;
-                        let c = mix(mix(inner, outer, r / iris_r * 0.7 + streak), Vec3::new(240.0, 226.0, 180.0), charge);
+                        let c = mix(mix(inner, outer, r / iris_r * 0.7 + streak), Vec3::new(120.0, 6.0, 12.0), full * 0.75);
                         [c.x as u8, c.y as u8, c.z as u8, 255]
                     };
                     px.put(p.x, p.y, col);
@@ -1480,22 +1798,32 @@ fn draw(mut commands: Commands, mut canvas: ResMut<WatcherCanvas>, mut images: R
 mod tests {
     use super::*;
 
+    /// Its jet can be outrun near it, starts well off you, and leaves time to
+    /// be behind something; struck full, it's the worse for it.
     #[test]
-    fn its_gaze_is_outrun_near_it_and_turns_you_to_stone_in_time_to_leave() {
-        // A player runs about 100 cells/s: near it, going across its look,
-        // they outrun its turn; and there's time enough in it to step out.
-        for w in [Watcher::default(), Watcher { gaze: (15.0, 0.75, 250.0), petrify: 0.8, ..default() }] {
-            assert!(w.gaze.1 * 90.0 < 100.0);
-            assert!(w.petrify >= 0.7 && OPENS >= 0.5);
-            // (And stone, you're out of it before it can be on you twice.)
-            assert!(STONE < CURL + 1.0);
+    fn its_jet_is_outrun_near_it_and_seen_coming() {
+        // (A player runs about 100 cells/s.)
+        for turn in [Watcher::default().jet.0, 0.95] {
+            assert!(turn * 100.0 < 100.0);
+            // (And it has to come round to you first.)
+            assert!(STARTS / turn > 0.4);
         }
+        assert!(SWELLS >= 0.7 && SWELL_LOCK < SWELLS / 2.0 && POPS < POP_COSTS);
+    }
+
+    /// Lights out, there's time to hear it come, and to strike as it opens;
+    /// its lunge gets to you and not much further.
+    #[test]
+    fn what_comes_in_the_dark_can_be_heard_and_struck() {
+        assert!(SHUTS + CREEPS.0 > 2.0 && OPENS >= 0.45 && LOOM_LOCK < OPENS / 2.0);
+        assert!(LUNGES.0 * LUNGES.1 > BESIDE && LUNGES.0 * LUNGES.1 < 3.0 * BESIDE);
+        assert!(YOURS < BESIDE);
     }
 
     /// A fan can be got out of: from it being set to its shards there, a run
     /// (about 100 cells/s) covers the slot over to its gap, from as near as
-    /// it shoots to as far as its shards are thick; and a runner's off a
-    /// tear's mark before it's down.
+    /// it shoots to as far as its shards are thick; and a runner's away from
+    /// where a tear's coming down before it's down.
     #[test]
     fn its_shots_leave_time_to_be_elsewhere() {
         for dist in [FAN_RANGE.0, 100.0, 150.0, FAN_RANGE.1] {
@@ -1503,7 +1831,7 @@ mod tests {
             // (A quarter second to see it.)
             assert!(GAP_RUN < 100.0 * (FAN_LOCK + flight - 0.25), "first, from {dist}");
             assert!(GAP_RUN < 100.0 * (FAN_SHOWS + flight - 0.25), "the next, from {dist}");
-            // (Its lines not up till the first's all but by you.)
+            // (Its splinters not up till the first's all but by you.)
             assert!(FAN_NEXT - FAN_SHOWS > flight - 0.35, "the first by, from {dist}");
         }
         // Up where it hangs, one side of its fan at least is near enough,
@@ -1531,7 +1859,7 @@ mod tests {
     #[test]
     fn it_can_be_outwaited_by_ear_and_outrun_by_its_eyes() {
         assert!(REELS > 0.8 && EAR_CURL > LOCK && EAR_DIZZY > 1.0);
-        assert!(SOW_AT.1 > 30.0 && VIA > SOW_AT.0 && LOSES.1 > LOSES.0);
+        assert!(SOW_AT.1 > 30.0 && LOSES.1 > LOSES.0);
         // (A walk's not heard; a run is.)
         assert!(QUIET < 100.0 && HEARS > SOW_AT.0);
     }

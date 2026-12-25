@@ -1,8 +1,8 @@
 //! What watchers shoot (`watcher.rs`), in flight and after:
 //!
-//! - **Tears**: heavy, lobbed high, each down on the spot it was aimed at
-//!   (marked on the ground, filling as it comes). They splash, and leave a
-//!   pool: blight, an elder's acid. Keep moving.
+//! - **Tears**: heavy, lobbed high, each down on the spot it was aimed at.
+//!   Nothing marks it: they glow, and light what they're coming down on.
+//!   They splash, and leave a pool: blight, an elder's acid. Keep moving.
 //! - **Shards** of its iris: straight and quick, a fan of them with a gap.
 //!   They stick in rock, tick, and burst a moment later.
 //! - **Bolts**, a pupil's (`pupil.rs`): slow. Struck, one goes back at the
@@ -43,8 +43,8 @@ const BACK: (f32, f32) = (2.4, 2.2);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum What {
-    /// Where it'll land; whether it's acid.
-    Tear { mark: Vec2, acid: bool },
+    /// Whether it's acid.
+    Tear { acid: bool },
     /// Stuck in rock this long (none: flying).
     Shard { stuck: Option<f32> },
     /// Turned back by one.
@@ -84,7 +84,7 @@ impl EyeShots {
     /// A tear at the ground under (or at) `at`.
     pub fn tear(&mut self, sim: &SimWorld, by: Entity, from: Vec2, at: Vec2, hurts: f32, size: f32, acid: bool) {
         let mark = Vec2::new(at.x, ground(sim, at, 60).unwrap_or(at.y));
-        self.0.push(Shot { what: What::Tear { mark, acid }, by, pos: from, vel: lob(from, mark, TEAR_FLIES), age: 0.0, hurts, size });
+        self.0.push(Shot { what: What::Tear { acid }, by, pos: from, vel: lob(from, mark, TEAR_FLIES), age: 0.0, hurts, size });
     }
 
     pub fn shard(&mut self, by: Entity, from: Vec2, way: Vec2, hurts: f32, size: f32) {
@@ -98,6 +98,19 @@ impl EyeShots {
     /// Where its shards are stuck in rock, about to burst (a scenario's).
     pub fn stuck(&self) -> impl Iterator<Item = Vec2> + '_ {
         self.0.iter().filter(|s| matches!(s.what, What::Shard { stuck: Some(_) })).map(|s| s.pos)
+    }
+
+    /// What of them gives off light, and what light: tears, more as they
+    /// come down.
+    pub fn lights(&self) -> impl Iterator<Item = (Vec2, [f32; 3])> + '_ {
+        self.0.iter().filter_map(|s| match s.what {
+            What::Tear { acid } => {
+                let k = (0.35 + 0.65 * (s.age / TEAR_FLIES).min(1.0)) * s.size.min(1.3) * 0.9;
+                Some((s.pos, if acid { [0.35 * k, k, 0.16 * k] } else { [0.72 * k, 0.25 * k, k] }))
+            }
+            What::Shard { .. } => Some((s.pos, [0.3, 0.22, 0.08])),
+            What::Bolt { .. } => None,
+        })
     }
 
     /// How many there are: tears, shards flying, shards in rock, bolts, and
@@ -255,9 +268,9 @@ pub(super) fn fly(
             }
         }
         match s.what {
-            What::Tear { acid, .. } => sparks.trail(&spray(if acid { ACID } else { BLIGHT }, 14.0, 120.0), 0.6, s.pos, -s.vel, Vec2::ZERO),
-            What::Shard { .. } => sparks.trail(&spray(CRYSTAL, 8.0, 0.0), 0.4, s.pos, -s.vel, Vec2::ZERO),
-            What::Bolt { .. } => sparks.trail(&spray(BOLT, 10.0, 0.0), 0.6, s.pos, -s.vel, Vec2::ZERO),
+            What::Tear { acid, .. } => sparks.trail(&Emitter { count: 1.0, ..spray(if acid { ACID } else { BLIGHT }, 14.0, 120.0) }, 0.6, s.pos, -s.vel, Vec2::ZERO),
+            What::Shard { .. } => sparks.trail(&Emitter { count: 1.0, ..spray(CRYSTAL, 8.0, 0.0) }, 0.4, s.pos, -s.vel, Vec2::ZERO),
+            What::Bolt { .. } => sparks.trail(&Emitter { count: 1.0, ..spray(BOLT, 10.0, 0.0) }, 0.6, s.pos, -s.vel, Vec2::ZERO),
         }
         s.age < match s.what {
             What::Tear { .. } => 5.0,
@@ -311,18 +324,7 @@ pub(super) fn draw(mut commands: Commands, mut canvas: ResMut<EyeShotsCanvas>, m
     for s in &shots.0 {
         let way = s.vel.normalize_or(Vec2::NEG_Y);
         match s.what {
-            What::Tear { mark, acid } => {
-                // Where it'll land: a flat ring, a fuller one closing on it.
-                let (r, u) = (SPLASH * s.size, (s.age / TEAR_FLIES).min(1.0));
-                let (cr, cg, cb) = if acid { ACID[1] } else { (200, 90, 245) };
-                let n = (r * 7.0) as i32;
-                for i in 0..n {
-                    let a = Vec2::from_angle(i as f32 / n as f32 * std::f32::consts::TAU);
-                    for (r, alpha) in [(r, 210.0), (r * (2.2 - 1.2 * u), 60.0 + 140.0 * u)] {
-                        let p = (mark + Vec2::new(a.x * r, a.y * r * 0.24 + 1.0)).floor().as_ivec2();
-                        px.put(p.x, p.y, [cr, cg, cb, alpha as u8]);
-                    }
-                }
+            What::Tear { acid } => {
                 blob(&mut px, s.pos, way, 7.0 * s.size, 4.4 * s.size, 0.8, if acid { ACID } else { BLIGHT });
             }
             What::Shard { stuck } => {
@@ -348,7 +350,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_tear_lands_where_its_marked() {
+    fn a_tear_lands_where_its_aimed() {
         let (from, to) = (Vec2::new(100.0, 90.0), Vec2::new(20.0, 0.0));
         let (mut p, mut v, mut t) = (from, lob(from, to, TEAR_FLIES), 0.0);
         while t < TEAR_FLIES {

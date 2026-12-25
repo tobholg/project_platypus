@@ -1223,8 +1223,8 @@ Chosen so each stresses a different part of the system:
   its wrists, whips one to pull you in; can't cross running water (spawning
   by time, phasing, chains, a grab).
 - **Watcher**: a floating eye; keeps its distance, follows you with its
-  gaze, spits blight, charges a beam with a long tell; blinded by bright
-  light (hovering, aiming, a beam).
+  gaze, spits blight, bursts into a jet of boiling blood, charges in a
+  vortex; blinded by bright light (hovering, aiming, a jet).
 - **Stilt stalker**: a small body on very long legs, stepping over
   boulders, stabbing down with a leg (long-legged limbs on rough ground, a
   leg as the weapon).

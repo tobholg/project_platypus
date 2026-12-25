@@ -12,8 +12,12 @@
 //!
 //! A `wrap` is the other thing it does with it: a wad of web, flung, that
 //! wraps up who it strikes (`body::webbed`) and holds them there a couple of
-//! seconds, or till they've fought it off. A blade or a shot through it in
-//! the air bursts it.
+//! seconds, or till they've fought it off.
+//!
+//! Either, struck in the air (a blade swung at it as it gets to them, a shot
+//! or a spell through it), or cut the moment it catches, is parried, and a
+//! thrown net (`nets`) as they are: it's gone, and its spider staggers (`Parried`). Fire
+//! does more: it runs back along the silk (`Strand::fuse`) and singes it.
 //!
 //! What cuts a strand: a blade, an arrow, a bolt or a blast across it, or
 //! any blow to its spider from who it holds.
@@ -56,6 +60,20 @@ const COBWEB: i32 = 2;
 /// to cut it.
 const TAUT: f32 = 0.14;
 const JAWS: f32 = 0.14;
+/// Parried, the spider's thrown back this hard (cells/s, away and up), and
+/// does nothing for this long (s).
+const STAGGER: (f32, f32, f32) = (120.0, 70.0, 0.85);
+/// Struck down only once it's this far out (cells): not off its spinnerets.
+const OFF: f32 = 12.0;
+/// A web that gets to someone as they swing at it is parried: their blade on
+/// its way, live, or live this long ago (s). And one cut this soon after it
+/// caught them (s; before it hauls).
+const PARRY: f32 = 0.06;
+const LATE: f32 = 0.12;
+/// Fire runs back along the silk this fast (cells/s), and does its spider
+/// this much, setting this much of it alight.
+const FUSE: f32 = 420.0;
+const SINGE: (f32, f32) = (10.0, 0.3);
 /// And where a wad does.
 const SPLAT: i32 = 5;
 /// A shot this near a strand cuts it (cells).
@@ -110,9 +128,98 @@ pub struct Strand {
     pub hold: Hold,
     /// What broke its catch free, if anything did (a readout).
     pub freed: Option<&'static str>,
+    /// Alight: a flame runs back along it from its tip to its spider.
+    pub fuse: bool,
     /// Let go: on something (it doesn't fall), and how long ago.
     landed: bool,
     gone: f32,
+}
+
+/// A web struck out of the air: whose, by whom.
+#[derive(Message, Clone, Copy, Debug)]
+pub struct Parried {
+    pub spider: Entity,
+    pub by: Entity,
+}
+
+/// Fire's run all the way back along a web: whose, whose fire, where.
+#[derive(Message, Clone, Copy, Debug)]
+pub struct Singed {
+    pub spider: Entity,
+    pub by: Entity,
+    pub at: Vec2,
+    pub dir: Vec2,
+}
+
+/// Its spider staggers, parried: thrown back, and nothing from it for a
+/// while; singed, it's burnt.
+#[allow(clippy::type_complexity)]
+pub(crate) fn stagger(
+    mut commands: Commands,
+    time: Res<Time>,
+    coatings: Res<crate::creatures::body::elements::Coatings>,
+    (mut parried, mut singed): (MessageReader<Parried>, MessageReader<Singed>),
+    mut spiders: Query<(&mut Kinematics, &mut super::Moves)>,
+    them: Query<&Kinematics, Without<super::Moves>>,
+    burns: Query<(&crate::creatures::Health, Option<&crate::creatures::body::elements::Coated>)>,
+    mut hits: MessageWriter<crate::combat::Hit>,
+) {
+    for s in singed.read() {
+        hits.write(crate::combat::Hit { by: Some(s.by), target: s.spider, damage: SINGE.0, harm: crate::creatures::Harm::Fire, knock: s.dir * 60.0, stun: 0.2, at: s.at, dir: s.dir, weight: 0.8, crit: false });
+        if let Ok((h, coated)) = burns.get(s.spider) {
+            crate::creatures::body::elements::catch_fire(&mut commands, s.spider, h, coated, &coatings, SINGE.1);
+        }
+    }
+    for p in parried.read() {
+        let Ok((mut k, mut moves)) = spiders.get_mut(p.spider) else { continue };
+        let from = them.get(p.by).map_or(k.body.pos - Vec2::X * k.loco.facing, |t| t.body.pos);
+        let way = (k.body.pos.x - from.x).signum();
+        let k = &mut *k;
+        k.loco.knock(&mut k.body, Vec2::new(way * STAGGER.0, STAGGER.1), STAGGER.2);
+        moves.reel_till(time.elapsed_secs() + STAGGER.2 + 0.1);
+    }
+}
+
+/// A net of web thrown (a phase spider's, a spell) is parried as a wad is: a
+/// blade on it, or swung as it gets to them; a shot or fire through it.
+#[allow(clippy::type_complexity)]
+pub(crate) fn nets(
+    mut commands: Commands,
+    blades: Res<crate::combat::LiveBlades>,
+    spells: Query<(Entity, &crate::magic::Spell)>,
+    arrows: Query<(&crate::archery::Arrow, &Transform)>,
+    swingers: Query<(Entity, &Kinematics, &crate::combat::Swing, &crate::creatures::Team)>,
+    teams: Query<&crate::creatures::Team>,
+    owners: Query<Entity, With<super::Moves>>,
+    mut parried: MessageWriter<Parried>,
+    mut sounds: MessageWriter<crate::sound::PlaySound>,
+    mut sparks: ResMut<crate::vfx::Sparks>,
+    mut trauma: ResMut<crate::fx::Trauma>,
+) {
+    for (e, net) in spells.iter().filter(|(_, s)| s.silk() && owners.contains(s.caster())) {
+        let (at, vel) = net.flight();
+        let (a, b) = (at - vel * DT, at + vel * DT);
+        let near = |p: Vec2| p.distance(a + (b - a) * ((p - a).dot(b - a) / (b - a).length_squared().max(1e-6)).clamp(0.0, 1.0)) <= CUTS;
+        let ours = |who: Entity| teams.get(who).is_ok_and(|t| t.hunted());
+        let swung = swingers.iter().find(|(_, k, s, t)| t.hunted() && s.coming() && k.loco.facing * vel.x < 0.0 && ((k.body.pos - at).abs() - k.body.half).max(Vec2::ZERO).length() <= STICK + vel.length() * DT).map(|s| s.0);
+        let shot = arrows.iter().find(|(w, t)| w.flying() && ours(w.shooter()) && near(t.translation.truncate())).map(|(w, _)| (w.shooter(), w.burning()));
+        let shot = shot.or_else(|| spells.iter().find(|(o, s)| *o != e && ours(s.caster()) && near(s.at())).map(|(_, s)| (s.caster(), s.fire())));
+        let cut = blades.0.iter().find(|bl| ours(bl.who) && bl.cells.iter().any(|c| near(*c))).map(|bl| bl.who);
+        let by = match (cut, shot) {
+            (Some(who), _) => (who, false),
+            (None, Some(s)) => s,
+            (None, None) => match swung {
+                Some(who) => (who, false),
+                None => continue,
+            },
+        };
+        commands.entity(e).try_despawn();
+        sounds.write(crate::sound::PlaySound::at("parry", at).pitch(1.15));
+        sounds.write(crate::sound::PlaySound::at("snap", at).pitch(1.8).volume(0.8));
+        sparks.emit(&shreds(!by.1), 26, at, -vel.normalize_or_zero(), Vec2::ZERO);
+        trauma.0 = (trauma.0 + 0.15).min(1.0);
+        parried.write(Parried { spider: net.caster(), by: by.0 });
+    }
 }
 
 /// How a strand's doing.
@@ -130,6 +237,11 @@ pub enum Hold {
 }
 
 impl Strand {
+    /// How fast it flies (cells/s).
+    pub fn pace(&self) -> f32 {
+        self.def.speed
+    }
+
     /// Let go (the move's done with it).
     pub fn let_go(&mut self) {
         if !matches!(self.hold, Hold::Spent { .. }) {
@@ -157,7 +269,7 @@ pub(super) fn shoot(def: &Web, by: Entity, k: &Kinematics, legs: Option<&Legs>, 
     let root = spinnerets(def, k, legs);
     let flight = root.distance(at.pos) / def.speed.max(1.0);
     let aim = (at.pos + at.vel * flight * LEAD - root).normalize_or(Vec2::X * k.loco.facing);
-    Strand { def: def.clone(), by, target: at.e, root, tip: root, was: root, vel: aim * def.speed, flown: 0.0, reel: 0.0, closest: f32::MAX, stall: 0.0, caught: 0.0, held: 0.0, hold: Hold::Out, freed: None, landed: false, gone: 0.0 }
+    Strand { def: def.clone(), by, target: at.e, root, tip: root, was: root, vel: aim * def.speed, flown: 0.0, reel: 0.0, closest: f32::MAX, stall: 0.0, caught: 0.0, held: 0.0, hold: Hold::Out, freed: None, fuse: false, landed: false, gone: 0.0 }
 }
 
 /// Each strand, a tick: flown on (stuck to its target, or landed), its
@@ -172,29 +284,43 @@ pub(crate) fn fly(
     (arrows, bolts, teams): (Query<(&crate::archery::Arrow, &Transform)>, Query<&crate::magic::Spell>, Query<&crate::creatures::Team>),
     mut strands: Query<(Entity, &mut Strand)>,
     bodies: Query<(&Kinematics, Option<&Legs>, Has<crate::combat::Invulnerable>)>,
+    (swings, mut lately): (Query<&crate::combat::Swing>, Local<std::collections::HashMap<Entity, f32>>),
     mut sounds: MessageWriter<crate::sound::PlaySound>,
     mut recoils: MessageWriter<crate::combat::Recoil>,
+    (mut parried, mut singed, mut sparks, mut trauma): (MessageWriter<Parried>, MessageWriter<Singed>, ResMut<crate::vfx::Sparks>, ResMut<crate::fx::Trauma>),
+    book: Res<crate::magic::Spellbook>,
 ) {
     let dashers: Vec<Entity> = dashed.read().map(|d| d.0).collect();
+    // (Whose blades have been live, and how long ago.)
+    lately.retain(|_, ago| {
+        *ago += DT;
+        *ago <= PARRY
+    });
+    lately.extend(blades.0.iter().map(|b| (b.who, 0.0)));
+    // (Swinging at what comes at them along `way`.)
+    let meets = |who: Entity, k: &Kinematics, way: Vec2| (lately.contains_key(&who) || swings.get(who).is_ok_and(|s| s.coming())) && (k.loco.facing * way.x < 0.0 || way.x.abs() < way.y.abs() * 0.5);
     let struck_by: Vec<(Entity, Entity)> = hits.read().filter(|h| h.damage > 0.0).filter_map(|h| Some((h.target, h.by?))).collect();
     let blasts: Vec<(Vec2, f32)> = blasts.read().map(|b| (b.at, b.radius)).collect();
     // (Rays, jets and lightning are there at once: whose, from where, which
-    // way.)
-    let rays: Vec<(Entity, Vec2, Vec2)> = casts.read().map(|c| (c.by, c.from, (c.toward - c.from).normalize_or_zero())).collect();
-    // (What's been shot by one a spider hunts: its way this tick.)
+    // way, whether it's fire.)
+    let hot = |i: usize| book.spells.get(i).is_some_and(|s| s.element == Some(crate::magic::spells::Element::Fire));
+    let rays: Vec<(Entity, Vec2, Vec2, bool)> = casts.read().map(|c| (c.by, c.from, (c.toward - c.from).normalize_or_zero(), hot(c.spell))).collect();
+    // (What's been shot by one a spider hunts: its way this tick, whether
+    // it's fire.)
     let ours = |e: Entity| teams.get(e).is_ok_and(|t| t.hunted());
-    let shots: Vec<(Vec2, Vec2)> = if strands.is_empty() {
+    let shots: Vec<(Vec2, Vec2, bool)> = if strands.is_empty() {
         Vec::new()
     } else {
-        let arrows = arrows.iter().filter(|(a, _)| a.flying() && ours(a.shooter())).map(|(a, t)| (t.translation.truncate(), a.vel));
-        arrows.chain(bolts.iter().filter(|b| ours(b.caster())).map(|b| b.flight())).map(|(p, v)| (p - v * DT, p)).collect()
+        let arrows = arrows.iter().filter(|(a, _)| a.flying() && ours(a.shooter())).map(|(a, t)| (t.translation.truncate(), a.vel, a.burning()));
+        arrows.chain(bolts.iter().filter(|b| ours(b.caster())).map(|b| (b.at(), b.flight().1, b.fire()))).map(|(p, v, hot)| (p - v * DT, p, hot)).collect()
     };
-    let shot_through = |a: Vec2, b: Vec2| {
+    // (What went through it, if anything did: whether that was fire.)
+    let shot_through = |a: Vec2, b: Vec2| -> Option<bool> {
         let off = |p: Vec2| {
             let ab = b - a;
             p.distance(a + ab * ((p - a).dot(ab) / ab.length_squared().max(1e-6)).clamp(0.0, 1.0))
         };
-        shots.iter().any(|(p, q)| (0..=6).any(|i| off(p.lerp(*q, i as f32 / 6.0)) < CUTS)) || blasts.iter().any(|(p, r)| off(*p) < *r)
+        shots.iter().find(|(p, q, _)| (0..=6).any(|i| off(p.lerp(*q, i as f32 / 6.0)) < CUTS)).map(|s| s.2).or_else(|| blasts.iter().any(|(p, r)| off(*p) < *r).then_some(false))
     };
     let solid = |p: Vec2| sim.world.is_solid(platypus_sim::CellPos::from_world(p.x, p.y));
     for (me, mut s) in &mut strands {
@@ -208,12 +334,24 @@ pub(crate) fn fly(
             Some((k, legs, _)) => s.root = spinnerets(&s.def, k, legs),
             None => s.let_go(),
         }
+        // Struck out of the air: by what (whether it's fire).
+        let struck_down = (s.hold == Hold::Out && s.flown > OFF)
+            .then(|| {
+                let (a, b) = (s.was - s.vel * DT, s.tip + s.vel * DT);
+                let there = bodies.get(s.target).is_ok_and(|(k, ..)| ((k.body.pos - s.tip).abs() - k.body.half).max(Vec2::ZERO).length() <= STICK + s.vel.length() * DT && meets(s.target, k, s.vel));
+                there.then_some(false).or_else(|| blades.across(a, b, s.by).map(|_| false)).or_else(|| shot_through(s.was, s.tip)).or_else(|| rays.iter().find(|(by, from, way, _)| *by == s.target && way.dot((s.tip - *from).normalize_or_zero()) > ALONG).map(|r| r.3))
+            })
+            .flatten();
         match s.hold {
-            // (A wad struck out of the air.)
-            Hold::Out if s.def.wrap > 0.0 && s.flown > 12.0 && (blades.across(s.was - s.vel * DT, s.tip + s.vel * DT, s.by).is_some() || shot_through(s.was, s.tip) || rays.iter().any(|(by, from, way)| *by == s.target && way.dot((s.tip - *from).normalize_or_zero()) > ALONG)) => {
+            // (Parried.)
+            Hold::Out if let Some(fire) = struck_down => {
+                sounds.write(crate::sound::PlaySound::at("parry", s.tip).pitch(1.15));
                 sounds.write(crate::sound::PlaySound::at("snap", s.tip).pitch(1.8).volume(0.8));
-                s.hold = Hold::Spent { missed: true };
-                s.freed = Some("struck down");
+                sparks.emit(&shreds(!fire), 26, s.tip, -s.vel.normalize_or_zero(), Vec2::ZERO);
+                trauma.0 = (trauma.0 + 0.15).min(1.0);
+                parried.write(Parried { spider: s.by, by: s.target });
+                (s.hold, s.fuse) = (Hold::Spent { missed: true }, fire);
+                s.freed = Some(if fire { "burnt down" } else { "struck down" });
                 s.vel *= 0.1;
             }
             Hold::Out => {
@@ -292,10 +430,12 @@ pub(crate) fn fly(
                     Some("the spider senseless")
                 } else if struck || blades.across(s.root, tp, s.by).is_some() {
                     Some("a blade")
-                } else if shot_through(s.root, tp) {
+                } else if let Some(fire) = shot_through(s.root, tp) {
+                    s.fuse = fire;
                     Some("a shot")
-                } else if rays.iter().any(|(by, from, way)| *by == who && [Some(s.root), spider.map(|k| k.body.pos)].into_iter().flatten().any(|at| way.dot((at - *from).normalize_or_zero()) > ALONG)) {
+                } else if let Some(r) = rays.iter().find(|(by, from, way, _)| *by == who && [Some(s.root), spider.map(|k| k.body.pos)].into_iter().flatten().any(|at| way.dot((at - *from).normalize_or_zero()) > ALONG)) {
                     // (Cast along it, or at the spider.)
+                    s.fuse = r.3;
                     Some("a spell")
                 } else if struck_by.contains(&(s.by, who)) {
                     Some("a blow to the spider")
@@ -310,6 +450,14 @@ pub(crate) fn fly(
                 if free.is_some() {
                     s.let_go();
                     s.freed = free;
+                    // (Cut as it caught them: parried, all but late.)
+                    if was <= LATE && matches!(free, Some("a blade" | "a shot" | "a spell")) {
+                        s.freed = Some(if s.fuse { "burnt down" } else { "struck down" });
+                        sounds.write(crate::sound::PlaySound::at("parry", tp).pitch(1.15));
+                        sparks.emit(&shreds(!s.fuse), 26, tp, (s.root - tp).normalize_or_zero(), Vec2::ZERO);
+                        trauma.0 = (trauma.0 + 0.15).min(1.0);
+                        parried.write(Parried { spider: s.by, by: who });
+                    }
                     commands.entity(who).try_remove::<Tugged>();
                     sounds.write(crate::sound::PlaySound::at("snap", tp).pitch(1.8).volume(0.7));
                 } else if s.caught < TAUT {
@@ -342,6 +490,26 @@ pub(crate) fn fly(
                     s.tip = tk.body.pos;
                 }
             }
+            // Alight: the flame runs back up it, and its spider's singed.
+            Hold::Spent { .. } if s.fuse => {
+                let Some((k, legs, _)) = spider else {
+                    s.fuse = false;
+                    continue;
+                };
+                let to = spinnerets(&s.def, k, legs);
+                s.root = to;
+                let step = FUSE * DT;
+                sparks.trail(&flame(), 4.0, s.tip, (s.tip - to).normalize_or_zero() * FUSE, Vec2::ZERO);
+                if s.tip.distance(to) > step {
+                    s.tip += (to - s.tip).normalize_or_zero() * step;
+                } else {
+                    let dir = (to - s.was).normalize_or(Vec2::X);
+                    singed.write(Singed { spider: s.by, by: s.target, at: to, dir });
+                    sparks.emit(&flame(), 22, to, dir, Vec2::ZERO);
+                    sounds.write(crate::sound::PlaySound::at("sizzle", to));
+                    commands.entity(me).despawn();
+                }
+            }
             Hold::Spent { .. } => {
                 s.gone += DT;
                 if s.gone >= FADE {
@@ -366,6 +534,16 @@ pub(crate) fn fly(
             }
         }
     }
+}
+
+/// A web parried: bits of silk (`silk`), or burning ones.
+fn shreds(silk: bool) -> crate::magic::runes::Emitter {
+    let colors = if silk { vec![(255, 255, 255), (226, 226, 220), (170, 172, 180)] } else { vec![(255, 230, 150), (255, 140, 40), (150, 40, 10)] };
+    crate::magic::runes::Emitter { count: 0.0, life: (0.2, 0.7), colors, speed: 130.0, spread: 1.4, gravity: 120.0, drag: 2.4, size: 1.3, jitter: 2.0, glow: true }
+}
+
+fn flame() -> crate::magic::runes::Emitter {
+    crate::magic::runes::Emitter { count: 1.0, life: (0.12, 0.4), colors: vec![(255, 236, 160), (255, 150, 40), (200, 50, 10)], speed: 30.0, spread: 3.1, gravity: -60.0, drag: 2.0, size: 1.4, jitter: 1.5, glow: true }
 }
 
 /// Where it reels its catch to: `at` cells from its middle toward them.
@@ -403,6 +581,10 @@ pub(crate) fn draw(
     let Some(mut px) = canvas.0.frame(&mut commands, &mut images, &mut sprites, cam.translation().truncate(), loader.half_extent, any) else { return };
     let a = time.overstep_fraction();
     for s in &strands {
+        // (Alight, a wad's only its flame.)
+        if s.fuse && s.def.wrap > 0.0 {
+            continue;
+        }
         // A wad: a ragged ball of it, a few wisps trailing.
         if s.def.wrap > 0.0 {
             let tip = s.was.lerp(s.tip, a);

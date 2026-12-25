@@ -512,7 +512,7 @@ type PlayerStatuses<'a> = (
     Option<&'a crate::potion::Lasting>,
     Option<&'a crate::breath::Breath>,
     Option<&'a crate::space::Sunlit>,
-    (Option<&'a crate::creatures::body::stone::Stony>, Option<&'a crate::creatures::body::webbed::Webbed>),
+    Option<&'a crate::creatures::body::webbed::Webbed>,
 );
 
 fn update_statuses(
@@ -524,7 +524,7 @@ fn update_statuses(
     mut labels: Query<(&StatusLabel, &mut Text)>,
     mut fuel: Local<(f32, bool)>,
 ) {
-    let Ok((burning, chilled, coated, k, stats, sick, lasting, breath, sunlit, (stony, webbed))) = player.single() else { return };
+    let Ok((burning, chilled, coated, k, stats, sick, lasting, breath, sunlit, webbed)) = player.single() else { return };
     // (label, colour, share left)
     let mut shown: Vec<(String, [u8; 3], f32)> = Vec::new();
     // Breath held, first: while its head's under, or till it's all back.
@@ -537,9 +537,6 @@ fn update_statuses(
     }
     if let Some(c) = chilled {
         shown.push(("Chilled".into(), [150, 215, 255], c.left / CHILL_SECS));
-    }
-    if let Some(s) = stony.filter(|s| s.load > 0.0) {
-        shown.push((if s.stone() { "Stone".into() } else { "Heavy".into() }, [176, 174, 168], s.load));
     }
     if let Some(w) = webbed.filter(|w| w.held()) {
         shown.push(("Webbed: attack!".into(), [226, 226, 222], w.share()));

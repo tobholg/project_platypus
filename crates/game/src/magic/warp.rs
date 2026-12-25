@@ -21,6 +21,12 @@ use bevy::render::extract_component::ExtractComponent;
 use bevy::render::render_resource::ShaderType;
 use bevy::shader::ShaderRef;
 
+/// What else bends the picture as a well does, this frame: where, how far
+/// out (cells), how hard (a watcher's vortex). `well::show` shows the
+/// strongest of these and the wells.
+#[derive(Resource, Default)]
+pub struct Bends(pub Vec<(Vec2, f32, f32)>);
+
 /// Where the well is on screen and how hard it bends things.
 #[derive(Component, ExtractComponent, Clone, Copy, ShaderType, Default, Debug)]
 pub struct Warp {

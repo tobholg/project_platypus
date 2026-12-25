@@ -55,6 +55,9 @@ pub struct Haunting {
     pub also: Vec<(Vec2, f32)>,
     /// It haunts nothing any more.
     pub still: bool,
+    /// No ghost, but it puts out what lights there are this far off (an
+    /// elder watcher): only as far as `out` says.
+    pub dims: f32,
 }
 
 /// Where the ghosts are this frame, and how far each haunts.
@@ -267,8 +270,16 @@ pub fn haunt(
         glow: false,
     };
     let tick = (now * 4.0) as u64;
+    let mut cold = false;
     for (e, anim, k, more) in &ghosts {
-        let Some(h) = haunting(&anim.def).filter(|_| more.is_none_or(|m| !m.still)) else { continue };
+        let Some(h) = haunting(&anim.def).filter(|_| more.is_none_or(|m| !m.still)) else {
+            if let Some(m) = more.filter(|m| m.dims > 0.0 && m.out > 0.01) {
+                haunts.at.push((k.body.pos, m.dims));
+                haunts.out.push((k.body.pos, m.dims, m.out));
+            }
+            continue;
+        };
+        cold = true;
         haunts.at.push((k.body.pos, h.reach));
         if let Some(m) = more {
             haunts.at.extend(&m.also);
@@ -282,7 +293,8 @@ pub fn haunt(
         }
     }
     // Visible cold breath puff from the player when standing inside a ghost's chill!
-    if let Ok(pk) = player.single()
+    if cold
+        && let Ok(pk) = player.single()
         && haunts.at(pk.body.pos) > 0.22
         && now - *breath_t >= 1.25
     {

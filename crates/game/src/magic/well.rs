@@ -678,6 +678,7 @@ pub fn show(
     time: Res<Time>,
     sim: Res<SimWorld>,
     mut wells: Query<(&Well, &mut Transform)>,
+    bends: Res<super::warp::Bends>,
     mut sparks: ResMut<Sparks>,
     camera: Single<(&Camera, &GlobalTransform, &mut super::warp::Warp), With<MainCamera>>,
 ) {
@@ -703,6 +704,11 @@ pub fn show(
         let bend = well.bend();
         if best.is_none_or(|b| bend > b.0) {
             best = Some((bend, well.pos, well.reach, well.mode, well.aim));
+        }
+    }
+    for &(at, reach, bend) in &bends.0 {
+        if best.is_none_or(|b| bend > b.0) {
+            best = Some((bend, at, reach / 1.3, Mode::Hold, Vec2::X));
         }
     }
     let size = cam.logical_viewport_size().unwrap_or(Vec2::ONE);

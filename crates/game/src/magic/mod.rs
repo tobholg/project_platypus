@@ -322,6 +322,16 @@ impl Spell {
     pub fn caster(&self) -> Entity {
         self.caster
     }
+
+    /// Whether it's web (a phase spider's net).
+    pub fn silk(&self) -> bool {
+        self.cast.payloads.iter().any(|p| matches!(p, Payload::Matter { material, .. } if material == "cobweb"))
+    }
+
+    /// Whether it burns.
+    pub fn fire(&self) -> bool {
+        self.cast.harm == crate::creatures::Harm::Fire
+    }
 }
 
 type Hittable<'a> = (Entity, &'a mut Kinematics, &'a mut Health, Option<&'a Coated>);
@@ -346,6 +356,7 @@ impl Plugin for MagicPlugin {
             .init_resource::<brush::Kept>()
             .init_resource::<field::Fields>()
             .add_plugins(bevy::core_pipeline::fullscreen_material::FullscreenMaterialPlugin::<warp::Warp>::default())
+            .init_resource::<warp::Bends>()
             .init_resource::<beam::Beams>()
             .init_resource::<beam::BeamCanvas>()
             .init_resource::<beam::BeamLights>()

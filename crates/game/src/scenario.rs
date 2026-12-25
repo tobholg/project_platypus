@@ -276,7 +276,8 @@
 //!   it's shot, `run`: away from the tell on) or breaks free of it caught
 //!   (`breakdash`, `strike`: a longsword at the spider; `wall`: stone put
 //!   up between them cuts it), or fights its way out of a wad of it
-//!   (`tear`), or shoots at it as it's caught (`shoot`: the blaze staff);
+//!   (`tear`), or shoots at it as it's caught (`shoot`: the blaze staff), or
+//!   swings at it as it gets there (`parry`; `early`: as it's aimed);
 //!   `PLATYPUS_KIND`: another (`phase_spider`);
 //!   `PLATYPUS_SPIDER_SHOTS=dir`: pictures of each web's tell, its flight,
 //!   the player reeled in, the bite, a miss
@@ -7663,7 +7664,13 @@ struct WebWatch {
     summed: bool,
     /// Wrapped up since (s).
     wrapped: Option<f32>,
+    /// The last web parried (when it was shot).
+    parried: f32,
 }
+
+/// `parry`: it swings this long before a web's on it (s: a sword's wind-up
+/// and a little).
+const PARRY_LEAD: f32 = 0.09;
 
 /// A spider's attacks against a player standing still.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -7680,7 +7687,7 @@ fn spider_script(
     (mut keys, mut mouse, mut cursor): (ResMut<ButtonInput<KeyCode>>, ResMut<ButtonInput<MouseButton>>, ResMut<CursorOverride>),
     // (The nearest spider's facing last frame, and its turns: logged a
     // second at a time, to see it doesn't flip round and round.)
-    (mut turns, rigs): (Local<(f32, u32, u32)>, Query<&crate::creatures::body::legs::Legs>),
+    (mut turns, rigs, nets, mut netted): (Local<(f32, u32, u32)>, Query<&crate::creatures::body::legs::Legs>, Query<&crate::magic::Spell>, MessageReader<crate::creatures::moves::web::Parried>),
 ) {
     if s.name != "spider" {
         return;
@@ -7787,7 +7794,7 @@ fn spider_script(
     let mut want = std::collections::HashSet::new();
     let mut swing = None;
     // (`strike`, `tear`: the longsword in hand, the hotbar's second.)
-    if matches!(dodge.as_str(), "strike" | "tear" | "shoot") && (0.3..0.4).contains(&t) {
+    if matches!(dodge.as_str(), "strike" | "tear" | "shoot" | "parry" | "early") && (0.3..0.4).contains(&t) {
         want.insert(if dodge == "shoot" { KeyCode::Digit4 } else { KeyCode::Digit2 });
     }
     let mut picture = None;
@@ -7891,6 +7898,13 @@ fn spider_script(
             ("jump", Some("out")) if fresh(&web, web.shot) => web.dodge = (t + 0.3, web.shot),
             ("run", _) if web.phase.as_deref() == Some("hold") && fresh(&web, web.tell) => web.dodge = (t + 1.2, web.tell),
             ("breakdash", Some("caught")) if t - web.caught > 0.15 && fresh(&web, web.caught) => web.dodge = (t + 0.1, web.caught),
+            // (`early`: at its tell, too soon.)
+            ("early", _) if web.phase.as_deref() == Some("hold") && fresh(&web, web.tell) => {
+                web.dodge = (t, web.tell);
+                swing = Some(sk.body.pos);
+            }
+            // (`parry`: the blade out as it's nearly there.)
+            ("parry", Some("out")) if strand.is_some_and(|st| (st.tip.distance(k.body.pos) - 26.0) / st.pace() < PARRY_LEAD) => swing = strand.map(|st| st.tip),
             ("shoot", Some("out" | "caught")) => swing = Some(sk.body.pos),
             ("strike", Some("caught")) => swing = Some(sk.body.pos),
             _ => {}
@@ -7945,6 +7959,19 @@ fn spider_script(
             }
         }
     }
+    // (A thrown net, met as a web is.)
+    if dodge == "parry" && nets.iter().any(|n| n.silk() && (n.at().distance(k.body.pos) - 20.0) / n.flight().1.length().max(1.0) < PARRY_LEAD) {
+        swing = nets.iter().find(|n| n.silk()).map(|n| n.at());
+    }
+    for _ in netted.read() {
+        info!("spider: t {t:.2} the spider staggered, parried");
+    }
+    if web.parried != web.since
+        && let Some(st) = strands.iter().find(|st| st.freed.is_some_and(|f| f.ends_with("down")))
+    {
+        web.parried = web.since;
+        info!("spider: t {t:.2} web: parried ({}), {:.0} cells from the player", st.freed.unwrap_or(""), st.tip.distance(k.body.pos));
+    }
     // Wrapped up in its web: since when, and how it came off.
     match (webbed.iter().find(|w| w.held()), web.wrapped) {
         (Some(_), None) => {
@@ -7960,7 +7987,7 @@ fn spider_script(
     if dodge == "tear" && web.wrapped.is_some() {
         swing = Some(k.body.pos + Vec2::new(40.0, 6.0));
     }
-    if matches!(dodge.as_str(), "strike" | "tear" | "shoot") {
+    if matches!(dodge.as_str(), "strike" | "tear" | "shoot" | "parry" | "early") {
         cursor.0 = swing.or(Some(k.body.pos + Vec2::new(45.0, 0.0)));
         match (swing.is_some(), mouse.pressed(MouseButton::Left)) {
             (true, false) => mouse.press(MouseButton::Left),
@@ -11537,24 +11564,25 @@ fn strikes_script(
 /// `flash`: a bright flash beside it at 5 s; `radiant`: a radiant blow at
 /// 5 s (both blind it); `kill`: struck till it dies at 8 s (it bursts);
 /// `lamp`: a light put beside it at 3 s (it squints, backs off, won't
-/// gaze); `cover` / `ice`: as its gaze opens, a wall of stone / ice between;
-/// `bat`: its charge struck as it comes; `away`: they run from its look;
-/// `mash`: stone, they struggle; an elder's: `hide`: a hut over them at 4 s,
+/// swell); `cover`: as it swells, a wall of stone between;
+/// `bat`: its charge struck as it comes; `away`: they run from its jet;
+/// `pop`: struck as it swells; `found`: struck as it opens in the dark;
+/// `thrown`: a light by it, in the dark; an elder's: `hide`: a hut over them at 4 s,
 /// `gap`: they go to the gap in its fans; `run`: to and fro, never still;
 /// `juke`: so, and turning as an elder's last tear is shed;
 /// `strike`: bolts struck back; PLATYPUS_EYE=`fan`, `weep`, `spit`, `loose`:
-/// only that of its shots;
+/// only that of its shots (or `jet`, `roll`, `dark`);
 /// `pluck`: its eyes in the walls struck from 7 s, `ear`: flashed, they
 /// stand still till 8.5 s and run, `arrow`: they stand, arrows come down).
-/// Logs what it does, them turning to stone (and it), the player's health lost, the blight and its mist.
+/// Logs what it does, the player's health lost, the blight and its mist.
 fn watcher_script(
     mut commands: Commands,
     s: Res<Scenario>,
     mut sim: ResMut<SimWorld>,
-    mut player: Query<(Entity, &mut Kinematics, &mut crate::creatures::Health, Option<&crate::creatures::body::stone::Stony>), With<LocalPlayer>>,
-    mut them: Query<(Entity, &crate::creatures::Creature, &Kinematics, Option<&mut crate::creatures::custom::watcher::Watcher>, Option<&crate::creatures::body::stone::Stony>), Without<LocalPlayer>>,
+    mut player: Query<(Entity, &mut Kinematics, &mut crate::creatures::Health), With<LocalPlayer>>,
+    mut them: Query<(Entity, &crate::creatures::Creature, &Kinematics, Option<&mut crate::creatures::custom::watcher::Watcher>), Without<LocalPlayer>>,
     mut hits: MessageWriter<crate::combat::Hit>,
-    (mut keys, mut stones, mut walls, shots, mut shot, mut felt): (ResMut<ButtonInput<KeyCode>>, Local<(bool, bool, f32)>, Local<((usize, bool),)>, Res<crate::creatures::custom::eyefire::EyeShots>, Local<([usize; 5], usize, u32, f32, f32)>, MessageReader<crate::combat::Felt>),
+    (mut keys, mut waits, mut walls, shots, mut shot, mut felt): (ResMut<ButtonInput<KeyCode>>, Local<f32>, Local<((usize, u32),)>, Res<crate::creatures::custom::eyefire::EyeShots>, Local<([usize; 5], usize, u32, f32, f32)>, MessageReader<crate::combat::Felt>),
     (mut mouse, mut cursor): (ResMut<ButtonInput<MouseButton>>, ResMut<crate::camera::CursorOverride>),
     (mut flares, mut sounds): (MessageWriter<crate::fx::Flare>, MessageWriter<crate::sound::PlaySound>),
     mut state: Local<(u8, f32, f32, &'static str)>,
@@ -11567,12 +11595,21 @@ fn watcher_script(
     // (The dev menu shut: no god mode. `PLATYPUS_KIND`: an elder.)
     menu.open = false;
     let kind = std::env::var("PLATYPUS_KIND").unwrap_or_else(|_| "watcher".into());
-    let Ok((me, mut k, mut h, mine)) = player.single_mut() else { return };
+    let Ok((me, mut k, mut h)) = player.single_mut() else { return };
     let t = s.elapsed;
     let fl = platypus_worldgen::arena::FLOOR as f32;
     let mode = std::env::var("PLATYPUS_WATCHER").unwrap_or_default();
     state.2 += h.max - h.hp;
     h.hp = h.max;
+    // (And its steel, and its hearts cracking.)
+    if let Some(p) = h.hearts.as_mut() {
+        state.2 += p.steel_damage as f32 * crate::creatures::HEART_HP;
+        p.steel_damage = 0;
+    }
+    let cracked = h.hearts.as_ref().map_or(0.0, |p| p.crack);
+    if state.3 == "roll" && cracked > 0.0 && ((t * 60.0) as u32).is_multiple_of(6) {
+        info!("watcher: t {t:.2} in its vortex: a heart cracked {cracked:.2}");
+    }
     let count = |sim: &SimWorld, name: &str| sim.materials().id(name).map_or(0, |m| (850..1300).flat_map(|x| (fl as i32 - 5..fl as i32 + 120).map(move |y| (x, y))).filter(|&(x, y)| sim.world.get(CellPos::new(x, y)).is_some_and(|c| c.material == m)).count());
     if state.0 == 0 && t > 0.5 {
         for (e, c, ..) in &them {
@@ -11600,13 +11637,13 @@ fn watcher_script(
     }
     // (`PLATYPUS_EYE`: only that of its shots.)
     if let Ok(only) = std::env::var("PLATYPUS_EYE") {
-        for (.., o, _) in &mut them {
+        for (.., o) in &mut them {
             if let Some(mut o) = o.filter(|o| o.only != only) {
                 o.only = only.clone();
             }
         }
     }
-    let Some((e, _, wk, o, its)) = them.iter().find(|x| x.1.kind == kind) else {
+    let Some((e, _, wk, o)) = them.iter().find(|x| x.1.kind == kind) else {
         if state.0 == 1 && t > 1.0 {
             state.0 = 2;
             state.1 = t;
@@ -11622,20 +11659,26 @@ fn watcher_script(
         *second = t as u32;
         info!("watcher: t {t:.0} {:.0} up, {:.0} off", wk.body.pos.y - wk.body.half.y - fl, (wk.body.pos.x - k.body.pos.x).abs());
     }
-    let now = (mine.is_some_and(|s| s.stone()), its.is_some_and(|s| s.stone()));
-    if now != (stones.0, stones.1) {
-        info!("watcher: t {t:.2} stone: the player {}, the eye {}, {:.0} up", now.0, now.1, wk.body.pos.y - wk.body.half.y - fl);
-        (stones.0, stones.1) = now;
-    }
-    if doing == "opening" && state.3 != "opening" && (mode == "cover" || mode == "ice") {
-        let m = sim.materials().id(if mode == "ice" { "ice" } else { "stone" }).unwrap();
+    if doing == "swell" && state.3 != "swell" && mode == "cover" {
+        let m = sim.materials().expect_id("stone");
         let x = (k.body.pos.x + (wk.body.pos.x - k.body.pos.x).signum() * 22.0) as i32;
-        for y in 0..9 {
+        for y in 0..11 {
             sim.queue(platypus_sim::WorldEdit::Paint { center: CellPos::new(x, fl as i32 + y * 5), radius: 3, material: m, overwrite: true });
         }
     }
-    if mode == "bat" && doing == "roll" && wk.body.pos.distance(k.body.pos) < 34.0 && t > stones.2 {
-        stones.2 = t + 1.0;
+    if (mode == "pop" && doing == "swell" || mode == "found" && doing == "loom") && t > *waits + 0.25 && state.3 == doing {
+        *waits = t + 1.0;
+        let dir = (wk.body.pos - k.body.pos).normalize();
+        hits.write(crate::combat::Hit { by: Some(me), target: e, damage: 26.0, harm: crate::creatures::Harm::Slash, knock: dir * 100.0, stun: 0.1, at: wk.body.pos, dir, weight: 1.0, crit: false });
+        info!("watcher: t {t:.2} struck, {doing}");
+    }
+    if mode == "thrown" && doing == "dark" && t > *waits && o.is_some_and(|o| o.dusk() >= 1.0) {
+        *waits = t + 60.0;
+        commands.spawn((Transform::from_translation((wk.body.pos + Vec2::new(-12.0, 0.0)).extend(0.0)), GlobalTransform::default(), crate::light::LightSource { color: [1.0, 0.85, 0.6], flicker: 0.0 }));
+        info!("watcher: t {t:.2} a light thrown by it, {:.0} off", wk.body.pos.distance(k.body.pos));
+    }
+    if mode == "bat" && doing == "roll" && wk.body.pos.distance(k.body.pos) < 34.0 && t > *waits {
+        *waits = t + 1.0;
         let dir = (wk.body.pos - k.body.pos).normalize();
         hits.write(crate::combat::Hit { by: Some(me), target: e, damage: 8.0, harm: crate::creatures::Harm::Slash, knock: dir * 100.0, stun: 0.1, at: wk.body.pos, dir, weight: 1.0, crit: false });
         info!("watcher: t {t:.2} struck, {dir:.1}");
@@ -11708,7 +11751,7 @@ fn watcher_script(
         info!("watcher: t {t:.2} them {:.0} to {:.0}; eye {:.0}; bolt {:.0} off; pressed {}", k.body.pos.x, shot.3, wk.body.pos.x, shots.bolt_near(k.body.pos).map_or(0.0, |b| b.distance(k.body.pos)), mouse.pressed(MouseButton::Left));
     }
     if mode == "away" {
-        let run = doing == "gaze" || doing == "opening";
+        let run = doing == "swell" || doing == "jet";
         if run { keys.press(KeyCode::KeyD) } else { keys.release(KeyCode::KeyD) }
     }
     // `hide`: a wall laid between them and it at 4 s, over their head too
@@ -11723,8 +11766,8 @@ fn watcher_script(
             sim.queue(platypus_sim::WorldEdit::Paint { center: CellPos::new(985 - x * 6, fl as i32 + 70), radius: 4, material: m, overwrite: true });
         }
     }
-    if mode == "pluck" && t > 7.0 && t > stones.2 {
-        stones.2 = t + 1.5;
+    if mode == "pluck" && t > 7.0 && t > *waits {
+        *waits = t + 1.5;
         if let Some((w, _, ek, ..)) = them.iter().find(|x| x.1.kind == "wall_eye") {
             hits.write(crate::combat::Hit { by: Some(me), target: w, damage: 14.0, harm: crate::creatures::Harm::Slash, knock: Vec2::ZERO, stun: 0.0, at: ek.body.pos, dir: Vec2::X, weight: 1.0, crit: false });
             info!("watcher: t {t:.2} one of its eyes struck");
@@ -11735,21 +11778,18 @@ fn watcher_script(
     if mode == "ear" {
         if (8.5..11.0).contains(&t) { keys.press(KeyCode::KeyA) } else { keys.release(KeyCode::KeyA) }
     }
-    if mode == "arrow" && t > 7.5 && t > stones.2 {
-        stones.2 = t + 2.5;
+    if mode == "arrow" && t > 7.5 && t > *waits {
+        *waits = t + 2.5;
         sounds.write(crate::sound::PlaySound::at("arrow_stone", Vec2::new(1260.0, fl + 20.0)));
         info!("watcher: t {t:.2} an arrow at 1260");
     }
-    let set = o.map_or((0, false), |o| o.walls());
+    let set = o.map_or((0, 0), |o| o.walls());
     if set != walls.0 {
         walls.0 = set;
-        info!("watcher: t {t:.2} {} eyes in the walls; its gaze out of one: {}", set.0, set.1);
-    }
-    if mode == "mash" && now.0 {
-        if (t * 12.0) as u32 % 2 == 0 { keys.press(KeyCode::Space) } else { keys.release(KeyCode::Space) }
+        info!("watcher: t {t:.2} {} eyes in the walls; set spitting {} times", set.0, set.1);
     }
     if doing != state.3 {
-        info!("watcher: t {t:.2} {doing} at ({:.0}, {:.0} up); the player lost {:.0}; blight {}, mist {}, fog {}", wk.body.pos.x, wk.body.pos.y - wk.body.half.y - fl, state.2, count(&sim, "blight"), count(&sim, "blight_mist"), count(&sim, "blight_fog"));
+        info!("watcher: t {t:.2} {doing} at ({:.0}, {:.0} up); the player lost {:.0} (cracked {cracked:.2}); blight {}, mist {}, fog {}", wk.body.pos.x, wk.body.pos.y - wk.body.half.y - fl, state.2, count(&sim, "blight"), count(&sim, "blight_mist"), count(&sim, "blight_fog"));
         state.3 = doing;
     }
     // `lamp`: a light put beside it at 3 s (it squints and backs off).

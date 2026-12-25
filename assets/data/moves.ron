@@ -374,7 +374,8 @@
         // you're hauled in hard, and it's whirled round, up on its back
         // legs, and brings its fangs down in you (venom): dash, or strike the
         // strand or the spider (a blade, an arrow, a bolt), to break free
-        // first; rock between you cuts it. Missed, the strand lands (a little cobweb
+        // first; rock between you cuts it. Struck as it comes, it's parried,
+        // and the spider staggers (moves/web.rs). Missed, the strand lands (a little cobweb
         // where it sticks) and it gathers itself.
         (id: "spider_web", every: 5.5, when: (range: (60, 180), footing: true, line: true), phases: [
             (name: "windup", secs: 0.18, pose: Some((away: true, lift: 8, pitch: 28, paw: 0.3))),
@@ -392,18 +393,21 @@
         // It rears its abdomen at you, lower, and flings a ragged wad of web:
         // struck, you're wrapped up in it where you stand for a couple of
         // seconds, and it's coming (`spider_charge`). Two attacks tear it off
-        // (body/webbed.rs); step off its line, or strike it out of the air.
+        // (body/webbed.rs); step off its line, or parry it: strike it out of
+        // the air as it comes, and the spider staggers. Quick: some 0.55 s
+        // from its first move to you, up close.
         (id: "spider_wrap", every: 8.5, when: (range: (75, 230), footing: true, line: true), phases: [
-            (name: "windup", secs: 0.22, pose: Some((away: true, lift: 4, pitch: 14, paw: 0.0))),
-            (name: "hold", secs: 0.36, ease: Snap, pose: Some((away: true, lift: 4, pitch: 14, paw: 0.0)), tremble: 0.09, acts: [Sound("silk")]),
+            (name: "windup", secs: 0.16, pose: Some((away: true, lift: 4, pitch: 14, paw: 0.0))),
+            (name: "hold", secs: 0.25, ease: Snap, pose: Some((away: true, lift: 4, pitch: 14, paw: 0.0)), tremble: 0.09, acts: [Sound("silk")]),
             (name: "fling", secs: 0.12, ease: Snap, pose: Some((away: true, lift: 9, pitch: 26)), acts: [
-                Web((from: (-24, -1), speed: 340, reach: 250, at: 18, reel: 0.5, wrap: 2.2)),
+                Web((from: (-24, -1), speed: 520, reach: 250, at: 18, reel: 0.5, wrap: 2.2)),
                 Sound("spit"),
             ]),
             (name: "recover", secs: 0.2, ease: Smooth, pose: Some(())),
         ]),
         // A phase spider's net: it rears, its abdomen at you, and flings a
         // wad of web that sticks you where you stand (and that it climbs).
+        // Parried as the wads are.
         (id: "phase_net", every: 6.0, when: (range: (40, 200), line: true), phases: [
             (name: "windup", secs: 0.35, pose: Some((away: true, lift: 8, pitch: 24)), tremble: 0.05, acts: [Sound("spider_hiss")]),
             (name: "fling", secs: 0, ease: Snap, pose: Some((away: true, lift: 4, pitch: 12)), acts: [Cast(spell: "web_net", at: -10, up: 6), Sound("silk")]),

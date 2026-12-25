@@ -442,6 +442,9 @@
         (name: "oil",      kind: Liquid, density: 800,  dispersion: 6, flammability: 90, ignites_at: 220, burn_time: 25, conductivity: 6, coats: "oily", viscosity: 40, colors: [(56, 38, 24), (72, 52, 30)]),
         // Boils and freezes like water (a little below 0: what's dissolved in it).
         (name: "blood",    kind: Liquid, evaporates: 40, density: 1060, charges: true, dispersion: 5, above: (100, "blood_steam"), below: (-2, "frozen_blood"), coats: "bloody", latent: 300, latent_below: 60, capacity: 2.0, viscosity: 70, colors: [(136, 10, 16), (164, 18, 24)]),
+        // What a watcher bursts into (bloodjet.rs): it scalds who stands in
+        // it, and is steam and plain blood in some ten seconds.
+        (name: "boiling_blood", kind: Liquid, density: 1060, charges: true, dispersion: 5, heat: 150, heat_source: true, conductivity: 8, lifetime: (110, 220), decay_every: 3, decays_into: "blood_steam", decays_into_chance: 70, coats: "bloody", viscosity: 60, glow: (120, 22, 12), opacity: 25, colors: [(206, 30, 26), (176, 16, 22), (232, 66, 42)]),
         // What the walking dead bleed: old blood gone dark and thick.
         (name: "rot",      kind: Liquid, evaporates: 30, density: 1080, dispersion: 3, above: (100, "blood_steam"), coats: "bloody", latent: 300, latent_below: 60, capacity: 2.0, viscosity: 150, colors: [(84, 14, 16), (102, 20, 20), (66, 18, 18)]),
         // A blue slime's body: springy goo that won't burn (evaporates in ~10–18s when loose).

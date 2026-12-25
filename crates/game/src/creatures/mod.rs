@@ -54,10 +54,8 @@ impl Plugin for CreaturesPlugin {
             .init_resource::<StableIds>()
             .init_resource::<haunt::Haunts>()
             .add_systems(FixedUpdate, displace_liquid.after(move_creatures).in_set(TickSet::Bodies))
-            // Under a gaze: heavy, then stone (`body::stone`).
-            .add_message::<body::stone::Gazed>()
             .add_message::<body::webbed::Wrapped>()
-            .add_systems(FixedUpdate, (body::stone::harden, body::webbed::wrap).before(move_creatures).in_set(TickSet::Bodies))
+            .add_systems(FixedUpdate, body::webbed::wrap.before(move_creatures).in_set(TickSet::Bodies))
             // What a grab holds stays in its grip.
             .add_systems(FixedUpdate, moves::pin.after(move_creatures).before(deaths).in_set(TickSet::Bodies))
             .add_systems(FixedUpdate, moves::struggle.before(moves::pin).after(move_creatures).in_set(TickSet::Bodies))
@@ -1357,7 +1355,7 @@ fn separate_creatures(
 }
 
 /// One movement code path for every creature.
-type Movers<'a> = (Entity, &'a mut Kinematics, &'a MoveStats, &'a Controls, (Option<&'a body::elements::Chilled>, Option<&'a body::elements::Coated>, Has<body::goo::Goo>, Has<Phasing>, Option<&'a mut Tugged>, Option<&'a crate::magic::field::Slowed>, (Option<&'a body::stone::Stony>, Option<&'a body::webbed::Webbed>)), Option<&'a mut FallTrack>, Has<WebWalker>, Option<&'a crate::gear::hook::Rope>, Option<&'a player::LocalPlayer>, Option<&'a mut StepEase>, (Has<body::hurt::Faltering>, Option<&'a brain::hunter::HunterMind>));
+type Movers<'a> = (Entity, &'a mut Kinematics, &'a MoveStats, &'a Controls, (Option<&'a body::elements::Chilled>, Option<&'a body::elements::Coated>, Has<body::goo::Goo>, Has<Phasing>, Option<&'a mut Tugged>, Option<&'a crate::magic::field::Slowed>, Option<&'a body::webbed::Webbed>), Option<&'a mut FallTrack>, Has<WebWalker>, Option<&'a crate::gear::hook::Rope>, Option<&'a player::LocalPlayer>, Option<&'a mut StepEase>, (Has<body::hurt::Faltering>, Option<&'a brain::hunter::HunterMind>));
 
 pub(crate) fn move_creatures(
     sim: Res<SimWorld>,
@@ -1371,7 +1369,7 @@ pub(crate) fn move_creatures(
 ) {
     let grid = WorldGrid(&sim.world);
     let top = sim.generator.sky_layers().map(|s| s.top as f32);
-    for (entity, mut k, stats, controls, (chilled, coated, gooey, phasing, tug, slowed, (stony, wrapped)), track, web_walker, rope, local, ease, (faltering, mind)) in &mut q {
+    for (entity, mut k, stats, controls, (chilled, coated, gooey, phasing, tug, slowed, wrapped), track, web_walker, rope, local, ease, (faltering, mind)) in &mut q {
         // Frozen until the ground under it is loaded.
         if !sim.world.is_loaded(CellPos::from_world(k.body.pos.x, k.body.pos.y).chunk()) {
             continue;
@@ -1402,7 +1400,7 @@ pub(crate) fn move_creatures(
         let webbed = !web_walker && stuck_in(&sim.world, &k.body);
         // (A body of goo isn't clogged by goo.)
         let clogged = if gooey { 1.0 } else { coated.map_or(1.0, |c| c.speed(&coatings.by_name)) };
-        let speed = chilled.map_or(1.0, |c| c.speed()).min(stony.map_or(1.0, |s| s.speed())).min(wrapped.map_or(1.0, |w| w.speed())).min(clogged).min(if webbed { STUCK_SPEED } else { 1.0 }).min(if faltering { body::hurt::FALTER_SPEED } else { 1.0 });
+        let speed = chilled.map_or(1.0, |c| c.speed()).min(wrapped.map_or(1.0, |w| w.speed())).min(clogged).min(if webbed { STUCK_SPEED } else { 1.0 }).min(if faltering { body::hurt::FALTER_SPEED } else { 1.0 });
         let stats = if speed < 1.0 {
             slowed = paced.slowed(speed);
             &slowed

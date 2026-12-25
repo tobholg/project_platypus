@@ -1,14 +1,15 @@
 // An elder watcher: the watcher's deep kin, half again its size, old,
-// its iris crimson. Its gaze is wider, reaches further, turns faster and
-// takes sooner; its charge bounces longer and hits harder; and now and
-// then it lobs not a glob but a cloud of
-// blight on you that lingers, pooling in the low places. It sets eyes in
-// the walls round you (wall_eye.ron): hide from it, and its gaze comes out
-// of one of them; put them all out and it reels. A lamp near still makes it
-// squint and back off. It splits its iris twice over, the second fan's gap
-// where the first was thickest; its tears are acid. Hurt, it lets two pupils
-// loose to circle you (pupil.ron): strike their bolts back at them.
-// A flash shuts its eye: it reels a moment, then hunts
+// its iris crimson. It turns its blood jet faster; its vortex is wider, and
+// goes on for more bounces; and now and then it lobs not a glob but a cloud
+// of blight on you that lingers, pooling in the low places. It sets eyes in
+// the walls round you (wall_eye.ron): as it jets, or if you hide from it,
+// they spit jets of their own; put them all out and it reels. A lamp near
+// still makes it squint and back off. It splits its iris twice over, the
+// second fan's gap where the first was thickest; its tears are acid. Hurt, it
+// lets two pupils loose to circle you (pupil.ron): strike their bolts back at
+// them. Hurt badly, once, it shuts, every light goes out, and it comes for
+// you in the dark: hear it, strike it as it opens beside you, or throw a
+// light by it. A flash shuts its eye: it reels a moment, then hunts
 // by ear, charging at what it hears (stand still, creep, or give it
 // something else to hear: an arrow into the far wall). Dead, it
 // bursts into a lot of blight. The deep dark. (custom/watcher.rs)
@@ -42,5 +43,5 @@
         fly_accel: 280,
     ),
     brain: (kind: "hunter", params: (aggro: 380, close: Range(near: 90, far: 180))),
-    custom: (name: "watcher", params: (gaze: (15, 0.75, 250), petrify: 0.8, charge: 265, bounces: 7, charge_hit: 36, cloud_every: 2, cloud: "blight_cloud", fans: 2, shard_hit: 13, tears: 4, tear_hit: 14, tear_size: 1.35, acid: true, eyes: 3, pupils: 2, listens: 7, iris: (230, 40, 60))),
+    custom: (name: "watcher", params: (jet: (0.95, 65), charge: 265, bounces: 7, charge_hit: 36, vortex: 120, dark: 42, cloud_every: 2, cloud: "blight_cloud", fans: 2, shard_hit: 13, tears: 4, tear_hit: 14, tear_size: 1.35, acid: true, eyes: 3, pupils: 2, listens: 7, iris: (230, 40, 60))),
 )

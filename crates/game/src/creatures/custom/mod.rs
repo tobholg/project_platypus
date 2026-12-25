@@ -31,6 +31,7 @@
 //! Registered in `CustomPlugin` (one line each). A file naming a module
 //! (or a brain) that doesn't exist is reported at start, loudly.
 
+pub mod bloodjet;
 pub mod bride;
 pub mod souls;
 pub mod cave_bat;
@@ -51,6 +52,7 @@ pub mod poltergeist;
 pub mod pupil;
 pub mod rat;
 pub mod toad;
+pub mod vortex;
 pub mod wall_eye;
 pub mod watcher;
 pub mod templar;

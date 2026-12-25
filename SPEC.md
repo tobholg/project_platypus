@@ -1775,13 +1775,17 @@ DESIGN §13 item 4, PLAN L1 `world-events`.
   held at its jaws 0.14 s, and it's up on its back legs 0.1 s and bites
   (26, venom): 0.5 s from the catch at 70 cells, 0.8 from far off. A dash, or a blade, an arrow, a spell or a
   blast along or across the strand, or any blow to the spider, frees you before; rock
-  between you cuts it. The *wrap* (`spider_wrap`; 0.58 s of tell, lower, a wad at 340
+  between you cuts it. The *wrap* (`spider_wrap`; 0.41 s of tell, lower, a wad at 520
   cells/s, to 250): it wraps you up (`body/webbed.rs`), a tenth of your
   speed, 2.2 s at most. Two attacks tear it off (a blow you take counts as
   one), each press of jump, dash or a turn loosens it 0.15 s, fire burns
   it; none takes hold for 5 s after, and nobody shoots more web at who's
-  wrapped. Step off its line, or strike the wad out of the air. Both, the
-  phase spider too. (`spider` scenario, `PLATYPUS_SPIDER_DODGE=tear`: out
+  wrapped. Step off its line. Either, and a phase spider's thrown net, is
+  *parried*: swung at (facing it) as it gets to you, the blade on its way,
+  live or 0.06 s past; cut within 0.12 s of the catch; or shot, or burnt.
+  Too soon a swing isn't one. Parried, the spider's thrown back and does
+  nothing for 0.95 s; by fire, it runs back up the silk (420 cells/s) and
+  singes it (10, alight). Both, the phase spider too. (`spider` scenario, `PLATYPUS_SPIDER_DODGE=tear`: out
   in 0.58 s with a longsword, before the charge that follows lands.)
   A spiderling's slower than you (100 to your 143),
   notices you from 140 and pounces every 1.8 s; it bleeds ichor, not acid.
@@ -2252,24 +2256,40 @@ DESIGN §13 item 6.
   their eyes glow in the dark. Some wear a `burial_cowl` (not the mages'
   `cloth_hood`).
 - **Watchers** (`custom/watcher.rs`; the elder's own in its creature
-  file): an eye, so it's about being seen. It turns its look after you at
-  1.5 rad/s and does nothing to what's out of it. *Gaze*: 0.65 s opening
-  (harmless), 3.4 s on, a cone 12 degrees to each side, 210 cells long,
-  turning 0.55 rad/s: near it you outrun it, and rock (a block you lay)
-  stops it. A second in it, slower and slower, and you're stone for 1.4 s
-  (`body/stone.rs`: each press cracks 0.16 s off; a blow shatters it; no
-  gaze takes for 2.5 s after). Its middle resting on ice, it's stone
-  itself for 3.2 s, and falls. *Charge*: 0.8 s winding up, its path and
-  first bounce shown, set for the last 0.35 s; then a ball, falling,
-  bouncing (4 times; the elder 7) as fast as it began; struck by hand it's
-  batted off, harmless, and dizzy 2.4 s (else 1.3 s). *Spit*: at what it's
-  looking at. A lamp by it, no gaze or charge; a flash blinds it.
+  file): an eye, so it's about being seen, and about reading it: nothing
+  marks where anything will land, the eye itself tells. It turns its look
+  after you at 1.5 rad/s and does nothing to what's out of it.
+  *Blood jet* (`custom/bloodjet.rs`): 0.85 s swelling, red, its veins up,
+  shaking; then 2 s of boiling blood at 330 cells/s, from half a radian
+  behind the way you're going, swept after you at 0.8 rad/s (the elder
+  0.95), bucking. In it, 50 a second (65; Wayfarer: 1.5
+  hearts, 2). Rock stops it, a dash goes
+  through, near it you outrun it; it leaves `boiling_blood` that scalds some
+  ten seconds. Struck for 9% of its health while it swells, it bursts: 22%
+  more gone, dizzy 2.6 s, blood all ways.
+  *Charge*: 0.8 s winding up, its nerves streaming back, a crack of light in
+  its lids on the side it will go, white once it's set (the last 0.35 s);
+  then a ball in a *vortex* (`custom/vortex.rs`), falling, bouncing (4 times;
+  the elder 7) as fast as it began, hung 0.11 s at each. The vortex draws
+  you in and grinds, up to 80 a second (120), 2.2 times as far out as the eye, less
+  with each bounce. Struck by hand it's batted off, harmless, the vortex
+  burst (16% of its health), dizzy 2.4 s (else 1.3 s).
+  *Shards*: splinters stand before it, one for each, none in the gap; they
+  stop shaking once they're set. *Tears* light what they come down on.
+  *Spit*: at what it's looking at. A lamp by it, no jet or charge; a flash
+  blinds it.
   The elder's besides: *wall eyes* (`eyes: 3`; `custom/wall_eye.rs`): threads
   out 0.7 s, then three eyes in the rock round you (40–150 off, 60 apart, 12
-  health). What they see it sees; with rock between you and it, its gaze
-  comes out of one that has you, 170 long. One lost, it flinches 0.7 s; the
+  health). What they see it sees; as it jets, or with rock between you and
+  it, each that has you swells 0.75 s and spits 0.6 s, half a second after
+  the one before, at 60% of the hurt. One lost, it flinches 0.7 s; the
   last, it reels 2.6 s, and sets no more for 14 s; the rock dug from behind
-  one, it's gone. *By ear* (`listens: 7`): a flash reels it 1.3 s, then it
+  one, it's gone. *Lights out* (`dark`): once, under 35% of its health, it
+  shuts and every light goes out (`haunt::Haunting::dims`); 2.5 s and more
+  it comes, dragging, to beside you, behind you first; opens 0.5 s, the only
+  light there is; lunges (42). Struck before that it reels 2.6 s; a light
+  that wasn't there before, by it, 1.5 s. *By ear* (`listens: 7`): a flash
+  reels it 1.3 s, then it
   hunts with its eye shut, low: feet faster than 55 cells/s, landings,
   blows, blasts, arrows coming down, within 300. It winds up 0.55 s at
   what it heard and charges it (one bounce), dizzy 1.9 s after. Stand

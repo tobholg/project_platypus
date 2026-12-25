@@ -49,10 +49,12 @@ impl Plugin for MovesPlugin {
             .init_resource::<web::SilkCanvas>()
             .init_resource::<web::WrapCanvas>()
             .add_message::<Began>()
+            .add_message::<web::Parried>()
+            .add_message::<web::Singed>()
             .add_systems(Update, reload)
             // (Its strands fly after the moves that shoot them, before the
             // bodies move: what's caught is tugged this tick.)
-            .add_systems(FixedUpdate, web::fly.after(run).in_set(crate::creatures::brain::BrainSet))
+            .add_systems(FixedUpdate, (web::fly, web::nets, web::stagger).chain().after(run).in_set(crate::creatures::brain::BrainSet))
             .add_systems(Update, (web::draw, web::draw_wrapped));
     }
 }
@@ -383,6 +385,8 @@ pub struct Moves {
     doing: Option<Doing>,
     /// Whether the last it made was a blow from close to (not a shot).
     pub was_close: bool,
+    /// Staggered (a web of its parried): it starts nothing till then.
+    reels: f32,
 }
 
 impl Moves {
@@ -426,7 +430,12 @@ struct Doing {
 impl Moves {
     pub fn new(ids: Vec<String>) -> Self {
         let ready = vec![0.0; ids.len()];
-        Moves { ids, ready, doing: None, was_close: false }
+        Moves { ids, ready, doing: None, was_close: false, reels: 0.0 }
+    }
+
+    /// It starts nothing till then (s, the world's time).
+    pub fn reel_till(&mut self, till: f32) {
+        self.reels = till;
     }
 
     /// Its moves (ids), in the order it tries them.
@@ -562,7 +571,7 @@ pub fn start(
             continue;
         }
         // (Not at what it doesn't sense: no bite through rock.)
-        if moves.doing.is_some() || swinging || alert.is_some_and(|a| !a.engaged() || a.flanking) {
+        if moves.doing.is_some() || now < moves.reels || swinging || alert.is_some_and(|a| !a.engaged() || a.flanking) {
             continue;
         }
         let pos = k.body.pos;
