@@ -42,9 +42,9 @@ const COMES: f32 = 0.7;
 const GOES: f32 = 0.45;
 /// Letters a second (it's read at some 25), how long each takes to come up
 /// (s), and the breath after a comma and after a sentence (s).
-const LETTERS: f32 = 58.0;
-const LETTER_UP: f32 = 0.14;
-const BREATHS: (f32, f32) = (0.05, 0.13);
+const LETTERS: f32 = 77.0;
+const LETTER_UP: f32 = 0.105;
+const BREATHS: (f32, f32) = (0.038, 0.098);
 
 /// When each letter of `says` begins to come in, and when the last is in (s).
 fn letters(says: &str) -> (Vec<f32>, f32) {
@@ -442,7 +442,7 @@ mod tests {
         assert_eq!(at.len(), says.chars().count());
         assert!(at.is_sorted() && over > *at.last().unwrap());
         let pace = at.len() as f32 / over;
-        assert!((40.0..65.0).contains(&pace), "{pace:.0} letters a second");
+        assert!((55.0..85.0).contains(&pace), "{pace:.0} letters a second");
         assert_eq!(letters("").1, 0.0);
     }
 
