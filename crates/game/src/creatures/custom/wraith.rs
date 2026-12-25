@@ -38,6 +38,7 @@ use crate::cloth::{ClothDef, Drapes};
 use crate::combat::{Hit, Invulnerable, LiveBlades, Stamina};
 use crate::creatures::body::animation::Animator;
 use crate::creatures::body::elements::{Chilled, chill};
+use crate::creatures::brain::villager::Hiding;
 use crate::creatures::ghosts::{Shade, Terrified, dying};
 use crate::creatures::haunt::Haunting;
 use crate::creatures::{Controls, Disguised, Harm, Health, Kinematics, Phasing, Team, Took};
@@ -378,6 +379,11 @@ impl Wraith {
     /// How whole its chains are (0..1).
     pub fn irons_left(&self) -> [f32; 2] {
         [0, 1].map(|i| self.chains[i].iron.max(0.0).min(self.chains[i].grown))
+    }
+
+    /// Whom it's after.
+    pub fn victim(&self) -> Option<Entity> {
+        self.victim
     }
 
     /// How far on it is with what it's winding up to (0..1); nothing, if
@@ -724,7 +730,7 @@ fn tick(
     mut sim: ResMut<SimWorld>,
     day: Res<crate::light::Daylight>,
     mut ghosts: Query<(Entity, &mut Wraith, &mut Animator, &mut Kinematics, &mut Health, &mut Drapes, &mut Haunting, Has<Disguised>, &mut Shade, Option<&mut LightSource>)>,
-    mut prey: Query<(Entity, &mut Kinematics, &Team, &Health, Option<&Controls>, Option<&Chilled>, Option<&Invulnerable>, Option<&mut Guard>, Option<&mut Stamina>, Option<&Terrified>), Without<Wraith>>,
+    mut prey: Query<(Entity, &mut Kinematics, &Team, &Health, Option<&Controls>, Option<&Chilled>, Option<&Invulnerable>, Option<&mut Guard>, Option<&mut Stamina>, Option<&Terrified>), (Without<Wraith>, Without<Hiding>)>,
     blades: Res<LiveBlades>,
     spells: Res<Spellbook>,
     (mut lying, mut ridges, mut trauma): (ResMut<Lying>, ResMut<frost::Ridges>, ResMut<Trauma>),
@@ -787,10 +793,11 @@ fn tick(
             w.enter(Act::Fade);
         }
         if matches!(w.act, Act::Sleep | Act::Stalk | Act::Rest) {
+            // (You, while you're anywhere near, whoever else is nearer.)
             w.victim = prey
                 .iter()
                 .filter(|(_, tk, team, th, ..)| team.hunted() && th.hp > 0.0 && p.distance(tk.body.pos) < AGGRO)
-                .min_by(|a, b| p.distance_squared(a.1.body.pos).total_cmp(&p.distance_squared(b.1.body.pos)))
+                .min_by(|a, b| (*a.2 != Team::Player).cmp(&(*b.2 != Team::Player)).then(p.distance_squared(a.1.body.pos).total_cmp(&p.distance_squared(b.1.body.pos))))
                 .map(|q| q.0);
         }
         // Its chains: struck by a blade while it's using them, they give.

@@ -58,7 +58,7 @@ pub(super) fn manor_script(
     mut sim: ResMut<SimWorld>,
     mut player: Query<(Entity, &mut Kinematics, &mut Health, &mut Inventory, &mut Progress), With<LocalPlayer>>,
     others: Query<(Entity, &Creature, &Kinematics, &Health, &Animator, Has<Disguised>), Without<LocalPlayer>>,
-    (flails, cooks, mut took): (Query<&crate::creatures::custom::dread::Dread>, Query<(&crate::creatures::custom::household::cook::Cook, &Kinematics), Without<LocalPlayer>>, MessageReader<crate::creatures::Took>),
+    (flails, wraiths, cooks, mut took): (Query<&crate::creatures::custom::dread::Dread>, Query<(&crate::creatures::custom::wraith::Wraith, &Kinematics), Without<LocalPlayer>>, Query<(&crate::creatures::custom::household::cook::Cook, &Kinematics), Without<LocalPlayer>>, MessageReader<crate::creatures::Took>),
     items: Option<Res<Items>>,
     mut hits: MessageWriter<Hit>,
     (mut keys, mut mouse): (ResMut<ButtonInput<KeyCode>>, ResMut<ButtonInput<MouseButton>>),
@@ -205,6 +205,15 @@ pub(super) fn manor_script(
             "tally" => {
                 let at = k.body.pos - origin;
                 info!("manor: they're at ({:.0}, {:.0}), {:.0} lost; noted {:?}", at.x, at.y - k.body.half.y, run.lost, progress.done.iter().filter(|d| !d.starts_with("read:")).collect::<Vec<_>>());
+                for (w, wk) in &wraiths {
+                    let after = match w.victim() {
+                        Some(v) if v == me => "them",
+                        Some(v) => others.get(v).map_or("?", |o| o.1.kind.as_str()),
+                        None => "no one",
+                    };
+                    let p = wk.body.pos - origin;
+                    info!("manor: a wraith at ({:.0}, {:.0}), after {after}, {}", p.x, p.y, w.doing());
+                }
                 for (entity, who, ok, oh, a, still) in others.iter().filter(|o| o.2.body.pos.distance(k.body.pos) < 420.0) {
                     let p = ok.body.pos - origin;
                     if castle && let Ok(knight) = flails.get(entity) {

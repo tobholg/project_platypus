@@ -45,6 +45,16 @@ case "${1:-chain}" in
             ! grep -Eq "bride: t .* $4" "$log" || { echo "$name: '$4'"; return 1; }
             echo "$name: well"
         }
+        # Down through the manor from it, past the old lady in the parlour:
+        # it's after them, never her.
+        follow_case() {
+            log="$logs/$1.log" name="$1"
+            PLATYPUS_WORLD=medium PLATYPUS_SEED=173 PLATYPUS_SITE=haunted_mansion PLATYPUS_SCENARIO=manor PLATYPUS_SCENARIO_SECS=25 \
+                PLATYPUS_STEPS="0:go 1290 1176;3:go $2 1024;7:tally;9:go $3 1024;12:tally;15:tally;18:tally;21:tally;24:tally" "$game" >"$log" 2>&1 || { echo "$name: it fell over"; return 1; }
+            [ "$(grep -c "a wraith at .* after them" "$log")" -ge 6 ] || { echo "$name: it lost them"; return 1; }
+            ! grep -q "a wraith at .* after guest" "$log" || { echo "$name: after the old lady"; return 1; }
+            echo "$name: well"
+        }
         hit='[1-9][0-9]* lost in all'
         none=' *0 lost in all'
         bad="$logs/bad"
@@ -78,6 +88,9 @@ case "${1:-chain}" in
         (run_case shatters frost none kill 6 't .* torn apart; lights out .0\.9' 'gone; lights out \[\]' || touch "$bad") &
         (bride_case look stand 'TERRIFIED' 'STRUCK by her cold' || touch "$bad") &
         (bride_case look_away away 'rest \(.* of look' 'TERRIFIED' || touch "$bad") &
+        wait
+        (follow_case follows_down 1200 1420 || touch "$bad") &
+        (follow_case follows_along 1040 1240 || touch "$bad") &
         wait
         [ ! -e "$bad" ]
         exit ;;

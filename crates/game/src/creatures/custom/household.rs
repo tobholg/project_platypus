@@ -26,6 +26,7 @@ use crate::converse::{Begin, Converse};
 use crate::creatures::body::animation::Animator;
 use crate::creatures::haunt::Haunting;
 use crate::creatures::player::LocalPlayer;
+use crate::creatures::brain::villager::Hiding;
 use crate::creatures::{Controls, Creature, Died, Disguised, Harm, Health, Kinematics};
 use crate::manor::locks::Taken;
 use crate::manor::music::{BAR, Ball};
@@ -497,8 +498,9 @@ pub struct Sitter {
 impl CustomCreature for Sitter {
     const NAME: &'static str = "sitter";
     fn build(app: &mut App) {
+        // (`Hiding`: nothing that hunts hunts her.)
         app.add_observer(|add: On<Add, Sitter>, mut c: Commands| {
-            c.entity(add.entity).insert((Disguised, Creatureish));
+            c.entity(add.entity).insert((Disguised, Creatureish, Hiding));
         })
         .add_systems(FixedUpdate, sit.in_set(CustomSet::Think))
         .add_systems(Update, talk_to);
