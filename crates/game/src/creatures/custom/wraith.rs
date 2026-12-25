@@ -1,105 +1,222 @@
-//! Chain wraiths: shades that drift through rock (`Phasing`), chains
-//! hanging from iron cuffs on their wrists (each a chain of links, swung
-//! by its motion; drawn here, on a canvas of their own). A wraith keeps a
-//! chain's length off whoever it hunts; spins a chain overhead (a rising
-//! rattle: the tell) and lashes it out at them; hooked, they're dragged in
-//! and raked with cold claws, unless they dash or strike at the chain to
-//! break free. Too near, it whirls both chains round itself. It can't go
-//! into water or over it; inside rock it can't be hurt (and can't attack);
-//! out of the deep dark, it fades at dawn. Dead, it leaves its chains.
+//! Wraiths: prisoners who died in their irons, and are in them still. One
+//! body, one mind, one pair of chains (`irons`) for all of them; how each
+//! died (`Death`) gives it its own ways of killing you.
+//!
+//! The **chain wraith**, hanged, is what they all come from, and keeps
+//! you where it wants you. What it does, it does with one chain or the other:
+//! - the **front** one it whirls overhead and lashes (hooked, you're dragged
+//!   in and raked: dash, parry, or cut the chain), or, crowded, whirls
+//!   round itself with the other;
+//! - the **back** one it throws past you into a wall and hauls itself along,
+//!   through you; or up into the roof over you, and pulls it down; or it
+//!   drives both into the rock and goes in after them, and comes out behind
+//!   you: you hear the chain in the wall, and see the dust it shakes out.
+//!
+//! A chain struck enough, or parried, parts, and it can't do what it did
+//! with it. With neither it's loose: fast, frantic, at you with its hands,
+//! and far easier hurt.
+//!
+//! The **frost wraith**, drowned, is in `frost`: a breath that sweeps the
+//! room and leaves a ridge of rime, a chain that freezes to a spear. All
+//! it needs, it has with it: no water, no ice.
+//!
+//! In rock they can't be hurt; out of the deep dark they fade at dawn. The
+//! hanged one can't cross water. Dead, they leave their chains.
 
 mod frost;
+mod irons;
 
 use bevy::prelude::*;
-use platypus_sim::{CellPos, Kind};
+use platypus_sim::{CellPos, Kind, WorldEdit};
 use serde::Deserialize;
+use std::sync::{Arc, LazyLock};
 
 use super::{CustomCreature, CustomSet, frame_anchor};
-use crate::creatures::body::animation::Animator;
 use crate::camera::MainCamera;
-use crate::canvas::{Canvas, CanvasSprite, CanvasSprites};
-use crate::creatures::{Controls, Died, Harm, Health, Kinematics, Phasing, Team};
+use crate::canvas::{Canvas, CanvasSprite, CanvasSprites, Pixels};
+use crate::cloth::{ClothDef, Drapes};
+use crate::combat::{Hit, Invulnerable, LiveBlades, Stamina};
+use crate::creatures::body::animation::Animator;
+use crate::creatures::body::elements::{Chilled, chill};
+use crate::creatures::haunt::Haunting;
+use crate::creatures::{Controls, Died, Disguised, Harm, Health, Kinematics, Phasing, Team, Took};
+use crate::fx::{Flare, Trauma};
+use crate::gear::shield::{Guard, RIPOSTE_WINDOW};
+use crate::magic::runes::Emitter;
+use crate::magic::{CastRequest, Spellbook};
+use crate::sound::PlaySound;
+use crate::vfx::Sparks;
 use crate::world::{ChunkLoader, SimWorld};
+use irons::{Chain, Lying, Stone, cut};
+
+/// How it died.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+pub enum Death {
+    /// Hanged in its irons: the chain wraith.
+    #[default]
+    Chained,
+    /// Drowned under ice: the frost wraith.
+    Drowned,
+}
 
 /// Its settings (`params`) and what it's doing.
 #[derive(Component, Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct Wraith {
-    /// How far its chain lashes (cells), how far off it keeps, how near
-    /// it whirls.
+    pub death: Death,
+    /// How far its chain goes (cells), how far off you it keeps.
     pub reach: f32,
     pub keep: f32,
-    pub sweep: f32,
+    /// What a chain takes before it parts (a blade's damage; a parry's
+    /// `PARRIED`).
+    pub irons: f32,
     /// Its rake: what it does (damage), how cold it leaves you (0..1 of a
-    /// chill) and how long (a frost wraith: colder, longer).
+    /// chill) and how long.
     pub rake: f32,
     pub cold: f32,
     pub cold_secs: f32,
-    /// A cold round it this far (cells; 0: none): it cools what's near
-    /// (water freezes where it drifts over), and chills what comes near.
+    /// A cold round it this far (cells; 0: none): what comes near is
+    /// chilled.
     pub aura: f32,
     #[serde(skip)]
-    doing: Doing,
+    act: Act,
+    /// How long it's been at it, and about at all (s).
+    #[serde(skip)]
+    time: f32,
+    #[serde(skip)]
+    clock: f32,
+    /// Its next attack no sooner than this (s); how long it's open after
+    /// the last.
+    #[serde(skip)]
+    wait: f32,
+    #[serde(skip)]
+    rest: f32,
+    #[serde(skip)]
+    victim: Option<Entity>,
+    #[serde(skip)]
+    aim: Vec2,
+    /// Where it goes into the rock, or its hook's set; where it comes out
+    /// (and which way that faces).
+    #[serde(skip)]
+    set: Vec2,
+    #[serde(skip)]
+    out: (Vec2, Vec2),
+    #[serde(skip)]
+    above: bool,
+    /// This attack's struck already; how many more pounces; its last attack;
+    /// how many it's made (what the next is hangs on it).
+    #[serde(skip)]
+    struck: bool,
+    #[serde(skip)]
+    more: u8,
+    #[serde(skip)]
+    last: Act,
+    #[serde(skip)]
+    made: u64,
     #[serde(skip)]
     chains: [Chain; 2],
     #[serde(skip)]
-    whip_ready: f32,
+    stones: Vec<Stone>,
+    /// Whoever it's after has stood about this long (s).
     #[serde(skip)]
-    sweep_ready: f32,
-    /// How much of it shows (drawn; inside rock it's faint).
+    stood: f32,
+    /// How much of it shows (inside rock it's faint).
     #[serde(skip)]
     alpha: f32,
     /// In the deep dark (it stays at dawn), decided where it first was.
     #[serde(skip)]
     deep: Option<bool>,
-}
-
-impl Wraith {
-    /// What it's doing, in a word (for a scenario's log).
-    pub fn doing(&self) -> &'static str {
-        match self.doing {
-            Doing::Drift => "drift",
-            Doing::Spin(_) => "spin",
-            Doing::Lash(..) => "lash",
-            Doing::Pull(..) => "pull",
-            Doing::Rake(..) => "rake",
-            Doing::Whirl(_) => "whirl",
-            Doing::Sweep(..) => "sweep",
-            Doing::Fade(_) => "fade",
-        }
-    }
+    #[serde(skip)]
+    ice: frost::Ice,
+    #[serde(skip)]
+    only: String,
 }
 
 impl Default for Wraith {
     fn default() -> Self {
-        Wraith { reach: 132.0, keep: 82.0, sweep: 44.0, rake: RAKE_HIT, cold: 0.78, cold_secs: 3.2, aura: 0.0, doing: Doing::Drift, chains: Default::default(), whip_ready: 0.0, sweep_ready: 0.0, alpha: 0.0, deep: None }
+        Wraith {
+            death: Death::Chained,
+            reach: 132.0,
+            keep: 82.0,
+            irons: 60.0,
+            rake: 28.0,
+            cold: 0.0,
+            cold_secs: 0.0,
+            aura: 0.0,
+            act: Act::Sleep,
+            time: 0.0,
+            clock: 0.0,
+            wait: 0.6,
+            rest: 0.0,
+            victim: None,
+            aim: Vec2::ZERO,
+            set: Vec2::ZERO,
+            out: (Vec2::ZERO, Vec2::Y),
+            above: false,
+            struck: false,
+            more: 0,
+            last: Act::Sleep,
+            made: 0,
+            chains: default(),
+            stones: Vec::new(),
+            stood: 0.0,
+            alpha: 0.0,
+            deep: None,
+            ice: default(),
+            only: String::new(),
+        }
     }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-enum Doing {
+enum Act {
+    /// Hanging in its place, waiting; its head coming up.
     #[default]
-    Drift,
-    /// The front chain spun overhead (the tell).
-    Spin(f32),
-    /// Lashed out that way.
-    Lash(f32, Vec2),
-    /// Hooked them: dragging them in.
-    Pull(f32, Entity),
-    /// Up to it: raked (whether it's struck yet).
-    Rake(f32, Entity, bool),
-    /// Both chains out (the tell), then whirled round (whom they've struck).
-    Whirl(f32),
-    Sweep(f32, bool),
-    /// Dawn: fading away.
-    Fade(f32),
-}
-
-/// A chain: its links, where they were last tick (it swings).
-#[derive(Clone, Debug, Default)]
-struct Chain {
-    pts: Vec<Vec2>,
-    prev: Vec<Vec2>,
+    Sleep,
+    Wake,
+    /// Up through ice, whose top is there.
+    Rise(f32),
+    Stalk,
+    /// The front chain: whirled overhead (the tell), lashed, hooked in them
+    /// and drawn in; and the rake.
+    Raise,
+    Lash,
+    Drag,
+    Rake,
+    /// Its hands: drawn back (the tell) and out, and on them.
+    Reach,
+    Hold,
+    /// Both chains out (the tell), then round and round.
+    Whirl,
+    Sweep,
+    /// Both driven into the rock, and it after them; under there; the rock
+    /// cracking where it'll come out; out.
+    Drive,
+    Under,
+    Crack,
+    Burst,
+    /// The back chain thrown (the tell: its arm back), set in the rock and
+    /// taut; itself hauled along it; or the roof hauled down.
+    Cast(bool),
+    Bite(bool),
+    Haul,
+    Tug,
+    /// A chain's parted; it's been hurt out of what it was doing.
+    Snap,
+    Hurt,
+    /// Loose: down (the tell), and at them; then spent.
+    Crouch,
+    Pounce,
+    Pant,
+    /// The drowned one's: a breath in, and out, from the floor up (`true`)
+    /// or the roof down; choked on; its chain stiffening, and thrust.
+    Inhale(bool),
+    Breathe(bool),
+    Choke,
+    Aim,
+    Thrust,
+    Rest,
+    Fade,
 }
 
 impl CustomCreature for Wraith {
@@ -107,93 +224,280 @@ impl CustomCreature for Wraith {
 
     fn build(app: &mut App) {
         frost::build(app);
-        app.init_resource::<ChainCanvas>()
+        app.init_resource::<irons::ChainCanvas>()
+            .init_resource::<Lying>()
             .add_observer(on_spawn)
-            .add_systems(FixedUpdate, think.in_set(CustomSet::Think))
+            .add_systems(FixedUpdate, (tick, irons::lie).in_set(CustomSet::Think))
             .add_systems(FixedUpdate, on_death.in_set(crate::world::TickSet::Bodies))
-            .add_systems(Update, (fade_in, draw.after(crate::creatures::body::animation::animate)).after(crate::creatures::body::elements::tint));
+            .add_systems(Update, (fade_in, irons::draw.after(crate::creatures::body::animation::animate)).after(crate::creatures::body::elements::tint));
     }
 }
 
 const DT: f32 = (1.0 / crate::world::TICK_HZ) as f32;
-/// Links in a chain, cells apart; how hard a hanging chain falls.
-const LINKS: usize = 14;
-const LINK: f32 = 3.0;
-const CHAIN_FALL: f32 = 260.0;
-/// Hunting what's this near (cells); drifting this fast (half that in
-/// rock), hovering this high over them.
+/// Hunting what's this near (cells); going this fast (in rock; loose), this
+/// high over them.
 const AGGRO: f32 = 440.0;
-const DRIFT: f32 = 88.0;
+const PACE: (f32, f32, f32) = (120.0, 72.0, 165.0);
 const HOVER: f32 = 12.0;
-/// The whip: spun this long (s), lashed out in this long; a hook drags in
-/// this fast, for at most this long; the rake; then it waits this long.
-const SPIN: f32 = 0.48;
-const LASH: f32 = 0.19;
-const PULL: (f32, f32) = (380.0, 0.9);
-const RAKE: f32 = 0.38;
-const WHIP_EVERY: f32 = 2.0;
-/// The whirl: its tell, its sweep (turns, the chains' reach), then a wait.
-const WHIRL: f32 = 0.36;
-const SWEEP: (f32, f32, f32) = (0.85, 2.0, 48.0);
-const SWEEP_EVERY: f32 = 2.5;
-/// Its blows: the rake (frost), the sweep.
-const RAKE_HIT: f32 = 28.0;
-/// Its cold (`aura`), every so often (s): the cells round it cooled this
-/// much (°C), what's near chilled this much, this long.
-const AURA_EVERY: f32 = 0.25;
-const AURA_COLD: i16 = -45;
-const AURA_CHILL: (f32, f32) = (0.35, 0.6);
-
-/// Frost motes drifting off a frost wraith.
-static RIME: std::sync::LazyLock<crate::magic::runes::Emitter> = std::sync::LazyLock::new(|| crate::magic::runes::Emitter {
-    count: 5.0,
-    life: (0.4, 1.0),
-    colors: vec![(235, 245, 255), (190, 225, 255), (150, 200, 240)],
-    speed: 30.0,
-    spread: 3.1,
-    gravity: 30.0,
-    drag: 2.0,
-    size: 1.0,
-    jitter: 10.0,
-    glow: true,
-});
-/// The clips it plays itself (a move's it leaves be).
-const OWN_CLIPS: [&str; 4] = ["raise", "lash", "claw", "whirl"];
-const SWEEP_HIT: f32 = 20.0;
+/// The lash: its tell, its going out, at most so long dragging in, how fast.
+const RAISE: f32 = 0.62;
+const LASH: f32 = 0.16;
+const DRAG: (f32, f32) = (0.9, 215.0);
+const RAKE: f32 = 0.42;
+const REACH: f32 = 0.55;
+const HOLD: f32 = 0.45;
+/// The whirl: its tell; so long, round so many times, so far out; its blow.
+const WHIRL: f32 = 0.42;
+const SWEEP: (f32, f32, f32, f32) = (0.9, 2.4, 52.0, 20.0);
+/// Into the rock: its tell; how fast it goes in there; for so long at least,
+/// at most; the rock's tell where it'll come out; out, and its blow.
+const DRIVE: f32 = 0.62;
+const TRAVEL: f32 = 250.0;
+const UNDER: (f32, f32) = (0.75, 2.6);
+const CRACK: f32 = 0.46;
+const BURST: (f32, f32) = (0.5, 22.0);
+/// The hook: its tell; in the air; taut before it goes; how fast it goes;
+/// its blow. The roof: pulled at this long; a stone's blow.
+const CAST: f32 = 0.62;
+const BITE: (f32, f32) = (0.12, 0.46);
+const HAUL: (f32, f32) = (480.0, 22.0);
+const TUG: f32 = 0.42;
+const STONE: f32 = 14.0;
+/// Loose: its tell (the first; the next), its going, its speed and blow;
+/// how many; spent this long after. What weapons and light do it then.
+const CROUCH: (f32, f32) = (0.36, 0.24);
+const POUNCE: (f32, f32, f32) = (0.25, 440.0, 16.0);
+const POUNCES: u8 = 3;
+const PANT: f32 = 1.5;
+const LOOSE: f32 = 1.8;
+/// A chain parting; hurt out of what it was at; open after an attack.
+const SNAP: f32 = 0.62;
+const HURT: f32 = 0.65;
+const REST: f32 = 0.7;
+/// What a parry takes off a chain.
+const PARRIED: f32 = 30.0;
 /// Fading at dawn this long (s); deeper than this (cells under the
 /// surface) it's in the deep dark and doesn't.
 const FADE: f32 = 2.0;
 const DEEP: i32 = 200;
-/// How much of it shows: in the open, attacking, in rock.
-const SHOWS: (f32, f32, f32) = (0.72, 0.92, 0.3);
+/// Its cold (`aura`), every so often (s); how hard, how long.
+const AURA_EVERY: f32 = 0.25;
+const AURA_CHILL: (f32, f32) = (0.35, 0.6);
 
-/// Spawned: it phases.
-fn on_spawn(add: On<Add, Wraith>, mut commands: Commands, shades: Query<&Wraith>) {
-    if shades.get(add.entity).is_ok_and(|w| w.aura > 0.) {
-        commands.entity(add.entity).insert((frost::Frost::default(), crate::creatures::haunt::Haunting::default(), frost::rags(add.entity.to_bits())));
+/// Dust shaken out of the rock it's going through; what flies where it
+/// comes out; sparks off iron.
+static DUST: LazyLock<Emitter> = LazyLock::new(|| Emitter { count: 1.0, life: (0.3, 0.9), colors: vec![(176, 168, 156), (140, 131, 122), (98, 90, 86)], speed: 40.0, spread: 1.0, gravity: 95.0, drag: 1.8, size: 2.2, jitter: 5.0, glow: false });
+static RUBBLE: LazyLock<Emitter> = LazyLock::new(|| Emitter { count: 1.0, life: (0.4, 0.9), colors: vec![(132, 126, 122), (92, 86, 86), (56, 52, 56)], speed: 150.0, spread: 1.0, gravity: 420.0, drag: 0.6, size: 2.2, jitter: 6.0, glow: false });
+static GLINT: LazyLock<Emitter> = LazyLock::new(|| Emitter { count: 1.0, life: (0.12, 0.35), colors: vec![(255, 244, 210), (255, 196, 110), (214, 120, 50)], speed: 130.0, spread: 1.6, gravity: 260.0, drag: 1.4, size: 1.2, jitter: 1.0, glow: true });
+
+impl Act {
+    /// An attack's name, as `drill` asks for it.
+    fn word(self) -> &'static str {
+        match self {
+            Act::Raise => "raise",
+            Act::Whirl => "whirl",
+            Act::Reach => "reach",
+            Act::Drive => "drive",
+            Act::Cast(false) => "haul",
+            Act::Cast(true) => "tug",
+            Act::Inhale(_) => "inhale",
+            Act::Aim => "aim",
+            _ => "",
+        }
     }
-    commands.entity(add.entity).insert(Phasing);
 }
 
-/// Where its wrists are (front, back), as its picture has them
-/// (`wrist_f`, `wrist_b` anchors: the gaunt design), else as the round
-/// design's were, by what it's doing (`wrists`).
-fn hands_at(anim: &Animator, k: &Kinematics, doing: Doing) -> [Vec2; 2] {
-    match (frame_anchor(anim, k, "wrist_f", ""), frame_anchor(anim, k, "wrist_b", "")) {
-        (Some(f), Some(b)) => [f, b],
-        _ => wrists(k.body.pos, if k.loco.facing < 0.0 { -1.0 } else { 1.0 }, doing),
+impl Wraith {
+    /// What it's doing, in a word (for a scenario's log).
+    pub fn doing(&self) -> &'static str {
+        match self.act {
+            Act::Sleep => "sleep",
+            Act::Wake => "wake",
+            Act::Rise(_) => "rise",
+            Act::Stalk => "stalk",
+            Act::Raise => "raise",
+            Act::Lash => "lash",
+            Act::Drag => "drag",
+            Act::Rake => "rake",
+            Act::Reach => "reach",
+            Act::Hold => "hold",
+            Act::Whirl => "whirl",
+            Act::Sweep => "sweep",
+            Act::Drive => "drive",
+            Act::Under => "under",
+            Act::Crack => "crack",
+            Act::Burst => "burst",
+            Act::Cast(_) => "cast",
+            Act::Bite(_) => "bite",
+            Act::Haul => "haul",
+            Act::Tug => "tug",
+            Act::Snap => "snap",
+            Act::Hurt => "hurt",
+            Act::Crouch => "crouch",
+            Act::Pounce => "pounce",
+            Act::Pant => "pant",
+            Act::Inhale(_) => "inhale",
+            Act::Breathe(_) => "breathe",
+            Act::Choke => "choke",
+            Act::Aim => "aim",
+            Act::Thrust => "thrust",
+            Act::Rest => "rest",
+            Act::Fade => "fade",
+        }
+    }
+
+    /// Only this of its attacks (a scenario's; empty: any), its chains gone
+    /// or not.
+    pub fn drill(&mut self, only: &str, unchained: bool) {
+        self.only = only.into();
+        if unchained {
+            self.chains.iter_mut().for_each(|c| c.iron = 0.0);
+        }
+    }
+
+    /// How whole its chains are (0..1).
+    pub fn irons_left(&self) -> [f32; 2] {
+        [0, 1].map(|i| self.chains[i].iron.max(0.0).min(self.chains[i].grown))
+    }
+
+    fn enter(&mut self, act: Act) {
+        self.act = act;
+        self.time = 0.0;
+        self.struck = false;
+    }
+
+    /// Open, a while.
+    fn rest(&mut self, secs: f32) {
+        self.rest = secs;
+        self.enter(Act::Rest);
+    }
+
+    /// Neither chain left on it (the drowned one's grow back).
+    fn loose(&self) -> bool {
+        self.death == Death::Chained && self.chains.iter().all(|c| !c.whole())
+    }
+
+    /// It's in the rock, or under the ice: not to be seen.
+    fn hidden(&self) -> bool {
+        match self.act {
+            Act::Under => self.time > 0.2,
+            Act::Crack => true,
+            Act::Sleep => self.ice.lair.is_some() || self.ice.shelf.is_some(),
+            Act::Rise(_) => self.time < 0.42,
+            _ => false,
+        }
+    }
+
+    /// Whether its front chain's ice, this far along (0..1).
+    fn rimed(&self, u: f32) -> bool {
+        match self.act {
+            Act::Aim => self.time / frost::AIM * 1.2 >= u,
+            Act::Thrust => true,
+            _ => false,
+        }
+    }
+
+    fn clip(&self) -> &'static str {
+        match self.act {
+            Act::Sleep => "idle",
+            Act::Rise(_) if self.time < 0.8 => "idle",
+            Act::Wake | Act::Rise(_) => "wake",
+            Act::Raise => "raise",
+            Act::Lash => "lash",
+            Act::Drag | Act::Tug => "haul",
+            Act::Rake => "rake",
+            Act::Reach => "reach",
+            Act::Hold => "hold",
+            Act::Whirl | Act::Sweep => "whirl",
+            Act::Drive => "drive",
+            Act::Burst => "burst",
+            Act::Cast(_) | Act::Bite(_) => "cast",
+            Act::Haul | Act::Pounce => "flung",
+            Act::Snap => "snap",
+            Act::Hurt => "hurt",
+            Act::Crouch => "crouch",
+            Act::Pant => "pant",
+            Act::Inhale(up) => if up { "inhale_up" } else { "inhale_down" },
+            Act::Breathe(up) => if up { "breathe_up" } else { "breathe_down" },
+            Act::Choke => "choke",
+            Act::Aim => "aim",
+            Act::Thrust => "thrust",
+            _ if self.loose() => "loose",
+            _ => "watch",
+        }
+    }
+
+    /// Some number of its own, `salt` by `salt` (0..1).
+    fn roll(&self, e: Entity, salt: u64) -> f32 {
+        (platypus_sim::rng::hash(&[e.to_bits(), self.made, salt]) % 1000) as f32 / 1000.0
+    }
+
+    /// Its next attack, of those it could make now (each so likely): not
+    /// the last again, if there's another.
+    fn choose(&mut self, e: Entity, could: &[(Act, f32)]) -> Option<Act> {
+        self.made += 1;
+        let could: Vec<_> = could.iter().filter(|(a, _)| self.only.is_empty() || a.word() == self.only).copied().collect();
+        let same = |a: &Act| std::mem::discriminant(a) == std::mem::discriminant(&self.last) && !matches!(a, Act::Cast(up) if self.last != Act::Cast(*up));
+        let other = could.iter().any(|(a, _)| !same(a));
+        let of: Vec<_> = could.iter().filter(|(a, _)| !other || !same(a)).collect();
+        let mut left = self.roll(e, 1) * of.iter().map(|(_, k)| k).sum::<f32>();
+        let picked = of.iter().find(|(_, k)| {
+            left -= k;
+            left <= 0.0
+        });
+        let act = picked.or(of.last()).map(|(a, _)| *a)?;
+        self.last = act;
+        Some(act)
+    }
+
+    /// Struck on this chain, or it's been parried: what it does. Whether
+    /// that parted it.
+    fn struck_on(&mut self, hand: usize, by: f32, lying: &mut Lying) -> bool {
+        let c = &mut self.chains[hand];
+        // (`iron` is the share of it left.)
+        c.iron -= by / self.irons;
+        if c.iron > 0.0 {
+            return false;
+        }
+        let mut off = c.part();
+        if self.death == Death::Drowned {
+            off.ice = true;
+            self.chains[hand].iron = 1.0;
+            self.chains[hand].grown = 0.0;
+        }
+        lying.0.push(off);
+        true
     }
 }
 
-/// Where its wrists are (front, back), by what it's doing.
-fn wrists(pos: Vec2, facing: f32, doing: Doing) -> [Vec2; 2] {
-    let (front, back) = match doing {
-        Doing::Spin(_) => (Vec2::new(9.0, 15.0), Vec2::new(-9.0, 0.0)),
-        Doing::Lash(..) | Doing::Pull(..) | Doing::Rake(..) => (Vec2::new(10.0, 4.0), Vec2::new(-9.0, 0.0)),
-        Doing::Whirl(_) | Doing::Sweep(..) => (Vec2::new(11.0, 6.0), Vec2::new(-11.0, 6.0)),
-        _ => (Vec2::new(9.0, 0.0), Vec2::new(-9.0, 0.0)),
+/// Spawned: it phases, its rags hang on it.
+fn on_spawn(add: On<Add, Wraith>, mut commands: Commands, wraiths: Query<&Wraith>) {
+    let Ok(w) = wraiths.get(add.entity) else { return };
+    commands.entity(add.entity).insert((Phasing, Haunting::default(), rags(w.death, add.entity.to_bits())));
+}
+
+/// Rags off its waist, trailing behind it; the drowned one's hair.
+fn rags(death: Death, seed: u64) -> Drapes {
+    type Rag = (f32, usize, (u8, u8, u8), (u8, u8, u8), f32, &'static str, f32);
+    let all: &[Rag] = match death {
+        Death::Chained => &[(-6.0, 13, (62, 54, 58), (34, 29, 35), 95.0, "mantle", 0.3), (-3.0, 15, (46, 40, 46), (24, 21, 27), 40.0, "mantle", 0.3)],
+        Death::Drowned => &[(-6.0, 15, (54, 86, 112), (22, 40, 62), 112.0, "mantle", 0.5), (-3.0, 13, (36, 62, 88), (13, 24, 42), 47.0, "mantle", 0.5), (-2.0, 9, (24, 42, 62), (9, 16, 30), 60.0, "crown", 0.95)],
     };
-    [pos + Vec2::new(front.x * facing, front.y), pos + Vec2::new(back.x * facing, back.y)]
+    let mut d = Drapes::default();
+    for (i, &(x, rows, color, lining, behind, anchor, lift)) in all.iter().enumerate() {
+        d.own(Arc::new(ClothDef { color, lining, cols: 3, rows, gap: 2.15, pin: (x, x + 4.0, 0.0), torn: 0.45, weight: 0.48, behind, ..default() }), seed.wrapping_add(i as u64));
+        let rag = d.0.last_mut().unwrap();
+        rag.anchor = Some(anchor);
+        rag.lift = lift;
+        rag.alpha = 0.0;
+    }
+    d
+}
+
+/// Where its wrists are (front, back), as its picture has them.
+fn hands_at(anim: &Animator, k: &Kinematics) -> [Vec2; 2] {
+    let at = |name| frame_anchor(anim, k, name, "").unwrap_or(k.body.pos);
+    [at("wrist_f"), at("wrist_b")]
 }
 
 fn solid_at(sim: &SimWorld, p: Vec2) -> bool {
@@ -260,325 +564,976 @@ fn touches(pts: &[Vec2], pos: Vec2, half: Vec2) -> bool {
     })
 }
 
-/// A hanging chain swings: links fall and trail, held at the wrist.
-fn swing(c: &mut Chain, wrist: Vec2) {
-    if c.pts.len() != LINKS {
-        c.pts = (0..LINKS).map(|i| wrist - Vec2::Y * LINK * i as f32).collect();
-        c.prev = c.pts.clone();
-    }
-    for i in 1..LINKS {
-        let v = (c.pts[i] - c.prev[i]) * 0.97;
-        c.prev[i] = c.pts[i];
-        c.pts[i] += v - Vec2::Y * CHAIN_FALL * DT * DT;
-    }
-    for _ in 0..6 {
-        c.pts[0] = wrist;
-        for i in 1..LINKS {
-            let d = c.pts[i] - c.pts[i - 1];
-            let len = d.length().max(1e-4);
-            let fix = d * (1.0 - LINK / len);
-            if i == 1 {
-                c.pts[i] -= fix;
-            } else {
-                c.pts[i - 1] += fix * 0.5;
-                c.pts[i] -= fix * 0.5;
-            }
-        }
-    }
-    c.pts[0] = wrist;
+/// Nothing solid between.
+fn clear(sim: &SimWorld, a: Vec2, b: Vec2) -> bool {
+    let n = a.distance(b).ceil() as usize;
+    (1..n).all(|i| !solid_at(sim, a.lerp(b, i as f32 / n as f32)))
 }
 
-/// A chain laid out as `at` says (link i of `LINKS`), its swing kept.
-fn lay(c: &mut Chain, at: impl Fn(usize) -> Vec2) {
-    if c.pts.len() != LINKS {
-        c.pts = (0..LINKS).map(&at).collect();
-        c.prev = c.pts.clone();
-        return;
+/// The first solid thing that way, within `most` (cells): the last open
+/// point before it.
+fn ray(sim: &SimWorld, from: Vec2, dir: Vec2, most: f32) -> Option<Vec2> {
+    if solid_at(sim, from) {
+        return None;
     }
-    for i in 0..LINKS {
-        c.prev[i] = c.pts[i];
-        c.pts[i] = at(i);
+    let n = most as usize;
+    (1..=n).find(|&i| solid_at(sim, from + dir * i as f32)).map(|i| from + dir * (i - 1) as f32)
+}
+
+/// Rock's face over (`above`) or under a point, whether that's in it or out.
+fn skin(sim: &SimWorld, p: Vec2, above: bool) -> Option<f32> {
+    let up = if above { -1.0 } else { 1.0 };
+    if solid_at(sim, p) {
+        (1..60).map(|i| p.y + up * i as f32).find(|&y| !solid_at(sim, Vec2::new(p.x, y)))
+    } else {
+        ray(sim, p, Vec2::NEG_Y * up, 150.0).map(|q| q.y)
     }
+}
+
+/// The nearest rock to go into (within `most`), and which way it faces.
+fn way_in(sim: &SimWorld, p: Vec2, most: f32) -> Option<(Vec2, Vec2)> {
+    [Vec2::NEG_Y, Vec2::Y, Vec2::X, Vec2::NEG_X]
+        .into_iter()
+        .filter_map(|d| ray(sim, p, d, most).map(|at| (at, -d)))
+        .min_by(|a, b| a.0.distance(p).total_cmp(&b.0.distance(p)))
+}
+
+/// Where to come out at them: behind them (`side` of them), out of a wall,
+/// or the floor or (`above`) the roof it's going along.
+fn way_out(sim: &SimWorld, tp: Vec2, side: f32, above: bool, roll: f32) -> Option<(Vec2, Vec2)> {
+    let wall = || ray(sim, tp + Vec2::Y * 4.0, Vec2::X * side, 104.0).filter(|at| at.distance(tp) >= 22.0).map(|at| (at, Vec2::X * -side));
+    let flat = || {
+        let (way, off): (Vec2, &[f32]) = if above { (Vec2::Y, &[14.0, 30.0, 0.0]) } else { (Vec2::NEG_Y, &[48.0, 36.0, 60.0, 26.0]) };
+        off.iter().map(|d| tp + Vec2::new(side * d, 6.0)).filter(|&p| clear(sim, tp, p)).find_map(|p| ray(sim, p, way, if above { 130.0 } else { 70.0 }).map(|at| (at, -way)))
+    };
+    if roll < 0.5 { wall().or_else(flat) } else { flat().or_else(wall) }
+}
+
+/// Rock past them that a hook would bite in, on a line that takes it through
+/// them (`half` its own size: what it can't be hauled over water with).
+fn hold_past(sim: &SimWorld, p: Vec2, tp: Vec2, half: Option<Vec2>) -> Option<Vec2> {
+    let d = tp - p;
+    let range = d.length();
+    [0.0f32, 0.12, -0.1, 0.24, 0.36].into_iter().filter(|a| range * a.abs() <= 24.0).find_map(|a| {
+        // (Up, whichever way it's going.)
+        let dir = d.normalize_or(Vec2::X).rotate(Vec2::from_angle(a * d.x.signum()));
+        let at = ray(sim, p, dir, 270.0)?;
+        let wet = half.is_some_and(|h| (1..=4).any(|i| watery(sim, p.lerp(at, i as f32 / 4.5), h)));
+        (at.distance(p) > range + 34.0 && !wet).then_some(at)
+    })
+}
+
+fn ease(u: f32) -> f32 {
+    let u = u.clamp(0.0, 1.0);
+    u * u * (3.0 - 2.0 * u)
+}
+
+/// How a blow meets them.
+#[derive(Clone, Copy, PartialEq)]
+enum Met {
+    Dodged,
+    Parried,
+    Guarded,
+    Open,
 }
 
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
-fn think(
+fn tick(
     mut commands: Commands,
-    sim: Res<SimWorld>,
+    mut sim: ResMut<SimWorld>,
     day: Res<crate::light::Daylight>,
-    mut wraiths: Query<(Entity, &mut Wraith, &mut crate::creatures::body::animation::Animator, &Health, Option<&crate::creatures::moves::Moves>), Without<frost::Frost>>,
-    mut bodies: Query<(Entity, &mut Kinematics, Option<&Team>, Option<&Controls>, Has<Wraith>)>,
-    natures: Query<&Health, Without<Wraith>>,
-    mut swings: MessageReader<crate::combat::MeleeRequest>,
-    mut hits: MessageWriter<crate::combat::Hit>,
-    mut sounds: MessageWriter<crate::sound::PlaySound>,
+    mut ghosts: Query<(Entity, &mut Wraith, &mut Animator, &mut Kinematics, &mut Health, &mut Drapes, &mut Haunting, Has<Disguised>)>,
+    mut prey: Query<(Entity, &mut Kinematics, &Team, &Health, Option<&Controls>, Option<&Chilled>, Option<&Invulnerable>, Option<&mut Guard>, Option<&mut Stamina>), Without<Wraith>>,
+    blades: Res<LiveBlades>,
+    spells: Res<Spellbook>,
+    (mut lying, mut ridges, mut trauma): (ResMut<Lying>, ResMut<frost::Ridges>, ResMut<Trauma>),
+    mut casts: MessageWriter<CastRequest>,
+    mut hits: MessageWriter<Hit>,
+    mut took: MessageReader<Took>,
+    mut sounds: MessageWriter<PlaySound>,
+    mut sparks: ResMut<Sparks>,
+    mut flares: MessageWriter<Flare>,
 ) {
-    let struck_at: Vec<Entity> = swings.read().map(|s| s.attacker).collect();
+    // What's hurt the drowned one, whatever it was: a blade, a spell, a torch.
+    for hit in took.read().filter(|t| t.dealt > 0.0) {
+        let Ok((_, mut w, _, mut k, h, ..)) = ghosts.get_mut(hit.target) else { continue };
+        if w.death == Death::Drowned && w.felt(hit.harm, hit.dealt / h.max) {
+            frost::choked(k.body.pos, &mut sparks, &mut sounds, &mut flares);
+            k.body.vel.x -= k.loco.facing * 90.0;
+        }
+    }
     let night = !(0.22..0.8).contains(&day.time);
-    for (e, mut w, mut anim, health, moves) in &mut wraiths {
-        let Ok((_, k, ..)) = bodies.get(e) else { continue };
-        // (Its own, kept: what it holds is moved below.)
-        let me = k.clone();
-        let (pos, half, facing) = (me.body.pos, me.body.half, me.loco.facing);
-        let deep = *w.deep.get_or_insert_with(|| sim.generator.surface_hint(pos.x as i32).is_some_and(|s| s - pos.y as i32 > DEEP));
-        let in_rock = solid_at(&sim, pos);
-        // Whom it hunts: the nearest of the living near.
-        let target = bodies
-            .iter()
-            .filter(|(o, _, t, _, wraith)| *o != e && !wraith && t.is_some_and(|t| t.hunted()))
-            .map(|(o, ok, ..)| (o, ok.body.pos, ok.body.half))
-            .filter(|(_, p, _)| p.distance(pos) < AGGRO)
-            .min_by(|a, b| a.1.distance(pos).total_cmp(&b.1.distance(pos)));
-        // Dawn, out of the deep dark: it fades.
-        if !deep && !night && !matches!(w.doing, Doing::Fade(_)) {
-            w.doing = Doing::Fade(0.0);
+    for (e, mut w, mut anim, mut k, mut h, mut cloth, mut haunt, waiting) in &mut ghosts {
+        if h.hp <= 0.0 {
+            continue;
         }
-        // In rock it can't be hurt.
-        if in_rock {
-            commands.entity(e).insert(crate::combat::Invulnerable { left: 0.15, hp: health.hp, dodge: false });
+        let w = &mut *w;
+        let p = k.body.pos;
+        let first = w.deep.is_none();
+        let deep = *w.deep.get_or_insert_with(|| sim.generator.surface_hint(p.x as i32).is_some_and(|s| s - p.y as i32 > DEEP));
+        let drowned = w.death == Death::Drowned;
+        w.time += DT;
+        w.clock += DT;
+        w.wait -= DT;
+        w.ice.melt -= DT;
+        w.ice.aura -= DT;
+        if first {
+            w.enter(if drowned || waiting { Act::Sleep } else { Act::Stalk });
         }
+        if drowned && w.act == Act::Sleep && w.ice.look <= 0.0 {
+            // (Where it'll come from: up through ice, or out of the rock.)
+            w.ice.look = 1.0;
+            w.ice.shelf = frost::shelf(&sim, p);
+            w.ice.lair = way_in(&sim, p, 110.0);
+        }
+        w.ice.look -= DT;
+        let t = w.time;
+        let rock = solid_at(&sim, p);
+        let facing = if k.loco.facing < 0.0 { -1.0 } else { 1.0 };
+        let hands = hands_at(&anim, &k);
+        let mouth = frame_anchor(&anim, &k, "mouth", "").unwrap_or(p + Vec2::Y * 14.0);
+        let loose = w.loose();
         let mut vel = Vec2::ZERO;
-        let mut face = facing;
-        if let Some((_, tp, _)) = target {
-            face = if tp.x < pos.x { -1.0 } else { 1.0 };
+        let mut follow = 8.0;
+        // (Which chains its attack lays out: the rest hang.)
+        let mut held = [false; 2];
+        if !deep && !night && !waiting && w.act != Act::Fade {
+            w.enter(Act::Fade);
         }
-        w.whip_ready -= DT;
-        w.sweep_ready -= DT;
-        let doing = w.doing;
-        let mut next = doing;
-        match doing {
-            Doing::Drift => {
-                // (Its own clips let go; a move's, its breath, held.)
-                if anim.force.as_deref().is_some_and(|c| OWN_CLIPS.contains(&c)) {
-                    anim.force = None;
-                }
-                match target {
-                    Some((_, tp, _)) => {
-                        // A chain's length off, on its side of them, over them.
-                        let side = if pos.x < tp.x { -1.0 } else { 1.0 };
-                        let want = tp + Vec2::new(side * w.keep, HOVER + (day.time * 900.0).sin() * 6.0);
-                        let d = want - pos;
-                        vel = d.normalize_or_zero() * DRIFT * (d.length() / 20.0).min(1.0);
-                        let dist = tp.distance(pos);
-                        // (Not mid-move, its breath: its arms are busy.)
-                        if moves.is_some_and(|m| m.busy()) {
-                        } else if !in_rock && dist <= w.sweep && w.sweep_ready <= 0.0 {
-                            next = Doing::Whirl(0.0);
-                            sounds.write(crate::sound::PlaySound::at("clank", pos).pitch(0.55));
-                        } else if !in_rock && dist <= w.reach && w.whip_ready <= 0.0 {
-                            next = Doing::Spin(0.0);
-                        }
-                    }
-                    None => vel = Vec2::new((day.time * 400.0).sin() * 20.0, (day.time * 700.0).cos() * 8.0),
-                }
+        if matches!(w.act, Act::Sleep | Act::Stalk | Act::Rest) {
+            w.victim = prey
+                .iter()
+                .filter(|(_, tk, team, th, ..)| team.hunted() && th.hp > 0.0 && p.distance(tk.body.pos) < AGGRO)
+                .min_by(|a, b| p.distance_squared(a.1.body.pos).total_cmp(&p.distance_squared(b.1.body.pos)))
+                .map(|q| q.0);
+        }
+        // Its chains: struck by a blade while it's using them, they give.
+        let using: &[usize] = match w.act {
+            Act::Raise | Act::Lash | Act::Drag | Act::Aim | Act::Thrust => &[0],
+            Act::Bite(_) | Act::Haul | Act::Tug => &[1],
+            Act::Whirl | Act::Sweep => &[0, 1],
+            _ => &[],
+        };
+        let met = using.iter().find_map(|&hand| cut(&blades, &w.chains[hand].pts, e).map(|(b, at)| (hand, b.damage.clamp(12.0, 45.0), at)));
+        let target = w.victim.and_then(|who| prey.get_mut(who).ok()).filter(|(_, tk, _, th, ..)| th.hp > 0.0 && p.distance(tk.body.pos) < AGGRO + 60.0);
+        // What stops it, on its way: a chain cut or parried (`struck`: which,
+        // how hard, where).
+        let mut struck: Option<(usize, f32, Vec2)> = met;
+
+        if waiting {
+            if w.act != Act::Sleep {
+                w.enter(Act::Sleep);
             }
-            Doing::Spin(t) => {
-                anim.play("raise");
-                // (A rising rattle.)
-                let ticks = (t / 0.09) as u32;
-                if ((t + DT) / 0.09) as u32 != ticks {
-                    sounds.write(crate::sound::PlaySound::at("clank", pos).pitch(0.8 + t).volume(0.5));
-                }
-                next = if t + DT >= SPIN {
-                    // Lock the target's exact position at the moment the tell ends
-                    // (aimed directly from the live lash wrist when extending, so
-                    // height differences & raised-arm offsets never shoot over
-                    // the player's head!).
-                    let goal = target.map_or(pos + Vec2::X * face * w.reach, |(_, tp, _)| tp);
-                    sounds.write(crate::sound::PlaySound::at("swing_heavy", pos).pitch(0.7));
-                    Doing::Lash(0.0, goal)
-                } else {
-                    Doing::Spin(t + DT)
-                };
+            follow = 60.0;
+        } else if w.act == Act::Fade {
+            if t >= FADE {
+                commands.entity(e).despawn();
+                continue;
             }
-            Doing::Lash(t, goal) => {
-                anim.play("lash");
-                let nt = t + DT;
-                // Lay out the chain from the live wrist straight through `goal`
-                // BEFORE testing contact so full-reach extension is always checked.
-                let [front, _] = hands_at(&anim, &me, Doing::Lash(nt, goal));
-                let aim = (goal - front).normalize_or(Vec2::X * face);
-                let f = (nt / LASH).min(1.0);
-                let reach = w.reach * (1.0 - (1.0 - f) * (1.0 - f));
-                let side = aim.perp();
-                lay(&mut w.chains[0], |i| {
-                    let u = i as f32 / (LINKS - 1) as f32;
-                    front + aim * reach * u + side * (u * 9.0 - nt * 40.0).sin() * 2.4 * (1.0 - f)
-                });
-                next = if nt >= LASH { Doing::Drift } else { Doing::Lash(nt, goal) };
-                // Hooked: whoever it reaches.
-                if let Some((who, tp, th)) = target
-                    && touches(&w.chains[0].pts, tp, th)
-                {
-                    // (It hooks; the rake hurts: a blow now would grace them
-                    // past it.)
-                    sounds.write(crate::sound::PlaySound::at("clank", tp).pitch(0.6).volume(1.0));
-                    next = Doing::Pull(0.0, who);
-                } else if nt >= LASH {
-                    w.whip_ready = WHIP_EVERY;
-                }
+            vel = Vec2::Y * 12.0;
+        } else if let Act::Rise(y) = w.act {
+            // Up out of the ice: a knock under it, another; and out.
+            if t <= DT * 1.5 || (t >= 0.42 && t - DT < 0.42) {
+                sounds.write(PlaySound::at("hollow_knock", p).pitch(if t < 0.3 { 0.54 } else { 0.72 }));
+                sparks.emit(&frost::RIME, 6, Vec2::new(p.x, y), Vec2::Y, Vec2::ZERO);
             }
-            Doing::Pull(t, who) => {
-                anim.play("lash");
-                let wrist = hands_at(&anim, &me, doing)[0];
-                let free = bodies.get(who).ok().is_none_or(|(_, _, _, c, _)| c.is_some_and(|c| c.0.dash)) || struck_at.contains(&who);
-                match bodies.get_mut(who) {
-                    Ok((_, mut tk, ..)) if !free && t < PULL.1 => {
-                        let to = wrist - tk.body.pos;
-                        if to.length() < half.x + tk.body.half.x + 6.0 {
-                            next = Doing::Rake(0.0, who, false);
+            let u = ((t - 0.55) / 1.3).clamp(0.0, 1.0);
+            let dest = y - 27.0 + 58.0 * u * u * (3.0 - 2.0 * u);
+            vel.y = (dest - p.y) / DT;
+            follow = 1.0 / DT;
+            if t >= 1.85 {
+                w.enter(Act::Stalk);
+            }
+        } else if let Some((who, mut tk, _, th, controls, cold, inv, mut guard, mut stam)) = target {
+            let (tp, half) = (tk.body.pos, tk.body.half);
+            let delta = tp - p;
+            let range = delta.length();
+            let dir = delta.normalize_or(Vec2::X * facing);
+            w.stood = if tk.body.vel.length() < 24.0 { w.stood + DT } else { 0.0 };
+            let dodges = tk.loco.is_dashing() || controls.is_some_and(|c| c.0.dash) || inv.is_some_and(|i| i.dodge && i.left > 0.0);
+            let meets = |guard: &Option<Mut<Guard>>, tk: &Kinematics| {
+                let up = guard.as_ref().filter(|g| g.raised && g.broken <= 0.0 && tk.loco.facing * delta.x <= 0.0);
+                match up {
+                    _ if dodges => Met::Dodged,
+                    Some(g) if g.parry > 0.0 => Met::Parried,
+                    Some(_) => Met::Guarded,
+                    None => Met::Open,
+                }
+            };
+            let near = |reach: Vec2| (delta.abs() - half - reach).max_element() <= 0.0;
+            let blow = |damage: f32, harm: Harm, knock: Vec2, weight: f32| Hit { by: Some(e), target: who, damage, harm, knock, stun: 0.2, at: tp, dir, weight, crit: false };
+            // A parry: the way back at it's open.
+            let turned = |guard: &mut Option<Mut<Guard>>, stam: &mut Option<Mut<Stamina>>| {
+                if let Some(g) = guard {
+                    g.riposte = RIPOSTE_WINDOW;
+                    g.parry = 0.0;
+                }
+                if let Some(s) = stam {
+                    s.cur = (s.cur + 12.0).min(s.max);
+                }
+            };
+            if matches!(w.act, Act::Sleep | Act::Wake | Act::Stalk | Act::Rest | Act::Reach) && delta.x.abs() > 5.0 {
+                k.loco.facing = delta.x.signum();
+            }
+            let facing = if k.loco.facing < 0.0 { -1.0 } else { 1.0 };
+            match w.act {
+                Act::Sleep => {
+                    // (Found, it doesn't wait; else till you're in the room.)
+                    if !first && (range < 210.0 || t < DT * 2.5 && !drowned) {
+                        w.wait = 0.5;
+                        if let Some(y) = w.ice.shelf.take() {
+                            w.ice.lair = None;
+                            let dp = Vec2::Y * (y - 27.0 - p.y);
+                            k.body.pos += dp;
+                            k.prev_pos += dp;
+                            cloth.shift(dp);
+                            w.chains.iter_mut().for_each(|c| c.pts.clear());
+                            w.enter(Act::Rise(y));
+                        } else if let Some(out) = w.ice.lair.take() {
+                            // Frost over the stone; and it, through it.
+                            w.out = out;
+                            w.ice.entering = true;
+                            let dp = out.0 - out.1 * 16.0 - p;
+                            k.body.pos += dp;
+                            k.prev_pos += dp;
+                            cloth.shift(dp);
+                            w.enter(Act::Crack);
                         } else {
-                            let tk = &mut *tk;
-                            tk.loco.knock(&mut tk.body, to.normalize_or_zero() * PULL.0, 0.12);
-                            next = Doing::Pull(t + DT, who);
+                            w.enter(Act::Wake);
                         }
                     }
-                    _ => {
-                        // (Broken free, or it let go.)
-                        if free {
-                            sounds.write(crate::sound::PlaySound::at("clang", wrist).pitch(0.8));
-                        }
-                        w.whip_ready = WHIP_EVERY;
-                        next = Doing::Drift;
+                }
+                Act::Wake => {
+                    if (t - 0.4).abs() < DT * 0.5 {
+                        sounds.write(PlaySound::at("wraith_wail", p).pitch(0.86));
+                    }
+                    if t >= 1.0 {
+                        w.enter(Act::Stalk);
                     }
                 }
-            }
-            Doing::Rake(t, who, struck) => {
-                anim.play("claw");
-                let mut now = struck;
-                if !struck && t >= RAKE * 0.35 {
-                    now = true;
-                    if let Ok((_, tk, ..)) = bodies.get(who) {
-                        let away = Vec2::new((tk.body.pos.x - pos.x).signum(), 0.5).normalize();
-                        hits.write(crate::combat::Hit { by: Some(e), target: who, damage: w.rake, harm: Harm::Frost, knock: away * 240.0, stun: 0.25, at: tk.body.pos, dir: away, weight: 1.2, crit: false });
-                        if let Ok(h) = natures.get(who) {
-                            crate::creatures::body::elements::chill(&mut commands, who, &h.nature, None, w.cold, w.cold_secs);
+                Act::Stalk => {
+                    // On its side of them, a chain's length off, over them;
+                    // going by lurches: a drag at its chains, and still.
+                    let keep = if loose { 62.0 } else { w.keep };
+                    let high = if loose { 2.0 } else { HOVER };
+                    let at = |side: f32| tp + Vec2::new(side * keep, high + (w.clock * 2.4).sin() * 5.0);
+                    let side = if delta.x == 0.0 { -facing } else { -delta.x.signum() };
+                    // (No room that side of them: round to the other.)
+                    let dest = if solid_at(&sim, at(side)) && !solid_at(&sim, at(-side)) { at(-side) } else { at(side) };
+                    let off = if rock || solid_at(&sim, dest) || !clear(&sim, p, tp) { delta } else { dest - p };
+                    let beat = (w.clock * 0.62).fract();
+                    let lurch = if rock { 1.0 } else if beat < 0.42 { 1.5 * (beat / 0.42 * std::f32::consts::PI).sin() + 0.12 } else { 0.12 };
+                    let pace = if rock { PACE.1 } else if loose { PACE.2 } else { PACE.0 };
+                    vel = (off * 3.2).clamp_length_max(pace) * lurch;
+                    if !rock && beat < DT * 0.62 * 1.01 && vel.length() + off.length() > 20.0 {
+                        sounds.write(PlaySound::at("chain_clink", p).pitch(0.62).volume(0.7));
+                    }
+                    if rock || t < 0.3 || w.wait > 0.0 {
+                    } else if let Some(act) = {
+                        let open = clear(&sim, p, tp);
+                        let mut could: Vec<(Act, f32)> = Vec::new();
+                        if loose {
+                            if open && range < 170.0 {
+                                could.push((Act::Crouch, 1.0));
+                            }
+                        } else if drowned {
+                            if open && range < 104.0 && clear(&sim, mouth, tp) {
+                                // (Over them, from the floor up; else either.)
+                                let up = w.roll(e, 7) < 0.5;
+                                could.push((Act::Inhale(up), 4.0));
+                            }
+                            if open && w.chains[0].whole() && range < frost::SPEAR - 14.0 {
+                                could.push((Act::Aim, 3.5));
+                            }
+                            if open && range < 44.0 && w.stood > 0.7 {
+                                could.push((Act::Reach, 3.0));
+                            }
+                        } else {
+                            let [front, back] = [w.chains[0].whole(), w.chains[1].whole()];
+                            if open && range < 40.0 {
+                                could.push((Act::Reach, if front { 0.8 } else { 3.0 }));
+                            }
+                            if open && range < 50.0 && front && back {
+                                could.push((Act::Whirl, 3.0));
+                            }
+                            if open && front && range < w.reach - 6.0 {
+                                could.push((Act::Raise, 3.0));
+                            }
+                            if back {
+                                if open && range > 30.0 && hold_past(&sim, p, tp, Some(k.body.half)).is_some() {
+                                    could.push((Act::Cast(false), 2.5));
+                                }
+                                if open && range < 150.0 && frost::roof(&sim, tp).is_some_and(|r| clear(&sim, p, r)) {
+                                    could.push((Act::Cast(true), 1.8));
+                                }
+                                if let Some(set) = way_in(&sim, p, 84.0) {
+                                    let above = set.1.y < -0.5;
+                                    if way_out(&sim, tp, delta.x.signum(), above, 0.0).is_some() && !watery(&sim, tp, half) {
+                                        (w.set, w.above) = (set.0, above);
+                                        w.out.1 = set.1;
+                                        could.push((Act::Drive, if open && range < 200.0 { 2.2 } else { 6.0 }));
+                                    }
+                                }
+                            }
                         }
-                        sounds.write(crate::sound::PlaySound::at("hit", tk.body.pos).pitch(0.7));
+                        w.choose(e, &could)
+                    } {
+                        w.aim = tp;
+                        w.enter(act);
+                        w.more = POUNCES - 1;
+                        match act {
+                            Act::Raise | Act::Whirl => sounds.write(PlaySound::at("clank", p).pitch(0.55)),
+                            Act::Inhale(_) => sounds.write(PlaySound::at("cast_frost", mouth).pitch(0.5)),
+                            Act::Drive => sounds.write(PlaySound::at("wraith_wail", p).pitch(0.72)),
+                            Act::Crouch => sounds.write(PlaySound::at("wraith_wail", p).pitch(1.3)),
+                            Act::Reach => sounds.write(PlaySound::at("groan", p).pitch(0.8)),
+                            _ => sounds.write(PlaySound::at("chain_clink", p).pitch(0.6)),
+                        };
                     }
                 }
-                next = if t + DT >= RAKE {
-                    w.whip_ready = WHIP_EVERY;
-                    Doing::Drift
-                } else {
-                    Doing::Rake(t + DT, who, now)
-                };
-            }
-            Doing::Whirl(t) => {
-                anim.play("whirl");
-                next = if t + DT >= WHIRL {
-                    sounds.write(crate::sound::PlaySound::at("swing_heavy", pos).pitch(0.6));
-                    Doing::Sweep(0.0, false)
-                } else {
-                    Doing::Whirl(t + DT)
-                };
-            }
-            Doing::Sweep(t, struck) => {
-                anim.play("whirl");
-                let mut now = struck;
-                if !struck
-                    && let Some((who, tp, th)) = target
-                    && (touches(&w.chains[0].pts, tp, th) || touches(&w.chains[1].pts, tp, th))
-                {
-                    now = true;
-                    let away = Vec2::new((tp.x - pos.x).signum(), 0.6).normalize();
-                    hits.write(crate::combat::Hit { by: Some(e), target: who, damage: SWEEP_HIT, harm: Harm::Blunt, knock: away * 260.0, stun: 0.2, at: tp, dir: away, weight: 1.0, crit: false });
-                    sounds.write(crate::sound::PlaySound::at("clank", tp).pitch(0.7).volume(1.0));
+                Act::Raise => {
+                    // Round and round over its head, faster, longer.
+                    vel = -dir * 14.0;
+                    if t < RAISE - 0.14 {
+                        w.aim = tp;
+                    }
+                    let u = t / RAISE;
+                    let a = t * (6.0 + 13.0 * u) * facing;
+                    let (c, s) = (a.cos(), a.sin());
+                    let long = 5 + (u * 6.0) as usize;
+                    w.chains[0].lay(long, |d| hands[0] + Vec2::new(c, s * 0.34) * d + Vec2::Y * (d * 0.12));
+                    held[0] = true;
+                    if (t / (0.16 - 0.08 * u)).fract() < DT / (0.16 - 0.08 * u) {
+                        sounds.write(PlaySound::at("chain_clink", hands[0]).pitch(0.7 + 0.5 * u).volume(0.9));
+                    }
+                    if t >= RAISE {
+                        sounds.write(PlaySound::at("swing_heavy", hands[0]).pitch(0.8));
+                        w.enter(Act::Lash);
+                    }
                 }
-                next = if t + DT >= SWEEP.0 {
-                    w.sweep_ready = SWEEP_EVERY;
-                    Doing::Drift
-                } else {
-                    Doing::Sweep(t + DT, now)
-                };
-            }
-            Doing::Fade(t) => {
-                anim.force = None;
-                vel = Vec2::Y * 12.0;
-                if t >= FADE {
-                    commands.entity(e).despawn();
-                    continue;
+                Act::Lash => {
+                    let u = (t / LASH).min(1.0);
+                    let way = (w.aim - hands[0]).normalize_or(dir);
+                    let end = hands[0] + way * w.reach * u * (2.0 - u);
+                    w.chains[0].stretch(hands[0], end, |v| (v * 9.0 - t * 40.0).sin() * 3.0 * (1.0 - u) * v);
+                    held[0] = true;
+                    if struck.is_none() && touches(&w.chains[0].pts, tp, half) && clear(&sim, hands[0], tp) {
+                        match meets(&guard, &tk) {
+                            Met::Dodged => {}
+                            Met::Parried => {
+                                turned(&mut guard, &mut stam);
+                                struck = Some((0, PARRIED, tp));
+                            }
+                            Met::Guarded => {
+                                hits.write(blow(12.0, Harm::Blunt, dir * 100.0, 1.0));
+                                w.rest(REST);
+                            }
+                            Met::Open => {
+                                sounds.write(PlaySound::at("clank", tp).pitch(0.54));
+                                sparks.emit(&GLINT, 6, tp, -dir, Vec2::ZERO);
+                                w.enter(Act::Drag);
+                            }
+                        }
+                    } else if t >= LASH + 0.05 {
+                        w.rest(REST + 0.15);
+                    }
                 }
-                next = Doing::Fade(t + DT);
+                Act::Drag => {
+                    w.chains[0].stretch(hands[0], tp, |v| (t * 60.0 + v * 7.0).sin() * 1.2 * (1.0 - t).max(0.0));
+                    held[0] = true;
+                    if dodges || !clear(&sim, p, tp) || t > DRAG.0 || range > w.reach + 30.0 {
+                        if dodges {
+                            sounds.write(PlaySound::at("clang", tp).pitch(0.8));
+                        }
+                        w.rest(REST);
+                    } else if range < 34.0 {
+                        let toward = tk.body.vel.dot(dir).min(0.0);
+                        tk.body.vel -= dir * toward;
+                        w.enter(Act::Rake);
+                    } else {
+                        // (Caught on something: it hauls itself in, to them.)
+                        if t > 0.15 && tk.body.vel.length() < 40.0 {
+                            vel = dir * 170.0;
+                        }
+                        // A pull isn't a stun: they can still swing, or dash.
+                        tk.body.vel = -dir * ((range - 22.0) * 6.0).clamp(80.0, DRAG.1);
+                        if (t / 0.13).fract() < DT / 0.13 {
+                            sounds.write(PlaySound::at("chain_clink", hands[0]).pitch(0.85));
+                        }
+                    }
+                }
+                Act::Reach => {
+                    if t >= REACH * 0.78 {
+                        vel = dir * 70.0;
+                        if range < 42.0 && delta.x * facing >= -3.0 {
+                            match meets(&guard, &tk) {
+                                Met::Dodged => w.rest(REST + 0.2),
+                                Met::Parried => {
+                                    turned(&mut guard, &mut stam);
+                                    sounds.write(PlaySound::at("parry", tp));
+                                    k.body.vel = -dir * 120.0;
+                                    w.enter(Act::Hurt);
+                                }
+                                Met::Guarded => {
+                                    hits.write(blow(12.0, Harm::Blunt, dir * 100.0, 1.0));
+                                    w.rest(REST);
+                                }
+                                Met::Open => {
+                                    sounds.write(PlaySound::at("clank", tp).pitch(0.54));
+                                    w.enter(Act::Hold);
+                                }
+                            }
+                        }
+                    } else {
+                        vel = (delta - Vec2::X * facing * 26.0) * 1.6;
+                    }
+                    if w.act == Act::Reach && t >= REACH + 0.08 {
+                        w.rest(REST + 0.2);
+                    }
+                }
+                Act::Hold => {
+                    vel = (delta - Vec2::X * facing * 21.0) * 4.0;
+                    if drowned {
+                        chill(&mut commands, who, &th.nature, cold, 0.38 + t * 0.65, 0.4);
+                    }
+                    if dodges || range > 46.0 {
+                        w.rest(REST);
+                    } else if blades.across(hands[0], tp, e).is_some() {
+                        sounds.write(PlaySound::at("clang", tp));
+                        k.body.vel = -dir * 115.0;
+                        w.enter(Act::Hurt);
+                    } else if t >= HOLD {
+                        w.enter(Act::Rake);
+                    }
+                }
+                Act::Rake => {
+                    // Held up in its other hand for it, till it lands.
+                    if !w.struck && !dodges && range < 60.0 {
+                        tk.body.vel = -dir * ((range - 24.0) * 7.0).clamp(0.0, DRAG.1);
+                        vel = Vec2::new((delta.x - facing * 22.0) * 4.0, (delta.y - 2.0) * 3.0);
+                        if w.chains[0].whole() {
+                            w.chains[0].stretch(hands[0], tp, |_| 0.0);
+                            held[0] = true;
+                        }
+                    }
+                    if !w.struck && t >= RAKE * 0.4 {
+                        w.struck = true;
+                        sounds.write(PlaySound::at("swing_heavy", p).pitch(1.1));
+                        if !dodges && range < 52.0 {
+                            hits.write(blow(w.rake, if drowned { Harm::Frost } else { Harm::Slash }, Vec2::new(delta.x.signum() * 225.0, 90.0), 1.25));
+                            if drowned {
+                                chill(&mut commands, who, &th.nature, cold, w.cold, w.cold_secs);
+                                sparks.emit(&frost::RIME, 12, tp, dir, dir * 42.0);
+                            }
+                        }
+                    }
+                    if t >= RAKE {
+                        w.rest(REST);
+                    }
+                }
+                Act::Whirl | Act::Sweep => {
+                    // Both out; then round it, level, as a flail goes.
+                    let sweeping = w.act == Act::Sweep;
+                    let out = if sweeping { SWEEP.2 } else { SWEEP.2 * (t / WHIRL).min(1.0) };
+                    let a = if sweeping { t / SWEEP.0 * SWEEP.1 * std::f32::consts::TAU } else { -0.9 * (t / WHIRL) };
+                    for hand in 0..2 {
+                        let a = a * facing + hand as f32 * std::f32::consts::PI + if facing < 0.0 { std::f32::consts::PI } else { 0.0 };
+                        let n = ((out / irons::LINK) as usize).max(3);
+                        w.chains[hand].lay(n, |d| hands[hand].lerp(p + Vec2::Y * 4.0, (d / 20.0).min(1.0)) + Vec2::from_angle(a - d * 0.012 * facing) * Vec2::new(1.0, 0.5) * d);
+                    }
+                    held = [true; 2];
+                    vel = if sweeping { dir * 46.0 } else { Vec2::ZERO };
+                    if sweeping && (t / 0.19).fract() < DT / 0.19 {
+                        sounds.write(PlaySound::at("swing_heavy", p).pitch(0.72));
+                    }
+                    if !sweeping {
+                        if t >= WHIRL {
+                            w.enter(Act::Sweep);
+                        }
+                    } else if !w.struck
+                        && struck.is_none()
+                        && let Some(hand) = (0..2).find(|&i| touches(&w.chains[i].pts, tp, half))
+                        && !dodges
+                    {
+                        w.struck = true;
+                        if meets(&guard, &tk) == Met::Parried {
+                            turned(&mut guard, &mut stam);
+                            struck = Some((hand, PARRIED, tp));
+                        } else {
+                            hits.write(blow(SWEEP.3, Harm::Blunt, Vec2::new(delta.x.signum() * 250.0, 130.0), 1.1));
+                            sounds.write(PlaySound::at("clank", tp).pitch(0.7));
+                        }
+                    }
+                    if w.act == Act::Sweep && t >= SWEEP.0 && sweeping {
+                        w.rest(REST + 0.2);
+                    }
+                }
+                Act::Drive => {
+                    // Its chains down into the rock; and it, dragged in by them.
+                    let stab = DRIVE * 0.76;
+                    if t >= stab {
+                        let u = ((t - stab) / 0.06).min(1.0);
+                        for hand in 0..2 {
+                            if w.chains[hand].whole() {
+                                let to = w.set + w.out.1.perp() * (hand as f32 * 10.0 - 5.0) - w.out.1 * 3.0;
+                                w.chains[hand].stretch(hands[hand], hands[hand].lerp(to, u), |_| 0.0);
+                                held[hand] = true;
+                            }
+                        }
+                        if t - DT < stab {
+                            sounds.write(PlaySound::at("break", w.set).pitch(0.8));
+                            sounds.write(PlaySound::at("chain_snap", w.set).pitch(0.5));
+                            sparks.emit(&RUBBLE, 12, w.set, w.out.1, Vec2::ZERO);
+                        }
+                    }
+                    if t >= DRIVE + 0.08 {
+                        w.enter(Act::Under);
+                    }
+                }
+                Act::Under => {
+                    follow = 1.0 / DT;
+                    if t < 0.2 {
+                        let into = w.set - w.out.1 * 18.0;
+                        vel = (into - p) / (0.2 - t).max(DT);
+                    } else {
+                        let side = if tk.body.vel.x.abs() > 40.0 { tk.body.vel.x.signum() } else { (tp.x - w.set.x).signum() };
+                        let roll = w.roll(e, 3);
+                        if let Some(out) = way_out(&sim, tp, side, w.above, roll).or_else(|| way_out(&sim, tp, -side, w.above, roll)) {
+                            w.out = out;
+                        } else if w.out.0 == Vec2::ZERO || w.out.0.distance(tp) > 160.0 {
+                            w.out = (tp - Vec2::X * side * 40.0, Vec2::X * side);
+                        }
+                        let into = w.out.0 - w.out.1 * 16.0;
+                        // Along under the floor (or over the roof) till it's
+                        // by where it's going.
+                        let at = skin(&sim, p, w.above).map(|y| Vec2::new(p.x, y));
+                        let dx = into.x - p.x;
+                        vel = if dx.abs() > 14.0 {
+                            let y = at.map_or(into.y, |a| a.y + if w.above { 15.0 } else { -15.0 });
+                            Vec2::new(dx.signum() * TRAVEL, ((y - p.y) * 10.0).clamp(-420.0, 420.0))
+                        } else {
+                            ((into - p) * 12.0).clamp_length_max(TRAVEL * 1.4)
+                        };
+                        if let Some(at) = at.filter(|_| p.distance(into) > 10.0) {
+                            let n = (t / DT) as u32;
+                            let way = if w.above { Vec2::NEG_Y } else { Vec2::Y };
+                            if n.is_multiple_of(2) {
+                                sparks.emit(&DUST, 3, at, way, Vec2::ZERO);
+                                sparks.emit(&RUBBLE, 1, at, way, Vec2::ZERO);
+                                if drowned {
+                                    sparks.emit(&frost::RIME, 1, at, way, Vec2::ZERO);
+                                }
+                            }
+                            if n.is_multiple_of(7) {
+                                sounds.write(PlaySound::at("chain_clink", at).pitch(0.55 + 0.1 * (n % 3) as f32));
+                            }
+                        }
+                        if t > UNDER.1 || t > UNDER.0 && p.distance(into) < 10.0 {
+                            w.enter(Act::Crack);
+                        }
+                    }
+                }
+                Act::Crack => {
+                    follow = 1.0 / DT;
+                    let long = if w.ice.entering { frost::ENTRY } else { CRACK };
+                    let into = w.out.0 - w.out.1 * 16.0;
+                    vel = (into - p) * 14.0;
+                    let n = (t / DT) as u32;
+                    let u = t / long;
+                    if n == 1 {
+                        sounds.write(PlaySound::at("stone_shift", w.out.0).pitch(1.3).volume(1.2));
+                    }
+                    if n.is_multiple_of(if u > 0.5 { 5 } else { 8 }) {
+                        sounds.write(PlaySound::at("chain_clink", w.out.0).pitch(0.6 + 0.5 * u));
+                    }
+                    if n.is_multiple_of(2) {
+                        let along = w.out.1.perp() * (w.roll(e, n as u64) - 0.5) * 26.0;
+                        sparks.emit(&DUST, 1 + (u * 3.0) as usize, w.out.0 + along, w.out.1, w.out.1 * 40.0 * u);
+                    }
+                    if drowned {
+                        frost::spread(&mut sim, &mut sparks, w.out, u, n);
+                    }
+                    if t >= long {
+                        w.chains.iter_mut().for_each(|c| c.pts.clear());
+                        w.aim = tp;
+                        let to = tp - w.out.0;
+                        if to.x.abs() > 2.0 {
+                            k.loco.facing = to.x.signum();
+                        }
+                        sounds.write(PlaySound::at("wraith_wail", w.out.0).pitch(1.1));
+                        sounds.write(PlaySound::at("crate_smash", w.out.0).pitch(0.7));
+                        sparks.emit(&RUBBLE, 26, w.out.0, w.out.1, Vec2::ZERO);
+                        if drowned {
+                            sparks.emit(&frost::SHARDS, 24, w.out.0, w.out.1, Vec2::ZERO);
+                        }
+                        trauma.0 += 0.22;
+                        w.enter(Act::Burst);
+                    }
+                }
+                Act::Burst => {
+                    follow = 26.0;
+                    let away = (w.aim - w.out.0).normalize_or(w.out.1);
+                    vel = if t < 0.26 { (w.out.1 * 0.5 + away * 0.8).normalize() * if w.ice.entering { 130.0 } else { 270.0 } } else { Vec2::ZERO };
+                    if !w.struck && (0.03..0.36).contains(&t) && near(Vec2::new(17.0, 20.0)) && !dodges {
+                        w.struck = true;
+                        if meets(&guard, &tk) == Met::Parried {
+                            turned(&mut guard, &mut stam);
+                            sounds.write(PlaySound::at("parry", tp));
+                            k.body.vel = -dir * 140.0;
+                            w.enter(Act::Hurt);
+                        } else {
+                            hits.write(blow(BURST.1, Harm::Slash, Vec2::new(delta.x.signum() * 220.0, 110.0), 1.2));
+                        }
+                    }
+                    if w.act == Act::Burst && t >= BURST.0 {
+                        // (Out in the open, and spent.)
+                        w.rest(if w.ice.entering { 0.4 } else { 1.0 });
+                        w.ice.entering = false;
+                    }
+                }
+                Act::Cast(up) => {
+                    vel = -dir * 10.0;
+                    if t >= CAST * 0.8 {
+                        w.set = if up { frost::roof(&sim, tp) } else { hold_past(&sim, p, tp, Some(k.body.half)) }.unwrap_or(Vec2::ZERO);
+                        w.aim = tp;
+                        if w.set == Vec2::ZERO {
+                            w.rest(0.3);
+                        } else {
+                            sounds.write(PlaySound::at("hook_throw", p).pitch(0.7));
+                            w.enter(Act::Bite(up));
+                        }
+                    }
+                }
+                Act::Bite(up) => {
+                    let u = (t / BITE.0).min(1.0);
+                    let slack = 1.0 - ((t - BITE.0) / 0.12).clamp(0.0, 1.0);
+                    let hand = hands[1];
+                    w.chains[1].stretch(hand, hand.lerp(w.set, u), |v| if u < 1.0 { (v * 8.0 - t * 50.0).sin() * 4.0 * v } else { (v * std::f32::consts::PI).sin() * -5.0 * slack + (t * 90.0 + v * 9.0).sin() * 0.8 });
+                    held[1] = true;
+                    if t >= BITE.0 && t - DT < BITE.0 {
+                        sounds.write(PlaySound::at("hook_bite", w.set).pitch(0.7));
+                        let back = (hand - w.set).normalize_or(Vec2::Y);
+                        sparks.emit(&RUBBLE, 6, w.set, back, Vec2::ZERO);
+                        sparks.emit(&GLINT, 5, w.set, back, Vec2::ZERO);
+                    }
+                    if t >= BITE.1 && struck.is_none() {
+                        if up {
+                            w.enter(Act::Tug);
+                        } else {
+                            k.loco.facing = if w.set.x < p.x { -1.0 } else { 1.0 };
+                            sounds.write(PlaySound::at("wraith_wail", p).pitch(1.2));
+                            w.enter(Act::Haul);
+                        }
+                    }
+                }
+                Act::Haul => {
+                    w.chains[1].stretch(hands[1], w.set, |v| (t * 80.0 + v * 9.0).sin() * 0.8);
+                    held[1] = true;
+                    let to = w.set - p;
+                    follow = 20.0;
+                    vel = to.normalize_or(Vec2::X * facing) * HAUL.0;
+                    if (t / 0.07).fract() < DT / 0.07 {
+                        sounds.write(PlaySound::at("chain_clink", p).pitch(1.2));
+                    }
+                    if !w.struck && near(Vec2::new(11.0, 15.0)) && !dodges && struck.is_none() {
+                        w.struck = true;
+                        if meets(&guard, &tk) == Met::Parried {
+                            turned(&mut guard, &mut stam);
+                            struck = Some((1, PARRIED, tp));
+                        } else {
+                            hits.write(blow(HAUL.1, Harm::Slash, Vec2::new(k.loco.facing * 260.0, 120.0), 1.2));
+                        }
+                    }
+                    if w.act == Act::Haul && (to.length() < 24.0 || t > 1.1) {
+                        sounds.write(PlaySound::at("clank", p).pitch(0.5));
+                        sparks.emit(&RUBBLE, 8, w.set, -to.normalize_or(Vec2::X), Vec2::ZERO);
+                        k.body.vel *= 0.15;
+                        w.rest(REST + 0.25);
+                    }
+                }
+                Act::Tug => {
+                    w.chains[1].stretch(hands[1], w.set, |v| (t * 80.0 + v * 9.0).sin() * 1.2);
+                    held[1] = true;
+                    let n = (t / DT) as u32;
+                    if n.is_multiple_of(3) {
+                        sparks.emit(&DUST, 2, w.set + Vec2::X * (w.roll(e, n as u64) - 0.5) * 40.0, Vec2::NEG_Y, Vec2::ZERO);
+                    }
+                    if n == 1 {
+                        sounds.write(PlaySound::at("stone_shift", w.set).pitch(1.2).volume(1.3));
+                    }
+                    if t >= TUG {
+                        sounds.write(PlaySound::at("break", w.set).pitch(0.6));
+                        sparks.emit(&RUBBLE, 18, w.set, Vec2::NEG_Y, Vec2::ZERO);
+                        for i in 0..6u64 {
+                            let r = w.roll(e, 20 + i);
+                            w.stones.push(Stone { at: w.set + Vec2::new((i as f32 - 2.5) * 11.0 + r * 5.0, -4.0 - r * 9.0), vel: Vec2::new((r - 0.5) * 30.0, -20.0 - r * 50.0), size: 2.4 + r * 2.2 });
+                        }
+                        w.rest(REST + 0.1);
+                    }
+                }
+                Act::Crouch => {
+                    let long = if w.more == POUNCES - 1 { CROUCH.0 } else { CROUCH.1 };
+                    vel = -dir * 34.0;
+                    if delta.x.abs() > 4.0 {
+                        k.loco.facing = delta.x.signum();
+                    }
+                    if t < long - 0.08 {
+                        w.aim = tp;
+                    }
+                    if t >= long {
+                        sounds.write(PlaySound::at("swing_heavy", p).pitch(1.3));
+                        w.set = (w.aim - p).normalize_or(dir);
+                        w.enter(Act::Pounce);
+                    }
+                }
+                Act::Pounce => {
+                    follow = 40.0;
+                    vel = w.set * POUNCE.1;
+                    // (Never into the floor: along it.)
+                    if solid_at(&sim, p + Vec2::Y * (vel.y * DT * 3.0 - k.body.half.y)) {
+                        vel.y = vel.y.max(0.0);
+                    }
+                    if !w.struck && near(Vec2::new(12.0, 13.0)) && !dodges {
+                        w.struck = true;
+                        if meets(&guard, &tk) == Met::Parried {
+                            turned(&mut guard, &mut stam);
+                            sounds.write(PlaySound::at("parry", tp));
+                            k.body.vel = -dir * 160.0;
+                            w.enter(Act::Hurt);
+                        } else {
+                            hits.write(blow(POUNCE.2, Harm::Slash, Vec2::new(w.set.x.signum() * 190.0, 90.0), 1.0));
+                        }
+                    }
+                    if w.act == Act::Pounce && t >= POUNCE.0 {
+                        if w.more > 0 {
+                            w.more -= 1;
+                            w.enter(Act::Crouch);
+                        } else {
+                            sounds.write(PlaySound::at("gasp", p).pitch(0.6));
+                            w.enter(Act::Pant);
+                        }
+                    }
+                }
+                Act::Pant if t >= PANT => {
+                    w.wait = 0.5;
+                    w.enter(Act::Stalk);
+                }
+                Act::Inhale(up) => {
+                    vel = -dir * 16.0;
+                    if t < frost::INHALE - 0.2 && delta.x.abs() > 5.0 {
+                        k.loco.facing = delta.x.signum();
+                    }
+                    frost::draw_in(mouth, p, t, w.clock, &mut sparks, &mut flares);
+                    if t >= frost::INHALE {
+                        w.ice.begin();
+                        w.enter(Act::Breathe(up));
+                    }
+                }
+                Act::Breathe(up) => {
+                    let u = t / frost::BREATHE;
+                    let way = frost::sweep(up, u, facing);
+                    vel = -way * 12.0;
+                    let n = (t / DT).round() as u32;
+                    if !solid_at(&sim, mouth) {
+                        if n % frost::EVERY == 1
+                            && let Some(spell) = spells.spells.iter().position(|s| s.id == "drowned_breath")
+                        {
+                            casts.write(CastRequest { caster: e, spell, from: mouth, toward: mouth + way * 100.0, alt: false });
+                            flares.write(Flare { at: mouth, color: [0.41, 0.84, 1.2], life: 0.11 });
+                        }
+                        ridges.raise(&mut sim, &mut w.ice, mouth, way, up, (tp, half), &mut sounds, &mut sparks);
+                    }
+                    if u >= 1.0 {
+                        w.rest(REST + 0.2);
+                    }
+                }
+                Act::Choke if t >= frost::CHOKE => {
+                    w.wait = 0.4;
+                    w.enter(Act::Stalk);
+                }
+                Act::Aim => {
+                    // Drawn back level across it, and freezing, cuff to hook:
+                    // what hangs of it still, straightening.
+                    vel = (tp - dir * 78.0 - p).clamp_length_max(40.0);
+                    if t < frost::AIM - 0.16 {
+                        w.aim = tp;
+                        if delta.x.abs() > 5.0 {
+                            k.loco.facing = delta.x.signum();
+                        }
+                    }
+                    let set = (t / frost::AIM * 1.2).min(1.0);
+                    let way = (w.aim - hands[0]).normalize_or(dir);
+                    // (The ice goes on past the hook, to a point.)
+                    let long = irons::LINKS + (set * 7.0) as usize;
+                    w.chains[0].lay(long, |d| {
+                        let soft = (d / 40.0 - set).max(0.0) * (1.0 - set);
+                        hands[0] + way * d * (1.0 - soft * 0.5) - Vec2::Y * soft * soft * 60.0
+                    });
+                    held[0] = true;
+                    let point = hands[0] + way * long as f32 * irons::LINK;
+                    if set >= 1.0 && (t - DT) / frost::AIM * 1.2 < 1.0 {
+                        // Set hard: now.
+                        sounds.write(PlaySound::at("frost_set", point).pitch(1.9).volume(1.3));
+                        sparks.emit(&frost::RIME, 9, point, way, Vec2::ZERO);
+                        flares.write(Flare { at: point, color: [0.8, 1.2, 1.5], life: 0.16 });
+                    }
+                    if (t / 0.09).fract() < DT / 0.09 {
+                        sounds.write(PlaySound::at("frost_set", hands[0]).pitch(0.8 + set * 0.7).volume(0.6));
+                        sparks.emit(&frost::RIME, 2, hands[0] + way * 40.0 * set, Vec2::Y, Vec2::ZERO);
+                    }
+                    if t >= frost::AIM {
+                        sounds.write(PlaySound::at("swing_heavy", hands[0]).pitch(1.5));
+                        w.enter(Act::Thrust);
+                    }
+                }
+                Act::Thrust => {
+                    let out = (t / 0.07).min(1.0) * (1.0 - ((t - 0.24) / 0.1).clamp(0.0, 1.0) * 0.6);
+                    let way = (w.aim - hands[0]).normalize_or(dir);
+                    let from = hands[0];
+                    w.chains[0].stretch(from, from + way * (44.0 + (frost::SPEAR - 44.0) * out), |_| 0.0);
+                    held[0] = true;
+                    vel = if t < 0.1 { way * 150.0 } else { Vec2::ZERO };
+                    if !w.struck && t < 0.24 && struck.is_none() && touches(&w.chains[0].pts, tp, half) && clear(&sim, p, tp) && !dodges {
+                        w.struck = true;
+                        if meets(&guard, &tk) == Met::Parried {
+                            turned(&mut guard, &mut stam);
+                            struck = Some((0, 999.0, tp));
+                        } else {
+                            hits.write(blow(frost::THRUST, Harm::Pierce, dir * 210.0 + Vec2::Y * 60.0, 1.2));
+                            chill(&mut commands, who, &th.nature, cold, 0.6, 1.8);
+                            sparks.emit(&frost::SHARDS, 6, tp, dir, Vec2::ZERO);
+                        }
+                    }
+                    if w.act == Act::Thrust && t >= 0.36 {
+                        w.rest(REST + 0.1);
+                    }
+                }
+                Act::Rest => {
+                    // Off them, along the floor, not up over their head; and
+                    // not back into the wall, out of reach.
+                    let away = if delta.x.abs() > 3.0 { -delta.x.signum() } else { -facing };
+                    vel = Vec2::new(away * if range < 64.0 { 105.0 } else { 26.0 }, ((tp.y + HOVER - p.y) * 2.0).clamp(-70.0, 70.0) + (w.clock * 3.0).sin() * 6.0);
+                    if solid_at(&sim, p + Vec2::X * (away * (k.body.half.x + 6.0))) {
+                        vel.x = 0.0;
+                    }
+                    if t >= w.rest {
+                        w.wait = 0.25 + 0.7 * w.roll(e, 5);
+                        w.enter(Act::Stalk);
+                    }
+                }
+                _ => {}
+            }
+        } else if !matches!(w.act, Act::Sleep | Act::Stalk | Act::Snap | Act::Hurt) {
+            // (Nobody left to be at.)
+            if w.act == Act::Crack || w.act == Act::Under {
+                w.enter(Act::Burst);
+                w.struck = true;
+            } else if w.act != Act::Burst || t > BURST.0 {
+                w.ice.entering = false;
+                w.enter(Act::Stalk);
+            }
+        } else if w.act == Act::Stalk {
+            vel = Vec2::new((w.clock * 0.45).sin() * 26.0, (w.clock * 0.8).cos() * 8.0);
+        }
+        if matches!(w.act, Act::Snap | Act::Hurt) {
+            follow = 3.5;
+            if w.time >= if w.act == Act::Snap { SNAP } else { HURT } {
+                w.rest(0.25);
             }
         }
-        // (Its own attacks hold its moves off: one thing at a time.)
-        if matches!(next, Doing::Drift) != matches!(doing, Doing::Drift) {
-            if matches!(next, Doing::Drift) {
-                commands.entity(e).try_remove::<crate::creatures::moves::Occupied>();
+        // A chain cut into, or beaten aside.
+        if let Some((hand, by, at)) = struck {
+            let back = (p - at).normalize_or(Vec2::X * -facing);
+            k.body.vel = back * 130.0 + Vec2::Y * 20.0;
+            vel = Vec2::ZERO;
+            follow = 3.5;
+            sounds.write(PlaySound::at(if by == PARRIED || by > 900.0 { "parry" } else { "clang" }, at));
+            sparks.emit(if drowned { &frost::SHARDS } else { &GLINT }, 10, at, Vec2::Y, Vec2::ZERO);
+            held = [false; 2];
+            if w.struck_on(hand, by, &mut lying) {
+                sounds.write(PlaySound::at("chain_snap", at).pitch(if drowned { 1.4 } else { 0.8 }).volume(1.3));
+                sparks.emit(if drowned { &frost::SHARDS } else { &GLINT }, 22, at, Vec2::Y, Vec2::ZERO);
+                trauma.0 += 0.18;
+                w.enter(Act::Snap);
+                if w.loose() {
+                    sounds.write(PlaySound::at("wraith_wail", p).pitch(1.4).volume(1.2));
+                    // (Nothing holds it, or holds it together.)
+                    h.nature = h.nature.worse(&[Harm::Slash, Harm::Pierce, Harm::Blunt], LOOSE);
+                }
             } else {
-                commands.entity(e).try_insert(crate::creatures::moves::Occupied);
+                w.enter(Act::Hurt);
             }
         }
-        w.doing = next;
-        // In rock, slowed; never into water, nor over it.
-        if in_rock {
-            vel *= 0.5;
-        }
-        let shows = if in_rock {
-            SHOWS.2
-        } else if matches!(next, Doing::Drift) {
-            SHOWS.0
-        } else {
-            SHOWS.1
-        };
-        w.alpha = match next {
-            Doing::Fade(t) => SHOWS.0 * (1.0 - t / FADE).max(0.0),
-            _ => w.alpha + (shows - w.alpha) * (DT * 6.0).min(1.0),
-        };
-        let wet_now = watery(&sim, pos, half);
-        if !wet_now {
-            if watery(&sim, pos + Vec2::new(vel.x * DT, 0.0), half) {
+        // What's come down.
+        w.stones.retain_mut(|s| {
+            s.vel.y -= 560.0 * DT;
+            s.at += s.vel * DT;
+            let hit = prey.iter().find(|(_, tk, team, th, ..)| team.hunted() && th.hp > 0.0 && ((s.at - tk.body.pos).abs() - tk.body.half - Vec2::splat(s.size * 0.6)).max_element() <= 0.0);
+            if let Some((who, tk, ..)) = hit {
+                hits.write(Hit { by: Some(e), target: who, damage: STONE, harm: Harm::Blunt, knock: Vec2::new((tk.body.pos.x - s.at.x).signum() * 90.0, -40.0), stun: 0.12, at: s.at, dir: Vec2::NEG_Y, weight: 1.0, crit: false });
+            }
+            let down = hit.is_some() || solid_at(&sim, s.at) && s.vel.y < -110.0;
+            if down {
+                sparks.emit(&RUBBLE, 5, s.at, Vec2::Y, Vec2::ZERO);
+                sounds.write(PlaySound::at("land", s.at).pitch(1.3));
+            }
+            !down && s.vel.y > -900.0
+        });
+        if w.death == Death::Chained && !watery(&sim, p, k.body.half) && matches!(w.act, Act::Stalk | Act::Rest) {
+            if watery(&sim, p + Vec2::X * vel.x * DT, k.body.half) {
                 vel.x = 0.0;
             }
-            if watery(&sim, pos + Vec2::new(0.0, vel.y * DT), half) {
+            if watery(&sim, p + Vec2::Y * vel.y * DT, k.body.half) {
                 vel.y = 0.0;
             }
         }
-        // Its chains: hanging, spun, lashed, held, whirled.
-        let [front, back] = hands_at(&anim, &me, next);
-        match next {
-            Doing::Spin(t) => {
-                let a = t * (7.0 + 16.0 * t / SPIN) + std::f32::consts::FRAC_PI_2;
-                lay(&mut w.chains[0], |i| front + Vec2::from_angle(a - i as f32 * 0.05) * (i as f32 / (LINKS - 1) as f32) * 30.0);
-                swing(&mut w.chains[1], back);
+        haunt.still = w.ice.melt > 0.0 || w.act == Act::Fade;
+        let hidden = w.hidden();
+        if rock || hidden {
+            commands.entity(e).insert(Invulnerable { left: 0.1, hp: h.hp, dodge: false });
+        }
+        k.body.vel = k.body.vel.lerp(vel, (follow * DT).min(1.0));
+        let clip = w.clip();
+        if anim.force.as_deref() != Some(clip) {
+            anim.play(clip);
+        }
+        for hand in 0..2 {
+            let c = &mut w.chains[hand];
+            // (The drowned one's come back, as ice.)
+            if drowned && c.grown < 1.0 {
+                c.grown = (c.grown + DT / frost::GROWS).min(1.0);
             }
-            Doing::Lash(t, goal) => {
-                let aim = (goal - front).normalize_or(Vec2::X * face);
-                let f = (t / LASH).min(1.0);
-                let reach = w.reach * (1.0 - (1.0 - f) * (1.0 - f));
-                let side = aim.perp();
-                lay(&mut w.chains[0], |i| {
-                    let u = i as f32 / (LINKS - 1) as f32;
-                    front + aim * reach * u + side * (u * 9.0 - t * 40.0).sin() * 2.4 * (1.0 - f)
-                });
-                swing(&mut w.chains[1], back);
-            }
-            Doing::Pull(_, who) | Doing::Rake(_, who, _) => {
-                let to = bodies.get(who).map_or(front, |(_, tk, ..)| tk.body.pos);
-                lay(&mut w.chains[0], |i| front.lerp(to, i as f32 / (LINKS - 1) as f32));
-                swing(&mut w.chains[1], back);
-            }
-            Doing::Whirl(t) => {
-                let out = (t / WHIRL).min(1.0) * SWEEP.2;
-                lay(&mut w.chains[0], |i| front + Vec2::new(face, -0.6).normalize() * out * i as f32 / (LINKS - 1) as f32);
-                lay(&mut w.chains[1], |i| back + Vec2::new(-face, -0.6).normalize() * out * i as f32 / (LINKS - 1) as f32);
-            }
-            Doing::Sweep(t, _) => {
-                let a = t / SWEEP.0 * SWEEP.1 * std::f32::consts::TAU * face;
-                for (n, at) in [(0, front), (1, back)] {
-                    let a = a + n as f32 * std::f32::consts::PI;
-                    lay(&mut w.chains[n], |i| at + Vec2::from_angle(a - i as f32 * 0.06 * face) * SWEEP.2 * i as f32 / (LINKS - 1) as f32);
-                }
-            }
-            _ => {
-                swing(&mut w.chains[0], front);
-                swing(&mut w.chains[1], back);
+            if !held[hand] {
+                c.hang(hands[hand], |q| solid_at(&sim, q));
             }
         }
-        if let Ok((_, mut k, ..)) = bodies.get_mut(e) {
-            k.body.vel = vel;
-            k.loco.facing = face;
+        let shows = if hidden {
+            0.0
+        } else if w.act == Act::Fade {
+            0.9 * (1.0 - w.time / FADE).max(0.0)
+        } else if rock && !matches!(w.act, Act::Burst | Act::Haul | Act::Rise(_)) {
+            0.28
+        } else if w.act == Act::Sleep {
+            0.7
+        } else {
+            0.96
+        };
+        let quick = if matches!(w.act, Act::Under | Act::Burst) { 22.0 } else { 7.0 };
+        w.alpha = if hidden { 0.0 } else { w.alpha + (shows - w.alpha) * (DT * quick).min(1.0) };
+        for (i, d) in cloth.0.iter_mut().enumerate() {
+            d.alpha = w.alpha * 0.92;
+            if d.anchor == Some("mantle") {
+                d.lift = 0.34 + (w.clock * 2.4 + i as f32).sin() * 0.18;
+            }
+        }
+        if drowned && w.ice.aura <= 0.0 && !rock && !hidden && w.ice.melt <= 0.0 && !matches!(w.act, Act::Sleep | Act::Fade) {
+            w.ice.aura = AURA_EVERY;
+            for (who, tk, team, th, _, cold, ..) in &prey {
+                if team.hunted() && th.hp > 0.0 && p.distance(tk.body.pos) < w.aura && clear(&sim, p, tk.body.pos) {
+                    chill(&mut commands, who, &th.nature, cold, AURA_CHILL.0, AURA_CHILL.1);
+                }
+            }
+            sparks.emit_behind(&frost::MIST, 3, p - Vec2::Y * 13.0, Vec2::NEG_Y, Vec2::ZERO);
         }
     }
 }
@@ -590,76 +1545,6 @@ fn fade_in(wraiths: Query<(&Wraith, &Children)>, mut sprites: Query<&mut Sprite,
         for c in children.iter() {
             if let Ok(mut s) = sprites.get_mut(c) {
                 s.color.set_alpha(w.alpha);
-            }
-        }
-    }
-}
-
-/// The wraiths' chains, over the bodies.
-#[derive(Resource)]
-pub struct ChainCanvas(Canvas);
-
-impl Default for ChainCanvas {
-    fn default() -> Self {
-        ChainCanvas(Canvas::new("Wraith chains", 10.7))
-    }
-}
-
-/// Each chain, link by link (light and dark by turns), from its cuff.
-fn draw(
-    mut commands: Commands,
-    mut canvas: ResMut<ChainCanvas>,
-    mut images: ResMut<Assets<Image>>,
-    camera: Query<(&GlobalTransform, &ChunkLoader), With<MainCamera>>,
-    wraiths: Query<(&Wraith, Option<&frost::Frost>, &Animator, &Kinematics)>,
-    mut sprites: CanvasSprites,
-) {
-    let Ok((cam, loader)) = camera.single() else { return };
-    let any = wraiths.iter().any(|(w, ..)| w.chains[0].pts.len() == LINKS);
-    let Some(mut px) = canvas.0.frame(&mut commands, &mut images, &mut sprites, cam.translation().truncate(), loader.half_extent, any) else { return };
-    for (w, ice, anim, k) in &wraiths {
-        // Rendering may already have advanced to the next pose since the
-        // physics tick. Pin the visible cuff to that wrist, leaving the hook put.
-        let wrists = ice.map(|_| hands_at(anim, k, Doing::Drift));
-        // (The iron's more there than the shade.)
-        let a = ((w.alpha * 1.25).clamp(0.0, 1.0) * 255.0) as u8;
-        let (light, dark, cuff) = ([186, 194, 214, a], [92, 98, 120, a], [210, 212, 222, a]);
-        for (hand, c) in w.chains.iter().enumerate() {
-            if c.pts.len() != LINKS {
-                continue;
-            }
-            let correction = wrists.map_or(Vec2::ZERO, |at| at[hand] - c.pts[0]);
-            let point = |i: usize| c.pts[i] + correction * (1. - i as f32 / (LINKS - 1) as f32);
-            let mut n = 0u32;
-            let mut last = IVec2::MAX;
-            for link in 0..LINKS - 1 {
-                let pair = [point(link), point(link + 1)];
-                let (light, dark) = if hand == 0 && ice.is_some_and(|f| f.frozen(link)) {
-                    ([224, 255, 255, a], [76, 170, 216, a])
-                } else { (light, dark) };
-                let steps = (pair[0].distance(pair[1]) * 1.5).ceil().max(1.0) as i32;
-                for s in 0..=steps {
-                    let p = pair[0].lerp(pair[1], s as f32 / steps as f32).floor().as_ivec2();
-                    if p == last {
-                        continue;
-                    }
-                    last = p;
-                    n += 1;
-                    // (Two cells thick: a link lit on top, in shadow under.)
-                    let lit = (n / 2).is_multiple_of(2);
-                    px.put(p.x, p.y, if lit { light } else { dark });
-                    px.put(p.x, p.y - 1, dark);
-                }
-            }
-            if ice.is_some() {
-                let tip = c.pts[LINKS - 1].floor().as_ivec2();
-                for (x, y) in [(-1, 0), (-1, -1), (0, -2), (1, -1), (1, 0), (1, 1)] {
-                    px.put(tip.x + x, tip.y + y, cuff);
-                }
-            }
-            let w0 = point(0).floor().as_ivec2();
-            for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1), (-1, 0), (-1, 1)] {
-                px.put(w0.x + dx, w0.y + dy, cuff);
             }
         }
     }

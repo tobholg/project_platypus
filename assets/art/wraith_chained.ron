@@ -1,0 +1,14 @@
+// The chain wraith: a man hanged in his irons, a sack over his head.
+// Sackcloth and rags, dead flesh, rusted iron. Modelled and posed in
+// clay/wraith.rs (its chains are drawn from its wrists: custom/wraith.rs).
+(
+    size: (112, 108), feet: (52, 74), outline: (8, 7, 10),
+    palette: {
+        '0': (6, 5, 8),
+        'a': (17, 15, 20), 'b': (27, 24, 30), 'c': (40, 35, 41), 'd': (56, 49, 54), 'e': (76, 66, 68), 'f': (102, 90, 86),
+        'A': (54, 50, 50), 'B': (84, 78, 74), 'C': (120, 110, 100), 'D': (156, 145, 128), 'E': (188, 178, 156), 'F': (216, 208, 186),
+        'o': (52, 56, 62), 'p': (86, 92, 94), 'q': (126, 132, 126), 'r': (168, 172, 158), 's': (212, 212, 192),
+        'u': (30, 26, 28), 'v': (60, 48, 46), 'w': (104, 74, 58), 'x': (170, 134, 104),
+        'i': (255, 246, 214),
+    },
+)

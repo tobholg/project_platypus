@@ -25,9 +25,10 @@ pub const HARMFUL_COLD: i32 = -60;
 /// What a body overlapping some cells is exposed to.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Exposure {
-    /// Damage per second from temperature: the hottest (or, below
-    /// `HARMFUL_COLD`, coldest) cell it touches.
+    /// Damage per second from heat: the hottest cell it touches.
     pub heat: f32,
+    /// ... and from cold, below `HARMFUL_COLD`: the coldest it's in.
+    pub freeze: f32,
     /// Cells contributing heat or flame. A few stray embers give the
     /// player a warning before a sustained burn.
     pub hot_cells: u32,
@@ -106,7 +107,7 @@ impl World {
                     // cloud): ice or snow underfoot doesn't chill.
                     if inside {
                         e.immediate |= t < HARMFUL_COLD;
-                        e.heat = e.heat.max((HARMFUL_COLD - t).max(0) as f32 * HEAT_DAMAGE);
+                        e.freeze = e.freeze.max((HARMFUL_COLD - t).max(0) as f32 * HEAT_DAMAGE);
                         e.cold = e.cold.max(((CHILLING_COLD - t) as f32 / 60.0).clamp(0.0, 1.0));
                     }
                 }

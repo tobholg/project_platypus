@@ -301,6 +301,9 @@
         // chills, slow and short-lived, mist smearing off it.
         (id: "frost_bite", name: "Frost bite", mana: 1, color: (190, 230, 255), kind: Payload(Damage(3)),
             look: (burst: (count: 5, life: (0.2, 0.5), colors: [(240, 250, 255), (190, 225, 255)], speed: 40, spread: 1.6, drag: 3, glow: true))),
+        // (The wraith's own: a heart, if it's on you.)
+        (id: "drowned_bite", name: "Drowned bite", mana: 1, color: (190, 230, 255), kind: Payload(Damage(14)),
+            look: (burst: (count: 5, life: (0.2, 0.5), colors: [(240, 250, 255), (190, 225, 255)], speed: 40, spread: 1.6, drag: 3, glow: true))),
         (id: "rime_shard", name: "Rime shard", mana: 1, color: (200, 235, 255), kind: Carrier(Bolt(speed: 400, life: 0.6)),
             look: (trail: (count: 0.9, life: (0.3, 0.9), colors: [(255, 255, 255), (215, 238, 255), (165, 210, 245), (120, 175, 230)], speed: 38, spread: 1.2, drag: 3.5, gravity: -14, size: 2.0, glow: true))),
         // Its cold, a little at a time: enough, shard on shard, to freeze

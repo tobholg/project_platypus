@@ -1,134 +1,112 @@
-//! The prisoners below the ice. The irons use the chain wraith solver,
-//! but the body can cross water and the breath has a physical origin.
+//! The drowned one's own: how it comes (up through ice, if there's ice;
+//! else through the wall, frost first), its breath, the rime that leaves,
+//! and how it goes to pieces. Its breath is its own: it needs no water by
+//! it, nor ice; nothing it leaves is slippery, and it's gone in seconds.
+//!
+//! The breath: a long one in (its head goes the way it'll start: bowed, it
+//! sweeps from the floor up; thrown back, from the roof down), then a cone
+//! that goes slowly over the room. Jump it, duck it, get behind it, take it
+//! on a shield; or strike it hard as it breathes in, or burn it, and it
+//! chokes. Where it's gone along the floor there's a ridge of rime: low
+//! teeth of it, and a wall at the end; in your way, or in its breath's.
+//!
+//! The spear: its chain freezes straight, cuff to hook, and it's put
+//! through you. Parry it and it shatters; it's a while growing back.
+
 use super::*;
-use crate::{
-    cloth::{ClothDef, Drapes},
-    combat::{Felt, Hit, Invulnerable, LiveBlades, Stamina},
-    creatures::{
-        Disguised,
-        body::elements::{Chilled, chill},
-    },
-    fx::Flare,
-    gear::shield::{Guard, RIPOSTE_WINDOW},
-    magic::{CastRequest, Spellbook, runes::Emitter},
-    sound::PlaySound,
-    vfx::Sparks,
-};
-use std::sync::{Arc, LazyLock};
 
 pub(super) fn build(app: &mut App) {
-    app.add_systems(FixedUpdate, tick.in_set(CustomSet::Think))
-        .add_systems(FixedUpdate, shatter.in_set(crate::world::TickSet::Bodies));
+    app.init_resource::<Ridges>().add_systems(FixedUpdate, thaw.in_set(CustomSet::Think)).add_systems(FixedUpdate, shatter.in_set(crate::world::TickSet::Bodies));
 }
 
-pub(super) fn rags(seed: u64) -> Drapes {
-    let mut d = Drapes::default();
-    for (i, (x, rows, color, lining, behind)) in [
-        (-7., 15, (154, 167, 177), (76, 93, 110), 112.),
-        (-4., 16, (108, 129, 152), (47, 73, 94), 47.),
-        (0., 13, (195, 194, 179), (100, 112, 121), 8.),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        d.own(
-            Arc::new(ClothDef {
-                color,
-                lining,
-                cols: 3,
-                rows,
-                gap: 2.15,
-                pin: (x, x + 4., 0.),
-                torn: 0.31,
-                weight: 0.48,
-                behind,
-                ..default()
-            }),
-            seed.wrapping_add(i as u64),
-        );
-        let strip = d.0.last_mut().unwrap();
-        strip.anchor = Some("mantle");
-        strip.lift = 0.42;
-        strip.alpha = 0.;
+pub(super) const INHALE: f32 = 0.95;
+pub(super) const BREATHE: f32 = 1.15;
+pub(super) const CHOKE: f32 = 1.3;
+/// A cast of the breath every so many ticks.
+pub(super) const EVERY: u32 = 4;
+/// Where its sweep starts and ends (degrees off level).
+const SWEEP: (f32, f32) = (-58.0, 38.0);
+pub(super) const AIM: f32 = 0.66;
+/// How far the spear reaches; its blow; a chain's this long growing back.
+pub(super) const SPEAR: f32 = 126.0;
+pub(super) const THRUST: f32 = 22.0;
+pub(super) const GROWS: f32 = 9.0;
+/// Coming through a wall, the first time: frost over it, this long.
+pub(super) const ENTRY: f32 = 1.15;
+/// A blow while it's breathing in that chokes it: this share of its health.
+const CHOKES: f32 = 0.045;
+/// The rime: its teeth, and the wall at the end of them (cells); how far
+/// the breath raises it; it stands so long (s), then goes, a cell at a time.
+const TEETH: (i32, i32) = (2, 5);
+const WALL: i32 = 18;
+const RAISES: f32 = 112.0;
+const STANDS: f32 = 5.5;
+const GOES: f32 = 0.05;
+
+/// What's the drowned one's own to keep.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Ice {
+    pub melt: f32,
+    pub aura: f32,
+    /// Where it'll come from (looked for so often); it's just coming.
+    pub look: f32,
+    pub shelf: Option<f32>,
+    pub lair: Option<(Vec2, Vec2)>,
+    pub entering: bool,
+    /// Where this breath last went along the floor, and whether it's built
+    /// the wall yet.
+    at: Option<Vec2>,
+    walled: bool,
+}
+
+impl Ice {
+    pub fn begin(&mut self) {
+        self.at = None;
+        self.walled = false;
     }
-    d
 }
 
-const WIND: f32 = 0.72;
-const INHALE: f32 = 0.84;
+pub(super) static RIME: LazyLock<Emitter> = LazyLock::new(|| Emitter { count: 5.0, life: (0.4, 1.0), colors: vec![(235, 245, 255), (190, 225, 255), (150, 200, 240)], speed: 30.0, spread: 3.1, gravity: 30.0, drag: 2.0, size: 1.0, jitter: 10.0, glow: true });
+pub(super) static MIST: LazyLock<Emitter> = LazyLock::new(|| Emitter { count: 1.0, life: (0.24, 0.52), colors: vec![(132, 173, 189), (67, 97, 117), (35, 56, 78)], speed: 16.0, spread: 0.7, gravity: -11.0, drag: 1.0, size: 1.5, jitter: 3.0, glow: false });
+pub(super) static SHARDS: LazyLock<Emitter> = LazyLock::new(|| Emitter { count: 20.0, life: (0.38, 0.85), colors: vec![(228, 249, 255), (117, 194, 222), (55, 93, 139)], speed: 98.0, spread: 1.95, gravity: 300.0, drag: 0.7, size: 2.0, jitter: 0.0, glow: true });
 
-#[derive(Default, Debug, Clone, Copy, PartialEq)]
-enum Act {
-    #[default]
-    Sleep,
-    Rise(f32),
-    Wake,
-    Hunt,
-    Wind,
-    Lash,
-    Pull,
-    Reach,
-    Hold,
-    Rake,
-    Inhale,
-    Breathe,
-    Rest,
-    Recoil,
-    Fade,
-}
-
-#[derive(Component, Default)]
-pub(super) struct Frost {
-    act: Act,
-    time: f32,
-    clock: f32,
-    aura: f32,
-    melt: f32,
-    victim: Option<Entity>,
-    aim: Vec2,
-    next_breath: bool,
-    shots: u8,
-    shelf: Option<f32>,
-}
-
-impl Frost {
-    fn enter(&mut self, act: Act) {
-        self.act = act;
-        self.time = 0.;
-    }
-    pub(super) fn frozen(&self, link: usize) -> bool {
+impl Wraith {
+    /// The drowned one's been hurt (that much of its health): what that does
+    /// to it. Whether it choked. (Burning, it's hurt out of what it's doing
+    /// the once: fire's no way to hold it there.)
+    pub(super) fn felt(&mut self, harm: Harm, share: f32) -> bool {
+        let burnt = harm == Harm::Fire;
+        let fresh = burnt && self.ice.melt <= 0.0;
+        if burnt {
+            self.ice.melt = 1.25;
+        }
         match self.act {
-            Act::Wind => self.time / WIND >= (link + 1) as f32 / (LINKS - 1) as f32,
-            Act::Lash | Act::Pull => true,
+            Act::Inhale(_) if burnt || share >= CHOKES => {
+                self.enter(Act::Choke);
+                true
+            }
+            Act::Stalk | Act::Aim | Act::Breathe(_) | Act::Reach if fresh => {
+                self.enter(Act::Hurt);
+                false
+            }
             _ => false,
         }
     }
-    fn clip(&self) -> &'static str {
-        match self.act {
-            Act::Sleep => "idle",
-            Act::Rise(_) if self.time < 0.77 => "idle",
-            Act::Rise(_) | Act::Wake => "wake",
-            Act::Wind => "wind",
-            Act::Lash | Act::Pull => "lash",
-            Act::Reach => "reach",
-            Act::Hold => "hold",
-            Act::Rake => "rake",
-            Act::Inhale => "inhale",
-            Act::Breathe => "breathe",
-            Act::Recoil => "hurt",
-            _ => "watch",
-        }
-    }
 }
 
-fn clear(sim: &SimWorld, a: Vec2, b: Vec2) -> bool {
-    let n = a.distance(b).ceil() as usize;
-    (1..n).all(|i| !solid_at(sim, a.lerp(b, i as f32 / n as f32)))
+/// Its breath goes off in its own face.
+pub(super) fn choked(p: Vec2, sparks: &mut Sparks, sounds: &mut MessageWriter<PlaySound>, flares: &mut MessageWriter<Flare>) {
+    let at = p + Vec2::Y * 15.0;
+    sounds.write(PlaySound::at("frost_set", at).pitch(0.7).volume(1.4));
+    sounds.write(PlaySound::at("gasp", at).pitch(0.55).volume(1.4));
+    sparks.emit(&SHARDS, 22, at, Vec2::Y, Vec2::ZERO);
+    sparks.emit(&RIME, 26, at, Vec2::Y, Vec2::ZERO);
+    flares.write(Flare { at, color: [0.6, 1.1, 1.5], life: 0.22 });
 }
 
-// Use the first actual ice surface, never a room coordinate. A floor
-// between the spawn and an underground lake rules out an emergence.
-fn shelf(sim: &SimWorld, p: Vec2) -> Option<f32> {
+/// The first ice under it, with water under that: it comes up through it. A
+/// floor between: no.
+pub(super) fn shelf(sim: &SimWorld, p: Vec2) -> Option<f32> {
     let ice = sim.world.materials().id("ice")?;
     let water = sim.world.materials().id("water")?;
     let mut top = None;
@@ -136,7 +114,7 @@ fn shelf(sim: &SimWorld, p: Vec2) -> Option<f32> {
         let y = p.y.floor() - i as f32;
         let cell = sim.world.get(CellPos::from_world(p.x, y))?;
         if cell.material == ice {
-            top.get_or_insert(y + 1.);
+            top.get_or_insert(y + 1.0);
         } else if cell.material == water {
             return top;
         } else if solid_at(sim, Vec2::new(p.x, y)) {
@@ -146,42 +124,166 @@ fn shelf(sim: &SimWorld, p: Vec2) -> Option<f32> {
     None
 }
 
-static MIST: LazyLock<Emitter> = LazyLock::new(|| Emitter {
-    count: 1.,
-    life: (0.24, 0.52),
-    colors: vec![(132, 173, 189), (67, 97, 117), (35, 56, 78)],
-    speed: 16.,
-    spread: 0.7,
-    gravity: -11.,
-    drag: 1.,
-    size: 1.5,
-    jitter: 3.,
-    glow: false,
-});
+/// Rock over somebody's head, near enough to pull down on them, and not so
+/// near it's no fall.
+pub(super) fn roof(sim: &SimWorld, tp: Vec2) -> Option<Vec2> {
+    ray(sim, tp, Vec2::Y, 150.0).filter(|at| at.y - tp.y > 44.0)
+}
 
-static SHARDS: LazyLock<Emitter> = LazyLock::new(|| Emitter {
-    count: 20.,
-    life: (0.38, 0.85),
-    colors: vec![(228, 249, 255), (117, 194, 222), (55, 93, 139)],
-    speed: 98.,
-    spread: 1.95,
-    gravity: 300.,
-    drag: 0.7,
-    size: 2.,
-    jitter: 0.,
-    glow: true,
-});
+/// Frost out over the rock from where it'll come through (`u`: 0..1).
+pub(super) fn spread(sim: &mut SimWorld, sparks: &mut Sparks, (at, way): (Vec2, Vec2), u: f32, n: u32) {
+    if !n.is_multiple_of(4) {
+        return;
+    }
+    for side in [-1.0, 1.0] {
+        let p = at - way * 2.0 + way.perp() * side * 34.0 * u;
+        sim.queue(WorldEdit::Heat { center: CellPos::from_world(p.x, p.y), radius: 3, amount: -60 });
+        sparks.emit(&RIME, 1, p + way * 3.0, way, Vec2::ZERO);
+    }
+    sparks.emit(&MIST, 2, at, way, way * 18.0);
+}
 
+/// A breath in: the air drawn to its mouth, the light in it.
+pub(super) fn draw_in(mouth: Vec2, p: Vec2, t: f32, clock: f32, sparks: &mut Sparks, flares: &mut MessageWriter<Flare>) {
+    for i in 0..2 {
+        let v = Vec2::from_angle(clock * 23.0 + i as f32 * 2.4);
+        sparks.emit(&MIST, 1, mouth + v * (15.0 + 9.0 * i as f32), -v, -v * 46.0);
+    }
+    let k = t / INHALE;
+    flares.write(Flare { at: p + Vec2::Y * 9.0, color: [0.22 * k, 0.65 * k, 1.15 * k], life: 0.055 });
+}
+
+/// Which way it's breathing, `u` through it.
+pub(super) fn sweep(up: bool, u: f32, facing: f32) -> Vec2 {
+    let k = crate::creatures::custom::wraith::ease(u);
+    let k = if up { k } else { 1.0 - k };
+    Vec2::from_angle((SWEEP.0 + (SWEEP.1 - SWEEP.0) * k).to_radians()) * Vec2::new(facing, 1.0)
+}
+
+/// A column of rime: where it stands, how high still, how long yet.
+#[derive(Clone, Copy, Debug)]
+struct Column {
+    x: i32,
+    y: i32,
+    h: i32,
+    left: f32,
+}
+
+/// What their breath's left standing.
+#[derive(Resource, Default)]
+pub(super) struct Ridges(Vec<Column>);
+
+impl Ridges {
+    /// This breath, that way: rime where it meets a floor.
+    #[allow(clippy::too_many_arguments)]
+    pub fn raise(&mut self, sim: &mut SimWorld, ice: &mut Ice, mouth: Vec2, way: Vec2, up: bool, you: (Vec2, Vec2), sounds: &mut MessageWriter<PlaySound>, sparks: &mut Sparks) {
+        // (Its own rime's no floor: under it.)
+        let rime = sim.world.materials().id("rime");
+        let rock = |p: Vec2| solid_at(sim, p) && sim.world.get(CellPos::from_world(p.x, p.y)).is_none_or(|c| Some(c.material) != rime);
+        let floor = (1..RAISES as usize).map(|i| mouth + way * i as f32).find(|&p| rock(p)).map(|p| p - way).filter(|at| rock(*at - Vec2::Y * 2.0) && !rock(*at + Vec2::Y * 3.0));
+        let Some(at) = floor else {
+            // Off the end of the floor, going up: that's where the wall is.
+            if up && let Some(last) = ice.at.filter(|_| !ice.walled) {
+                ice.walled = true;
+                self.wall(sim, last, way.x, you, sounds, sparks);
+            }
+            return;
+        };
+        let from = ice.at.replace(at).filter(|b| b.distance(at) < 40.0).unwrap_or(at);
+        let (a, b) = (from.x.min(at.x) as i32, from.x.max(at.x) as i32);
+        // (Under it, it's only just begun.)
+        for x in (a..=b).filter(|x| (*x as f32 - mouth.x).abs() > 12.0) {
+            let r = platypus_sim::rng::hash(&[x as u64, 0x21AE]) % 100;
+            self.column(sim, x, at.y, TEETH.0 + (r as i32 * (TEETH.1 - TEETH.0)) / 100, you);
+        }
+        // Coming down, the wall's where it stops: right before it.
+        if !up && !ice.walled && way.y < -0.76 {
+            ice.walled = true;
+            self.wall(sim, at, way.x, you, sounds, sparks);
+        }
+    }
+
+    /// The wall of it, there; where they stand in its way, at their back.
+    fn wall(&mut self, sim: &mut SimWorld, mut at: Vec2, way: f32, you: (Vec2, Vec2), sounds: &mut MessageWriter<PlaySound>, sparks: &mut Sparks) {
+        if (at.x - you.0.x).abs() < you.1.x + 12.0 {
+            at.x = you.0.x + way.signum() * (you.1.x + 12.0);
+        }
+        sounds.write(PlaySound::at("frost_set", at).pitch(0.6).volume(1.5));
+        sparks.emit(&SHARDS, 10, at, Vec2::Y, Vec2::ZERO);
+        for dx in -7i32..=7 {
+            let x = at.x as i32 + dx;
+            let r = platypus_sim::rng::hash(&[x as u64, 0x21AF]) % 100;
+            let h = (WALL as f32 * (1.0 - (dx.abs() as f32 / 8.0).powf(1.4))) as i32 - (r as i32 * 5) / 100;
+            self.column(sim, x, at.y, h, you);
+        }
+    }
+
+    /// Up from the floor, never through anybody.
+    fn column(&mut self, sim: &mut SimWorld, x: i32, near: f32, h: i32, (tp, half): (Vec2, Vec2)) {
+        let Some(rime) = sim.world.materials().id("rime") else { return };
+        let old = self.0.iter().position(|c| c.x == x && (c.y as f32 - near).abs() < 12.0 && c.h > 0);
+        let y = match old {
+            Some(i) => self.0[i].y,
+            None => {
+                let Some(y) = skin(sim, Vec2::new(x as f32 + 0.5, near + 1.5), false) else { return };
+                if (y - near).abs() > 12.0 {
+                    return;
+                }
+                CellPos::from_world(x as f32 + 0.5, y).y
+            }
+        };
+        let clear_of = (x as f32 + 0.5 - tp.x).abs() > half.x + 3.0;
+        let mut top = 0;
+        for i in 0..h {
+            let at = CellPos::new(x, y + i);
+            let free = sim.world.get(at).is_some_and(|c| c.is_air() || c.material == rime);
+            if !free || !clear_of && ((y + i) as f32) > tp.y - half.y - 1.0 && ((y + i) as f32) < tp.y + half.y + 2.0 {
+                break;
+            }
+            sim.queue(WorldEdit::Paint { center: at, radius: 0, material: rime, overwrite: false });
+            top = i + 1;
+        }
+        match old {
+            Some(i) => {
+                self.0[i].h = self.0[i].h.max(top);
+                self.0[i].left = STANDS;
+            }
+            None if top > 0 => self.0.push(Column { x, y, h: top, left: STANDS }),
+            None => {}
+        }
+    }
+}
+
+/// The rime goes, from the top; at a blade, all at once.
+fn thaw(mut ridges: ResMut<Ridges>, mut sim: ResMut<SimWorld>, blades: Res<LiveBlades>, mut sparks: ResMut<Sparks>, mut sounds: MessageWriter<PlaySound>) {
+    if ridges.0.is_empty() {
+        return;
+    }
+    let Some(rime) = sim.world.materials().id("rime") else { return };
+    let mut rang = false;
+    for c in &mut ridges.0 {
+        c.left -= DT;
+        let smashed = blades.0.iter().any(|b| b.cells.iter().any(|p| (p.x - c.x as f32).abs() <= 3.0 && p.y >= c.y as f32 - 1.0 && p.y <= (c.y + c.h) as f32 + 1.0));
+        let gone = if smashed { c.h } else if c.left <= 0.0 { 1 } else { continue };
+        sim.queue(WorldEdit::Remove { min: CellPos::new(c.x, c.y + c.h - gone), max: CellPos::new(c.x, c.y + c.h), material: rime });
+        if smashed {
+            sparks.emit(&SHARDS, 1 + c.h as usize / 6, Vec2::new(c.x as f32, (c.y + c.h / 2) as f32), Vec2::Y, Vec2::ZERO);
+            if !rang {
+                sounds.write(PlaySound::at("wound_crack", Vec2::new(c.x as f32, c.y as f32)).pitch(1.4));
+                rang = true;
+            }
+        }
+        c.h -= gone;
+        c.left = GOES;
+    }
+    ridges.0.retain(|c| c.h > 0);
+}
+
+/// Dead: frozen through, a moment; and in pieces.
 #[derive(Component)]
 struct Frozen(Vec2, f32);
 
-fn shatter(
-    mut commands: Commands,
-    mut died: MessageReader<Died>,
-    mut frozen: Query<(Entity, &mut Frozen)>,
-    mut sparks: ResMut<Sparks>,
-    mut sounds: MessageWriter<PlaySound>,
-) {
+fn shatter(mut commands: Commands, mut died: MessageReader<Died>, mut frozen: Query<(Entity, &mut Frozen)>, mut sparks: ResMut<Sparks>, mut sounds: MessageWriter<PlaySound>) {
     for d in died.read().filter(|d| d.kind == "frost_wraith") {
         let p = d.body.pos;
         sounds.write(PlaySound::at("frost_set", p).pitch(0.67));
@@ -189,502 +291,18 @@ fn shatter(
         if let Some((sprite, offset)) = &d.sprite {
             let mut s = sprite.clone();
             s.color = Color::srgb(0.7, 1.3, 1.8);
-            body.insert((s, Transform::from_translation(p.extend(d.def.z) + offset.with_z(0.))));
+            body.insert((s, Transform::from_translation(p.extend(d.def.z) + offset.with_z(0.0))));
         }
     }
     for (e, mut f) in &mut frozen {
         f.1 -= DT;
-        if f.1 <= 0. {
-            for y in [-9., 3., 16.] {
+        if f.1 <= 0.0 {
+            for y in [-9.0, 3.0, 16.0] {
                 sparks.emit(&SHARDS, 11, f.0 + Vec2::Y * y, Vec2::Y, Vec2::ZERO);
             }
             sparks.emit(&RIME, 22, f.0, Vec2::Y, Vec2::ZERO);
             sounds.write(PlaySound::at("wound_crack", f.0).pitch(1.3));
             commands.entity(e).despawn();
         }
-    }
-}
-
-// Bunch loose links on the ice. Phasing through a wall must still be
-// possible, so the contact only constrains links below an exposed wrist.
-fn dangle(c: &mut Chain, hand: Vec2, sim: &SimWorld, face: f32) {
-    swing(c, hand);
-    if solid_at(sim, hand) {
-        return;
-    }
-    for i in 1..LINKS {
-        let a = c.pts[i - 1];
-        let b = c.pts[i];
-        if b.y < a.y && solid_at(sim, b) && !solid_at(sim, a) {
-            let mut y = a.y;
-            while y > b.y && !solid_at(sim, Vec2::new(b.x, y - 1.)) {
-                y -= 1.;
-            }
-            let at = Vec2::new(a.x - face * 2., y.max(b.y));
-            c.pts[i] = at;
-            c.prev[i] = at;
-        }
-    }
-}
-
-fn across(blades: &LiveBlades, chain: &Chain, e: Entity) -> Option<Vec2> {
-    chain.pts.windows(2).find_map(|p| blades.across(p[0], p[1], e))
-}
-
-#[allow(clippy::type_complexity, clippy::too_many_arguments)]
-fn tick(
-    mut commands: Commands,
-    mut sim: ResMut<SimWorld>,
-    day: Res<crate::light::Daylight>,
-    mut ghosts: Query<(
-        Entity,
-        &mut Wraith,
-        &mut Frost,
-        &mut Animator,
-        &mut Kinematics,
-        &Health,
-        &mut Drapes,
-        &mut crate::creatures::haunt::Haunting,
-        Has<Disguised>,
-    )>,
-    mut prey: Query<
-        (
-            Entity,
-            &mut Kinematics,
-            &Team,
-            &Health,
-            Option<&Controls>,
-            Option<&Chilled>,
-            Option<&Invulnerable>,
-            Option<&mut Guard>,
-            Option<&mut Stamina>,
-        ),
-        Without<Wraith>,
-    >,
-    blades: Res<LiveBlades>,
-    spells: Res<Spellbook>,
-    mut casts: MessageWriter<CastRequest>,
-    mut hits: MessageWriter<Hit>,
-    mut felt: MessageReader<Felt>,
-    mut sounds: MessageWriter<PlaySound>,
-    mut sparks: ResMut<Sparks>,
-    mut flares: MessageWriter<Flare>,
-) {
-    for hit in felt.read().filter(|hit| hit.harm == Harm::Fire && hit.dealt > 0.) {
-        if let Ok((_, _, mut f, _, mut k, ..)) = ghosts.get_mut(hit.target) {
-            if f.melt <= 0. && !matches!(f.act, Act::Sleep | Act::Rise(_) | Act::Fade) {
-                f.enter(Act::Recoil);
-                k.body.vel = hit.dir * 88.;
-                sounds.write(PlaySound::at("frost_set", hit.at).pitch(1.45));
-            }
-            f.melt = 1.25;
-            sparks.emit(&MIST, 8, hit.at, Vec2::Y, Vec2::Y * 18.);
-        }
-    }
-    for (e, mut w, mut f, mut anim, mut k, h, mut cloth, mut haunt, waiting) in &mut ghosts {
-        if h.hp <= 0. {
-            continue;
-        }
-        let p = k.body.pos;
-        let first = w.deep.is_none();
-        let deep = *w
-            .deep
-            .get_or_insert_with(|| sim.generator.surface_hint(p.x as i32).is_some_and(|s| s - p.y as i32 > DEEP));
-        if first || (waiting && f.shelf.is_none() && f.aura <= 0.) {
-            f.aura = AURA_EVERY;
-            f.shelf = shelf(&sim, p);
-        }
-        f.time += DT;
-        f.clock += DT;
-        f.melt -= DT;
-        f.aura -= DT;
-        let t = f.time;
-        let rock = solid_at(&sim, p);
-        let mut vel = Vec2::ZERO;
-        let mut follow = 8.;
-        let face = if k.loco.facing < 0. { -1. } else { 1. };
-        let [hand, back] = hands_at(&anim, &k, Doing::Drift);
-        let mouth = frame_anchor(&anim, &k, "mouth", "").unwrap_or(p + Vec2::Y * 12.);
-        let mut stretched = false;
-        if !deep && !waiting && (0.22..0.8).contains(&day.time) && f.act != Act::Fade {
-            f.enter(Act::Fade);
-        }
-        if matches!(f.act, Act::Sleep | Act::Hunt | Act::Rest | Act::Wake) {
-            f.victim = prey
-                .iter()
-                .filter(|(_, k, team, h, ..)| team.hunted() && h.hp > 0. && p.distance(k.body.pos) < AGGRO)
-                .min_by(|a, b| p.distance_squared(a.1.body.pos).total_cmp(&p.distance_squared(b.1.body.pos)))
-                .map(|q| q.0);
-        }
-        let target = f
-            .victim
-            .and_then(|who| prey.get(who).ok())
-            .filter(|(_, tk, _, th, ..)| th.hp > 0. && p.distance(tk.body.pos) < AGGRO)
-            .map(|(who, tk, ..)| (who, tk.body.pos, tk.body.half));
-        if waiting || first {
-            f.enter(Act::Sleep);
-            k.body.vel = Vec2::ZERO;
-        } else if f.act == Act::Fade {
-            if t >= FADE {
-                commands.entity(e).despawn();
-                continue;
-            }
-            vel = Vec2::Y * 12.;
-        } else if let Act::Rise(y) = f.act {
-            if t <= DT || (t >= 0.42 && t - DT < 0.42) {
-                sounds.write(PlaySound::at("hollow_knock", p).pitch(if t < 0.3 { 0.54 } else { 0.72 }));
-                sparks.emit(&RIME, 6, Vec2::new(p.x, y), Vec2::Y, Vec2::ZERO);
-            }
-            let u = ((t - 0.55) / 1.3).clamp(0., 1.);
-            let dest = y - 27. + 58. * u * u * (3. - 2. * u);
-            vel.y = (dest - p.y) / DT;
-            follow = 1. / DT;
-            if t >= 1.85 {
-                f.enter(Act::Hunt);
-            }
-        } else if f.act == Act::Recoil {
-            follow = 4.;
-            if t >= 0.72 {
-                f.enter(Act::Rest);
-            }
-        } else if let Some((who, tp, half)) = target {
-            let delta = tp - p;
-            let range = delta.length();
-            let dir = delta.normalize_or(Vec2::X * face);
-            if matches!(f.act, Act::Sleep | Act::Wake | Act::Hunt | Act::Rest) && delta.x.abs() > 5. {
-                k.loco.facing = delta.x.signum();
-            }
-            if rock && f.act != Act::Sleep {
-                f.enter(Act::Hunt);
-            }
-            match f.act {
-                Act::Sleep => {
-                    if f.shelf.take().is_some()
-                        && let Some(y) = shelf(&sim, p)
-                    {
-                        let dp = Vec2::Y * (y - 27. - p.y);
-                        k.body.pos += dp;
-                        k.prev_pos += dp;
-                        cloth.shift(dp);
-                        w.chains = default();
-                        f.enter(Act::Rise(y));
-                    } else {
-                        f.enter(Act::Wake);
-                    }
-                }
-                Act::Wake => {
-                    if t >= 1. {
-                        f.enter(Act::Hunt);
-                    }
-                }
-                Act::Hunt => {
-                    let dest = tp + Vec2::new(-delta.x.signum() * w.keep, 12. + (f.clock * 2.4).sin() * 5.);
-                    let off = if rock || solid_at(&sim, dest) || !clear(&sim, p, tp) {
-                        delta
-                    } else {
-                        dest - p
-                    };
-                    let burst = if (f.clock * 0.53).fract() < 0.2 && !rock { 0.08 } else { 1. };
-                    vel = (off * 3.2).clamp_length_max(if rock { 72. } else { 136. }) * burst;
-                    if !rock && t > 0.32 && range <= w.reach && clear(&sim, p, tp) {
-                        f.aim = tp;
-                        if range < 40. {
-                            sounds.write(PlaySound::at("clank", p).pitch(0.55));
-                            f.enter(Act::Reach);
-                        } else if f.next_breath && clear(&sim, mouth, tp) {
-                            sounds.write(PlaySound::at("cast_frost", mouth).pitch(0.57));
-                            f.next_breath = false;
-                            f.enter(Act::Inhale);
-                        } else {
-                            sounds.write(PlaySound::at("clank", p).pitch(0.7));
-                            f.next_breath = true;
-                            f.enter(Act::Wind);
-                        }
-                    }
-                }
-                Act::Wind => {
-                    if t < WIND - 0.18 {
-                        f.aim = tp;
-                    }
-                    if t >= WIND {
-                        f.enter(Act::Lash);
-                        sounds.write(PlaySound::at("swing_heavy", hand).pitch(1.25));
-                    }
-                }
-                Act::Inhale => {
-                    if t < INHALE - 0.24 {
-                        f.aim = tp;
-                    }
-                    let v = Vec2::from_angle(f.clock * 23.);
-                    sparks.emit(&MIST, 1, mouth + v * 16., -v, -v * 33.);
-                    flares.write(Flare {
-                        at: p + Vec2::Y * 6.,
-                        color: [0.2 * t, 0.6 * t, 1.1 * t],
-                        life: 0.055,
-                    });
-                    if t >= INHALE {
-                        f.shots = 0;
-                        f.enter(Act::Breathe);
-                    }
-                }
-                Act::Breathe => {
-                    if t >= 0.67 {
-                        f.enter(Act::Rest);
-                    } else if f.shots < 6 && t >= (1. + 7. * f.shots as f32) * DT - 0.0001 {
-                        if !solid_at(&sim, mouth)
-                            && clear(&sim, p, mouth)
-                            && let Some(spell) = spells.spells.iter().position(|s| s.id == "frost_breath")
-                        {
-                            casts.write(CastRequest {
-                                caster: e,
-                                spell,
-                                from: mouth,
-                                toward: f.aim,
-                                alt: false,
-                            });
-                            flares.write(Flare {
-                                at: mouth,
-                                color: [0.41, 0.84, 1.2],
-                                life: 0.11,
-                            });
-                        }
-                        f.shots += 1;
-                    }
-                }
-                Act::Lash | Act::Pull | Act::Reach | Act::Hold | Act::Rake => {
-                    let chain = matches!(f.act, Act::Lash | Act::Pull);
-                    let held = matches!(f.act, Act::Pull | Act::Hold);
-                    if chain {
-                        let end = if held {
-                            tp
-                        } else {
-                            let u = (t / LASH).min(1.);
-                            hand + (f.aim - hand).normalize_or(dir) * w.reach * u * (2. - u)
-                        };
-                        lay(&mut w.chains[0], |i| hand.lerp(end, i as f32 / (LINKS - 1) as f32));
-                        stretched = true;
-                    }
-                    let Ok((_, mut tk, _, th, controls, cold, inv, guard, stam)) = prey.get_mut(who) else {
-                        continue;
-                    };
-                    let dodge = tk.loco.is_dashing() || controls.is_some_and(|c| c.0.dash) || inv.is_some_and(|i| i.dodge && i.left > 0.);
-                    let contact = match f.act {
-                        Act::Lash => touches(&w.chains[0].pts, tp, half),
-                        Act::Reach => t >= 0.44 && range < 38. && delta.x * face >= -3.,
-                        _ => held,
-                    };
-                    let cut = if chain {
-                        across(&blades, &w.chains[0], e)
-                    } else if held {
-                        blades.across(hand, tp, e)
-                    } else {
-                        None
-                    };
-                    let blocked = contact
-                        && guard
-                            .as_ref()
-                            .is_some_and(|g| g.raised && g.broken <= 0. && tk.loco.facing * delta.x <= 0.);
-                    let parry = blocked && guard.as_ref().is_some_and(|g| g.parry > 0.);
-                    if !clear(&sim, p, tp) || (chain && !clear(&sim, hand, tp)) || (dodge && contact) {
-                        f.enter(Act::Rest);
-                    } else if cut.is_some() || parry {
-                        let at = cut.unwrap_or(tp);
-                        if parry {
-                            if let Some(mut g) = guard {
-                                g.riposte = RIPOSTE_WINDOW;
-                                g.parry = 0.;
-                            }
-                            if let Some(mut s) = stam {
-                                s.cur = (s.cur + 12.).min(s.max);
-                            }
-                        }
-                        sounds.write(PlaySound::at(if parry { "parry" } else { "clang" }, at));
-                        sparks.emit(&SHARDS, 9, at, Vec2::Y, Vec2::ZERO);
-                        k.body.vel = -dir * 115.;
-                        f.enter(Act::Recoil);
-                    } else if blocked {
-                        hits.write(Hit {
-                            by: Some(e),
-                            target: who,
-                            damage: 12.,
-                            harm: Harm::Blunt,
-                            knock: dir * 100.,
-                            stun: 0.1,
-                            at: tp,
-                            dir,
-                            weight: 1.,
-                            crit: false,
-                        });
-                        f.enter(Act::Rest);
-                    } else {
-                        match f.act {
-                            Act::Lash | Act::Reach if contact => {
-                                sounds.write(PlaySound::at("clank", tp).pitch(0.54));
-                                f.enter(if chain { Act::Pull } else { Act::Hold });
-                            }
-                            Act::Lash if t >= LASH => f.enter(Act::Rest),
-                            Act::Reach if t >= 0.55 => f.enter(Act::Rest),
-                            Act::Pull if range < 32. => {
-                                // Take the tension off both ends. Ice otherwise
-                                // carries the victim straight through the grip.
-                                let incoming = tk.body.vel.dot(dir).min(0.);
-                                tk.body.vel -= dir * incoming;
-                                k.body.vel = Vec2::ZERO;
-                                f.enter(Act::Hold);
-                            }
-                            Act::Pull if t > 0.78 || range > w.reach + 26. => f.enter(Act::Rest),
-                            Act::Pull => {
-                                // A pull is not a stun. The victim can still
-                                // begin a sword swing or a dash every tick.
-                                tk.body.vel = -dir * ((range - 22.) * 6.).clamp(70., 196.);
-                                vel = dir * 92.;
-                            }
-                            Act::Hold if range > 43. => f.enter(Act::Rest),
-                            Act::Hold => {
-                                chill(&mut commands, who, &th.nature, cold, 0.38 + t * 0.65, 0.4);
-                                vel = (delta - Vec2::X * face * 21.) * 4.;
-                                if t >= 0.53 {
-                                    f.enter(Act::Rake);
-                                }
-                            }
-                            Act::Rake => {
-                                if t >= 0.13 && t - DT < 0.13 && !dodge && range < 42. {
-                                    hits.write(Hit {
-                                        by: Some(e),
-                                        target: who,
-                                        damage: w.rake,
-                                        harm: Harm::Frost,
-                                        knock: dir * 235. + Vec2::Y * 88.,
-                                        stun: 0.16,
-                                        at: tp,
-                                        dir,
-                                        weight: 1.25,
-                                        crit: false,
-                                    });
-                                    chill(&mut commands, who, &th.nature, cold, w.cold, w.cold_secs);
-                                    sparks.emit(&RIME, 12, tp, dir, dir * 42.);
-                                }
-                                if t >= RAKE {
-                                    f.enter(Act::Rest);
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-                Act::Rest => {
-                    vel = -dir * 48. + Vec2::Y * 12.;
-                    if t >= 0.76 {
-                        f.enter(Act::Hunt);
-                    }
-                }
-                _ => {}
-            }
-        } else {
-            if f.act != Act::Sleep {
-                f.enter(Act::Sleep);
-            }
-        }
-        haunt.still = f.melt > 0. || f.act == Act::Fade;
-        let hidden = f.act == Act::Sleep && f.shelf.is_some();
-        if rock || hidden || matches!(f.act,Act::Rise(_) if f.time<0.95) {
-            commands.entity(e).insert(Invulnerable {
-                left: 0.1,
-                hp: h.hp,
-                dodge: false,
-            });
-        }
-        k.body.vel = k.body.vel.lerp(vel, (follow * DT).min(1.));
-        let clip = f.clip();
-        if anim.force.as_deref() != Some(clip) {
-            anim.play(clip);
-        }
-        if matches!(f.act, Act::Rise(_)) && f.time == 0. {
-            // Rebuild the irons at the submerged pose on the following tick.
-            w.alpha = 0.;
-            continue;
-        }
-        if !stretched {
-            dangle(&mut w.chains[0], hand, &sim, face);
-        }
-        dangle(&mut w.chains[1], back, &sim, face);
-        w.alpha = match f.act {
-            Act::Fade => 0.88 * (1. - f.time / FADE).max(0.),
-            Act::Rise(_) => ((f.time - 0.42) * 0.94).clamp(0., 0.9),
-            _ if hidden => 0.,
-            _ => {
-                w.alpha
-                    + ((if rock {
-                        0.27
-                    } else if f.act == Act::Sleep {
-                        0.62
-                    } else {
-                        0.94
-                    }) - w.alpha)
-                        * DT
-                        * 7.
-            }
-        };
-        for (i, d) in cloth.0.iter_mut().enumerate() {
-            d.alpha = w.alpha * 0.91;
-            d.lift = 0.42 + (f.clock * 2.4 + i as f32).sin() * 0.18;
-        }
-        if f.aura <= 0. && !rock && f.melt <= 0. && !matches!(f.act, Act::Sleep | Act::Rise(_) | Act::Fade) {
-            f.aura = AURA_EVERY;
-            crate::creatures::haunt::creep_surface_frost(
-                &mut sim,
-                &mut sparks,
-                &mut sounds,
-                p,
-                k.body.vel,
-                w.aura * 1.6,
-                AURA_COLD,
-                e.to_bits(),
-                (f.clock / DT) as u64,
-            );
-            for (who, tk, team, th, _, cold, ..) in &prey {
-                if team.hunted() && th.hp > 0. && p.distance(tk.body.pos) < w.aura && clear(&sim, p, tk.body.pos) {
-                    chill(&mut commands, who, &th.nature, cold, AURA_CHILL.0, AURA_CHILL.1);
-                }
-            }
-            sparks.emit_behind(&MIST, 3, p - Vec2::Y * 13., Vec2::NEG_Y, Vec2::ZERO);
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn rime_runs_from_cuff_to_hook_and_thaws_on_break() {
-        let mut f = Frost::default();
-        f.enter(Act::Wind);
-        assert!(!f.frozen(0));
-        f.time = WIND * 0.5;
-        assert!(f.frozen(0) && !f.frozen(LINKS - 2));
-        f.time = WIND;
-        assert!(f.frozen(LINKS - 2));
-        f.enter(Act::Pull);
-        assert!(f.frozen(LINKS - 2));
-        f.enter(Act::Recoil);
-        assert!(!f.frozen(0));
-    }
-    #[test]
-    fn a_cut_must_intersect_an_actual_link() {
-        let mut world = World::new();
-        let ghost = world.spawn_empty().id();
-        let mut chain = Chain::default();
-        lay(&mut chain, |i| Vec2::new(i as f32 * 6., (i as f32 * 0.23).sin() * 16.));
-        let mut blades = LiveBlades(vec![crate::combat::LiveBlade {
-            who: world.spawn_empty().id(),
-            cells: vec![Vec2::new(39., 0.)],
-            damage: 10.,
-            knock: 0.,
-            dir: Vec2::X,
-        }]);
-        assert_eq!(across(&blades, &chain, ghost), None);
-        blades.0[0].cells[0] = chain.pts[6].midpoint(chain.pts[7]);
-        assert!(across(&blades, &chain, ghost).is_some());
-        assert!(across(&blades, &chain, blades.0[0].who).is_none());
     }
 }

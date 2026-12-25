@@ -1,4 +1,7 @@
-// A drowned prisoner. Its breath and irons follow the animated jaw and wrists.
+// A frost wraith: a man drowned in his irons under ice. A breath that sweeps
+// the room and leaves rime standing, a chain that freezes to a spear; it
+// needs no water by it, nor ice. Strike it hard, or burn it, as it breathes
+// in, and it chokes. (custom/wraith.rs, custom/wraith/frost.rs)
 (
     name: "Frost wraith",
     // A ghost: the air round it chills hard (water freezes), flames gutter,
@@ -13,12 +16,12 @@
     voice: Some(("wraith_wail", (9.0, 21.0))),
     corpse: false,
     loot: "frost_wraith",
-    art: "frost_dead",
+    art: "wraith_drowned",
     eyes: (252, 255, 255),
     light: (color: (170, 220, 255), strength: 0.6),
     movement: (run_speed: 70, jump_height: 0, air_jumps: 0, step_height: 0, dash_speed: 0, fly_speed: 70),
     touchless: true,
     brain: (kind: "hunter", params: (aggro: 420, leash: 260, close: Range(near: 70, far: 100))),
-    custom: (name: "wraith", params: (rake: 24, cold: 0.9, cold_secs: 4.0, aura: 28)),
+    custom: (name: "wraith", params: (death: Drowned, keep: 72, irons: 30, rake: 24, cold: 0.9, cold_secs: 4.0, aura: 28)),
     z: 10.98,
 )

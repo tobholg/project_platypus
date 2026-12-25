@@ -100,6 +100,8 @@
             about: "An elder watcher's: a cloud of blight on you that sinks, pools and lingers."),
         (id: "frost_breath", name: "Frost breath", runes: ["breath", "billow", "rime_shard", "frost_bite", "rime"], delay: 0.1, recharge: 0.1, tier: 2, element: Frost,
             about: "Hold: a frost wraith's breath, a cone of ice that comes out tight and flares. It bites and chills what's in it, and freezes the water it lands in. Up close it's fierce; at reach it thins."),
+        (id: "drowned_breath", name: "Drowned breath", runes: ["breath", "billow", "rime_shard", "drowned_bite", "rime"], delay: 0.05, recharge: 0.05, element: Frost, beast: true,
+            about: "A frost wraith's own: the cold it drowned in, breathed out over a room."),
         (id: "grave_bolt", name: "Grave bolt", runes: ["grave_orb", "grave_bite", "grave_burst"], delay: 0.1, recharge: 0.1, element: Void, beast: true,
             about: "A zombie warlock's: a slow ball of green grave-light that bursts where it strikes, on whatever's near."),
         (id: "hot_fat", name: "Hot fat", runes: ["gravity", "arrow", "scald", "fat_splash"], delay: 0.1, recharge: 0.1, element: Fire, beast: true,

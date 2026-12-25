@@ -1,0 +1,14 @@
+// The frost wraith: a man drowned in his irons under the ice, and it's on
+// him still. Black water, drowned flesh, clear ice. Modelled and posed in
+// clay/wraith.rs (its chains are drawn from its wrists: custom/wraith.rs).
+(
+    size: (112, 108), feet: (52, 74), outline: (5, 9, 18),
+    palette: {
+        '0': (3, 7, 15),
+        'a': (9, 16, 30), 'b': (15, 27, 46), 'c': (24, 42, 66), 'd': (36, 62, 88), 'e': (54, 86, 112), 'f': (84, 118, 140),
+        'o': (34, 54, 72), 'p': (60, 88, 106), 'q': (98, 128, 140), 'r': (146, 172, 176), 's': (198, 214, 210), 't': (232, 242, 240),
+        'u': (20, 24, 34), 'v': (42, 50, 64), 'w': (74, 86, 102), 'x': (130, 146, 160),
+        'j': (22, 62, 92), 'k': (42, 108, 146), 'l': (84, 168, 204), 'm': (156, 222, 242), 'n': (228, 252, 255),
+        'i': (252, 255, 255),
+    },
+)

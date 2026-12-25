@@ -502,6 +502,8 @@ pub fn expose(mut commands: Commands, mut sim: ResMut<SimWorld>, coatings: Res<C
         // fluid's own corrosion counts (not both).
         let corrosion = e.corrosion.max(coat.damage_as(rules, Harm::Acid));
         health.linger(e.heat * (1.0 - heat_resist) * DT, Harm::Fire, || crate::death::Cause::new("Searing heat", "burned"));
+        // (Cold hurts as cold: a ghost's own, in the rock it's in, not at all.)
+        health.linger(e.freeze * DT, Harm::Frost, || crate::death::Cause::new("Bitter cold", "frozen"));
         health.linger(corrosion * DT, Harm::Acid, || crate::death::Cause::new("Acid", "dissolved"));
         if !nature.cant(Cant::Poison) {
             health.linger(coat.damage_as(rules, Harm::Poison) * DT, Harm::Poison, || crate::death::Cause::new("Poison", "poisoned"));

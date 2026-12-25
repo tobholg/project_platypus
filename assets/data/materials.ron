@@ -271,6 +271,9 @@
             colors: [(58, 58, 64), (104, 104, 114), (150, 150, 162), (190, 190, 200)]),
         (name: "glass",    kind: Static, density: 2500, hardness: 30, inert: true,  above: (1500, "magma"), opacity: 5, optics: (ior: 1.5, disperse: 0.2, reflect: 0.04, tint: (232, 250, 246)), colors: [(170, 200, 205), (196, 222, 226)]),
         (name: "ice",      kind: Static, slippery: true, density: 900,  hardness: 30,  heat: -30, above: (1, "water"), coats: "wet", opacity: 14, optics: (ior: 1.31, reflect: 0.04, tint: (205, 232, 255), mirror: true), latent: 60, colors: [(170, 210, 240), (200, 230, 250)]),
+        // What a frost wraith's breath leaves on a floor: gritty (nobody
+        // slips on it), brittle, and gone in seconds (custom/wraith/frost.rs).
+        (name: "rime",     kind: Static, density: 700,  hardness: 4,   opacity: 18, conductivity: 0, colors: [(150, 200, 232), (196, 228, 246), (236, 248, 255)]),
         (name: "frozen_blood", kind: Static, slippery: true, density: 950, hardness: 28, heat: -30, above: (-1, "blood"), coats: "bloody", latent: 60, colors: [(112, 22, 30), (138, 40, 48), (96, 16, 24)]),
 
         // ---- plants: don't block creatures, burn readily, sway in the wind ----

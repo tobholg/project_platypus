@@ -2111,7 +2111,7 @@ fn a_freezing_floor_leaves_feet_alone_and_a_hot_one_burns_them() {
     assert!(cold.cold == 0.0 && cold.heat == 0.0, "frozen stone underfoot neither chills nor bites (a frozen lake is walked on): {cold:?}");
     // Buried in it, it does.
     let inside = w.exposure(CellPos::new(20, 1), CellPos::new(23, 4));
-    assert!(inside.cold > 0.9 && inside.heat > 5.0, "frozen stone chills and bites what's in it: {inside:?}");
+    assert!(inside.cold > 0.9 && inside.freeze > 5.0 && inside.heat == 0.0, "frozen stone chills and bites what's in it: {inside:?}");
     w.apply_edit(&WorldEdit::Heat { center: CellPos::new(21, 3), radius: 4, amount: 800 });
     let hot = w.exposure(lo, hi);
     assert!(hot.heat > 30.0 && hot.cold == 0.0, "glowing stone burns feet: {hot:?}");
