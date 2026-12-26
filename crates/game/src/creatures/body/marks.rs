@@ -143,9 +143,7 @@ pub fn mark(
 /// part, where the part's top-left is, whether it's drawn turned, the limb
 /// it is; and that frame's pixel.
 fn layer_at(anim: &super::animation::Animator, k: &Kinematics, at: Vec2, masks: &mut super::wounds::LayerMasks) -> Option<(String, IVec2, bool, Option<Limb>, IVec2)> {
-    let file = anim.def.art_file.as_ref().filter(|f| !f.poses.is_empty())?;
-    let frame = anim.def.rig.as_ref()?.names.get(anim.shown)?.clone();
-    let cuts = masks.cuts(file, &frame);
+    let cuts = masks.of(anim)?;
     let (x, y) = super::animation::pixel_at(&anim.def, k, at);
     let p = IVec2::new(x, y);
     let near = |c: &&Cut| (-1..=1).any(|dy| (-1..=1).any(|dx| c.covers(p + IVec2::new(dx, dy))));

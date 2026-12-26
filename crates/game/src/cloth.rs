@@ -233,7 +233,7 @@ fn collar(a: &Animator, k: &Kinematics, turn: Vec2) -> Option<(Vec2, Vec2)> {
 fn drawn_at(a: &Animator, k: &Kinematics, turn: Vec2, key: &str) -> Option<Vec2> {
     let def = &a.def;
     let (w, h) = def.sprite.frame;
-    let &(x, y) = def.rig.as_ref()?.anchors.get(key)?.get(&a.shown)?;
+    let (x, y) = a.point(key)?;
     let local = Vec2::new((x as f32 + 0.5 - w as f32 * 0.5) * a.drawn_facing(k), h as f32 * 0.5 - y as f32 - 0.5);
     Some(k.body.pos + turn.rotate(body_at(def, k) + local * def.scale))
 }

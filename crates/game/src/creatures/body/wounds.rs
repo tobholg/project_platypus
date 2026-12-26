@@ -121,14 +121,21 @@ impl LayerMasks {
         let key = (std::sync::Arc::as_ptr(file) as usize, frame.to_string());
         self.0.entry(key).or_insert_with(|| std::sync::Arc::new(ragdoll::cut(file, frame))).clone()
     }
+
+    /// Those of what a body's showing (a humanoid's).
+    pub fn of(&mut self, anim: &super::animation::Animator) -> Option<std::sync::Arc<Vec<ragdoll::Cut>>> {
+        let file = anim.def.art_file.as_ref().filter(|f| !f.poses.is_empty())?;
+        if let Some(l) = &anim.live {
+            return Some(l.cuts.get_or_init(|| std::sync::Arc::new(ragdoll::cut_layers(file, &l.layers, (0, 0)))).clone());
+        }
+        Some(self.cuts(file, anim.def.rig.as_ref()?.names.get(anim.shown)?))
+    }
 }
 
 /// The limb of a body drawn in layers (a humanoid rig) a blow at `at`
 /// lands on: the frontmost layer there that's a limb (its head, an arm).
 pub(crate) fn rig_limb(anim: &super::animation::Animator, k: &Kinematics, at: Vec2, masks: &mut LayerMasks) -> Option<Limb> {
-    let file = anim.def.art_file.as_ref().filter(|f| !f.poses.is_empty())?;
-    let frame = anim.def.rig.as_ref()?.names.get(anim.shown)?.clone();
-    let cuts = masks.cuts(file, &frame);
+    let cuts = masks.of(anim)?;
     let (x, y) = super::animation::pixel_at(&anim.def, k, at);
     let p = IVec2::new(x, y);
     // (Frontmost first; a pixel's slack round it: blades are thin.)

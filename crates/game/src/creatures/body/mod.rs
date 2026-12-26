@@ -17,6 +17,7 @@ pub mod legs;
 pub mod marks;
 pub(crate) mod motion;
 pub mod parts;
+pub mod planted;
 pub mod ragdoll;
 pub mod rise;
 pub mod sight;

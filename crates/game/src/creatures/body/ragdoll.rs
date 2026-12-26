@@ -208,6 +208,11 @@ fn pose_of<'a>(file: &'a platypus_art::ArtFile, frame: &str) -> Option<(&'a Vec<
 /// of its pose drawn alone (with what's over it), cut to its pixels.
 pub fn cut(file: &platypus_art::ArtFile, frame: &str) -> Vec<Cut> {
     let Some((layers, shift)) = pose_of(file, frame).or_else(|| pose_of(file, "stand")) else { return Vec::new() };
+    cut_layers(file, layers, shift)
+}
+
+/// The pieces of a pose of these layers, moved by `shift`.
+pub fn cut_layers(file: &platypus_art::ArtFile, layers: &[platypus_art::Layer], shift: (i32, i32)) -> Vec<Cut> {
     let mut out = Vec::new();
     for (i, layer) in layers.iter().enumerate() {
         let mut one = platypus_art::ArtFile {
@@ -221,7 +226,7 @@ pub fn cut(file: &platypus_art::ArtFile, frame: &str) -> Vec<Cut> {
             derived: Default::default(),
             clips: Default::default(),
             anchors: Default::default(),
-            parts: file.parts.clone(),
+            parts: std::iter::once(&layer.part).chain(file.over.get(&layer.part).into_iter().flatten()).filter_map(|n| Some((n.clone(), file.parts.get(n)?.clone()))).collect(),
             poses: Default::default(),
             fans: Default::default(),
             over: file.over.clone(),

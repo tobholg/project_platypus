@@ -643,6 +643,14 @@ pub struct StepEase(pub f32);
 
 /// How fast what's drawn rises after a step up (cells/s).
 const STEP_EASE: f32 = 105.0;
+/// And this share of what's left a second, if that's more: running up a steep
+/// hill he keeps up with himself (he'd be drawn sunk in it).
+const STEP_CATCH: f32 = 22.0;
+
+/// How far it goes of `left` cells in `dt`.
+fn eased(left: f32, dt: f32) -> f32 {
+    STEP_EASE.max(left.abs() * STEP_CATCH) * dt
+}
 
 /// Physical state of a creature. `prev_pos` is for render interpolation.
 #[derive(Component, Clone, Debug)]
@@ -2057,6 +2065,13 @@ fn invuln_blink(
     }
 }
 
+/// Where `interpolate` will draw it this frame (`over`: how far between
+/// ticks it is).
+pub(crate) fn drawn(k: &Kinematics, ease: Option<&StepEase>, over: f32, dt: f32) -> Vec2 {
+    let e = ease.map_or(0.0, |e| e.0);
+    k.prev_pos.lerp(k.body.pos, over) + Vec2::Y * e.signum() * (e.abs() - eased(e, dt)).max(0.0)
+}
+
 /// Render between the last two ticks so 120 Hz displays stay smooth.
 /// (Paused, as the arena pauses to step a tick at a time: where it is now.)
 pub(crate) fn interpolate(time: Res<Time<Fixed>>, virt: Res<Time<Virtual>>, mut q: Query<(&Kinematics, &mut Transform, Option<&mut StepEase>)>) {
@@ -2070,7 +2085,7 @@ pub(crate) fn interpolate(time: Res<Time<Fixed>>, virt: Res<Time<Virtual>>, mut 
         if let Some(mut e) = ease
             && e.0 != 0.0
         {
-            let go = STEP_EASE * dt;
+            let go = eased(e.0, dt);
             e.0 = if e.0 < 0.0 { (e.0 + go).min(0.0) } else { (e.0 - go).max(0.0) };
             tf.translation.y += e.0;
         }

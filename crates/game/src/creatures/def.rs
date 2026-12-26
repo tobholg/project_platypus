@@ -152,6 +152,10 @@ pub struct CreatureDef {
     /// The art as written (what's worn is drawn onto it: `gear::look`).
     #[serde(skip)]
     pub art_file: Option<Arc<platypus_art::ArtFile>>,
+    /// The art as it's drawn, in what's worn (none: as written), where it's
+    /// put together again as it goes (`body::planted`).
+    #[serde(skip)]
+    pub dressed: Option<Arc<platypus_art::ArtFile>>,
     /// The loose end of the scarf it's drawn in (cloth.rs), pinned at its
     /// art's `nape`: its colours are the scarf's (`F`, `f`), its own or
     /// those of what's worn over it.
@@ -513,6 +517,19 @@ fn with_art(mut def: CreatureDef) -> Result<CreatureDef, String> {
     Ok(def)
 }
 
+impl CreatureDef {
+    /// Its feet find the ground as it's drawn (`body::planted`): on the
+    /// player's rig, drawn a cell to a pixel.
+    pub fn plants(&self) -> bool {
+        self.art.as_deref() == Some("player") && self.scale == 1.0
+    }
+
+    /// The art as it's drawn, in what's worn.
+    pub fn drawn_from(&self) -> Option<&Arc<platypus_art::ArtFile>> {
+        self.dressed.as_ref().or(self.art_file.as_ref())
+    }
+}
+
 /// Draw a creature from compiled art, its atlas image named `art:<name>`.
 pub fn set_art(def: &mut CreatureDef, name: &str, art: platypus_art::Art) {
     let (atlas, columns, rows) = art.atlas();
@@ -810,6 +827,9 @@ pub fn spawn_creature(commands: &mut Commands, kind: &str, feet: Vec2, then: imp
         }
         if def.rig.as_ref().is_some_and(|r| r.anchors.contains_key("foot_near")) {
             e.insert(super::body::animation::Soles::default());
+        }
+        if def.plants() {
+            e.insert(super::body::planted::Planted::default());
         }
         if let Some(sprite) = sprite {
             // Rigs with an arm that aims get a second sprite for it.

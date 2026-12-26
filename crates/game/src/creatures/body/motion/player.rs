@@ -10,11 +10,17 @@ fn point(p: Vec2) -> (i32, i32) {
 // Ankle goals and knee solve in artwork coordinates (positive y down).
 // Always bend towards the toes. Clamp the square root at full extension.
 fn leg(dst: &mut Vec<Layer>, hip: Vec2, ankle: Vec2, pitch: f32, near: bool) {
+    leg_of(dst, 1., hip, ankle, pitch, near);
+}
+
+/// One of this share of a leg's length: held straighter.
+pub(crate) fn leg_of(dst: &mut Vec<Layer>, share: f32, hip: Vec2, ankle: Vec2, pitch: f32, near: bool) {
+    let (thigh, shin) = (7.6 * share, 7.2 * share);
     let d = ankle - hip;
     let length = d.length().max(0.01);
     let along = d / length;
-    let a = (length * 0.5 + (7.6f32.powi(2) - 7.2f32.powi(2)) / (2. * length)).min(7.6);
-    let knee = hip + a * along - along.perp() * (7.6f32.powi(2) - a * a).max(0.).sqrt();
+    let a = (length * 0.5 + (thigh.powi(2) - shin.powi(2)) / (2. * length)).min(thigh);
+    let knee = hip + a * along - along.perp() * (thigh.powi(2) - a * a).max(0.).sqrt();
     let angle = |v: Vec2| v.x.atan2(v.y).to_degrees();
     let mut draw = |part: &str, at: Vec2, turn: f32| {
         dst.push(Layer { part: part.into(), at: point(at), turn, shade: if near { 1. } else { 0.66 }, outline: false, flip: false, tag: None })
@@ -24,8 +30,8 @@ fn leg(dst: &mut Vec<Layer>, hip: Vec2, ankle: Vec2, pitch: f32, near: bool) {
     draw(if near { "legs_sole_near" } else { "legs_sole_far" }, ankle, pitch);
 }
 
-#[derive(Clone, Copy)]
-enum Gait {
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Gait {
     Run,
     Sprint,
     Low,
@@ -34,7 +40,7 @@ enum Gait {
 }
 impl Gait {
     // Horizontal travel per cycle, contact fraction, heel lift.
-    fn shape(self) -> (f32, f32, f32) {
+    pub(crate) fn shape(self) -> (f32, f32, f32) {
         match self {
             Self::Run => (54., 0.28, 7.),
             Self::Sprint => (70., 0.25, 9.),
@@ -42,7 +48,17 @@ impl Gait {
             Self::Guard => (32., 0.56, 3.),
         }
     }
-    fn foot(self, p: f32) -> (Vec2, f32) {
+    /// The stride a clip is, if it's one.
+    pub(crate) fn of(clip: &str) -> Option<Self> {
+        Some(match clip {
+            "run" => Self::Run,
+            "sprint" => Self::Sprint,
+            "crouch_walk" => Self::Low,
+            "guard_walk" => Self::Guard,
+            _ => return None,
+        })
+    }
+    pub(crate) fn foot(self, p: f32) -> (Vec2, f32) {
         let (travel, duty, lift) = self.shape();
         let reach = travel * duty * 0.5;
         if p < duty {
@@ -465,12 +481,7 @@ pub(super) fn prepare(file: &mut ArtFile) {
 pub(crate) fn frame(clip: &str, vel: Vec2, facing: f32, dt: f32, stride: &mut f32, stroke: Option<f32>, n: usize) -> Option<usize> {
     let p = match clip {
         "run" | "sprint" | "crouch_walk" | "guard_walk" => {
-            let gait = match clip {
-                "run" => Gait::Run,
-                "sprint" => Gait::Sprint,
-                "guard_walk" => Gait::Guard,
-                _ => Gait::Low,
-            };
+            let gait = Gait::of(clip)?;
             *stride = (*stride + vel.x * facing * dt / gait.shape().0).rem_euclid(1.);
             *stride
         }

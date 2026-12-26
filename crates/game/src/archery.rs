@@ -460,10 +460,10 @@ fn fly(
                 }
                 let solid = |p: Vec2| {
                     parts.is_some_and(|q| q.touch(p, 0.0).is_some())
-                        || match anim.and_then(|an| an.def.rig.as_ref().map(|r| (an, r))) {
-                            Some((an, rig)) => {
+                        || match anim.filter(|an| an.def.rig.is_some()) {
+                            Some(an) => {
                                 let (px, py) = pixel_at(&an.def, tk, p);
-                                rig.frames.get(an.shown).is_some_and(|f| f.opaque(px, py))
+                                an.opaque(px, py)
                             }
                             None => (p - tk.body.pos).abs().cmple(tk.body.half).all(),
                         }

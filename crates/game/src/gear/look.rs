@@ -122,6 +122,7 @@ fn dressed(base: &CreatureDef, kind: &str, skins: &[&Skin], name: &str, lost: &[
     let art = platypus_art::compile(&file)?;
     let mut def = base.clone();
     set_art(&mut def, &format!("{kind}{name}"), art);
+    def.dressed = def.plants().then(|| Arc::new(file));
     Ok(def)
 }
 

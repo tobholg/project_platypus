@@ -1748,10 +1748,10 @@ fn swing(
                     (s.down && (c - tk.body.pos).abs().cmple(tk.body.half + Vec2::splat(DOWN_GRACE)).all())
                         || parts.is_some_and(|p| p.touch(c, 0.0).is_some())
                         || in_goo(c)
-                        || match anim.and_then(|a| a.def.rig.as_ref().map(|r| (a, r))) {
-                            Some((a, rig)) => {
+                        || match anim.filter(|a| a.def.rig.is_some()) {
+                            Some(a) => {
                                 let (px, py) = pixel_at(&a.def, tk, c);
-                                rig.frames.get(a.shown).is_some_and(|f| f.opaque(px, py))
+                                a.opaque(px, py)
                             }
                             None => (c - tk.body.pos).abs().cmple(tk.body.half).all(),
                         }

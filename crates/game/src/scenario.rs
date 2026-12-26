@@ -287,6 +287,9 @@
 //! - `doors`      (`PLATYPUS_WORLD=arena PLATYPUS_ARENA=flat`) a skeleton (or
 //!   `PLATYPUS_KIND`) after the player through a door that shuts behind
 //!   them, over and over: does it follow (`scenario/doors.rs`)
+//! - `feet`       (`PLATYPUS_WORLD=arena PLATYPUS_ARENA=rough`, `slopes`, `stairs`)
+//!   the player goes over uneven ground and stands on it (`PLATYPUS_FEET`:
+//!   run, sprint, crouch, guard, stand): how far off it his soles are
 //! - `hold`       (`PLATYPUS_WORLD=arena PLATYPUS_ARENA=flat`) the player stands
 //!   still, `PLATYPUS_HOLD` in its hand (an item id; the iron shortsword) and
 //!   `PLATYPUS_CARRY` in the off hand (lantern; torch, flashlight, none)
@@ -430,7 +433,7 @@ impl Plugin for ScenarioPlugin {
             .add_systems(PreUpdate, aimswing_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(PreUpdate, gauntlet_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(PreUpdate, switch_script.after(InputSystems).before(crate::camera::track_cursor))
-            .add_systems(PreUpdate, hold_script.after(InputSystems).before(crate::camera::track_cursor))
+            .add_systems(PreUpdate, (hold_script, feet_script).after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(PreUpdate, lightthrow_script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(PreUpdate, campfire_script.after(InputSystems).before(crate::creatures::player::sample_keys))
             .add_systems(PreUpdate, crouch_script.after(InputSystems).before(crate::creatures::player::sample_keys))
@@ -13633,6 +13636,65 @@ fn death_script(
             None => info!("death: t {t:.1} alive, health {:.0} at {:.0}; the rope {:?}", hp.as_ref().unwrap().hp, pk.body.pos, rope.and_then(|r| r.tether()).map(|(p, l)| (p.round(), l.round()))),
         }
     }
+}
+
+/// `feet` (`PLATYPUS_WORLD=arena PLATYPUS_ARENA=rough`, `slopes`, `stairs`):
+/// the player goes over uneven ground, to see his feet find it
+/// (`body::planted`): `PLATYPUS_FEET` = `run` (the default), `sprint`,
+/// `crouch`, `guard`, on for 1.1 s and standing 0.7 s, over and over, turning
+/// back at 9 s; `stand`: only standing. `PLATYPUS_FROM=x` puts him there.
+/// Logs how far off the ground his soles are drawn.
+fn feet_script(
+    s: Res<Scenario>,
+    sim: Res<SimWorld>,
+    mut menu: ResMut<crate::devmenu::DevMenu>,
+    mut cursor: ResMut<CursorOverride>,
+    (mut mouse, mut keys): (ResMut<ButtonInput<MouseButton>>, ResMut<ButtonInput<KeyCode>>),
+    mut player: Query<(&mut Kinematics, &crate::creatures::body::animation::Animator, &crate::creatures::body::animation::Soles, &mut crate::hands::items::Inventory), With<LocalPlayer>>,
+    mut st: Local<(bool, f32)>,
+    (items, mut hand): (Option<Res<crate::hands::items::Items>>, ResMut<crate::hands::Hand>),
+) {
+    if s.name != "feet" {
+        return;
+    }
+    menu.open = false;
+    let Ok((mut k, anim, soles, mut inv)) = player.single_mut() else { return };
+    if let Some(sword) = items.as_ref().and_then(|i| i.id("iron_shortsword")) {
+        if !inv.slots.iter().any(|st| st.is_some_and(|st| st.item == sword)) {
+            let last = inv.slots.len() - 1;
+            inv.slots[last] = Some(crate::hands::items::Stack::new(sword, 1));
+        }
+        take_up(&mut hand, &inv, items.as_deref(), "iron_shortsword");
+    }
+    let (t, mode) = (s.elapsed, std::env::var("PLATYPUS_FEET").unwrap_or_default());
+    if !st.0 && t > 0.3 {
+        st.0 = true;
+        if let Some(x) = std::env::var("PLATYPUS_FROM").ok().and_then(|x| x.parse::<f32>().ok()) {
+            let y = (100..500).rev().find(|&y| sim.world.is_solid(CellPos::new(x as i32, y))).unwrap_or(200);
+            k.body.pos = Vec2::new(x, y as f32 + 24.0);
+            k.prev_pos = k.body.pos;
+        }
+    }
+    let right = t < 9.0;
+    cursor.0 = Some(k.body.pos + Vec2::new(if right { 200.0 } else { -200.0 }, 0.0));
+    let going = mode != "stand" && t > 1.2 && (t - 1.2).rem_euclid(1.8) < 1.1;
+    let mut hold = |key: KeyCode, on: bool| if on { keys.press(key) } else { keys.release(key) };
+    hold(KeyCode::KeyD, going && right);
+    hold(KeyCode::KeyA, going && !right);
+    hold(KeyCode::ControlLeft, mode == "crouch");
+    hold(KeyCode::ShiftLeft, mode == "sprint" && going);
+    if mode == "guard" && t > 0.8 && !mouse.pressed(MouseButton::Right) {
+        mouse.press(MouseButton::Right);
+    }
+    if t < st.1 {
+        return;
+    }
+    st.1 = t + 0.1;
+    let gap = |f: Option<Vec2>| {
+        let p = k.body.pos + f?;
+        (-12..12).rev().find(|&d| sim.world.is_solid(CellPos::from_world(p.x, p.y + d as f32))).map(|d| -(d as f32) - 2.0)
+    };
+    info!("feet: t {t:.1} {} at {:.0}, {:.0}, going {:.0}: near {:?}, far {:?} off the ground; live {}", anim.clip_name(), k.body.pos.x, k.body.pos.y, k.body.vel.x, gap(soles.near), gap(soles.far), anim.live.is_some());
 }
 
 /// `hold` (`PLATYPUS_WORLD=arena PLATYPUS_ARENA=flat`): the player stands

@@ -103,13 +103,15 @@ pub struct Animator {
     settle: f32,
     /// Travel through the current stride (kept when shifting gears).
     stride: f32,
-    /// The body frame drawn now (what a blade hits: `pixel_at`).
+    /// The body frame drawn now (what a blade hits: `opaque`).
     pub shown: usize,
+    /// Drawn with its feet on the ground, in place of that frame.
+    pub live: Option<super::planted::Live>,
 }
 
 impl Animator {
     pub fn new(def: Arc<CreatureDef>) -> Self {
-        Animator { def, clip: String::new(), frame: 0, timer: 0.0, force: None, by_fire: None, air: 0.0, running: false, slow: false, done: false, settle: 0., stride: 0.0, shown: 0 }
+        Animator { def, clip: String::new(), frame: 0, timer: 0.0, force: None, by_fire: None, air: 0.0, running: false, slow: false, done: false, settle: 0., stride: 0.0, shown: 0, live: None }
     }
 
     /// A seated pose can face the fire independently of movement.
@@ -127,6 +129,22 @@ impl Animator {
     pub fn play(&mut self, clip: &str) {
         self.force = Some(clip.into());
         self.clip.clear();
+    }
+
+    /// Is there anything of it at this pixel of its frame, as it shows now?
+    pub fn opaque(&self, x: i32, y: i32) -> bool {
+        match &self.live {
+            Some(l) => l.pixels.opaque(x, y + super::planted::PAD),
+            None => self.def.rig.as_ref().and_then(|r| r.frames.get(self.shown)).is_some_and(|f| f.opaque(x, y)),
+        }
+    }
+
+    /// Where a named point of it is, as it shows now (a pixel of its frame).
+    pub fn point(&self, name: &str) -> Option<(i32, i32)> {
+        match &self.live {
+            Some(l) => l.points.get(name).copied(),
+            None => self.def.rig.as_ref()?.anchors.get(name)?.get(&self.shown).copied(),
+        }
     }
 
     /// The clip playing (empty before the first frame's drawn).
@@ -225,14 +243,14 @@ impl Plugin for AnimationPlugin {
     }
 }
 
-type Animated<'a> = (&'a Kinematics, &'a mut Animator, &'a Children, Option<&'a mut Aiming>, Option<&'a mut HandPos>, Option<&'a mut Soles>, Option<&'a super::tumble::Tumble>, Option<&'a super::parts::Severed>, (Option<&'a Hug>, Option<&'a crate::gear::shield::Guard>, Has<crate::combat::Swing>), Option<&'a crate::magic::field::Slowed>, Option<&'a crate::zerog::Turning>, Option<&'a super::legs::Legs>);
+type Animated<'a> = (&'a Kinematics, &'a mut Animator, &'a Children, Option<&'a mut Aiming>, Option<&'a mut HandPos>, Option<&'a mut Soles>, Option<&'a super::tumble::Tumble>, Option<&'a super::parts::Severed>, (Option<&'a Hug>, Option<&'a crate::gear::shield::Guard>, Has<crate::combat::Swing>, Option<&'a mut super::planted::Planted>, Option<&'a crate::creatures::StepEase>), Option<&'a crate::magic::field::Slowed>, Option<&'a crate::zerog::Turning>, Option<&'a super::legs::Legs>);
 type BodySprites = (With<CreatureSprite>, Without<ArmSprite>, Without<CreatureEyes>);
 type EyeSprites = (With<CreatureEyes>, Without<CreatureSprite>, Without<ArmSprite>);
 type Arms<'a> = (&'a mut Sprite, &'a mut Transform, &'a mut Visibility);
 
 #[allow(clippy::too_many_arguments)]
 pub fn animate(
-    time: Res<Time>,
+    (time, fixed, sim): (Res<Time>, Res<Time<Fixed>>, Res<crate::world::SimWorld>),
     assets: Res<AssetServer>,
     mut art: ResMut<CreatureArt>,
     mut images: ResMut<Assets<Image>>,
@@ -242,7 +260,7 @@ pub fn animate(
     mut arms: Query<Arms, With<ArmSprite>>,
     mut eyes: Query<(&mut Sprite, &mut Transform), EyeSprites>,
 ) {
-    for (k, mut anim, children, mut aiming, hand, soles, tumble, severed, (hug, guard, swinging), slowed, turning, legs) in &mut creatures {
+    for (k, mut anim, children, mut aiming, hand, soles, tumble, severed, (hug, guard, swinging, mut planted, ease), slowed, turning, legs) in &mut creatures {
         let anim = &mut *anim;
         let def = anim.def.clone();
         let dt = time.delta_secs() * crate::magic::field::share(slowed);
@@ -347,6 +365,16 @@ pub fn animate(
         if let Some(a) = aiming.as_deref_mut() {
             a.left -= dt;
         }
+        // His feet on the ground, whatever it's like (`planted`).
+        let feet = planted.as_deref_mut().and_then(|p| {
+            let stands = anim.air <= AIR_GRACE && turning.is_none_or(|t| t.angle == 0.0) && tumble.is_none_or(|t| t.angle == 0.0);
+            let feet = (stands && matches!(anim.clip.as_str(), "idle" | "run" | "sprint" | "crouch" | "crouch_walk" | "guard" | "guard_walk" | "terrified"))
+                .then(|| plant(&def, anim, k, &mut p.stance, &sim, index, crate::creatures::drawn(k, ease, fixed.overstep_fraction(), dt), dt));
+            if feet.is_none() {
+                p.stance.lift();
+            }
+            feet.flatten()
+        });
         let mut arm: Option<(usize, Vec3)> = None;
         let mut hand_at: Option<Vec3> = None;
         // (A frame pixel's place relative to the creature's centre.)
@@ -357,7 +385,7 @@ pub fn animate(
         if let Some(rig) = def.rig.as_ref()
             && let Some(at) = guard.map(|_| None).or_else(|| aiming.as_deref().filter(|a| a.left > 0.0).map(|a| Some(a.at)))
             && let Some(&bare) = rig.without.get(&(index, FRONT_ARM.to_string()))
-            && let Some(&(sx, sy)) = rig.anchors.get(FRONT_ARM).and_then(|m| m.get(&index))
+            && let Some(&(sx, sy)) = feet.as_ref().and_then(|f| f.iter().find(|l| l.tag.as_deref() == Some(FRONT_ARM)).map(|l| &l.at)).or_else(|| rig.anchors.get(FRONT_ARM).and_then(|m| m.get(&index)))
         {
             // (Weightless and turned, the whole of it is: the aim as it
             // sees it, from its turned shoulder.)
@@ -380,28 +408,33 @@ pub fn animate(
                 }
             }
         }
+        anim.shown = index;
+        // (Put together again: without its front arm, if that's drawn apart.)
+        let was_live = anim.live.is_some();
+        anim.live = match (feet, planted.as_deref_mut(), def.drawn_from()) {
+            (Some(layers), Some(p), Some(file)) => p.draw(&mut images, file, anim.live.take(), layers, arm.is_some().then_some(FRONT_ARM)),
+            _ => None,
+        };
         // Not aiming: the pose's own hand.
         if arm.is_none()
-            && let Some(rig) = def.rig.as_ref()
-            && let Some(&(hx, hy)) = rig.anchors.get("hand").and_then(|m| m.get(&index))
+            && let Some((hx, hy)) = anim.point("hand")
         {
             hand_at = Some(local(hx as f32, hy as f32));
         }
         // Its weapon arm cut off: it strikes from its mouth, if it has one
         // drawn (a zombie's bite).
         if severed.is_some_and(|s| s.has(super::parts::Limb::Arm(0)))
-            && let Some(&(mx, my)) = def.rig.as_ref().and_then(|r| r.anchors.get("mouth")).and_then(|m| m.get(&index))
+            && let Some((mx, my)) = anim.point("mouth")
         {
             hand_at = Some(local(mx as f32, my as f32));
         }
-        anim.shown = index;
         if let Some(mut s) = soles {
-            let foot = |name: &str| def.rig.as_ref().and_then(|r| r.anchors.get(name)).and_then(|m| m.get(&index)).map(|&(x, y)| local(x as f32, y as f32).truncate());
+            let foot = |name: &str| anim.point(name).map(|(x, y)| local(x as f32, y as f32).truncate());
             s.near = foot("foot_near");
             s.far = foot("foot_far");
         }
-        let off = def.rig.as_ref().and_then(|r| r.anchors.get("back_arm.hand")).and_then(|m| m.get(&index)).map(|&(x, y)| local(x as f32, y as f32));
-        let brow = def.rig.as_ref().and_then(|r| r.anchors.get("brow")).and_then(|m| m.get(&index)).map(|&(x, y)| local(x as f32, y as f32));
+        let off = anim.point("back_arm.hand").map(|(x, y)| local(x as f32, y as f32));
+        let brow = anim.point("brow").map(|(x, y)| local(x as f32, y as f32));
         if let Some(mut h) = hand {
             h.off = off;
             h.brow = brow;
@@ -409,6 +442,7 @@ pub fn animate(
             h.local = hand_at;
         }
 
+        let sheet = anim.live.as_ref().and_then(|_| planted.as_deref_mut()?.sheet(&mut layouts, def.sprite.frame, def.rig.as_ref()?.frames.len()));
         let mut shown = None;
         for child in children.iter() {
             if let Ok((mut sprite, mut tf, mut vis)) = arms.get_mut(child) {
@@ -426,7 +460,14 @@ pub fn animate(
                 continue;
             }
             let Ok((mut sprite, mut tf)) = sprites.get_mut(child) else { continue };
-            if changed {
+            if let Some((image, layout)) = &sheet {
+                if sprite.image != *image {
+                    sprite.image = image.clone();
+                }
+                if let Some(atlas) = sprite.texture_atlas.as_mut() {
+                    atlas.layout = layout.clone();
+                }
+            } else if changed || was_live {
                 sprite.image = art.image(&assets, &mut images, &clip.image, def.atlas.as_deref());
                 if let Some(atlas) = sprite.texture_atlas.as_mut() {
                     atlas.layout = art.layout(&mut layouts, def.sprite.frame, clip.columns, clip.rows);
@@ -472,6 +513,44 @@ pub fn animate(
             }
         }
     }
+}
+
+/// The layers of frame `index` with its feet on the ground under where it's
+/// drawn (`at`). None: as the frame has them.
+#[allow(clippy::too_many_arguments)]
+fn plant(def: &CreatureDef, anim: &Animator, k: &Kinematics, stance: &mut super::planted::Stance, sim: &crate::world::SimWorld, index: usize, at: Vec2, dt: f32) -> Option<Vec<platypus_art::Layer>> {
+    use super::motion::player::Gait;
+    use super::planted::{Step, hips, pitches, pose};
+    let rig = def.rig.as_ref()?;
+    let base = def.drawn_from()?.poses.get(rig.names.get(index)?)?;
+    let hip = hips(base)?;
+    let gait = Gait::of(&anim.clip).map(|g| (g, anim.stride));
+    let ankles = match gait {
+        Some((g, p)) => [(p, 1.0), ((p + 0.5).fract(), -1.0)].map(|(q, side)| {
+            let (goal, pitch) = g.foot(q);
+            (Vec2::new(hip.x + side + goal.x, goal.y), pitch)
+        }),
+        // (The middle of a sole's a cell before its ankle, two under it.)
+        None => {
+            let ankle = |n: &str| rig.anchors.get(n).and_then(|m| m.get(&index)).map(|&(x, y)| Vec2::new(x as f32 - 1.0, y as f32 - 2.0));
+            let [near, far] = pitches(base);
+            [(ankle("foot_near")?, near), (ankle("foot_far")?, far)]
+        }
+    };
+    let facing = k.loco.facing;
+    let step = Step {
+        clip: &anim.clip,
+        hip,
+        ankles,
+        gait,
+        at: at - Vec2::Y * k.body.half.y,
+        facing,
+        going: k.body.vel.x * facing,
+        middle: def.sprite.feet.0 - 0.5,
+        floor: def.sprite.feet.1,
+        dt,
+    };
+    Some(pose(base, hip, &stance.step(&crate::creatures::WorldGrid(&sim.world), &step)?))
 }
 
 /// Where a creature's sprite is drawn, from its centre (the frame's feet
@@ -521,13 +600,15 @@ pub fn body_at(def: &CreatureDef, k: &Kinematics) -> Vec2 {
 /// it). What strikes a creature (a blade, an arrow, a spell) asks this as
 /// well as its box: its box is where it stands, not all of what's drawn.
 pub fn on_picture(anim: &Animator, k: &Kinematics, at: Vec2) -> bool {
-    let Some(rig) = anim.def.rig.as_ref() else { return false };
+    if anim.def.rig.is_none() {
+        return false;
+    }
     let (lo, hi) = picture_bounds(anim, k);
     if at.cmplt(lo).any() || at.cmpgt(hi).any() {
         return false;
     }
     let (px, py) = pixel_at(&anim.def, k, at);
-    rig.frames.get(anim.shown).is_some_and(|f| f.opaque(px, py))
+    anim.opaque(px, py)
 }
 
 /// The world box its picture covers (its frame, wherever it's drawn):
@@ -536,7 +617,8 @@ pub fn picture_bounds(anim: &Animator, k: &Kinematics) -> (Vec2, Vec2) {
     let def = &anim.def;
     let mid = k.body.pos + body_at(def, k);
     let half = Vec2::new(def.sprite.frame.0 as f32, def.sprite.frame.1 as f32) * def.scale / 2.0;
-    (mid - half, mid + half)
+    let more = Vec2::Y * if anim.live.is_some() { super::planted::PAD as f32 * def.scale } else { 0.0 };
+    (mid - half - more, mid + half + more)
 }
 
 /// The pixel of its frame a world point falls on (it may be off the frame).

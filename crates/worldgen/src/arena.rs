@@ -26,6 +26,8 @@ pub enum Layout {
     Flat,
     Cave,
     Slopes,
+    /// Broken ground: hills, steeper ones, bumps, single blocks and holes.
+    Rough,
     Stairs,
     /// An obstacle course for finding the way (`COURSE`): a wall to jump,
     /// a pit, a tunnel too low for a man with a step up onto its roof, and
@@ -48,6 +50,7 @@ impl Layout {
             "flat" => Layout::Flat,
             "cave" => Layout::Cave,
             "slopes" => Layout::Slopes,
+            "rough" => Layout::Rough,
             "stairs" => Layout::Stairs,
             "course" => Layout::Course,
             "chapel" => Layout::Chapel,
@@ -69,6 +72,7 @@ impl Layout {
             Layout::Flat => "flat",
             Layout::Cave => "cave",
             Layout::Slopes => "slopes",
+            Layout::Rough => "rough",
             Layout::Stairs => "stairs",
             Layout::Course => "course",
             Layout::Chapel => "chapel",
@@ -221,6 +225,11 @@ impl ArenaGen {
         let xf = x as f32;
         match self.layout {
             Layout::Slopes => f + (40.0 * (xf / 150.0).sin() + 18.0 * (xf / 53.0 + 1.0).sin()).round() as i32 + 40,
+            Layout::Rough => {
+                let hills = 26.0 * (xf / 70.0).sin() + 4.0 * (xf / 17.0 + 1.0).sin() + 1.4 * (xf / 4.3).sin();
+                let block = [0, 0, 7, 0, 0, -6, 0, 4][x.div_euclid(19).rem_euclid(8) as usize];
+                f + 40 + hills.round() as i32 + block
+            }
             Layout::Cave => f + (5.0 * (xf / 37.0).sin() + 3.0 * (xf / 13.0).sin()).round() as i32,
             Layout::Stairs => {
                 // Up from 300 to 780 (8-cell steps every 24), a landing,
@@ -239,7 +248,7 @@ impl ArenaGen {
         }
         match self.layout {
             Layout::Sandbox | Layout::Real { .. } => self.sandbox(x, y),
-            Layout::Flat | Layout::Slopes => (y < self.ground(x)).then_some(self.stone),
+            Layout::Flat | Layout::Slopes | Layout::Rough => (y < self.ground(x)).then_some(self.stone),
             Layout::Stairs => {
                 // (And platforms between the flights, to jump up on.)
                 let p = [(840, 960, FLOOR + 230), (1100, 1180, FLOOR + 150), (1300, 1380, FLOOR + 90)];

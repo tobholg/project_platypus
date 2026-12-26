@@ -247,9 +247,7 @@ impl Spot {
 
 /// The layers of the frame a body's showing (a humanoid's).
 fn layers(anim: &Animator, masks: &mut LayerMasks) -> Option<std::sync::Arc<Vec<crate::creatures::body::ragdoll::Cut>>> {
-    let file = anim.def.art_file.as_ref().filter(|f| !f.poses.is_empty())?;
-    let frame = anim.def.rig.as_ref()?.names.get(anim.shown)?;
-    Some(masks.cuts(file, frame)).filter(|c| !c.is_empty())
+    masks.of(anim).filter(|c| !c.is_empty())
 }
 
 /// How an arrow that struck at `tip`, going `vel`, is stuck: where its

@@ -120,7 +120,7 @@ pub struct Part {
 /// colours scaled by `shade` (0.7: an arm behind the body); with `outline`,
 /// edged in the outline colour where it lies over what's drawn already (an
 /// arm in front of the body stands out from it).
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Layer {
     pub part: String,
     pub at: (i32, i32),
@@ -404,7 +404,147 @@ fn soften(p: &Pixels, c: (u8, u8, u8)) -> Pixels {
 }
 
 /// Named points in a frame (a part's or a pose's).
-type Points = BTreeMap<String, (i32, i32)>;
+pub type Points = BTreeMap<String, (i32, i32)>;
+
+/// Parts turned already: (part, degrees' bits) → the picture, its pivot in
+/// the middle.
+type Turned = HashMap<(String, u32), Pixels>;
+
+/// Every part of a file, drawn.
+fn drawn_parts(file: &ArtFile) -> Result<BTreeMap<String, Pixels>, String> {
+    let mut parts = BTreeMap::new();
+    for (name, part) in &file.parts {
+        let ph = part.rows.len() as u32;
+        let pw = part.rows.first().map_or(0, |r| r.chars().count()) as u32;
+        if pw == 0 {
+            return Err(format!("part `{name}`: empty"));
+        }
+        let mut p = Pixels::new(pw, ph);
+        draw(&mut p, &part.rows, &file.palette, false, &format!("part `{name}`"))?;
+        parts.insert(name.clone(), p);
+    }
+    Ok(parts)
+}
+
+/// A frame with its file's outline round it.
+fn edged(file: &ArtFile, p: &Pixels) -> Pixels {
+    match file.outline {
+        Some(c) if file.soft => soften(&outline(p, c, file.ring), c),
+        Some(c) => outline(p, c, file.ring),
+        _ => p.clone(),
+    }
+}
+
+/// A pose (or a fan arm) drawn: its layers in order, those tagged `skip`
+/// left out; the points of what's drawn, and each tagged layer's pivot.
+/// `pad`: that many rows more above and below the frame (the points are the
+/// frame's still).
+fn compose(file: &ArtFile, parts: &BTreeMap<String, Pixels>, turns: &mut Turned, layers: &[Layer], skip: Option<&str>, pad: i32, what: &str) -> Result<(Pixels, Points), String> {
+    let mut p = Pixels::new(file.size.0, file.size.1 + 2 * pad as u32);
+    let mut points = BTreeMap::new();
+    for l in layers {
+        if let Some(tag) = &l.tag {
+            points.insert(tag.clone(), l.at);
+            if skip == Some(tag.as_str()) {
+                continue;
+            }
+        }
+        // The part, then whatever is worn over it, each placed the same.
+        let over = file.over.get(&l.part).map(|v| v.as_slice()).unwrap_or(&[]);
+        for (k, name) in std::iter::once(&l.part).chain(over).enumerate() {
+            let def = file.parts.get(name).ok_or(format!("{what}: no part `{name}`"))?;
+            // Turned: the picture (and its points) about its pivot, which
+            // ends up in the middle of the turned picture.
+                        let (px, (pvx, pvy), part_points) = if l.turn != 0.0 {
+                let turned = &*turns.entry((name.clone(), l.turn.to_bits())).or_insert_with(|| rotate::rotsprite(&parts[name.as_str()], def.pivot, l.turn));
+                let half = turned.w as i32 / 2;
+                let (s, c) = l.turn.to_radians().sin_cos();
+                let pts: Points = def
+                    .points
+                    .iter()
+                    .map(|(n, &(x, y))| {
+                        let (dx, dy) = ((x - def.pivot.0) as f32, (y - def.pivot.1) as f32);
+                        (n.clone(), (half + (dx * c + dy * s).round() as i32, half + (-dx * s + dy * c).round() as i32))
+                    })
+                    .collect();
+                (turned, (half, half), pts)
+            } else {
+                (&parts[name.as_str()], def.pivot, def.points.clone())
+            };
+            let place = |x: i32, y: i32| {
+                let dx = if l.flip { pvx - x } else { x - pvx };
+                (l.at.0 + dx, l.at.1 + (y - pvy))
+            };
+            if l.outline
+                && let Some(oc) = file.outline
+            {
+                for y in -1..=px.h as i32 {
+                    for x in -1..=px.w as i32 {
+                        if px.opaque(x, y) {
+                            continue;
+                        }
+                        let near = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|&(dx, dy)| px.opaque(x + dx, y + dy));
+                        let (tx, ty) = place(x, y);
+                        if near && p.opaque(tx, ty + pad) {
+                            p.set(tx, ty + pad, [oc.0, oc.1, oc.2, 255]);
+                        }
+                    }
+                }
+            }
+            for y in 0..px.h as i32 {
+                for x in 0..px.w as i32 {
+                    let c = px.get(x, y);
+                    if c[3] == 0 {
+                        continue;
+                    }
+                    let s = |v: u8| (v as f32 * l.shade).round().clamp(0.0, 255.0) as u8;
+                    let (tx, ty) = place(x, y);
+                    p.set(tx, ty + pad, [s(c[0]), s(c[1]), s(c[2]), c[3]]);
+                }
+            }
+            // (The part's points only: what's worn over it has none.)
+            for (point, &(x, y)) in part_points.iter().filter(|_| k == 0) {
+                points.insert(point.clone(), place(x, y));
+                // (A tagged layer's points under its tag too: `back_arm.hand`.)
+                if let Some(tag) = &l.tag {
+                    points.insert(format!("{tag}.{point}"), place(x, y));
+                }
+            }
+        }
+    }
+    Ok((p, points))
+}
+
+/// An art file ready to be posed as it goes: a frame put together from any
+/// layers, just as `compile` would have drawn it.
+pub struct Puppet {
+    file: std::sync::Arc<ArtFile>,
+    parts: BTreeMap<String, Pixels>,
+    turned: Turned,
+}
+
+/// Turned parts kept, at most.
+const TURNED: usize = 1500;
+
+impl Puppet {
+    pub fn new(file: std::sync::Arc<ArtFile>) -> Result<Self, String> {
+        Ok(Puppet { parts: drawn_parts(&file)?, file, turned: HashMap::new() })
+    }
+
+    pub fn file(&self) -> &std::sync::Arc<ArtFile> {
+        &self.file
+    }
+
+    /// These layers drawn, outlined, `pad` rows more above and below the
+    /// frame; their points, in the frame.
+    pub fn pose(&mut self, layers: &[Layer], skip: Option<&str>, pad: i32) -> Result<(Pixels, Points), String> {
+        if self.turned.len() > TURNED {
+            self.turned.clear();
+        }
+        let (p, points) = compose(&self.file, &self.parts, &mut self.turned, layers, skip, pad, "pose")?;
+        Ok((edged(&self.file, &p), points))
+    }
+}
 
 /// Compile a sprite file: every frame drawn (derived ones from theirs),
 /// outlined, and the clips and anchors resolved. Errors name what's wrong.
@@ -425,96 +565,10 @@ pub fn compile(file: &ArtFile) -> Result<Art, String> {
         drawn.insert(name.clone(), p);
     }
     // Parts, then poses put together from them (and their points).
-    let mut parts: BTreeMap<&str, Pixels> = BTreeMap::new();
-    for (name, part) in &file.parts {
-        let ph = part.rows.len() as u32;
-        let pw = part.rows.first().map_or(0, |r| r.chars().count()) as u32;
-        if pw == 0 {
-            return Err(format!("part `{name}`: empty"));
-        }
-        let mut p = Pixels::new(pw, ph);
-        draw(&mut p, &part.rows, &file.palette, false, &format!("part `{name}`"))?;
-        parts.insert(name, p);
-    }
+    let parts = drawn_parts(file)?;
     let mut pose_points: BTreeMap<String, Points> = BTreeMap::new();
-    // A pose (or a fan arm) drawn: its layers in order, those tagged `skip`
-    // left out; the points of what's drawn, and each tagged layer's pivot.
-    let compose = |layers: &[Layer], skip: Option<&str>, what: &str| -> Result<(Pixels, Points), String> {
-        let mut p = Pixels::new(w, h);
-        let mut points = BTreeMap::new();
-        for l in layers {
-            if let Some(tag) = &l.tag {
-                points.insert(tag.clone(), l.at);
-                if skip == Some(tag.as_str()) {
-                    continue;
-                }
-            }
-            // The part, then whatever is worn over it, each placed the same.
-            let over = file.over.get(&l.part).map(|v| v.as_slice()).unwrap_or(&[]);
-            for (k, name) in std::iter::once(&l.part).chain(over).enumerate() {
-                let def = file.parts.get(name).ok_or(format!("{what}: no part `{name}`"))?;
-                // Turned: the picture (and its points) about its pivot, which
-                // ends up in the middle of the turned picture.
-                let turned;
-                let (px, (pvx, pvy), part_points) = if l.turn != 0.0 {
-                    turned = rotate::rotsprite(&parts[name.as_str()], def.pivot, l.turn);
-                    let half = turned.w as i32 / 2;
-                    let (s, c) = l.turn.to_radians().sin_cos();
-                    let pts: Points = def
-                        .points
-                        .iter()
-                        .map(|(n, &(x, y))| {
-                            let (dx, dy) = ((x - def.pivot.0) as f32, (y - def.pivot.1) as f32);
-                            (n.clone(), (half + (dx * c + dy * s).round() as i32, half + (-dx * s + dy * c).round() as i32))
-                        })
-                        .collect();
-                    (&turned, (half, half), pts)
-                } else {
-                    (&parts[name.as_str()], def.pivot, def.points.clone())
-                };
-                let place = |x: i32, y: i32| {
-                    let dx = if l.flip { pvx - x } else { x - pvx };
-                    (l.at.0 + dx, l.at.1 + (y - pvy))
-                };
-                if l.outline
-                    && let Some(oc) = file.outline
-                {
-                    for y in -1..=px.h as i32 {
-                        for x in -1..=px.w as i32 {
-                            if px.opaque(x, y) {
-                                continue;
-                            }
-                            let near = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|&(dx, dy)| px.opaque(x + dx, y + dy));
-                            let (tx, ty) = place(x, y);
-                            if near && p.opaque(tx, ty) {
-                                p.set(tx, ty, [oc.0, oc.1, oc.2, 255]);
-                            }
-                        }
-                    }
-                }
-                for y in 0..px.h as i32 {
-                    for x in 0..px.w as i32 {
-                        let c = px.get(x, y);
-                        if c[3] == 0 {
-                            continue;
-                        }
-                        let s = |v: u8| (v as f32 * l.shade).round().clamp(0.0, 255.0) as u8;
-                        let (tx, ty) = place(x, y);
-                        p.set(tx, ty, [s(c[0]), s(c[1]), s(c[2]), c[3]]);
-                    }
-                }
-                // (The part's points only: what's worn over it has none.)
-                for (point, &(x, y)) in part_points.iter().filter(|_| k == 0) {
-                    points.insert(point.clone(), place(x, y));
-                    // (A tagged layer's points under its tag too: `back_arm.hand`.)
-                    if let Some(tag) = &l.tag {
-                        points.insert(format!("{tag}.{point}"), place(x, y));
-                    }
-                }
-            }
-        }
-        Ok((p, points))
-    };
+    let mut turned = Turned::default();
+    let mut compose = |layers: &[Layer], skip: Option<&str>, what: &str| compose(file, &parts, &mut turned, layers, skip, 0, what);
     // (pose, tag) → the name of the pose drawn without it.
     let mut without_names: Vec<(String, String, String)> = Vec::new();
     for (name, layers) in &file.poses {
@@ -587,11 +641,7 @@ pub fn compile(file: &ArtFile) -> Result<Art, String> {
         return Err("a frame and a derived frame share a name".into());
     }
     let names: Vec<String> = drawn.keys().cloned().collect();
-    let frames: Vec<Pixels> = names.iter().map(|n| match file.outline {
-        Some(c) if file.soft => soften(&outline(&drawn[n], c, file.ring), c),
-        Some(c) => outline(&drawn[n], c, file.ring),
-        _ => drawn[n].clone(),
-    }).collect();
+    let frames: Vec<Pixels> = names.iter().map(|n| edged(file, &drawn[n])).collect();
     let index = |n: &str| names.iter().position(|m| m == n);
     let mut clips = BTreeMap::new();
     for (name, c) in &file.clips {
