@@ -399,7 +399,7 @@ impl Plugin for ScenarioPlugin {
                 app.add_systems(PreUpdate, restless::reel.after(InputSystems).before(crate::camera::track_cursor));
             }
         }
-        if matches!(name.as_str(), "hollow" | "hollow_test" | "hollow_scent" | "hollow_climb" | "hollow_under" | "hollow_corner") {
+        if matches!(name.as_str(), "hollow" | "hollow_test" | "hollow_scent" | "hollow_climb" | "hollow_under" | "hollow_corner" | "hollow_wall") {
             app.init_resource::<hollow::Stage>()
                 .add_systems(Update, hollow::stage)
                 .add_systems(PreUpdate, hollow::mine.after(InputSystems).before(crate::camera::track_cursor));

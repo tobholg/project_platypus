@@ -13,6 +13,10 @@ pub(super) struct Skin {
     neck: (f32, f32),
     coil: (f32, f32),
     flight: (f32, f32),
+    /// On the wall behind: how far it's turned its back to us (0..1), its
+    /// head from its heading (radians).
+    flat: (f32, f32),
+    look: (f32, f32),
 }
 
 fn ease(s: &mut (f32, f32), want: f32, lag: f32, dt: f32) -> f32 {
@@ -56,6 +60,20 @@ impl Figure {
     // A tapered volume in the same colour ramp as the authored poses.
     // A constant overhead key keeps the underside dark as the body turns.
     fn form(&mut self, a: Vec2, b: Vec2, r: f32, end: f32, tone: usize) {
+        self.shape(a, b, r, end, tone, true);
+    }
+
+    /// Volumes that are one body: every outline first, then all they hold,
+    /// so no rim runs between them.
+    fn welded(&mut self, forms: &[(Vec2, Vec2, f32, f32, usize)]) {
+        for rim in [true, false] {
+            for &(a, b, r, end, tone) in forms {
+                self.shape(a, b, r, end, tone, rim);
+            }
+        }
+    }
+
+    fn shape(&mut self, a: Vec2, b: Vec2, r: f32, end: f32, tone: usize, rim: bool) {
         let pad = Vec2::splat(r.max(end) + 1.0);
         let lo = (a.min(b) - pad).floor().as_ivec2();
         let hi = (a.max(b) + pad).ceil().as_ivec2();
@@ -68,7 +86,7 @@ impl Figure {
                 let t = ((p - a).dot(axis) * inv).clamp(0.0, 1.0);
                 let d = p - a - axis * t;
                 let radius = r + (end - r) * t;
-                if d.length_squared() > (radius + 0.67).powi(2) {
+                if d.length_squared() > (radius + if rim { 0.67 } else { 0.0 }).powi(2) {
                     continue;
                 }
                 let light = (d.y - 0.4 * d.x) / radius;
@@ -205,6 +223,159 @@ impl Figure {
     }
 }
 
+/// Two bones from `a` to `b` on the wall, bent toward `out`: the joint, and
+/// where they end. (The joint stands off the wall toward us: it's seen a
+/// little nearer the line than it is.)
+fn splay(a: Vec2, b: Vec2, out: Vec2, upper: f32, lower: f32) -> (Vec2, Vec2) {
+    let d = b - a;
+    let len = d.length().clamp((upper - lower).abs() + 0.01, upper + lower - 0.01);
+    let dir = d.normalize_or(out);
+    let x = (upper * upper - lower * lower + len * len) / (2.0 * len);
+    let bow = (upper * upper - x * x).max(0.0).sqrt() * 0.82;
+    let side = if dir.perp().dot(out) < 0.0 { -dir.perp() } else { dir.perp() };
+    (a + dir * x + side * bow, a + dir * len)
+}
+
+impl Figure {
+    /// A hand or a foot spread on the rock: long digits, a claw on each.
+    fn digits(&mut self, at: Vec2, way: Vec2, n: usize, long: f32, tone: usize) {
+        self.form(at - way * 0.8, at + way * 0.8, 1.7, 1.4, tone);
+        for i in 0..n {
+            let u = i as f32 / (n - 1) as f32 * 2.0 - 1.0;
+            let dir = Vec2::from_angle(u * 0.72).rotate(way);
+            let tip = at + dir * long * (1.0 - 0.18 * u * u);
+            self.line(at + dir, tip, RAMP[tone]);
+            self.line(tip, tip + dir, RAMP[tone + 2]);
+        }
+    }
+
+    /// On the wall behind, seen from over its back: spread on it, elbows
+    /// and knees out. Its shoulders swing after the hand that's ahead, its
+    /// hips after the foot, the spine bending between.
+    fn wall(&mut self, legs: &Legs, s: &mut Skin, p: Posture, dt: f32, now: f32) {
+        let ears = ease(&mut s.pinna, p.ears, 0.12, dt);
+        let neck = ease(&mut s.neck, p.reach, 0.15, dt);
+        let coil = ease(&mut s.coil, p.coil, 0.095, dt);
+        // (Narrow as it turns over from its side.)
+        let wide = 0.45 + 0.55 * ease(&mut s.flat, 1.0, 0.12, dt);
+        let h = Vec2::from_angle(legs.heading);
+        let l = h.perp();
+        let c = legs.body_drawn().0 - self.origin;
+        let feet: [Vec2; 4] = std::array::from_fn(|i| legs.feet[i].shown - self.origin);
+        let breath = (now * 3.15).sin() * 0.3;
+        let swing = |a: Vec2, b: Vec2| ((a - b).dot(h) * 0.021).clamp(-0.46, 0.46);
+        let drift = |a: Vec2, b: Vec2| (((a + b) * 0.5 - c).dot(l) * 0.28).clamp(-3.0, 3.0);
+        let (arms, hips) = (swing(feet[0], feet[1]), swing(feet[2], feet[3]));
+        let chest = c + h * (6.0 - coil * 2.0) + l * drift(feet[0], feet[1]);
+        let pelvis = c - h * (11.5 - coil * 3.5) + l * drift(feet[2], feet[3]);
+        // (Its shoulders' and hips' left.)
+        let (across, below) = (Vec2::from_angle(-arms).rotate(l), Vec2::from_angle(-hips).rotate(l));
+        let (upper, lower) = (-across.perp(), -below.perp());
+        let waist = (chest - upper * 7.5 + pelvis + lower * 4.0) * 0.5;
+        // Its legs, frog-wise, under the body; then the body over them.
+        for (i, side) in [(2, 1.0), (3, -1.0)] {
+            let hip = pelvis + below * side * 3.4 * wide;
+            let foot = feet[i];
+            let (knee, end) = splay(hip, foot, l * side + h * 0.55, 13.0, 15.0);
+            let way = ((end - knee).normalize_or(-h) * 0.5 + l * side * 0.8).normalize_or(l);
+            self.digits(end, way, 3, if legs.feet[i].t < 1.0 { 3.2 } else { 5.2 }, 3);
+            self.form(knee, end, 2.0, 1.3, 3);
+            self.form(hip, knee, 3.5, 2.1, 4);
+            self.hit(hip, knee, 3., PartKind::Leg, 0.75);
+            self.hit(knee, end, 2., PartKind::Leg, 0.75);
+        }
+        self.welded(&[
+            (pelvis + below * 2.6 * wide, pelvis - below * 2.6 * wide, 3.3, 3.3, 4),
+            (pelvis, waist, 3.6 * wide + 0.6, 3.3, 4),
+            (waist, chest - upper * 2.5, 3.5, (7.0 + breath) * wide, 4),
+            (chest - upper * 2.5, chest + upper * 1.5, (7.0 + breath) * wide, 5.8 * wide, 4),
+        ]);
+        self.hit(pelvis, waist, 4.6, PartKind::Segment, 1.);
+        self.hit(waist, chest, 6., PartKind::Segment, 1.);
+        // Ribs, out from the spine and back.
+        for i in 0..3 {
+            let t = i as f32;
+            let at = chest - upper * (2.4 + t * 2.9);
+            for side in [1.0, -1.0] {
+                let out = (6.2 - t * 1.1) * wide;
+                self.line(at + across * side * 2.0, at + across * side * out - upper * 1.4, RAMP[2]);
+            }
+        }
+        // Its arms, over the body: hung from the shoulder blades.
+        for (i, side) in [(0, 1.0), (1, -1.0)] {
+            let shoulder = chest + across * side * 5.8 * wide + upper * 1.8;
+            let mut hand = feet[i];
+            // (Lifted off the rock to rap on it.)
+            if side < 0.0 {
+                hand += (shoulder - hand) * 0.34 * p.knock;
+            }
+            let (elbow, end) = splay(shoulder, hand, l * side - h * 0.35, 14.0, 16.0);
+            let way = ((end - elbow).normalize_or(h) * 0.6 + h * 0.7).normalize_or(h);
+            self.digits(end, way, 4, if legs.feet[i].t < 1.0 { 4.0 } else { 6.4 }, 4);
+            self.form(elbow, end, 1.95, 1.3, 4);
+            self.form(shoulder, elbow, 2.9, 1.8, 5);
+            self.form(chest + across * side * 3.0 * wide - upper * 0.8, shoulder, 1.7, 2.6, 5);
+            self.hit(shoulder, elbow, 2.7, PartKind::Arm, 0.8);
+            self.hit(elbow, end, 2.1, PartKind::Arm, 0.8);
+        }
+        // Its head: to what it heeds, or feeling slowly from side to side.
+        let nape = chest + upper * 5.0;
+        let want = match p.heeds {
+            Some(at) => {
+                let to = at - self.origin - nape;
+                h.angle_to(to.normalize_or(h)).clamp(-1.25, 1.25)
+            }
+            None => (now * 0.83).sin() * 0.42,
+        } + p.sniff * (now * 13.0).sin() * 0.22;
+        let look = ease(&mut s.look, want, 0.16, dt);
+        let x = Vec2::from_angle(look).rotate(h);
+        let y = x.perp();
+        let skull = nape + (h + x).normalize_or(h) * (5.4 + neck * 2.6 + p.sniff * 1.8 - coil * 2.0);
+        self.form(chest + upper * 3.0, skull, 3.3, 2.9, 4);
+        // Its backbone, over all of it, from the tail to the skull.
+        let knobs = 9;
+        for i in 0..knobs {
+            let t = i as f32 / (knobs - 1) as f32;
+            let (a, b, d) = (pelvis - lower * 2.5, waist, nape + (skull - nape) * 0.4);
+            // (Through the waist: a bend, not a corner.)
+            let mid = b * 2.0 - (a + d) * 0.5;
+            let at = a.lerp(mid, t).lerp(mid.lerp(d, t), t);
+            self.line(at - Vec2::Y, at - Vec2::Y, RAMP[2]);
+            self.line(at, at, RAMP[7]);
+            self.line(at + Vec2::X, at + Vec2::X, RAMP[6]);
+        }
+        let pt = |a: f32, b: f32| skull + x * a + y * b;
+        // (Its ears' fans, one each side, opened to listen.)
+        for side in [1.0, -1.0] {
+            let open = 0.22 + 0.78 * ears;
+            let flutter = ears * (now * 6.2 + side).sin() * 0.6;
+            for (dx, dy) in [(-7.5, 5.5), (-5.0, 10.0), (-1.0, 12.5)] {
+                let tip = pt(-1.5 + dx * (0.6 + 0.4 * open), (2.5 + dy * open + flutter) * side);
+                self.form(pt(-1.0, 2.0 * side), tip, 1.7, 0.8, 3);
+                self.line(pt(-1.0, 2.5 * side), tip, RAMP[5]);
+            }
+        }
+        self.welded(&[(pt(-0.5, 0.), pt(2.0, 0.), 5.1, 4.7, 6), (pt(2.0, 0.), pt(8.5, 0.), 4.0, 2.1, 6)]);
+        // (The seam over its crown, and where eyes would be: skin.)
+        self.line(pt(-3., 0.), pt(3., 0.), RAMP[5]);
+        for side in [1.0, -1.0] {
+            self.line(pt(3.6, 2.1 * side), pt(5.2, 1.8 * side), RAMP[3]);
+        }
+        self.hit(skull, pt(7., 0.), 5.4, PartKind::Weak, 1.22);
+        self.shadow();
+    }
+
+    /// What it's on is close behind: its shadow on it, down from the light.
+    fn shadow(&mut self) {
+        let mut cast: Vec<IVec2> = self.ink.iter().map(|(at, _)| *at + IVec2::new(1, -3)).collect();
+        cast.sort_unstable_by_key(|p| (p.y, p.x));
+        cast.dedup();
+        let body = std::mem::take(&mut self.ink);
+        self.ink = cast.into_iter().map(|at| (at, [8, 6, 12, 96])).collect();
+        self.ink.extend(body);
+    }
+}
+
 type Walker<'a> = (Entity, &'a Hollow, &'a Legs, &'a GlobalTransform, &'a Children, Option<&'a mut Skin>, Option<&'a mut Parts>);
 
 #[allow(clippy::type_complexity)]
@@ -234,7 +405,13 @@ pub(super) fn draw(
         }
         fig.origin = tf.translation().truncate();
         fig.ink.clear();
-        fig.body(legs, &mut skin, h.posture(), time.delta_secs().min(0.05), time.elapsed_secs());
+        let (dt, now) = (time.delta_secs().min(0.05), time.elapsed_secs());
+        if legs.on_back {
+            fig.wall(legs, &mut skin, h.posture(), dt, now);
+        } else {
+            skin.flat = default();
+            fig.body(legs, &mut skin, h.posture(), dt, now);
+        }
         let capsules = std::mem::take(&mut fig.parts);
         if let Some(mut parts) = parts {
             parts.set(capsules);
@@ -247,5 +424,29 @@ pub(super) fn draw(
         if let Some(Ok((mut sprite, _))) = skin.layer.sprite.map(|e| layers.get_mut(e)) {
             sprite.color = tint;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn on_the_wall_its_joints_bend_out_and_its_hands_stay_put() {
+        for way in [0.0f32, 0.7, 1.6, 2.9, -2.2] {
+            let h = Vec2::from_angle(way);
+            for side in [1.0, -1.0] {
+                let out = h.perp() * side;
+                for hand in [h * 16.0 + out * 7.0, h * 24.0 + out * 4.0, out * 14.0 - h * 4.0] {
+                    let (joint, end) = splay(Vec2::ZERO, hand, out - h * 0.35, 14.0, 16.0);
+                    assert!(end.distance(hand) < 0.01, "{hand}: {end}");
+                    let line = hand.normalize();
+                    assert!((joint - line * joint.dot(line)).dot(out - h * 0.35) > 0.0, "{hand}: {joint}");
+                }
+            }
+        }
+        // (Too far: at full stretch, never longer.)
+        let (_, end) = splay(Vec2::ZERO, Vec2::X * 60.0, Vec2::Y, 14.0, 16.0);
+        assert!(end.length() < 30.01);
     }
 }

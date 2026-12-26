@@ -342,6 +342,10 @@ pub struct LegsDef {
     /// behind): it turns over to it when it holds on there, and back.
     #[serde(default)]
     pub back: Option<Box<LegsDef>>,
+    /// From above: how far round from its nose its front pair reaches and
+    /// its hind one (degrees; the rest evenly between). None: 25 and 155.
+    #[serde(default)]
+    pub fan: Option<(f32, f32)>,
     /// Side: a body of segments trailing the head along the way it came
     /// (a centipede: up walls, along ceilings, round corners as it went),
     /// each a plate with a pair of legs stepping in a wave down it.
@@ -893,7 +897,8 @@ impl Legs {
         let k = i / 2;
         let side = if i.is_multiple_of(2) { 1.0 } else { -1.0 };
         // From 25° off the nose to 155° (off the tail), evenly.
-        let a = 25.0 + 130.0 * k as f32 / (per_side - 1).max(1) as f32;
+        let (front, hind) = self.def.fan.unwrap_or((25.0, 155.0));
+        let a = front + (hind - front) * k as f32 / (per_side - 1).max(1) as f32;
         self.heading + side * a.to_radians()
     }
 
@@ -1178,27 +1183,35 @@ fn open_toward(sim: &SimWorld, a: Vec2, b: Vec2) -> Vec2 {
     b
 }
 
+/// Does it hold on to the wall behind? (A hollow springing off it doesn't,
+/// though its body's still said to.)
+fn on_wall_behind(k: &Kinematics, hollow: Option<&Hollow>) -> bool {
+    k.loco.clinging() == Some(Vec2::ZERO) && !hollow.is_some_and(Hollow::springing)
+}
+
 /// A body seen two ways (`back`) turns over when it goes onto the wall
 /// behind or off it (after a moment there: not back and forth at an edge):
 /// its legs and their sprites go, and grow again as the other.
-fn turn_over(mut commands: Commands, time: Res<Time>, mut q: Query<(Entity, &mut Legs, &Kinematics, &Animator)>) {
-    for (e, mut legs, k, anim) in &mut q {
+fn turn_over(mut commands: Commands, time: Res<Time>, mut q: Query<(Entity, &mut Legs, &Kinematics, &Animator, Option<&Hollow>)>) {
+    for (e, mut legs, k, anim, hollow) in &mut q {
         if anim.def.legs.as_ref().is_none_or(|d| d.back.is_none()) {
             continue;
         }
-        let back = k.loco.clinging() == Some(Vec2::ZERO);
+        let back = on_wall_behind(k, hollow);
         if back == legs.on_back {
             legs.other = 0.0;
             continue;
         }
         legs.other += time.delta_secs();
-        if legs.other < 0.12 || legs.def.scuttle && legs.gait.age < 0.4 {
+        // (Springing off it: at once.)
+        let sprung = !back && hollow.is_some_and(Hollow::springing);
+        if !sprung && (legs.other < 0.12 || legs.def.scuttle && legs.gait.age < 0.4) {
             continue;
         }
         if legs.def.scuttle {
             commands.entity(e).insert(legs.carried());
         }
-        let parts = [Some(legs.body), legs.eyes, legs.stinger]
+        let parts = [(!legs.def.rig).then_some(legs.body), legs.eyes, legs.stinger]
             .into_iter()
             .chain(legs.claws.iter().copied())
             .chain(legs.chains.iter().map(|c| c.tip))
@@ -1219,9 +1232,9 @@ fn grow_legs(
     mut images: ResMut<Assets<Image>>,
     mut layouts: ResMut<Assets<TextureAtlasLayout>>,
     sim: Res<SimWorld>,
-    new: Query<(Entity, &Animator, &Kinematics, Option<&scuttle::Carried>, Option<&crate::creatures::Stable>), Without<Legs>>,
+    new: Query<(Entity, &Animator, &Kinematics, Option<&scuttle::Carried>, Option<&crate::creatures::Stable>, Option<&Hollow>), Without<Legs>>,
 ) {
-    for (e, anim, k, carried, stable) in &new {
+    for (e, anim, k, carried, stable, hollow) in &new {
         let Some(mut def) = anim.def.legs.clone() else { continue };
         if def.vary > 0.0 {
             let (n, vary) = (stable.map_or(e.to_bits(), |s| s.0), def.vary);
@@ -1233,7 +1246,7 @@ fn grow_legs(
             }
         }
         // (On the wall behind: its view from there, if it has one.)
-        let on_back = def.back.is_some() && k.loco.clinging() == Some(Vec2::ZERO);
+        let on_back = def.back.is_some() && on_wall_behind(k, hollow);
         let def = match (on_back, def.back.clone()) {
             (true, Some(back)) => *back,
             _ => def,
@@ -1384,7 +1397,7 @@ fn grow_legs(
 fn walk(
     time: Res<Time>,
     sim: Res<SimWorld>,
-    mut q: Query<(&mut Legs, &Kinematics, &GlobalTransform, &Children, Option<&Rear>, (Option<&mut crate::creatures::brain::way::DigFace>, Option<&crate::creatures::brain::senses::Alert>, Option<&super::tumble::Tumble>, Option<&super::parts::Severed>)), Without<crate::creatures::Dormant>>,
+    mut q: Query<(&mut Legs, &Kinematics, &GlobalTransform, &Children, Option<&Rear>, (Option<&mut crate::creatures::brain::way::DigFace>, Option<&crate::creatures::brain::senses::Alert>, Option<&super::tumble::Tumble>, Option<&super::parts::Severed>, Option<&Hollow>)), Without<crate::creatures::Dormant>>,
     mut sprites: Query<(&mut Sprite, &mut Visibility), (With<CreatureSprite>, Without<LegBody>, Without<LegStinger>)>,
     mut bodies: Query<(&mut Sprite, &mut Transform), (Or<(With<LegBody>, With<LegEyes>)>, Without<CreatureSprite>, Without<LegStinger>, Without<LegClaw>)>,
     mut stingers: Query<(&mut Sprite, &mut Transform, &mut Visibility), (With<LegStinger>, Without<CreatureSprite>, Without<LegBody>, Without<LegEyes>, Without<LegClaw>)>,
@@ -1394,7 +1407,7 @@ fn walk(
 ) {
     let dt = time.delta_secs().min(0.05);
     let now = time.elapsed_secs();
-    for (mut legs, k, tf, children, rear, (mut dig, alert, tumble, severed)) in &mut q {
+    for (mut legs, k, tf, children, rear, (mut dig, alert, tumble, severed, hollow)) in &mut q {
         // (Where it's drawn; its body's place if that's far off: on its
         // first frame its transform hasn't caught up yet.)
         let drawn = tf.translation().truncate();
@@ -1594,7 +1607,8 @@ fn walk(
             // Heading: where it goes (or, still, where it aims), turning steadily.
             if legs.def.scuttle {
                 // (Its back to it, if that's what shoots: `away`.)
-                legs.head(v, rear.target.map(|t| if rear.away { middle - t } else { t - middle }), dt);
+                let at = rear.target.map(|t| if rear.away { middle - t } else { t - middle });
+                legs.head(v, at.or_else(|| hollow.and_then(Hollow::turns_to).map(|t| t - middle)), dt);
                 legs.turn_round(dt);
             } else {
                 let want = if v.length() > 9.0 { v.y.atan2(v.x) } else { legs.heading };

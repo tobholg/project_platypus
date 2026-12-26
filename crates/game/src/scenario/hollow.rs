@@ -1,5 +1,8 @@
 //! PLATYPUS_WORLD=arena PLATYPUS_ARENA=cave PLATYPUS_SCENARIO=hollow
 //! A playable hearing test. Use hollow_test for the scripted sequence.
+//! `hollow_wall` (`PLATYPUS_ARENA=flat`): a big chasm's back wall, the
+//! player out of the way on a ledge, noises here and there on it: how it
+//! climbs, listens, rests and springs there.
 use super::Scenario;
 use crate::creatures::{Creature, Health, Kinematics, custom::hollow::Hollow, player::LocalPlayer};
 use crate::hands::lights::{LightOut, Out};
@@ -22,9 +25,9 @@ pub(super) fn stage(
     mut commands: Commands,
     mut sim: ResMut<crate::world::SimWorld>,
     mut menu: ResMut<crate::devmenu::DevMenu>,
-    player: Query<(Entity, &Kinematics, &Health), With<LocalPlayer>>,
+    mut player: Query<(Entity, &mut Kinematics, &Health), With<LocalPlayer>>,
     creatures: Query<(Entity, &Creature)>,
-    hollow: Query<(&Hollow, &Kinematics)>,
+    hollow: Query<(&Hollow, &Kinematics), Without<LocalPlayer>>,
     settings: Res<LightSettings>,
     art: Option<Res<TorchArt>>,
     items: Option<Res<crate::hands::items::Items>>,
@@ -32,8 +35,9 @@ pub(super) fn stage(
     mut sound: MessageWriter<PlaySound>,
     mut state: ResMut<Stage>,
     mut picks: MessageReader<crate::hands::PickStrike>,
+    mut toggles: ResMut<crate::light::LightToggles>,
 ) {
-    let (Ok((me, pk, hp)), Some(art), Some(items)) = (player.single(), art, items) else {
+    let (Ok((me, mut pk, hp)), Some(art), Some(items)) = (player.single_mut(), art, items) else {
         return;
     };
     let t = s.elapsed;
@@ -41,6 +45,15 @@ pub(super) fn stage(
     // before replacing them. A grounded player can exist on frame one.
     if state.step == 0 && t > 1.1 {
         menu.open = false;
+        if s.name == "hollow_wall" {
+            chasm(&mut sim);
+            let at = Vec2::new(WALL.0 as f32 + 30., platypus_worldgen::arena::FLOOR as f32 + 125.);
+            (pk.body.pos, pk.body.vel, pk.prev_pos) = (at, Vec2::ZERO, at);
+            for (x, y) in (0..6).flat_map(|x| (0..4).map(move |y| (x, y))) {
+                let at = Vec2::new((WALL.0 + 35 + x * 75) as f32, (platypus_worldgen::arena::FLOOR + 20 + y * 65) as f32);
+                plant_torch(&mut commands, at, &settings, &art);
+            }
+        }
         state.origin = pk.body.pos;
         for (e, c) in &creatures {
             if matches!(c.kind.as_str(), "dummy" | "sandbag") {
@@ -64,6 +77,7 @@ pub(super) fn stage(
             "hollow_corner" => Some(Vec2::new(state.origin.x + 123., platypus_worldgen::arena::FLOOR as f32 + 43.)),
             "hollow_under" => Some(Vec2::new(state.origin.x, platypus_worldgen::arena::FLOOR as f32 - 75.)),
             "hollow_scent" => floor(52.),
+            "hollow_wall" => Some(Vec2::new(WALL.0 as f32 + 220., platypus_worldgen::arena::FLOOR as f32)),
             _ => floor(92.),
         };
         if let Some(at) = spawn {
@@ -80,8 +94,23 @@ pub(super) fn stage(
     if s.name == "hollow" {
         return;
     }
+    // (Seen close to, wherever it goes.)
+    if s.name == "hollow_wall" && state.step == 1
+        && let Some((e, _)) = creatures.iter().find(|(_, c)| c.kind == "hollow")
+    {
+        // (What the player can't see from its ledge is dark: shown anyway.)
+        toggles.enabled = false;
+        commands.entity(me).remove::<crate::camera::CameraTarget>();
+        commands.entity(e).insert(crate::camera::CameraTarget);
+    }
     let Ok((h, k)) = hollow.single() else { return };
     let (clip, target) = h.activity();
+    if s.name == "hollow_wall"
+        && let Some((_, x, y)) = CALLS.get(state.step as usize - 1).filter(|c| t > c.0)
+    {
+        sound.write(PlaySound::at("mine_stone", Vec2::new(WALL.0 as f32 + x, platypus_worldgen::arena::FLOOR as f32 + y)));
+        state.step += 1;
+    }
     for pick in picks.read() {
         info!("hollow: real pick at {:?}", (pick.from - state.origin).round());
         state.step = 6;
@@ -141,7 +170,7 @@ pub(super) fn mine(
             keys.release(KeyCode::KeyD);
         }
     }
-    if state.step < 5 {
+    if state.step < 5 || s.name == "hollow_wall" {
         return;
     }
     let Ok(k) = player.single() else { return };
@@ -151,6 +180,25 @@ pub(super) fn mine(
     } else {
         mouse.release(MouseButton::Left);
         cursor.0 = None;
+    }
+}
+
+/// `hollow_wall`'s: its left and right edge, and how high it goes.
+const WALL: (i32, i32, i32) = (780, 1230, 270);
+/// When something sounds on it (s), and where (from its foot's left end).
+const CALLS: [(f32, f32, f32); 5] = [(2.4, 390., 215.), (6.0, 120., 225.), (9.6, 400., 70.), (13.2, 230., 250.), (16.5, 230., 20.)];
+
+fn chasm(sim: &mut crate::world::SimWorld) {
+    use platypus_sim::{CellPos, WorldEdit};
+    let Some(stone) = sim.materials().id("stone") else { return };
+    let (b, floor) = (platypus_sim::edit::BLOCK, platypus_worldgen::arena::FLOOR);
+    for bx in WALL.0 / b..WALL.1 / b {
+        for by in floor / b..(floor + WALL.2) / b {
+            sim.queue(WorldEdit::PlaceBlock { block: CellPos::new(bx, by), material: stone, back: true, most: u32::MAX });
+        }
+    }
+    for x in (WALL.0..WALL.0 + 60).step_by(3) {
+        sim.queue(WorldEdit::Paint { center: CellPos::new(x, floor + 104), radius: 3, material: stone, overwrite: true });
     }
 }
 

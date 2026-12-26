@@ -22,7 +22,13 @@
                (hip: (4, 5), lean: 14, turn: 0.62, out: 8, far: true),
                (hip: (-9, 0), lean: -6, turn: 0.55, out: 7),
                (hip: (-9, 0), lean: -2, turn: 0.05, out: 8, far: true),
-           ]),
+           ],
+           // On the wall behind, from over its back: spread flat on it, a
+           // hand and the other side's foot at a time.
+           back: Some((rig: true, body: "hollow", scuttle: true, count: 4,
+                       reach: 34, upper: 0.48, step: 0.13, lift: 8, stride: 24,
+                       run: Some((40, 8, 1)), hips: 1, spread: 16, fan: Some((36, 146)),
+                       color: (184, 165, 163), thick: 4))),
     movement: (
         run_speed: 181, ground_accel: 1670, ground_decel: 2100,
         air_accel: 750, jump_height: 31, step_height: 6,

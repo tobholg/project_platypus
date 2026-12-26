@@ -90,6 +90,8 @@ pub(crate) struct Posture {
     pub sweep: f32,
     pub far: bool,
     pub direction: Vec2,
+    /// What it's heeding (the world), its head turned to it.
+    pub heeds: Option<Vec2>,
 }
 
 impl Hollow {
@@ -145,7 +147,18 @@ impl Hollow {
             },
             far: m.swing,
             direction: m.direction,
+            heeds: (!matches!(m.phase, Rest | Roam | Retreat)).then_some(m.point),
         }
+    }
+
+    pub(crate) fn springing(&self) -> bool {
+        self.mind.phase == Phase::Leap
+    }
+
+    /// On the wall behind: what its whole body turns to, listening or
+    /// about to spring.
+    pub(crate) fn turns_to(&self) -> Option<Vec2> {
+        matches!(self.mind.phase, Phase::Listen | Phase::Coil).then_some(self.mind.point)
     }
 
     pub(crate) fn activity(&self) -> (&'static str, Vec2) {
