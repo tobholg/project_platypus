@@ -1,4 +1,4 @@
-// The player: a brown-haired traveller in a long cream tunic, a blue scarf
+// The player: a brown-haired traveller in a long cream tunic, a burgundy scarf
 // tucked at the neck, a pack strap across the chest, a belt, and a tall
 // rucksack on his back, the bedroll on top: the user's figure, 42 cells
 // head to sole (the humanoids' size), drawn on the humanoid rig (parts put
@@ -40,9 +40,9 @@
         't': (197, 178, 155),     // tunic
         'T': (165, 144, 125),     // tunic, shade
         'X': (122, 103, 91),      // tunic folds
-        'F': (46, 76, 125),       // scarf, lit
-        'f': (30, 53, 91),        // scarf
-        'g': (18, 32, 54),        // scarf, shade
+        'F': (128, 34, 46),       // scarf, lit
+        'f': (90, 22, 35),        // scarf
+        'g': (54, 14, 24),        // scarf, shade
         'R': (112, 75, 47),       // strap, lit
         'r': (62, 39, 26),        // strap
         'b': (38, 25, 20),        // belt
