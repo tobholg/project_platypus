@@ -9,6 +9,7 @@
 //!     feet: (5, 7),             // the pixel standing on the ground
 //!     outline: (24, 18, 16),    // drawn round every frame (optional)
 //!     ring: false,              // ... or not: only where layers ask (optional)
+//!     soft: true,               // ... tinted by what it goes round (optional)
 //!     palette: { 'b': (150, 110, 80), 'w': (230, 225, 215) },
 //!     frames: {
 //!         "sit": [".....bb...", ...],          // '.' is clear
@@ -63,6 +64,11 @@ pub struct ArtFile {
     /// own edge).
     #[serde(default = "yes")]
     pub ring: bool,
+    /// The outline is tinted: each pixel of it a deep shade of what it goes
+    /// round (brown round hair, blue round a scarf), `outline` only deepening
+    /// it, not one line of one colour.
+    #[serde(default)]
+    pub soft: bool,
     pub palette: BTreeMap<char, Color>,
     #[serde(default)]
     pub frames: BTreeMap<String, Vec<String>>,
@@ -288,6 +294,8 @@ struct Based {
     #[serde(default)]
     ring: Option<bool>,
     #[serde(default)]
+    soft: Option<bool>,
+    #[serde(default)]
     palette: BTreeMap<char, Color>,
     #[serde(default)]
     parts: BTreeMap<String, Part>,
@@ -312,6 +320,9 @@ pub fn parse_based(text: &str, read: &dyn Fn(&str) -> Result<String, String>) ->
     }
     if let Some(ring) = b.ring {
         file.ring = ring;
+    }
+    if let Some(soft) = b.soft {
+        file.soft = soft;
     }
     file.palette.extend(b.palette);
     file.parts.extend(b.parts);
@@ -356,6 +367,36 @@ fn outline(p: &Pixels, c: (u8, u8, u8), ring: bool) -> Pixels {
         for x in 0..p.w as i32 {
             if !p.opaque(x, y) && [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|&(dx, dy)| p.opaque(x + dx, y + dy) && (ring || alone(x + dx, y + dy))) {
                 out.set(x, y, [c.0, c.1, c.2, 255]);
+            }
+        }
+    }
+    out
+}
+
+/// An outlined frame with its outline (every pixel in just that colour, the
+/// ring and the edges between layers alike) tinted: a deep shade of what
+/// it touches, corners too.
+fn soften(p: &Pixels, c: (u8, u8, u8)) -> Pixels {
+    let line = [c.0, c.1, c.2, 255];
+    let mut out = p.clone();
+    for y in 0..p.h as i32 {
+        for x in 0..p.w as i32 {
+            if p.get(x, y) != line {
+                continue;
+            }
+            let (mut sum, mut n) = ([0u32; 3], 0);
+            for (dx, dy) in [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)] {
+                let q = p.get(x + dx, y + dy);
+                if p.opaque(x + dx, y + dy) && q != line {
+                    n += 1;
+                    for i in 0..3 {
+                        sum[i] += q[i] as u32;
+                    }
+                }
+            }
+            if n > 0 {
+                let tint = |i: usize| (sum[i] as f32 / n as f32 * 0.35 + line[i] as f32 * 0.5).round().min(255.0) as u8;
+                out.set(x, y, [tint(0), tint(1), tint(2), 255]);
             }
         }
     }
@@ -547,6 +588,7 @@ pub fn compile(file: &ArtFile) -> Result<Art, String> {
     }
     let names: Vec<String> = drawn.keys().cloned().collect();
     let frames: Vec<Pixels> = names.iter().map(|n| match file.outline {
+        Some(c) if file.soft => soften(&outline(&drawn[n], c, file.ring), c),
         Some(c) => outline(&drawn[n], c, file.ring),
         _ => drawn[n].clone(),
     }).collect();
@@ -827,6 +869,18 @@ mod tests {
         assert_eq!(art.anchors["hand"][&art.index("two").unwrap()], (3, 1));
         let (atlas, cols, rows) = art.atlas();
         assert_eq!((atlas.w, atlas.h, cols, rows), (12, 3, 3, 1));
+    }
+
+    #[test]
+    fn a_soft_outline_is_tinted_by_what_it_goes_round() {
+        let file = parse(&SAMPLE.replace("(1, 2, 3)", "(10, 10, 20), soft: true")).unwrap();
+        let art = compile(&file).unwrap();
+        let one = &art.frames[art.index("one").unwrap()];
+        // Beside the red alone: 0.35 of it, and half the outline's own.
+        assert_eq!(one.get(0, 1), [75, 9, 14, 255], "deep red left of the red");
+        assert!(one.get(3, 1)[1] > one.get(3, 1)[0], "deep green right of the green");
+        assert_eq!(one.get(1, 1), [200, 10, 10, 255], "what it goes round is left alone");
+        assert_eq!(one.get(0, 0), [0; 4], "and it's no wider");
     }
 
     #[test]

@@ -208,6 +208,9 @@ pub fn dress(
 
 /// A piece's icon: what it changes on the mannequin (standing), outlined.
 pub fn icon(mannequin: &platypus_art::ArtFile, skin: &Skin) -> Option<platypus_art::Pixels> {
+    // (Its outline all one colour: a tinted one changes round whatever's
+    // worn, and would be drawn as part of it.)
+    let mannequin = &platypus_art::ArtFile { soft: false, ..mannequin.clone() };
     let bare = platypus_art::compile(mannequin).ok()?;
     let worn = platypus_art::compile(&platypus_art::dress::dress(mannequin, &[skin]).ok()?).ok()?;
     let f = bare.index("stand")?;

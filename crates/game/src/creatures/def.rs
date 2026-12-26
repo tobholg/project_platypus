@@ -152,6 +152,11 @@ pub struct CreatureDef {
     /// The art as written (what's worn is drawn onto it: `gear::look`).
     #[serde(skip)]
     pub art_file: Option<Arc<platypus_art::ArtFile>>,
+    /// The loose end of the scarf it's drawn in (cloth.rs), pinned at its
+    /// art's `nape`: its colours are the scarf's (`F`, `f`), its own or
+    /// those of what's worn over it.
+    #[serde(default)]
+    pub scarf: Option<crate::cloth::ClothDef>,
     /// How it decides (`brain/`): none said, it stands still (`idle`).
     #[serde(default = "idle")]
     pub brain: BrainDef,

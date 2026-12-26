@@ -8,6 +8,9 @@
 //! quad filled, darker where it's bunched into a fold, its lining where it
 //! shows its inside, a darker edge; a torn hem (`torn`) ragged.
 //!
+//! A scarf's loose end (a creature file's `scarf`) hangs the same way, from
+//! the art's `nape`, in the colours of the scarf it's drawn in.
+//!
 //! Worn: gear in the `Back` slot with a `cape` (gear.ron). Its own: a
 //! creature's code can hang more on it (`Drapes::own`).
 
@@ -20,7 +23,9 @@ use serde::Deserialize;
 
 use crate::camera::MainCamera;
 use crate::canvas::{Canvas, CanvasSprites};
-use crate::creatures::Kinematics;
+use crate::creatures::def::Creatures;
+use crate::creatures::ghosts::Terrified;
+use crate::creatures::{Creature, Health, Kinematics};
 use crate::creatures::body::animation::{Animator, animate, body_at};
 use crate::gear::Equipment;
 use crate::hands::items::Items;
@@ -79,6 +84,8 @@ pub struct Drape {
     pub def: Arc<ClothDef>,
     /// Worn (from its gear: replaced as its gear changes) or its own.
     worn: bool,
+    /// Its scarf's loose end (changes with its gear too).
+    scarf: bool,
     idle_lift: f32,
     pts: Vec<Vec2>,
     prev: Vec<Vec2>,
@@ -102,9 +109,17 @@ impl Drape {
         d
     }
 
+    fn scarf(def: Arc<ClothDef>, seed: u64) -> Self {
+        let mut d = Self::new(def, seed ^ 0x5CA2F);
+        d.scarf = true;
+        d.anchor = Some("nape");
+        d.idle_lift = 1.1;
+        d
+    }
+
     pub fn new(def: Arc<ClothDef>, seed: u64) -> Drape {
         let tears = (0..def.cols).map(|i| ((hash(&[seed, i as u64, 0xC107]) % 1000) as f32 / 1000.0 * def.torn * (def.rows - 1) as f32) as usize).collect();
-        Drape { def, worn: false, idle_lift: 0., pts: Vec::new(), prev: Vec::new(), tears, facing: 1.0, alpha: 1.0, anchor: None, lift: 0.0 }
+        Drape { def, worn: false, scarf: false, idle_lift: 0., pts: Vec::new(), prev: Vec::new(), tears, facing: 1.0, alpha: 1.0, anchor: None, lift: 0.0 }
     }
 
 }
@@ -129,28 +144,56 @@ impl Drapes {
     }
 }
 
+/// Its scarf's loose end, in the colours of the scarf it's drawn in: what's
+/// worn over it last that recolours one (`F` lit, `f`), or its art's own.
+fn scarf_of(def: &crate::creatures::def::CreatureDef, items: &Items, eq: &Equipment) -> Option<Arc<ClothDef>> {
+    let cloth = def.scarf.as_ref()?;
+    let art = def.art_file.as_ref()?;
+    let looks: Vec<&platypus_art::dress::Skin> = crate::gear::look::skins_of(items, &eq.worn.iter().flatten().cloned().collect::<Vec<_>>());
+    let dyed = |c: char| {
+        let worn = looks.iter().rev().flat_map(|s| s.recolor.iter()).find_map(|r| r.colors.get(&c));
+        worn.or_else(|| art.palette.get(&c)).map(|c| c.rgba()).map(|c| (c[0], c[1], c[2]))
+    };
+    Some(Arc::new(ClothDef { color: dyed('F')?, lining: dyed('f')?, ..cloth.clone() }))
+}
+
 /// Its gear changed: what it wears on its back hung on it (and what it
-/// took off taken down).
-fn wear(mut commands: Commands, items: Option<Res<Items>>, mut q: Query<(Entity, &Equipment, Option<&mut Drapes>), Changed<Equipment>>) {
+/// took off taken down), and its scarf's loose end (none over a cape) in
+/// the colours it's now in.
+fn wear(mut commands: Commands, items: Option<Res<Items>>, creatures: Res<Creatures>, mut q: Query<(Entity, &Creature, &Equipment, Option<&mut Drapes>), Changed<Equipment>>) {
     let Some(items) = items else { return };
-    for (e, eq, drapes) in &mut q {
+    for (e, c, eq, drapes) in &mut q {
         let cape = eq.pieces(&items).find_map(|s| {
             let gear = items.def(s.item).gear.as_ref()?;
             Some((gear.cape.as_ref()?, gear.cape_lift))
         });
-        // Switching weapons must not reset a cape in mid-swing.
-        if let Some(mut d) = drapes {
+        let backed = crate::gear::look::backed(&items, eq.worn.iter().flatten());
+        let scarf = creatures.get(&c.kind).filter(|_| !backed).and_then(|def| scarf_of(def, &items, eq));
+        // Switching weapons must not reset cloth in mid-swing.
+        let same = |x: &Drape| match (cape, &scarf) {
+            (Some((def, lift)), _) if x.worn => *x.def == *def && x.idle_lift == lift,
+            (_, Some(def)) if x.scarf => x.def == *def,
+            _ => !x.worn && !x.scarf,
+        };
+        let hang = |d: &mut Drapes| {
+            d.0.retain(same);
             if let Some((def, lift)) = cape
-                && d.0.iter().any(|x| x.worn && *x.def == *def && x.idle_lift == lift)
+                && !d.0.iter().any(|x| x.worn)
             {
-                continue;
-            }
-            d.0.retain(|x| !x.worn);
-            if let Some((def, lift)) = cape {
                 d.0.push(Drape::cape(def, lift, e.to_bits()));
             }
-        } else if let Some((def, lift)) = cape {
-            commands.entity(e).insert(Drapes(vec![Drape::cape(def, lift, e.to_bits())]));
+            if let Some(def) = &scarf
+                && !d.0.iter().any(|x| x.scarf)
+            {
+                d.0.push(Drape::scarf(def.clone(), e.to_bits()));
+            }
+        };
+        if let Some(mut d) = drapes {
+            hang(&mut d);
+        } else if cape.is_some() || scarf.is_some() {
+            let mut d = Drapes::default();
+            hang(&mut d);
+            commands.entity(e).insert(d);
         }
     }
 }
@@ -183,16 +226,16 @@ fn pin_at(def: &ClothDef, pos: Vec2, turn: Vec2, facing: f32, i: usize) -> Vec2 
 // The ends of the collar are authored on both torso parts. Their angle
 // follows the player's lean, independent of the weapon arm and hitbox.
 fn collar(a: &Animator, k: &Kinematics, turn: Vec2) -> Option<(Vec2, Vec2)> {
+    Some((drawn_at(a, k, turn, "cape_outer")?, drawn_at(a, k, turn, "cape_inner")?))
+}
+
+/// A named point of the frame it shows, as it's drawn (turned with it).
+fn drawn_at(a: &Animator, k: &Kinematics, turn: Vec2, key: &str) -> Option<Vec2> {
     let def = &a.def;
-    let rig = def.rig.as_ref()?;
-    let facing = a.drawn_facing(k);
     let (w, h) = def.sprite.frame;
-    let point = |key: &str| {
-        let &(x, y) = rig.anchors.get(key)?.get(&a.shown)?;
-        let local = Vec2::new((x as f32 + 0.5 - w as f32 * 0.5) * facing, h as f32 * 0.5 - y as f32 - 0.5);
-        Some(k.body.pos + turn.rotate(body_at(def, k) + local * def.scale))
-    };
-    Some((point("cape_outer")?, point("cape_inner")?))
+    let &(x, y) = def.rig.as_ref()?.anchors.get(key)?.get(&a.shown)?;
+    let local = Vec2::new((x as f32 + 0.5 - w as f32 * 0.5) * a.drawn_facing(k), h as f32 * 0.5 - y as f32 - 0.5);
+    Some(k.body.pos + turn.rotate(body_at(def, k) + local * def.scale))
 }
 
 fn seam((a, b): (Vec2, Vec2), cols: usize, i: usize) -> Vec2 {
@@ -216,13 +259,13 @@ fn hang(
         let rush = (k.body.vel.length() / FLUTTER.0).min(1.5);
         for d in drapes.0.iter_mut() {
             let pos = d.anchor.zip(anim)
-                .and_then(|(name, a)| crate::creatures::custom::frame_anchor(a, k, name, ""))
+                .and_then(|(name, a)| if d.scarf { drawn_at(a, k, turn, name) } else { crate::creatures::custom::frame_anchor(a, k, name, "") })
                 .unwrap_or(pos);
             let def = d.def.clone();
             let (cols, rows, gap) = (def.cols, def.rows, def.gap);
             let idx = |i: usize, j: usize| j * cols + i;
             let shoulders = anim.filter(|_| d.worn).and_then(|a| collar(a, k, turn));
-            let facing = if d.worn { anim.map_or(facing, |a| a.drawn_facing(k)) } else { facing };
+            let facing = if d.worn || d.scarf { anim.map_or(facing, |a| a.drawn_facing(k)) } else { facing };
             let pin = |i| match shoulders {
                 Some(span) => seam(span, cols, i),
                 None => pin_at(&def, pos, turn, facing, i),
@@ -243,7 +286,7 @@ fn hang(
                 for i in 0..cols {
                     let n = idx(i, j);
                     let v = (d.pts[n] - d.prev[n]) * KEEP;
-                    let breeze = ((t * 1.7 + i as f32 * 0.6 + j as f32 * 0.35).sin() * 0.6 + (t * 0.53).sin() * 0.4) * BREEZE * (j as f32 / rows as f32);
+                    let breeze = ((t * 1.7 + i as f32 * 0.6 + j as f32 * 0.35).sin() * 0.6 + (t * 0.53).sin() * 0.4) * BREEZE * if d.scarf { 3.0 } else { 1.0 } * (j as f32 / rows as f32);
                     d.prev[n] = d.pts[n];
                     let away = -facing * def.behind * (j as f32 / rows as f32);
                     let up = (j as f32 / rows as f32) * rush * FLUTTER.1;
@@ -310,9 +353,12 @@ fn hang(
             // little less each: at its edge it's still cloth, not a line.)
             // In a crawl the back lies nearly flat. Route the first folds
             // over the hips so the hem trails along the floor behind them.
-            let low = d.worn && k.loco.crouching;
+            let low = (d.worn || d.scarf) && k.loco.crouching;
             let lo = if low { def.arc.0.max(48.) } else { def.arc.0 }.to_radians();
             for j in 1..rows {
+                // (A scarf's end goes out over the shoulder and the pack,
+                // then hangs.)
+                let lo = if d.scarf && !low { lo * (1.0 - 0.5 * j as f32 / (rows - 1) as f32) } else { lo };
                 for i in 0..cols {
                     let hi = (def.arc.1 - i as f32 * FAN).max(lo.to_degrees()).to_radians();
                     let n = idx(i, j);
@@ -421,40 +467,58 @@ fn draw(
     mut front: ResMut<ClothFront>,
     mut images: ResMut<Assets<Image>>,
     camera: Query<(&GlobalTransform, &ChunkLoader), With<MainCamera>>,
-    q: Query<(&Drapes, Option<&Animator>, Option<&Kinematics>, Option<&crate::zerog::Turning>)>,
+    q: Query<(&Drapes, Option<&Animator>, Option<&Kinematics>, Option<&crate::zerog::Turning>, Option<&Visibility>, Option<&Health>, Option<&Terrified>)>,
     mut sprites: CanvasSprites,
+    (fixed, virt): (Res<Time<Fixed>>, Res<Time<Virtual>>),
 ) {
     let Ok((cam, loader)) = camera.single() else { return };
+    let between = if virt.is_paused() { 1.0 } else { fixed.overstep_fraction() };
     let (centre, half) = (cam.translation().truncate(), loader.half_extent);
     for (canvas, in_front) in [(&mut canvas.0, false), (&mut front.0, true)] {
         let any = q.iter().any(|(d, ..)| d.0.iter().any(|x| x.def.front == in_front));
         let Some(mut px) = canvas.frame(&mut commands, &mut images, &mut sprites, centre, half, any) else { continue };
-        for (drapes, anim, k, turning) in &q {
-            for d in drapes.0.iter().filter(|x| x.def.front == in_front) {
-                let span = anim.zip(k).filter(|_| d.worn).and_then(|(a, k)| {
-                    collar(a, k, Vec2::from_angle(turning.map_or(0., |t| t.angle)))
+        for (drapes, anim, k, turning, seen, health, terror) in &q {
+            // (Out of sight, its body lying there instead: what it wore
+            // doesn't hang in the air.)
+            let gone = seen.is_some_and(|v| *v == Visibility::Hidden);
+            for d in drapes.0.iter().filter(|x| x.def.front == in_front && !(gone && (x.worn || x.scarf))) {
+                let turn = Vec2::from_angle(turning.map_or(0., |t| t.angle));
+                let span = anim.zip(k).and_then(|(a, k)| match d.anchor {
+                    _ if d.worn => collar(a, k, turn),
+                    Some(name) if d.scarf => {
+                        let (at, facing) = (drawn_at(a, k, turn, name)?, a.drawn_facing(k));
+                        Some((pin_at(&d.def, at, turn, facing, 0), pin_at(&d.def, at, turn, facing, d.def.cols - 1)))
+                    }
+                    _ => None,
                 });
-                draw_drape(&mut px, d, span);
+                // (A scarf lies over its wearer: a tick ahead of the picture,
+                // at a dash's speed, it would be across its face.)
+                let off = k.filter(|_| d.scarf).map_or(Vec2::ZERO, |k| (k.prev_pos - k.body.pos) * (1.0 - between));
+                // (Just hit, it blinks with its wearer, whom it lies over.)
+                let alpha = health.filter(|_| d.scarf && !terror.is_some_and(|t| t.held())).map_or(1.0, crate::creatures::blink_alpha);
+                draw_drape(&mut px, d, span, off, alpha);
             }
         }
     }
 }
 
-fn draw_drape(px: &mut crate::canvas::Pixels, d: &Drape, span: Option<(Vec2, Vec2)>) {
+/// (`span`: where this frame's seam is; `off`: all of it moved, to where
+/// its wearer is drawn between ticks; `alpha`: over its own.)
+fn draw_drape(px: &mut crate::canvas::Pixels, d: &Drape, span: Option<(Vec2, Vec2)>, off: Vec2, alpha: f32) {
     let def = &d.def;
     let (cols, rows) = (def.cols, def.rows);
     if d.pts.len() != cols * rows || d.alpha <= 0.01 {
         return;
     }
-    let thin = |c: [u8; 4]| [c[0], c[1], c[2], (c[3] as f32 * d.alpha.min(1.0)) as u8];
+    let thin = |c: [u8; 4]| [c[0], c[1], c[2], (c[3] as f32 * d.alpha.min(1.0) * alpha) as u8];
     // Animation can advance between physics ticks. Meet this frame's
     // collar exactly, tapering the adjustment through the first folds.
     let p = |i: usize, j: usize| {
         let at = d.pts[j * cols + i];
         if j < 4 && let Some(span) = span {
-            return at + (seam(span, cols, i) - d.pts[i]) * (1. - j as f32 * 0.25);
+            return at + off + (seam(span, cols, i) - d.pts[i]) * (1. - j as f32 * 0.25);
         }
-        at
+        at + off
     };
     let kept = |i: usize, j: usize| j + 1 < rows - d.tears[i].min(rows - 2);
     for j in 0..rows - 1 {
@@ -470,7 +534,7 @@ fn draw_drape(px: &mut crate::canvas::Pixels, d: &Drape, span: Option<(Vec2, Vec
             let fold = if d.worn {
                 let ridge = [0.92, 1.24, 0.73, 1.09, 0.85, 1.12, 0.77][i % 7];
                 (0.75 + 0.25 * wide.clamp(0., 1.)) * ridge
-            } else { fold };
+            } else if d.scarf { fold.max(0.86) } else { fold };
             let down = 1.0 - 0.18 * j as f32 / rows as f32;
             let inside = (b - a).perp_dot(e - a) * d.facing > 0.0;
             let col = thin(shade(if inside { def.lining } else { def.color }, fold * down));
@@ -479,7 +543,8 @@ fn draw_drape(px: &mut crate::canvas::Pixels, d: &Drape, span: Option<(Vec2, Vec
         }
     }
     // Its edges: the sides, and the hem (each column's own).
-    let edge = thin(shade(def.color, 0.45));
+    // (A scarf is too narrow for a cape's: it would be all edge.)
+    let edge = thin(shade(def.color, if d.scarf { 0.6 } else { 0.45 }));
     let line = |px: &mut crate::canvas::Pixels, a: Vec2, b: Vec2| {
         let steps = (a.distance(b) * 1.5).ceil().max(1.0) as i32;
         for s in 0..=steps {
@@ -566,5 +631,34 @@ pub fn draw_links(px: &mut crate::canvas::Pixels, pts: &[Vec2], light: [u8; 4], 
             px.put(p.x, p.y, if (n / 2).is_multiple_of(2) { light } else { dark });
             px.put(p.x, p.y - 1, dark);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hands::items::{Stack, test_items};
+
+    /// The player's scarf's loose end comes out of the scarf drawn, in every
+    /// frame of every clip, and in its colours, whatever's worn over it.
+    #[test]
+    fn the_scarf_hangs_from_the_neck_in_its_own_colours() {
+        let creatures = Creatures::load_for_tests();
+        let def = creatures.get("player").unwrap();
+        let art = def.rig.as_ref().unwrap();
+        for (clip, c) in &art.clips {
+            for f in &c.frames {
+                let &(x, y) = art.anchors["nape"].get(f).unwrap_or_else(|| panic!("{clip}: no nape in frame {f}"));
+                assert!((-1..=1).any(|dx| (-1..=1).any(|dy| art.frames[*f].opaque(x + dx, y + dy))), "{clip} frame {f}: off the body");
+            }
+        }
+        let items = test_items();
+        let own = def.art_file.as_ref().unwrap().palette[&'F'].rgba();
+        let mut eq = Equipment::default();
+        assert_eq!(scarf_of(def, &items, &eq).unwrap().color, (own[0], own[1], own[2]));
+        let mail = Stack::new(items.id("chainmail").unwrap(), 1);
+        let slot = (0..eq.worn.len()).find(|&k| Equipment::fits(&items, k, &mail)).unwrap();
+        eq.worn[slot] = Some(mail);
+        assert_eq!(scarf_of(def, &items, &eq).unwrap().color, (62, 112, 118), "the mail's teal one");
     }
 }

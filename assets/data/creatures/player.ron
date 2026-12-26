@@ -57,6 +57,9 @@
     ),
     // Drawn on the humanoid rig (assets/art/player.ron).
     art: "player",
+    // His scarf's loose end: over his shoulder and the pack, out behind him
+    // as he runs. (Off under a cape. Its colours: the sprite's scarf's.)
+    scarf: (cols: 3, rows: 8, gap: 1.8, pin: (-3.6, -0.2, 0.0), torn: 0.3, weight: 0.5, front: true, behind: 300, arc: (76, 150)),
     // Swings and dodges spend it (combat.rs).
     stamina: 100,
     // A moment nothing hurts you after a hit, so a crowd can't juggle you.

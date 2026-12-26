@@ -20,78 +20,81 @@
 (
     size: (44, 50),
     feet: (21.5, 50),
-    outline: (19, 13, 8),
+    outline: (14, 10, 22),
+    soft: true,
     palette: {
-        'H': (47, 30, 14),        // hair, shade
-        'h': (70, 42, 17),        // hair
-        'j': (95, 59, 33),        // hair, lit
-        'J': (116, 74, 38),       // hair, bright
-        'K': (148, 89, 37),       // hair, tips
-        'W': (248, 181, 104),     // skin, lit
-        's': (234, 160, 82),      // skin
-        'S': (205, 129, 56),      // skin, shade
-        'Z': (160, 96, 44),       // skin, deep shade
-        'w': (250, 248, 240),     // eye white
-        'k': (19, 15, 9),         // eye
-        'A': (234, 213, 185),     // sleeve, lit
-        'a': (209, 185, 155),     // sleeve
-        'L': (238, 218, 190),     // tunic, lit
-        't': (212, 188, 156),     // tunic
-        'T': (185, 158, 126),     // tunic, shade
-        'X': (140, 113, 84),      // tunic folds
-        'F': (44, 74, 128),       // scarf, lit
-        'f': (28, 52, 92),        // scarf
-        'g': (16, 30, 52),        // scarf, shade
-        'R': (116, 74, 38),       // strap, lit
-        'r': (66, 40, 16),        // strap
-        'b': (40, 26, 12),        // belt
-        'y': (220, 156, 77),      // buckle
-        'M': (148, 89, 37),       // bracer, lit
-        'm': (96, 53, 15),        // bracer
-        'P': (133, 99, 61),       // trousers, lit
-        'p': (106, 74, 42),       // trousers
-        'q': (88, 60, 32),        // trousers, the far leg
-        'Q': (64, 42, 20),        // trousers, the far leg in shade
-        'B': (100, 58, 24),       // boots
-        'U': (160, 98, 42),       // boots, lit (the cuff, the toe)
-        'C': (72, 42, 16),        // boots, the far foot
-        'o': (34, 22, 10),        // soles
-        'V': (167, 137, 102),     // pack: the bedroll, lit
-        'v': (133, 99, 61),       // the bedroll
-        'u': (96, 70, 40),        // the bedroll, its roll
-        'N': (116, 74, 38),       // pack: the bag, lit
-        'n': (86, 52, 22),        // the bag
-        'G': (58, 34, 14),        // the bag, shade
+        'H': (41, 28, 23),        // hair, shade
+        'h': (62, 40, 28),        // hair
+        'j': (89, 58, 40),        // hair, lit
+        'J': (113, 75, 48),       // hair, bright
+        'K': (145, 95, 53),       // hair, tips
+        'W': (240, 182, 123),     // skin, lit
+        's': (222, 154, 96),      // skin
+        'S': (186, 119, 70),      // skin, shade
+        'Z': (137, 84, 55),       // skin, deep shade
+        'w': (232, 214, 192),     // eye, the white (soft: it doesn't stare)
+        'k': (18, 14, 14),         // eye
+        'A': (223, 207, 184),     // sleeve, lit
+        'a': (193, 175, 153),     // sleeve
+        'L': (227, 211, 188),     // tunic, lit
+        't': (197, 178, 155),     // tunic
+        'T': (165, 144, 125),     // tunic, shade
+        'X': (122, 103, 91),      // tunic folds
+        'F': (46, 76, 125),       // scarf, lit
+        'f': (30, 53, 91),        // scarf
+        'g': (18, 32, 54),        // scarf, shade
+        'R': (112, 75, 47),       // strap, lit
+        'r': (62, 39, 26),        // strap
+        'b': (38, 25, 20),        // belt
+        'y': (217, 158, 84),      // buckle
+        'M': (140, 88, 46),       // bracer, lit
+        'm': (89, 52, 28),        // bracer
+        'P': (124, 97, 70),       // trousers, lit
+        'p': (96, 72, 53),       // trousers
+        'q': (79, 58, 44),        // trousers, the far leg
+        'Q': (56, 41, 33),        // trousers, the far leg in shade
+        'B': (91, 56, 34),       // boots
+        'U': (144, 92, 51),       // boots, lit (the cuff, the toe)
+        'C': (64, 40, 26),        // boots, the far foot
+        'o': (31, 20, 17),        // soles
+        'V': (157, 133, 105),     // pack: the bedroll, lit
+        'v': (123, 97, 70),       // the bedroll
+        'u': (86, 66, 49),        // the bedroll, its roll
+        'N': (109, 73, 47),       // pack: the bag, lit
+        'n': (80, 51, 33),        // the bag
+        'G': (52, 33, 25),        // the bag, shade
     },
     parts: {
-        // The head: spiky hair, the fringe over the brow, a big eye.
+        // The head: tousled hair, the fringe over the brow, a small eye under
+        // a dark lid, its white a soft one. (Not a tall white block beside a
+        // black one, nor spikes: those are another game's.)
         // (`brow`: a mining helmet's lamp, where its beam leaves: light/mod.rs.)
         "hero_head": (points: { "brow": (9, 6) }, rows: [
-            "....jH......",
-            "...jhH..h...",
-            "...HjH..Hh..",
-            "..jjHjjj.h..",
-            ".jJjjJjjjH..",
+            "............",
+            "....jJ......",
+            "..HjJJj.Jj..",
+            ".HjJjJJjJKj.",
+            ".jJjjJjjjHJ.",
             "JjHjJjhhJHJ.",
             ".HjJjHhhJjK.",
             ".jHjHhssKHj.",
-            ".HHshwksS...",
+            ".HHshhhsS...",
             "HHHSJwkWs...",
-            ".HHSSwWWW...",
+            ".HHSSwkWW...",
             "...ZSWWWS...",
         ]),
         "hero_head_blink": (points: { "brow": (9, 6) }, rows: [
-            "....jH......",
-            "...jhH..h...",
-            "...HjH..Hh..",
-            "..jjHjjj.h..",
-            ".jJjjJjjjH..",
+            "............",
+            "....jJ......",
+            "..HjJJj.Jj..",
+            ".HjJjJJjJKj.",
+            ".jJjjJjjjHJ.",
             "JjHjJjhhJHJ.",
             ".HjJjHhhJjK.",
             ".jHjHhssKHj.",
             ".HHshsssS...",
-            "HHHSJkkWs...",
-            ".HHSSWWWW...",
+            "HHHSJssWs...",
+            ".HHSShhWW...",
             "...ZSWWWS...",
         ]),
         // Frightened out of its wits (`terrified`): its hair on end, its
@@ -112,8 +115,9 @@
         ]),
         // The tunic: the scarf wound round the neck and bunched in front, a
         // pack strap across the chest, the belt, and the tunic long below
-        // it, over the hips (the near arm covers its back).
-        "hero_torso": (points: { "cape_outer": (-3, 2), "cape_inner": (4, 3) }, rows: [
+        // it, over the hips (the near arm covers its back), its hem frayed.
+        // (`nape`: where the scarf's loose end hangs from, cloth: cloth.rs.)
+        "hero_torso": (points: { "cape_outer": (-3, 2), "cape_inner": (4, 3), "nape": (1, 1) }, rows: [
             "gffZZZZZZ..",
             "ggfFZZZZgg.",
             "TLgfFgggff.",
@@ -128,13 +132,13 @@
             "bbbbbbyybbb",
             "XTtLLTtLTtX",
             "XTtLLLLtTTX",
-            "XTTtLLLtTXX",
-            "XXTtLLTTTX.",
-            ".XXXXXXXX..",
+            "XTXtLLLtTXX",
+            "X.TtLXTTTX.",
+            "X..XT.XT.X.",
         ]),
         // The torso again, its pivot at the hips: turned, it leans (a
         // sprint, a crouch).
-        "hero_torso_hip": (pivot: (5, 14), points: { "cape_outer": (-3, 2), "cape_inner": (4, 3) }, rows: [
+        "hero_torso_hip": (pivot: (5, 14), points: { "cape_outer": (-3, 2), "cape_inner": (4, 3), "nape": (1, 1) }, rows: [
             "gffZZZZZZ..",
             "ggfFZZZZgg.",
             "TLgfFgggff.",
@@ -149,9 +153,9 @@
             "bbbbbbyybbb",
             "XTtLLTtLTtX",
             "XTtLLLLtTTX",
-            "XTTtLLLtTXX",
-            "XXTtLLTTTX.",
-            ".XXXXXXXX..",
+            "XTXtLLLtTXX",
+            "X.TtLXTTTX.",
+            "X..XT.XT.X.",
         ]),
         // The rucksack on his back, tall, the bedroll strapped on top: laid
         // where the torso is and turned with it (its pivot is the torso's),
@@ -311,17 +315,17 @@
         // one behind it, apart; tall boots, the cuffs turned down.
         "legs_stand": (points: { "foot_near": (2, 12), "foot_far": (10, 12) }, rows: [
             ".pPPPPqqqqQ...",
-            ".pPPPPoqqqQ...",
-            ".pPPPo.qqqQ...",
-            ".pPPP..qqqqQ..",
-            ".pPPP..qqqqQ..",
-            ".pPPP...qqqQ..",
-            ".pPPP...qqqQ..",
-            ".pPPP...qqqQQ.",
-            ".pPPP...qqqqQ.",
-            ".UUUU...BBBBB.",
-            ".BUUBB..CBBCC.",
-            "BBUUBB..CCBBCC",
+            ".pPPPPqqqqQ...",
+            ".pPPPpQqqqQ...",
+            ".pPPP..qqqQ...",
+            ".pPPP..QqqqQ..",
+            "..PPp...qqqQ..",
+            "..PPp...qqqQ..",
+            ".UUUU...UBBB..",
+            ".UBBU...BBBB..",
+            ".BUBC...CBBC..",
+            ".BUBC...CBBC..",
+            ".BUBBB..CBBCC.",
             "oooooo..oooooo",
         ]),
         // Legs from the hips, one for each pose (made: two-bone legs
