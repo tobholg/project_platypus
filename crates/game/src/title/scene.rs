@@ -303,7 +303,13 @@ pub fn install(app: &mut App) {
     app.add_systems(Startup, setup)
         .add_systems(
             Update,
-            (frame.after(crate::camera::apply_zoom), furniture).run_if(active),
+            // (Each asks as it's about to run. Asked for both at once, the
+            // glade could be left between the asking and `frame`, which
+            // then took the camera back to it, away from the world.)
+            (
+                frame.after(crate::camera::apply_zoom).run_if(active),
+                furniture.run_if(active),
+            ),
         )
         .add_systems(
             PostUpdate,

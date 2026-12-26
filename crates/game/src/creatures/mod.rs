@@ -559,6 +559,12 @@ impl Health {
         got
     }
 
+    /// What it has left, steel hearts and all: down on last tick's, it's
+    /// been hurt (a heart gone; not one only cracking).
+    pub fn left(&self) -> f32 {
+        self.hp - self.hearts.as_ref().map_or(0.0, |p| p.steel_damage as f32 * HEART_HP)
+    }
+
     fn hurt(&mut self, amount: f32, kind: Harm) -> f32 {
         let physical = matches!(kind, Harm::Slash | Harm::Pierce | Harm::Blunt | Harm::Fall);
         if self.shut == Shut::All || self.shut == Shut::Magic && !physical {
@@ -2084,8 +2090,9 @@ pub(crate) fn drawn(k: &Kinematics, ease: Option<&StepEase>, over: f32, dt: f32)
 
 /// Render between the last two ticks so 120 Hz displays stay smooth.
 /// (Paused, as the arena pauses to step a tick at a time: where it is now.)
-pub(crate) fn interpolate(time: Res<Time<Fixed>>, virt: Res<Time<Virtual>>, mut q: Query<(&Kinematics, &mut Transform, Option<&mut StepEase>)>) {
+pub(crate) fn interpolate(time: Res<Time<Fixed>>, virt: Res<Time<Virtual>>, mut q: Query<(&Kinematics, &mut Transform, Option<&mut StepEase>)>, zoom: Res<crate::camera::Zoom>, window: Option<Single<&Window, With<bevy::window::PrimaryWindow>>>) {
     let a = if virt.is_paused() { 1.0 } else { time.overstep_fraction() };
+    let grid = uneven(zoom.0, window.filter(|_| !crate::camera::offscreen()).map_or(1.0, |w| w.scale_factor()));
     let dt = virt.delta_secs();
     for (k, mut tf, ease) in &mut q {
         let p = k.prev_pos.lerp(k.body.pos, a);
@@ -2099,12 +2106,35 @@ pub(crate) fn interpolate(time: Res<Time<Fixed>>, virt: Res<Time<Virtual>>, mut 
             e.0 = if e.0 < 0.0 { (e.0 + go).min(0.0) } else { (e.0 - go).max(0.0) };
             tf.translation.y += e.0;
         }
+        if let Some(px) = grid {
+            tf.translation.x = (tf.translation.x * px).round() / px;
+            tf.translation.y = (tf.translation.y * px).round() / px;
+        }
     }
+}
+
+/// The screen's pixels to a cell, if that's not a whole number (2.5 on a
+/// screen with one pixel to the window's one): a cell's two pixels or
+/// three, by where it lies on them, and what moved by less than a pixel had
+/// its cells swell and shrink as it went. Drawn on whole pixels, each keeps
+/// the size it has.
+fn uneven(zoom: f32, scale: f32) -> Option<f32> {
+    let px = zoom * scale;
+    (px.fract() > 0.01 && px.fract() < 0.99).then_some(px)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_uneven_levels_are_drawn_on_whole_pixels() {
+        assert_eq!(uneven(2.5, 1.0), Some(2.5));
+        assert_eq!(uneven(1.5, 1.0), Some(1.5));
+        for (zoom, scale) in [(2.0, 1.0), (3.0, 1.0), (2.5, 2.0), (3.5, 2.0)] {
+            assert_eq!(uneven(zoom, scale), None);
+        }
+    }
 
     #[test]
     fn the_player_comes_before_any_villager() {

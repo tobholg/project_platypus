@@ -1,10 +1,9 @@
 //! Camera: follows a `CameraTarget` if there is one, otherwise flies freely
 //! (WASD / arrows, Shift for speed). Tab detaches it from the player.
-//! The keys that type `+` and `-` zoom in screen-pixels per cell (whole
-//! numbers but for 1.5),
-//! whatever the keyboard layout (`=` too, and the keypad's).
+//! How close it is: `zoom.rs`.
 
-use bevy::input::keyboard::Key;
+pub mod zoom;
+
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
@@ -38,13 +37,12 @@ pub struct FreeCamera(pub bool);
 #[derive(Resource, Default)]
 pub struct Aside(pub Vec2);
 
-/// Screen pixels per cell. Whole numbers so cells stay crisp, but for one
-/// step between the furthest out two (1.5: a cell's one or two pixels, by
-/// turns).
+/// Screen pixels per cell (`zoom.rs`).
 #[derive(Resource)]
 pub struct Zoom(pub f32);
 
-const ZOOM_LEVELS: [f32; 7] = [1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0];
+pub(crate) use zoom::apply_zoom;
+
 const FLY_SPEED_PX: f32 = 900.0;
 
 #[derive(Resource)]
@@ -52,16 +50,14 @@ struct StartAt(Vec2);
 
 impl Plugin for CameraPlugin {
     fn build(&self, app: &mut App) {
-        // PLATYPUS_ZOOM=6 starts closer in (screenshots, detail work).
-        let start_zoom = std::env::var("PLATYPUS_ZOOM").ok().and_then(|z| z.parse().ok()).filter(|z| ZOOM_LEVELS.contains(z)).unwrap_or(2.0);
-        app.insert_resource(Zoom(start_zoom))
-            .init_resource::<CursorWorld>()
+        zoom::install(app);
+        app.init_resource::<CursorWorld>()
             .init_resource::<CursorOverride>()
             .init_resource::<FreeCamera>()
             .init_resource::<Aside>()
             .insert_resource(StartAt(self.start))
             .add_systems(Startup, spawn_camera)
-            .add_systems(Update, ((toggle_free, zoom, fly, apply_zoom).chain(), fit_mirror))
+            .add_systems(Update, ((toggle_free, fly, apply_zoom).chain(), fit_mirror))
             .add_systems(PreUpdate, track_cursor)
             .add_systems(PostUpdate, follow.after(crate::creatures::interpolate).before(TransformSystems::Propagate));
     }
@@ -129,31 +125,6 @@ fn fit_mirror(window: Single<&Window, With<PrimaryWindow>>, mut mirror: Query<&m
             s.custom_size = Some(size);
         }
     }
-}
-
-fn zoom(chars: Res<ButtonInput<Key>>, keys: Res<ButtonInput<KeyCode>>, mut zoom: ResMut<Zoom>) {
-    // What the key types, not where it is: + is Shift+= on a US keyboard and
-    // beside 0 on a Norwegian one.
-    let typed = |c: &str| chars.just_pressed(Key::Character(c.into()));
-    let step = (typed("+") || typed("=") || keys.just_pressed(KeyCode::NumpadAdd)) as i32 - (typed("-") || keys.just_pressed(KeyCode::NumpadSubtract)) as i32;
-    if step == 0 {
-        return;
-    }
-    let i = ZOOM_LEVELS.iter().position(|&z| z == zoom.0).unwrap_or(2) as i32;
-    let j = (i + step).clamp(0, ZOOM_LEVELS.len() as i32 - 1);
-    zoom.0 = ZOOM_LEVELS[j as usize];
-}
-
-pub(crate) fn apply_zoom(
-    zoom: Res<Zoom>,
-    window: Single<&Window, With<PrimaryWindow>>,
-    mut cam: Single<(&mut Projection, &mut ChunkLoader), With<MainCamera>>,
-) {
-    let (projection, loader) = &mut *cam;
-    if let Projection::Orthographic(o) = &mut **projection {
-        o.scale = 1.0 / zoom.0;
-    }
-    loader.half_extent = Vec2::new(window.width(), window.height()) / (2.0 * zoom.0);
 }
 
 fn toggle_free(keys: Res<ButtonInput<KeyCode>>, mut free: ResMut<FreeCamera>) {

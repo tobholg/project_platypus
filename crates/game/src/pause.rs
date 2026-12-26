@@ -9,6 +9,7 @@
 
 use bevy::prelude::*;
 
+use crate::camera::zoom::{LEVELS, Level, ZoomTo};
 use crate::dev::KeyboardTaken;
 
 pub struct PausePlugin;
@@ -43,6 +44,16 @@ pub(crate) enum Volume {
 #[derive(Component)]
 struct VolumeReading;
 
+/// The view's row (`camera/zoom.rs`): its levels, a step out and in, back
+/// to the window's default.
+#[derive(Component, Clone, Copy, PartialEq)]
+pub(crate) enum View {
+    Level(u8),
+    Out,
+    In,
+    Auto,
+}
+
 impl Plugin for PausePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<GameMenu>()
@@ -50,8 +61,8 @@ impl Plugin for PausePlugin {
             // (First of whatever hears Esc: it's the menu's only when
             // nothing else is open to shut.)
             .add_systems(PreUpdate, key.after(bevy::input::InputSystems).before(crate::editor::capture).before(crate::bestiary::panel::capture).before(crate::title::capture))
-            .add_systems(PreUpdate, (choose, slide).after(bevy::ui::UiSystems::Focus))
-            .add_systems(Update, (look, show_volume));
+            .add_systems(PreUpdate, (choose, slide, look_closer).after(bevy::ui::UiSystems::Focus))
+            .add_systems(Update, (look, show_volume, show_view));
     }
 }
 
@@ -187,6 +198,37 @@ fn show_volume(settings: Res<crate::settings::Settings>, mut steps: Query<(&Volu
     }
 }
 
+/// The view's row: a level clicked goes there, − and + a step, Auto back to
+/// the default.
+fn look_closer(menu: Res<GameMenu>, q: Query<(&Interaction, &View), Changed<Interaction>>, level: Res<Level>, mut go: MessageWriter<ZoomTo>) {
+    if !menu.open {
+        return;
+    }
+    for (_, v) in q.iter().filter(|(i, _)| **i == Interaction::Pressed) {
+        go.write(ZoomTo(match *v {
+            View::Level(n) => Some(n as usize),
+            View::Out => Some(level.at.saturating_sub(1)),
+            View::In => Some((level.at + 1).min(LEVELS.len() - 1)),
+            View::Auto => None,
+        }));
+    }
+}
+
+fn show_view(level: Res<Level>, mut q: Query<(&View, &Interaction, &mut BackgroundColor)>) {
+    for (v, i, mut bg) in &mut q {
+        let want = match *v {
+            View::Level(n) if n as usize <= level.at => ON,
+            View::Level(_) => OFF,
+            _ if *i != Interaction::None => HOVER,
+            View::Auto if level.at == level.default => HOVER,
+            _ => IDLE,
+        };
+        if bg.0 != want {
+            bg.0 = want;
+        }
+    }
+}
+
 fn spawn(mut commands: Commands, info: Res<crate::title::GameInfo>, slot: Option<Res<crate::save::SaveSlot>>) {
     let saves = slot.is_some();
     commands
@@ -229,6 +271,23 @@ fn spawn(mut commands: Commands, info: Res<crate::title::GameInfo>, slot: Option
                     });
                     small(r, "+", Volume::More);
                     r.spawn((VolumeReading, Text::new("100%"), TextFont { font_size: FontSize::Px(18.0), ..default() }, TextColor(Color::srgb(0.93, 0.91, 0.86)), Node { width: px(52), ..default() }));
+                });
+                // How close the view is: the same, and Auto.
+                p.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(6), ..default() }).with_children(|r| {
+                    r.spawn((Text::new("Zoom"), TextFont { font_size: FontSize::Px(18.0), ..default() }, TextColor(Color::srgb(0.93, 0.91, 0.86)), Node { width: px(72), ..default() }));
+                    let small = |r: &mut ChildSpawnerCommands, label: &str, wide: f32, v: View| {
+                        r.spawn((Button, v, Node { width: px(wide), height: px(24), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() }, BackgroundColor(IDLE))).with_children(|b| {
+                            b.spawn((Text::new(label), TextFont { font_size: FontSize::Px(18.0), ..default() }, TextColor(Color::srgb(0.93, 0.91, 0.86))));
+                        });
+                    };
+                    small(r, "-", 24.0, View::Out);
+                    r.spawn(Node { flex_direction: FlexDirection::Row, column_gap: px(2), ..default() }).with_children(|bar| {
+                        for i in 0..LEVELS.len() as u8 {
+                            bar.spawn((Button, View::Level(i), Node { width: px(12), height: px(20), ..default() }, BackgroundColor(OFF)));
+                        }
+                    });
+                    small(r, "+", 24.0, View::In);
+                    small(r, "Auto", 52.0, View::Auto);
                 });
             });
         });

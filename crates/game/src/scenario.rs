@@ -25,6 +25,8 @@
 //!   launcher, three rockets fired high, the cursor put on it just after (4–6.5 s); then the
 //!   skyhook harpoon fired at it (7.5 s);
 //!   logs the ammo, the shots in the air, the dummy's health
+//! - `ropefall` (`PLATYPUS_WORLD=arena PLATYPUS_ARENA=flat`) hurt while hanging from the
+//!   hook's rope or a chain: off it (`ropefall.rs`)
 //! - `hollow_idle`, `hollow_hunt`  The Hollow in the generated caves, left alone or after
 //!   the player, a place at a time (`hollow_run.rs`)
 //! - `caverun`    hunters let loose in the generated caves, a route at a time to the player
@@ -337,6 +339,7 @@ mod doors;
 mod ladder;
 mod manor;
 mod restless;
+mod ropefall;
 mod spar;
 mod swipe;
 mod wild;
@@ -483,6 +486,7 @@ impl Plugin for ScenarioPlugin {
             .add_systems(Update, caverun::caverun_script)
             .init_resource::<hollow_run::Course>()
             .add_systems(Update, hollow_run::script)
+            .add_systems(PreUpdate, ropefall::script.after(InputSystems).before(crate::camera::track_cursor))
             .add_systems(FixedUpdate, hollow_run::run.after(crate::creatures::brain::BrainSet).before(crate::creatures::move_creatures))
             .add_systems(Update, wits::wits_script)
             .add_systems(Update, spar::spar_script)
@@ -12346,7 +12350,7 @@ fn volume_script(
             info!("volume: the menu open; volume {}%", settings.volume as u32 * 10);
         }
         None => {
-            let file = std::fs::read_to_string(crate::save::saves_dir().join("settings.ron")).unwrap_or_default();
+            let file = std::fs::read_to_string(crate::settings::path()).unwrap_or_default();
             info!("volume: at the end {}%; settings.ron: {}", settings.volume as u32 * 10, file.replace('\n', " "));
         }
         Some(which) => {

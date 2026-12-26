@@ -70,7 +70,13 @@ pub struct ClimbingChain {
     pub chain: Entity,
     /// Distance down from the top anchor (cells).
     pub dist: f32,
+    /// What they had left last tick (`Health::left`): hurt, they fall off.
+    health: f32,
 }
+
+/// Knocked off a chain, this long till you can take hold again (seconds):
+/// W is still held, and you'd be back on it before you'd fallen.
+const KNOCKED_OFF: f32 = 0.7;
 
 /// Cooldown after jumping off a climbable chain so `W` doesn't immediately re-grab.
 #[derive(Component, Default, Clone, Copy, Debug)]
@@ -441,11 +447,11 @@ fn step_chains(
 fn climb_chains(
     mut commands: Commands,
     sim: Res<SimWorld>,
-    mut player: Query<(Entity, &mut Kinematics, &crate::creatures::MoveStats, &Controls, Option<&mut ClimbingChain>, Option<&mut ChainGrabCooldown>), With<LocalPlayer>>,
+    mut player: Query<(Entity, &mut Kinematics, &crate::creatures::MoveStats, &Controls, Option<&mut ClimbingChain>, Option<&mut ChainGrabCooldown>, &Health), With<LocalPlayer>>,
     mut chains: Query<(Entity, &mut HangingChain)>,
     mut sounds: MessageWriter<PlaySound>,
 ) {
-    let Ok((pe, mut k, stats, ctrl, climbing, cooldown)) = player.single_mut() else { return };
+    let Ok((pe, mut k, stats, ctrl, climbing, cooldown, health)) = player.single_mut() else { return };
     let mut cd = match cooldown {
         Some(mut c) => {
             c.0 = (c.0 - DT).max(0.0);
@@ -466,6 +472,14 @@ fn climb_chains(
             commands.entity(pe).remove::<ClimbingChain>();
             return;
         }
+        // Hurt: off it, thrown as the blow threw you.
+        if health.left() < climb.health - 0.5 {
+            sounds.write(PlaySound::at("chain_clink", k.body.pos).pitch(0.6).volume(0.8));
+            commands.entity(pe).remove::<ClimbingChain>();
+            commands.entity(pe).insert(ChainGrabCooldown(KNOCKED_OFF));
+            return;
+        }
+        climb.health = health.left();
         // Jump or dash cleanly detaches with swing momentum boost!
         if ctrl.0.jump || ctrl.0.dash {
             let (_, swing_vel) = chain.sample(climb.dist);
@@ -533,7 +547,7 @@ fn climb_chains(
             chain.impulse_node(idx, Vec2::new(k.body.vel.x * 0.45, 0.0));
         }
         sounds.write(PlaySound::at("chain_clink", k.body.pos).pitch(0.74).volume(0.60));
-        commands.entity(pe).insert(ClimbingChain { chain: ce, dist });
+        commands.entity(pe).insert(ClimbingChain { chain: ce, dist, health: health.left() });
         let _ = &mut cd;
     }
 }

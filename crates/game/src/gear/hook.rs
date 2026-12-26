@@ -23,6 +23,9 @@
 //! - The rope wraps round corners on the way and unwraps swinging back.
 //!   The cell it holds is only rock while it's there: dig it out, blast it,
 //!   melt it, and the hook comes loose.
+//! - Hurt (a heart lost, however), you lose your grip: off the rope,
+//!   thrown as the blow threw you, till you hook on again. (What a shield
+//!   or a dodge takes doesn't.)
 //! - Something smaller than you (a chest, a body, a bat): it's pulled to you.
 //!
 //! The rope is drawn a cell at a time, on its own canvas (`canvas.rs`).
@@ -147,6 +150,10 @@ const HELD_CLEAR: f32 = 3.0;
 const MANTLE_NEAR: f32 = 4.5;
 const LIP: f32 = 24.0;
 
+/// Down this much in a tick, it's been hurt (less: burning, a drop at a
+/// time, on one with no hearts).
+const HURT: f32 = 0.5;
+
 /// What the hook has hold of.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Anchor {
@@ -217,6 +224,8 @@ pub struct Rope {
     /// just now).
     barrel: Vec2,
     kicked: f32,
+    /// What its owner had left last tick (`Health::left`).
+    health: Option<f32>,
 }
 
 /// Dying, or waking somewhere else, the player lets go: the hook's gone,
@@ -453,7 +462,7 @@ fn mantle_spot(grid: &WorldGrid, point: Vec2, side: f32, pos: Vec2, half: Vec2) 
         .find(|&p| fits(grid, p, half) && solid(grid, CellPos::from_world(p.x, p.y - half.y - 0.5)))
 }
 
-type Holder<'a> = (Entity, &'a Controls, &'a Equipment, Option<&'a mut Rope>);
+type Holder<'a> = (Entity, &'a Controls, &'a Equipment, Option<&'a mut Rope>, Option<&'a crate::creatures::Health>);
 type Thing<'a> = (Entity, &'a mut Kinematics, Option<&'a MoveStats>, Has<Creature>, Has<Container>);
 
 /// Each tick, before bodies move: throw, fly, take hold, wrap, reel, climb,
@@ -472,7 +481,7 @@ pub fn rope(
 ) {
     let Some(items) = items else { return };
     let grid = WorldGrid(&sim.world);
-    for (e, controls, eq, rope) in &mut holders {
+    for (e, controls, eq, rope, health) in &mut holders {
         let Some(def) = worn_hook(eq, &items) else {
             if let Some(mut r) = rope
                 && r.line != Line::Stowed
@@ -491,6 +500,9 @@ pub fn rope(
         rope.tether = None;
         rope.hauling = false;
         rope.kick = (rope.kick - DT).max(0.0);
+        let left = health.map(|h| h.left());
+        let hurt = matches!((rope.health, left), (Some(was), Some(now)) if now < was - HURT);
+        rope.health = left;
         let intent = controls.0;
         let pressed = intent.hook && !rope.held;
         let released = !intent.hook && rope.held;
@@ -539,6 +551,13 @@ pub fn rope(
                 sounds.write(crate::sound::PlaySound::at("hook_gun", hand));
             }
             sounds.write(crate::sound::PlaySound::at("hook_throw", hand));
+        }
+        // (Not what it's only pulling to it.)
+        if hurt && let Line::Held(h) = &rope.line && !h.leash {
+            let tip = rope.prev_tip;
+            rope.line = Line::Back { tip };
+            sparks.emit(&CLINK, CLINK.count as usize, hand, Vec2::Y, Vec2::ZERO);
+            sounds.write(crate::sound::PlaySound::at("hook_bite", hand).pitch(0.7));
         }
         match rope.line.clone() {
             Line::Stowed => {}
