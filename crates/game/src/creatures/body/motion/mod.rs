@@ -80,6 +80,8 @@ mod tests {
                     "hurt",
                     "dash",
                     "terrified",
+                    "guard",
+                    "guard_walk",
                 ]
             } else {
                 &["idle", "run", "rush", "drag", "jump", "fall", "tell", "lunge", "hurt"]

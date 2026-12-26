@@ -78,7 +78,20 @@ pub struct Guard {
     pub parry: f32,
     pub sword: bool,
     pub riposte: f32,
+    /// How long it's been up (s): it's drawn coming up.
+    pub held: f32,
 }
+
+impl Guard {
+    /// How far a blade's come up to it, 0 to 1 (`RISE`).
+    pub fn risen(&self) -> f32 {
+        let t = (self.held / RISE).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    }
+}
+
+/// A blade's up on guard this soon (s; drawn: it guards at once).
+const RISE: f32 = 0.07;
 
 /// Walking with a shield or blade raised: this share of the speed.
 pub const GUARD_PACE: f32 = 0.5;
@@ -200,6 +213,7 @@ pub fn raise(
     let was_raised = guard.raised;
     let want = can_raise && mouse.pressed(MouseButton::Right) && !terror.is_some_and(|t| t.held());
     guard.raised = want && guard.broken <= 0.0 && stamina.cur > 0.0;
+    guard.held = if guard.raised { guard.held + dt } else { 0.0 };
     guard.sword = guard.raised && shield.is_none() && melee_in_hand;
     if guard.raised && !was_raised && mouse.just_pressed(MouseButton::Right) {
         guard.parry = PARRY_WINDOW;
@@ -259,8 +273,9 @@ pub fn draw(
     let Some(picture) = icons.get(item.item) else { return };
     let facing = k.loco.facing;
     let raised = guard.is_some_and(|g| g.raised);
-    // Raised: before it, chest high; lowered: at the off hand, behind.
-    let at = if raised { Vec3::new(facing * (k.body.half.x * 0.7 + 1.0), k.body.half.y * 0.15, 0.06) } else { hand.and_then(|h| h.off).map_or(Vec3::new(-facing * 2.0, 0.0, -0.05), |o| o + Vec3::new(0.0, -1.0, -0.05)) };
+    // On the off hand's arm: raised, before it; lowered, behind.
+    let off = hand.and_then(|h| h.off);
+    let at = if raised { off.map_or(Vec3::new(facing * 5.0, 2.0, 0.0), |o| o + Vec3::new(facing, 0.0, 0.0)) + Vec3::Z * 0.06 } else { off.map_or(Vec3::new(-facing * 2.0, 0.0, -0.05), |o| o + Vec3::new(0.0, -1.0, -0.05)) };
     match shown.iter_mut().next() {
         Some((_, mut tf, mut sprite, _)) => {
             tf.translation = at;

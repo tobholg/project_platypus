@@ -1225,6 +1225,9 @@ static SCRAPE: std::sync::LazyLock<crate::magic::runes::Emitter> = std::sync::La
     glow: true,
 });
 
+/// A blade up on guard: its angle held, and as it meets a blow (degrees).
+const GUARD_UP: (f32, f32) = (74.0, 88.0);
+
 type Fighter<'a> = (&'a Kinematics, &'a Wielding, Option<&'a mut Swing>, Option<&'a mut Combo>, Option<&'a mut Stamina>, Option<&'a crate::creatures::Controls>, Option<&'a DashWindow>, Option<&'a crate::gear::hook::Rope>, Option<&'a mut crate::gear::shield::Guard>);
 type Holder<'a> = (Entity, &'a Wielding, &'a Kinematics, Option<&'a HandPos>, Option<&'a Swing>, Option<&'a crate::archery::Nocked>, Option<&'a Aiming>, Option<&'a Children>, Option<&'a crate::gear::shield::Guard>, Has<crate::creatures::player::LocalPlayer>, Option<&'a crate::creatures::stalk::Stalk>, Option<&'a Animator>);
 
@@ -2269,18 +2272,16 @@ fn draw(
             d.y.atan2(d.x.abs()).to_degrees()
         };
         let mut burning = None;
-        let mut guard_offset = Vec3::ZERO;
         let (turned, facing, angle, thrust) = match w {
             Held::Blade(w) => {
                 let (angle, thrust) = if let Some(s) = swing {
                     (s.angle, s.thrust)
                 } else if guard.is_some_and(|g| g.raised && g.sword) {
-                    // Protective vertical guard wall held cleanly IN FRONT of the player's torso,
-                    // snapping slightly forward & steeper during the 0.20s timed deflect window!
-                    let parrying = guard.is_some_and(|g| g.parry > 0.0);
-                    let fwd = k.body.half.x + if parrying { 4.5 } else { 3.0 };
-                    guard_offset = Vec3::new(k.loco.facing * fwd, -4.0, 0.04);
-                    (if parrying { 78.0 } else { 72.0 }, 0.0)
+                    // In its fist (animation.rs bends the arm to it), the blade
+                    // up between it and them; steeper while it'd turn a blow.
+                    let g = guard.unwrap();
+                    let (rest, up) = (weapons.def(w).rest, if g.parry > 0.0 { GUARD_UP.1 } else { GUARD_UP.0 });
+                    (rest + (up - rest) * g.risen(), 0.0)
                 } else if let Some((drag, back)) = stalk.zip(animator).filter(|(s, _)| s.drags()).and_then(|(_, a)| a.def.stalk.as_ref()?.drag) {
                     // (Dragged behind it, its point on the ground: what it
                     // scrapes over sparks.)
@@ -2360,13 +2361,13 @@ fn draw(
         // into the lit side, hide the weapon sprite so swords don't clip through
         // closed doors. In open air (e.g. peeking around a cave corner), both the
         // body and weapon stay visible and are shaded smoothly per-pixel by Z_LIGHT.
-        let weapon_pos = k.body.pos + local.truncate() + dir * thrust + guard_offset.truncate();
+        let weapon_pos = k.body.pos + local.truncate() + dir * thrust;
         let weapon_tip = weapon_pos + dir * 36.0;
         let hidden_weapon = !is_player
             && shroud.at(k.body.pos) < 0.08
             && shroud.at(k.body.pos + Vec2::Y * (k.body.half.y * 0.6)) < 0.08
             && !crate::creatures::moves::unwalled(&sim, k.body.pos, weapon_tip);
-        tf.translation = local + (dir * thrust).extend(0.03) + guard_offset;
+        tf.translation = local + (dir * thrust).extend(0.03);
         *vis = if hidden_weapon { Visibility::Hidden } else { Visibility::Inherited };
         if let Held::Pointer(i) = w
             && let Some(tip) = weapons.pointers[i].0.tip

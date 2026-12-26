@@ -277,6 +277,28 @@
             "sssS....",
             ".SSS....",
         ]),
+        // The near arm with a blade up on guard: bent, the elbow in at the
+        // ribs, the fist out before the chest (the shoulder's as
+        // `arm_pump_fwd`'s, so what's worn on it fits); and thrust out to
+        // meet a blow. (The fan `guard`: 0 and 1.)
+        "arm_guard": (pivot: (1, 0), points: { "hand": (10, 5) }, rows: [
+            "aAAa..........",
+            "aAAa..........",
+            "aAAAa.........",
+            "TaAAa....WWW..",
+            "TaAAaa.MWWWWs.",
+            ".TaAAXMMMWsss.",
+            "..TaaXMMmsssS.",
+            "...TT.mmm.SS..",
+        ]),
+        "arm_guard_out": (pivot: (1, 0), points: { "hand": (13, 3) }, rows: [
+            "aAAa.............",
+            "aAAAa.......WWW..",
+            "TaAAAaa...MWWWWs.",
+            ".TaAAAAaXMMMWsss.",
+            "..TaaAAaXMMmsssS.",
+            "....TTTTXmm..SS..",
+        ]),
         // The near arm straight out (aiming: the fan below turns it to every angle).
         "aim": (pivot: (0, 1), points: { "hand": (12, 2) }, rows: [
             "aAAAAAAXMMWWW..",
@@ -1183,6 +1205,11 @@
             (angle: 30, part: "aim", from: 0),
             (angle: 60, part: "aim", from: 0),
             (angle: 90, part: "aim", from: 0),
+        ],
+        // A blade up on guard (animation.rs): held (0), met with (1).
+        "guard": [
+            (angle: 0, part: "arm_guard"),
+            (angle: 1, part: "arm_guard_out"),
         ],
     },
     derived: {

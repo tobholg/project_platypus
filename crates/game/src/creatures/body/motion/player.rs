@@ -29,6 +29,8 @@ enum Gait {
     Run,
     Sprint,
     Low,
+    /// A blade or a shield up: short flat steps, never far off balance.
+    Guard,
 }
 impl Gait {
     // Horizontal travel per cycle, contact fraction, heel lift.
@@ -37,6 +39,7 @@ impl Gait {
             Self::Run => (54., 0.28, 7.),
             Self::Sprint => (70., 0.25, 9.),
             Self::Low => (28., 0.53, 3.),
+            Self::Guard => (32., 0.56, 3.),
         }
     }
     fn foot(self, p: f32) -> (Vec2, f32) {
@@ -120,6 +123,41 @@ impl Gait {
         }
         layers
     }
+}
+
+/// On guard: sunk on bent knees, leaning into it, `near` and `far` where
+/// the ankles are (from the hips across), `sink` how far down it rides.
+fn braced(base: &[Layer], sink: f32, sway: f32, near: (Vec2, f32), far: (Vec2, f32)) -> Vec<Layer> {
+    let hip = vec2(21., 33. + sink);
+    let down = sink.round() as i32;
+    let mut layers = base.to_vec();
+    for l in &mut layers {
+        match l.part.as_str() {
+            "hero_torso" => {
+                l.part = "hero_torso_hip".into();
+                l.at = point(hip);
+                l.turn = -8. + sway;
+            }
+            "hero_head" => l.at = (19, 8 + down),
+            "pack" => {
+                l.at = (18, 19 + down);
+                l.turn = -8. + 1.5 * sway;
+            }
+            "arm_near" => l.at = (19, 21 + down),
+            "arm_lantern" => l.at = (26, 22 + down),
+            _ => {}
+        }
+    }
+    if let Some(i) = layers.iter().position(|l| l.part.starts_with("legs_")) {
+        let mut legs = Vec::new();
+        for (near, dx, (ankle, pitch)) in [(false, -1., far), (true, 1., near)] {
+            leg(&mut legs, hip + vec2(dx, 0.), vec2(hip.x + dx + ankle.x, ankle.y), pitch, near);
+        }
+        layers[i].part = "legs_waist".into();
+        layers[i].at = point(hip);
+        layers.splice(i..i, legs);
+    }
+    layers
 }
 
 // Keep the authored silhouettes of swimming, kicking and airborne actions.
@@ -219,6 +257,16 @@ pub(super) fn prepare(file: &mut ArtFile) {
     for (name, style, key) in [("run", Run, "run_1"), ("sprint", Sprint, "sprint_1"), ("crouch_walk", Low, "crouch_a")] {
         let Some(base) = poses.get(key) else { continue };
         bake(file, name, 32, 0.4, true, |p| style.pose(base, p));
+    }
+    if let Some(base) = poses.get("stand") {
+        bake(file, "guard", 24, 1.9, true, |p| {
+            let breath = (TAU * p).sin();
+            braced(base, 2.4 + 0.5 * breath, breath, (vec2(6., 46.), 0.), (vec2(-6., 46.), 0.))
+        });
+        bake(file, "guard_walk", 32, 0.4, true, |p| {
+            let bob = (p * TAU * 2.).sin();
+            braced(base, 2.2 + 0.6 * bob, bob, Guard.foot(p), Guard.foot((p + 0.5).fract()))
+        });
     }
     let sequence = |file: &mut ArtFile, name: &str, keys: &[(f32, &str)], count, duration, looping| {
         if !keys.iter().all(|(_, key)| poses.contains_key(*key)) {
@@ -416,10 +464,11 @@ pub(super) fn prepare(file: &mut ArtFile) {
 
 pub(crate) fn frame(clip: &str, vel: Vec2, facing: f32, dt: f32, stride: &mut f32, stroke: Option<f32>, n: usize) -> Option<usize> {
     let p = match clip {
-        "run" | "sprint" | "crouch_walk" => {
+        "run" | "sprint" | "crouch_walk" | "guard_walk" => {
             let gait = match clip {
                 "run" => Gait::Run,
                 "sprint" => Gait::Sprint,
+                "guard_walk" => Gait::Guard,
                 _ => Gait::Low,
             };
             *stride = (*stride + vel.x * facing * dt / gait.shape().0).rem_euclid(1.);

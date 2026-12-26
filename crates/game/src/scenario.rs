@@ -13640,6 +13640,8 @@ fn death_script(
 /// last slot; the iron shortsword by default) and `PLATYPUS_CARRY` in the
 /// off hand (a lantern by default; torch, flashlight, none): how what's in
 /// the hands is held, to look at (`PLATYPUS_SCREENSHOT`, `PLATYPUS_FILM`).
+/// `PLATYPUS_GUARD=1`: the right button held from 1 s (its blade up; `=item`
+/// a shield worn first), walking on from 2.5 s, back from 4 s.
 fn hold_script(
     s: Res<Scenario>,
     mut menu: ResMut<crate::devmenu::DevMenu>,
@@ -13647,13 +13649,27 @@ fn hold_script(
     items: Option<Res<crate::hands::items::Items>>,
     mut toggles: ResMut<crate::light::LightToggles>,
     mut cursor: ResMut<CursorOverride>,
-    mut player: Query<(&Kinematics, &mut crate::hands::items::Inventory), With<LocalPlayer>>,
+    mut player: Query<(&Kinematics, &mut crate::hands::items::Inventory, &mut crate::gear::Equipment), With<LocalPlayer>>,
+    (mut mouse, mut keys): (ResMut<ButtonInput<MouseButton>>, ResMut<ButtonInput<KeyCode>>),
 ) {
     if s.name != "hold" {
         return;
     }
     menu.open = false;
-    let Ok((k, mut inv)) = player.single_mut() else { return };
+    let Ok((k, mut inv, mut eq)) = player.single_mut() else { return };
+    if let Ok(guard) = std::env::var("PLATYPUS_GUARD") {
+        if let Some(shield) = items.as_ref().and_then(|i| i.id(&guard)).filter(|_| s.elapsed > 0.6)
+            && eq.worn[crate::gear::OFF_HAND].is_none_or(|w| w.item != shield)
+        {
+            eq.worn[crate::gear::OFF_HAND] = Some(crate::hands::items::Stack::new(shield, 1));
+        }
+        if s.elapsed > 1.0 && !mouse.pressed(MouseButton::Right) {
+            mouse.press(MouseButton::Right);
+        }
+        for (key, held) in [(KeyCode::KeyD, 2.5..4.0), (KeyCode::KeyA, 4.0..5.5)] {
+            if held.contains(&s.elapsed) { keys.press(key) } else { keys.release(key) }
+        }
+    }
     toggles.carry = match std::env::var("PLATYPUS_CARRY").as_deref() {
         Ok("torch") => crate::light::Carry::Torch,
         Ok("flashlight") => crate::light::Carry::BigBeam,

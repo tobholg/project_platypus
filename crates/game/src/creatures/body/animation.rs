@@ -174,7 +174,7 @@ const STROKED: f32 = 1.2;
 /// through, gathered, the kick; then the glide again.
 const SWIM_FRAMES: [f32; 5] = [0.07, 0.2, 0.38, 0.57, 0.76];
 
-fn wanted(k: &Kinematics, anim: &mut Animator, dt: f32) -> &'static [&'static str] {
+fn wanted(k: &Kinematics, anim: &mut Animator, guarding: bool, dt: f32) -> &'static [&'static str] {
     let v = k.body.vel;
     anim.air = if k.loco.state == MoveState::Air { anim.air + dt } else { 0.0 };
     let airborne = anim.air > AIR_GRACE || v.y > 90.0;
@@ -209,6 +209,9 @@ fn wanted(k: &Kinematics, anim: &mut Animator, dt: f32) -> &'static [&'static st
         MoveState::Stunned => &["hurt", "fall", "idle"],
         MoveState::Air if airborne && v.y > 0.0 => &["jump", "fall", "idle"],
         MoveState::Air if airborne => &["fall", "jump", "idle"],
+        // A blade or a shield up: braced, or going step by step.
+        _ if guarding && anim.running => &["guard_walk", "run", "idle"],
+        _ if guarding => &["guard", "idle"],
         _ if k.loco.sprinting && anim.running => &["sprint", "run", "idle"],
         _ if anim.running && anim.slow => &["stalk", "run", "idle"],
         _ if anim.running => &["run", "idle"],
@@ -222,7 +225,7 @@ impl Plugin for AnimationPlugin {
     }
 }
 
-type Animated<'a> = (&'a Kinematics, &'a mut Animator, &'a Children, Option<&'a mut Aiming>, Option<&'a mut HandPos>, Option<&'a mut Soles>, Option<&'a super::tumble::Tumble>, Option<&'a super::parts::Severed>, Option<&'a Hug>, Option<&'a crate::magic::field::Slowed>, Option<&'a crate::zerog::Turning>, Option<&'a super::legs::Legs>);
+type Animated<'a> = (&'a Kinematics, &'a mut Animator, &'a Children, Option<&'a mut Aiming>, Option<&'a mut HandPos>, Option<&'a mut Soles>, Option<&'a super::tumble::Tumble>, Option<&'a super::parts::Severed>, (Option<&'a Hug>, Option<&'a crate::gear::shield::Guard>, Has<crate::combat::Swing>), Option<&'a crate::magic::field::Slowed>, Option<&'a crate::zerog::Turning>, Option<&'a super::legs::Legs>);
 type BodySprites = (With<CreatureSprite>, Without<ArmSprite>, Without<CreatureEyes>);
 type EyeSprites = (With<CreatureEyes>, Without<CreatureSprite>, Without<ArmSprite>);
 type Arms<'a> = (&'a mut Sprite, &'a mut Transform, &'a mut Visibility);
@@ -239,11 +242,12 @@ pub fn animate(
     mut arms: Query<Arms, With<ArmSprite>>,
     mut eyes: Query<(&mut Sprite, &mut Transform), EyeSprites>,
 ) {
-    for (k, mut anim, children, mut aiming, hand, soles, tumble, severed, hug, slowed, turning, legs) in &mut creatures {
+    for (k, mut anim, children, mut aiming, hand, soles, tumble, severed, (hug, guard, swinging), slowed, turning, legs) in &mut creatures {
         let anim = &mut *anim;
         let def = anim.def.clone();
         let dt = time.delta_secs() * crate::magic::field::share(slowed);
-        let want = wanted(k, anim, dt);
+        let guard = guard.filter(|g| g.raised && !swinging);
+        let want = wanted(k, anim, guard.is_some(), dt);
         let name = match &anim.force {
             Some(f) if def.animations.contains_key(f) => f.clone(),
             _ if anim.by_fire.is_some() => anim.by_fire.unwrap().0.to_string(),
@@ -348,8 +352,10 @@ pub fn animate(
         // (A frame pixel's place relative to the creature's centre.)
         let sc = def.scale;
         let local = |px: f32, py: f32| body_at + Vec3::new((px + 0.5 - fw / 2.0) * facing, -(py + 0.5 - fh / 2.0), 0.0) * sc;
-        if let (Some(a), Some(rig)) = (aiming.as_deref(), def.rig.as_ref())
-            && a.left > 0.0
+        // (A blade up on guard: likewise, the arm bent to it.)
+        let guard = guard.filter(|g| g.sword);
+        if let Some(rig) = def.rig.as_ref()
+            && let Some(at) = guard.map(|_| None).or_else(|| aiming.as_deref().filter(|a| a.left > 0.0).map(|a| Some(a.at)))
             && let Some(&bare) = rig.without.get(&(index, FRONT_ARM.to_string()))
             && let Some(&(sx, sy)) = rig.anchors.get(FRONT_ARM).and_then(|m| m.get(&index))
         {
@@ -357,9 +363,14 @@ pub fn animate(
             // sees it, from its turned shoulder.)
             let turned = turning.map_or(0.0, |t| t.angle);
             let shoulder = k.body.pos + Vec2::from_angle(turned).rotate(local(sx as f32, sy as f32).truncate());
-            let d = Vec2::from_angle(-turned).rotate(a.at - shoulder);
-            let angle = d.y.atan2(d.x.abs()).to_degrees();
-            if let Some(f) = rig.fan_frame(FRONT_ARM, angle) {
+            let f = match at {
+                Some(at) => {
+                    let d = Vec2::from_angle(-turned).rotate(at - shoulder);
+                    rig.fan_frame(FRONT_ARM, d.y.atan2(d.x.abs()).to_degrees())
+                }
+                None => rig.fan_frame("guard", if guard.is_some_and(|g| g.parry > 0.0) { 1.0 } else { 0.0 }),
+            };
+            if let Some(f) = f {
                 let (px, py) = rig.fan_pivot;
                 let offset = Vec3::new((sx - px) as f32 * facing, -((sy - py) as f32), 0.01);
                 arm = Some((f, body_at + offset));

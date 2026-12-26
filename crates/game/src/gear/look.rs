@@ -106,6 +106,7 @@ fn without(file: &mut platypus_art::ArtFile, lost: &[Limb]) {
     }
     if lost.contains(&Limb::Arm(0)) {
         file.fans.remove("front_arm");
+        file.fans.remove("guard");
     }
 }
 

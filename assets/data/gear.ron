@@ -271,7 +271,7 @@
                     "ekkkh",
                     "bbbeb",
             ]),
-            (parts: ["arm_pump_fwd"], at: (-1, 0), rows: [
+            (parts: ["arm_pump_fwd", "arm_guard*"], at: (-1, 0), rows: [
                     ".epp.",
                     "kpnkh",
                     "kkkhn",
@@ -754,7 +754,7 @@
                 ".nMmm...",
                 "..dd....",
             ]),
-            (parts: ["arm_pump_fwd"], at: (-2, -2), rows: [
+            (parts: ["arm_pump_fwd", "arm_guard*"], at: (-2, -2), rows: [
                 "..nmmw..",
                 ".nMmmww.",
                 "nMMmmmwm",
@@ -987,7 +987,7 @@
                 ".nMMmd..",
                 "..ddd...",
             ]),
-            (parts: ["arm_pump_fwd"], at: (-2, -2), rows: [
+            (parts: ["arm_pump_fwd", "arm_guard*"], at: (-2, -2), rows: [
                 "..nMMm..",
                 ".nMmmwd.",
                 "nMmmmwd.",
@@ -1125,7 +1125,7 @@
                 ".nMmm...",
                 "..dd....",
             ]),
-            (parts: ["arm_pump_fwd"], at: (-2, -2), rows: [
+            (parts: ["arm_pump_fwd", "arm_guard*"], at: (-2, -2), rows: [
                 "..nmmw..",
                 ".nMmmww.",
                 "nMMmmmwm",
@@ -1266,7 +1266,7 @@
                 ".nMmm...",
                 "..dd....",
             ]),
-            (parts: ["arm_pump_fwd"], at: (-2, -2), rows: [
+            (parts: ["arm_pump_fwd", "arm_guard*"], at: (-2, -2), rows: [
                 "..nmmw..",
                 ".nMmmww.",
                 "nMMmmmwm",
@@ -1640,7 +1640,7 @@
                 ".eCcCcY.",
                 "..eeee..",
             ]),
-            (parts: ["arm_pump_fwd"], at: (-2, -2), rows: [
+            (parts: ["arm_pump_fwd", "arm_guard*"], at: (-2, -2), rows: [
                 "..YyyyY.",
                 ".YnMMmyY",
                 "YnMMgMmy",
