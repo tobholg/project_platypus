@@ -62,6 +62,10 @@ const CLING_PRESS: f32 = 45.0;
 /// How long a climber gone off the end of a wall or ceiling keeps going
 /// round its edge, looking for the face there (seconds).
 const WRAP_TIME: f32 = 0.3;
+/// How far off rock a climber that hugs it reaches for it (cells;
+/// `Locomotion::reach`), and how fast it closes with it (cells/s).
+pub const HUG_REACH: i32 = 6;
+const HUG_SPEED: f32 = 130.0;
 
 /// Weightless (`Locomotion::float`): crawling along what it holds at this
 /// share of its run speed; pushing off it at this share; how long after a
@@ -265,6 +269,11 @@ pub struct MovementStats {
     /// A climber (a spider): touching a wall or a ceiling it holds on and
     /// goes along it where it steers, at run speed; a jump lets go.
     pub cling: bool,
+    /// A climber that would rather have rock under its hands than the wall
+    /// behind: it keeps its hold over gaps and bumps, reaches for rock
+    /// close by, and takes to the wall behind only when it means to (over 0:
+    /// also how much further, a share of the way, it goes round for rock).
+    pub hugs_rock: f32,
     /// A wall climber (a rat): up and down the rock beside it and over its
     /// top, at run speed, but not along a ceiling or over the wall behind.
     pub climb_walls: bool,
@@ -360,6 +369,7 @@ impl Default for MovementStats {
             fly_speed: 0.0,
             fly_accel: 900.0,
             cling: false,
+            hugs_rock: 0.0,
             climb_walls: false,
             swim_speed: 0.0,
             stroke_drag: 0.0,
@@ -509,7 +519,8 @@ pub struct Locomotion {
     /// set before each `steer`): a climber can hold on to it anywhere and
     /// crawl over it every way, as up a wall.
     pub backed: bool,
-    /// Weightless, what's in its reach (set before each `steer`: under
+    /// Weightless, or hugging the rock (`MovementStats::hugs_rock`),
+    /// what's in its reach (set before each `steer`: under
     /// it, left, right, over it): it can take hold of that as of what it
     /// touches.
     pub reach: [bool; 4],
@@ -640,6 +651,8 @@ impl Locomotion {
         self.sprinting = false;
         self.rising_from_jump = false;
         self.hold_left = 0.0;
+        // (Off whatever it held on to: its feet went on holding it.)
+        (self.cling, self.held, self.wrap) = (None, None, None);
     }
 
     /// For this long yet (s) in the air, what it has sideways lasts unless
@@ -823,7 +836,7 @@ impl Locomotion {
 
         // A climber on a wall or ceiling: it holds on (pressing into it, so
         // it stays touching) and goes along it; a jump lets go (a leap).
-        self.cling = None;
+        let was = self.cling.take();
         let held = self.held.take();
         if (s.cling || s.climb_walls) && !jump_pressed && self.leap <= 0.0 && self.contacts.submerged < 0.5 {
             let c = self.contacts;
@@ -838,6 +851,9 @@ impl Locomotion {
             // (A wall climber steered away from its wall lets go of it; so
             // does any climber with the wall behind to hold instead.)
             let on_wall = wall != 0.0 && (!grounded || my > 0.0) && !((!s.cling || self.backed) && mx * wall < 0.0);
+            // (Hugging the rock, off the end of what it held and on round
+            // the corner: round it, not over the wall behind.)
+            let turns = s.hugs_rock > 0.0 && (self.wrap.is_some() || held.is_some_and(|(prev, _)| Vec2::new(mx, my).dot(prev) > 0.3));
             if on_ceiling {
                 body.vel = Vec2::new(mx * s.run_speed, CLING_PRESS);
                 self.cling = Some(Vec2::Y);
@@ -848,7 +864,17 @@ impl Locomotion {
                 self.cling = Some(Vec2::new(wall, 0.0));
                 self.held = Some((Vec2::new(wall, 0.0), body.vel));
                 self.wrap = None;
-            } else if s.cling && self.backed && (!grounded || my > 0.0) && !(self.leaping && my == 0.0) {
+            } else if let Some(dir) = self.hugs(s, was, Vec2::new(mx, my)).filter(|_| !grounded || my > 0.0) {
+                // Rock close by, not touching: it keeps its hold (or takes
+                // it), closing with it.
+                body.vel = if dir.x != 0.0 { Vec2::new(dir.x * HUG_SPEED, my * s.run_speed) } else { Vec2::new(mx * s.run_speed, HUG_SPEED) };
+                self.cling = Some(dir);
+                self.held = Some((dir, body.vel));
+                self.wrap = None;
+            } else if s.hugs_rock > 0.0 && self.reach[0] && my <= 0.0 && !grounded {
+                // (The ground just under it: down onto it.)
+                self.wrap = None;
+            } else if s.cling && self.backed && !turns && (!grounded || my > 0.0) && !(self.leaping && my == 0.0) && (s.hugs_rock <= 0.0 || was == Some(Vec2::ZERO) || my != 0.0) {
                 // On the wall behind: every way it steers (its feet point
                 // into the picture: no side).
                 body.vel = Vec2::new(mx, my).clamp_length_max(1.0) * s.run_speed;
@@ -1210,6 +1236,19 @@ impl Locomotion {
             }
         }
         ev
+    }
+
+    /// The rock a climber that hugs it has hold of, or takes hold of, though
+    /// it isn't touching it: what it held (`was`) first, then what's beside
+    /// it, then over it; none it's steering away from.
+    fn hugs(&self, s: &MovementStats, was: Option<Vec2>, steer: Vec2) -> Option<Vec2> {
+        if s.hugs_rock <= 0.0 || !s.cling || self.leaping && steer.y == 0.0 {
+            return None;
+        }
+        let r = self.reach;
+        let near = [(r[1], -Vec2::X), (r[2], Vec2::X), (r[3], Vec2::Y)];
+        let mut near = near.into_iter().filter(|n| n.0 && steer.dot(n.1) > -0.35).map(|n| n.1);
+        near.clone().find(|d| was == Some(*d)).or_else(|| near.find(|_| was.is_some()))
     }
 
     /// Weightless: nothing to steer against. Touching anything, or in reach
@@ -2257,6 +2296,46 @@ mod tests {
         let (top, held) = fly(0.0);
         assert!(top > s.jump_height * 0.7 && held.is_none(), "flew {top}, holding {held:?}");
         assert_eq!(fly(1.0).1, Some(Vec2::ZERO), "reaching, it takes hold");
+    }
+
+    /// Up an uneven wall with a wall behind it too, one that hugs the rock
+    /// keeps its hold all the way (it was on the wall behind at every bump);
+    /// let go in the air, it comes down onto its feet.
+    #[test]
+    fn one_that_hugs_the_rock_keeps_its_hold_over_bumps() {
+        // (Leaning away from it, a cell every seven.)
+        let mut rows: Vec<String> = (0..70).map(|i| format!("#{:44}", "").chars().take(45 - i / 7).chain(std::iter::repeat_n('#', i / 7)).collect()).collect();
+        rows.push("#".repeat(45));
+        let rows: Vec<&str> = rows.iter().map(|r| r.as_str()).collect();
+        let g = Ascii::new(&rows);
+        let climb = |hugs: f32| {
+            let s = MovementStats { cling: true, run_speed: 60.0, hugs_rock: hugs, ..Default::default() };
+            let (_, mut l, _) = player();
+            let mut b = Body::new(Vec2::new(32.0, 4.0), Vec2::new(4.0, 3.0));
+            let (mut behind, mut was, mut changes) = (0, None, 0);
+            for _ in 0..50 {
+                l.backed = true;
+                l.reach = crate::within_reach(&g, &b, HUG_REACH);
+                let move_x = if b.pos.y < 6.0 { 1.0 } else { 0.0 };
+                tick(&g, &s, &mut l, &mut b, Intent { move_x, move_y: 1.0, ..Default::default() });
+                behind += (l.clinging() == Some(Vec2::ZERO)) as u32;
+                changes += (l.clinging() != was) as u32;
+                was = l.clinging();
+            }
+            (behind, changes, b.pos.y)
+        };
+        let (behind, changes, y) = climb(1.0);
+        assert!(behind < 6 && changes < 5 && y > 40.0, "on the wall behind {behind} ticks, {changes} changes, up to {y}");
+        assert!(climb(0.0).0 > behind, "any other climber does as ever");
+        let s = MovementStats { cling: true, hugs_rock: 1.0, ..Default::default() };
+        let (_, mut l, _) = player();
+        let mut b = Body::new(Vec2::new(20.0, 40.0), Vec2::new(4.0, 3.0));
+        for _ in 0..90 {
+            l.backed = true;
+            l.reach = crate::within_reach(&g, &b, HUG_REACH);
+            tick(&g, &s, &mut l, &mut b, Intent::default());
+        }
+        assert!(l.contacts.ground, "down on its feet: {:?}", b.pos);
     }
 
     /// A wall behind (the background): a climber crawls over it every way,

@@ -42,7 +42,9 @@ pub fn node_feet(n: NodePos) -> Vec2 {
 /// on), and bits per row: fits (the body free with its feet at the node's
 /// bottom), wet (its middle in liquid), hold (a climber can hold on there),
 /// wall (a wall climber can: a wall beside it, or the ground), web (it's in
-/// a slung web: what's at home on one can hold on there).
+/// a slung web: what's at home on one can hold on there), rock (what it
+/// holds on to there is the ground, a wall beside it or the ceiling: not
+/// only the wall behind).
 #[derive(Clone)]
 pub struct Tile {
     /// Each of its cells' clearance: open cells upward, up to the body's
@@ -54,6 +56,7 @@ pub struct Tile {
     hold: [u16; TILE as usize],
     wall: [u16; TILE as usize],
     web: [u16; TILE as usize],
+    rock: [u16; TILE as usize],
     /// Where a body there touches what hurts (`crate::harm`'s bits, a node
     /// each), if there's any of it here.
     harm: Option<Box<[u8; (TILE * TILE) as usize]>>,
@@ -119,7 +122,7 @@ impl Tile {
                 open[(y * TILE_CELLS + x) as usize] = up[at(x0 + x, y0 + y)];
             }
         }
-        let mut t = Tile { open, floor: [-1; (TILE * TILE) as usize], fits: [0; TILE as usize], wet: [0; TILE as usize], hold: [0; TILE as usize], wall: [0; TILE as usize], web: [0; TILE as usize], harm: (!hurts.is_empty()).then(|| Box::new([0; (TILE * TILE) as usize])) };
+        let mut t = Tile { open, floor: [-1; (TILE * TILE) as usize], fits: [0; TILE as usize], wet: [0; TILE as usize], hold: [0; TILE as usize], wall: [0; TILE as usize], web: [0; TILE as usize], rock: [0; TILE as usize], harm: (!hurts.is_empty()).then(|| Box::new([0; (TILE * TILE) as usize])) };
         for ny in 0..TILE {
             for nx in 0..TILE {
                 let xc = x0 + nx * NODE + NODE / 2;
@@ -151,7 +154,10 @@ impl Tile {
                 let side = |x: i32| (yb..yb + h).any(|y| solid[at(x, y)]);
                 let walled = (1..=NODE).any(|d| side(xc - half - d) || side(xc + half - 1 + d));
                 let roof = (0..NODE).any(|d| (xc - half..xc + half).any(|x| solid[at(x, yb + h + d)]));
-                if walled || roof || stood_on(xc, yb) || world.backed(xc, yb + h / 2) {
+                if walled || roof || stood_on(xc, yb) {
+                    t.rock[ny as usize] |= bit;
+                    t.hold[ny as usize] |= bit;
+                } else if world.backed(xc, yb + h / 2) {
                     t.hold[ny as usize] |= bit;
                 }
                 if !webbed.is_empty() && (xc - half..xc + half).filter(|x| x.rem_euclid(NODE) == 1).any(|x| (yb..yb + h).any(|y| webbed[at(x, y)])) {
@@ -359,6 +365,12 @@ impl<W: NavWorld> View<'_, W> {
         self.with(n, |t, l| Tile::bit(&t.hold, l))
     }
 
+    /// Real rock to hold there: ground, a wall beside it, a ceiling.
+    #[inline]
+    pub fn rock(&mut self, n: NodePos) -> bool {
+        self.with(n, |t, l| Tile::bit(&t.rock, l))
+    }
+
     /// What a body at a node touches that hurts it (`crate::harm`).
     #[inline]
     pub fn harm(&mut self, n: NodePos) -> u8 {
@@ -497,6 +509,16 @@ impl<W: NavWorld> View<'_, W> {
                 *c += if d.is_infinite() { DREADFUL } else { d };
                 d.is_finite() || inside
             });
+        }
+        // (Out onto a bare wall behind: dearer, to one that would rather
+        // have rock under its hands.)
+        if p.bare > 0.0 {
+            for (k, c) in &mut e {
+                let m = &p.moves[*k as usize];
+                if matches!(m.kind, Kind::Climb | Kind::Jump(_)) && !self.rock(n + m.d) && self.stand(n + m.d).is_none() {
+                    *c += p.bare * m.secs;
+                }
+            }
         }
         let e: Box<[(u16, f32)]> = e.into();
         let out = f(&e);

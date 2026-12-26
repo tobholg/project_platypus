@@ -95,6 +95,9 @@ pub struct Profile {
     pub walls: bool,
     /// At home on webs (a spider): holds on to one as to a wall behind.
     pub webs: bool,
+    /// How it minds hanging on a wall behind with no rock to hold instead
+    /// (`Tile::rock`): a step there costs this much of its time again.
+    pub bare: f32,
     /// Flies (cells/s; 0: doesn't).
     pub fly: f32,
     /// Swims (cells/s in liquid; 0: as bodies do, slowly).
@@ -138,6 +141,7 @@ impl Profile {
             climb: climbs,
             walls: climbs && !stats.cling,
             webs: false,
+            bare: if stats.cling { stats.hugs_rock } else { 0.0 },
             fly: stats.fly_speed,
             swim: stats.swim_speed,
             jumps: Vec::new(),
@@ -205,6 +209,7 @@ impl Profile {
                 (j.to, &j.arc).hash(&mut h);
             }
             p.dread.map(f32::to_bits).hash(&mut h);
+            p.bare.to_bits().hash(&mut h);
             if let Some(d) = p.dig {
                 (d.claws, d.acid, d.claw_rate.to_bits(), d.acid_rate.to_bits()).hash(&mut h);
             }

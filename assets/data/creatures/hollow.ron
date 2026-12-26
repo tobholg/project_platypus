@@ -1,9 +1,10 @@
 // A blind cave predator. No hunter brain or passive contact damage.
-// A sound is a position, never an entity to track.
+// A sound is a position, never an entity to track; sure there's somebody,
+// it follows the scent they leave (`custom/hollow.rs`).
 (
     name: "The Hollow",
     size: (25, 21),
-    health: 112,
+    health: 150,
     team: Enemy,
     kind: "beast",
     blood: "blood",
@@ -30,9 +31,12 @@
                        run: Some((40, 8, 1)), hips: 1, spread: 16, fan: Some((36, 146)),
                        color: (184, 165, 163), thick: 4))),
     movement: (
-        run_speed: 181, ground_accel: 1670, ground_decel: 2100,
+        run_speed: 206, ground_accel: 1670, ground_decel: 2100,
         air_accel: 750, jump_height: 31, step_height: 6,
         air_jumps: 0, dash_speed: 0, cling: true,
+        // Rock under its hands before the wall behind.
+        hugs_rock: 1.6,
     ),
-    custom: (name: "hollow", params: (hearing: 1.0, reach: 108, windup: 0.35, damage: 23, scent: 56)),
+    // (Damage: a leap's, two hearts; a rake's half of it, one.)
+    custom: (name: "hollow", params: (hearing: 1.15, reach: 108, windup: 0.35, damage: 36, scent: 56)),
 )

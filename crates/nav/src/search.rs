@@ -444,6 +444,24 @@ mod tests {
         assert!(!path.whole, "{:?}", kinds(&path));
     }
 
+    /// Across a hall with a wall behind all of it, up to a shelf on the far
+    /// side: any climber goes straight over the wall behind; one that hugs
+    /// the rock along the floor and up the side.
+    #[test]
+    fn one_that_hugs_the_rock_goes_round_by_it() {
+        let hall = room(260, 200, |x, y| if x >= 210 && y < 104 { Some(b'#') } else { Some(b'|') });
+        let bare = |hugs: f32| {
+            let p = Profile::new((24.0, 18.0), &MovementStats { cling: true, hugs_rock: hugs, ..MovementStats::default() }, 40.0);
+            let mut nav = Nav::default();
+            let mut v = nav.view(&hall, p.size);
+            let path = find(&mut v, &p, feet(30, 4), feet(230, 104), 1, 40000);
+            assert!(path.whole);
+            path.steps.iter().filter(|(n, _)| !v.rock(*n)).count()
+        };
+        let (any, hugs) = (bare(0.0), bare(1.6));
+        assert!(any > 10 && hugs < any / 3, "{any} nodes over the bare wall, hugging the rock {hugs}");
+    }
+
     #[test]
     fn climbers_climb_flyers_fly_and_big_bodies_keep_out_of_small_holes() {
         // A climber up a wall 120 high to a shelf.

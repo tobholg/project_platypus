@@ -1457,7 +1457,13 @@ pub(crate) fn move_creatures(
         let tether = rope.and_then(|r| r.tether());
         k.loco.swinging = tether.is_some();
         // (Weightless, it can reach for what's by it.)
-        k.loco.reach = if weightless { platypus_physics::within_reach(&grid, &k.body, REACH) } else { [false; 4] };
+        k.loco.reach = if weightless {
+            platypus_physics::within_reach(&grid, &k.body, REACH)
+        } else if stats.hugs_rock > 0.0 {
+            platypus_physics::within_reach(&grid, &k.body, platypus_physics::HUG_REACH)
+        } else {
+            [false; 4]
+        };
         // (At the world's top: nothing there to take hold of, and a gentle
         // push back down, `edge`.)
         let head = k.body.pos.y + k.body.half.y;

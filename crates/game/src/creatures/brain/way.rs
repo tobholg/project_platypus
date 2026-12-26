@@ -259,6 +259,22 @@ impl Ways {
             .clone()
     }
 
+    /// Places round `about` (cells off, from `span.0` to `span.1`) where its
+    /// body has room and real rock to hold: where its feet would be. A few
+    /// dozen looked at, other ones by `salt`.
+    pub fn perches(&mut self, world: &platypus_sim::World, creatures: &Creatures, tempo: &crate::tempo::Tempo, kind: &str, about: Vec2, span: (f32, f32), salt: u64) -> Vec<Vec2> {
+        let Some(def) = creatures.get(kind) else { return Vec::new() };
+        let p = self.profile(kind, def, tempo, 8, false);
+        let grid = ByDoors::new(world, false);
+        let mut v = self.nav.view(&grid, p.size);
+        let unit = |n: u64| (platypus_sim::rng::hash(&[salt, n, 0x9E4C]) % 4096) as f32 / 4096.0;
+        (0..60)
+            .map(|i| node_of(about + Vec2::from_angle(unit(i * 2) * std::f32::consts::TAU) * (span.0 + (span.1 - span.0) * unit(i * 2 + 1))))
+            .filter(|n| v.fits(*n) && v.rock(*n) && !v.wet(*n))
+            .map(node_feet)
+            .collect()
+    }
+
     /// The kinds' profiles again (their files changed).
     pub fn forget_profiles(&mut self) {
         self.profiles.clear();
@@ -551,7 +567,7 @@ impl Ways {
                 // one step's a node, too near to steer by. Not past a turn:
                 // that cut its corners.)
                 let ahead = way.path[way.i..].iter().take(4).take_while(|(_, o)| matches!(o.kind, Kind::Climb | Kind::Dig) && o.d == m.d).last().map_or(aim, |(n, _)| feet_at(*n));
-                s = climb(&grid.grid, k, held, on_feet, p.walls, ahead - feet);
+                s = climb(&grid.grid, k, held, on_feet, p.walls, p.bare > 0.0, ahead - feet);
                 // (A leap of its own: a new press, and seen through.)
                 if s.jump && way.flight == 0.0 && tick > way.landed + 2 {
                     way.flight = if s.move_x == 0.0 { f32::EPSILON } else { s.move_x };
@@ -587,8 +603,9 @@ fn airborne(tick: u64, way: &Way, grounded: bool) -> bool {
 
 /// A climber on its way `d` (cells, from its feet to where they go): what
 /// it presses, by what it holds (`held`: none on its feet) and what's by
-/// it to take hold of; `leaps`: it holds on to walls only.
-fn climb(grid: &WorldGrid, k: &Kinematics, held: Option<Vec2>, on_feet: bool, leaps: bool, d: Vec2) -> Steer {
+/// it to take hold of; `leaps`: it holds on to walls only; `hugs`: it keeps
+/// to rock where it can (`MovementStats::hugs_rock`).
+fn climb(grid: &WorldGrid, k: &Kinematics, held: Option<Vec2>, on_feet: bool, leaps: bool, hugs: bool, d: Vec2) -> Steer {
     use platypus_physics::Grid;
     let node = NODE as f32;
     let (x, y) = (if d.x.abs() < 0.75 { 0.0 } else { d.x.signum() }, if d.y.abs() < 0.75 { 0.0 } else { d.y.signum() });
@@ -640,7 +657,9 @@ fn climb(grid: &WorldGrid, k: &Kinematics, held: Option<Vec2>, on_feet: bool, le
         Some(h) => {
             // (One that holds walls only lets go of it steering away: up a
             // wall leaning out over it, pressed to it all the way.)
-            if x == h.x || x == 0.0 || leaps && y > 0.0 || d.x.abs() <= node && y != 0.0 && !k.loco.backed {
+            // (One that hugs the rock stays on it for a step no wider than
+            // a hand: up an uneven wall it was off and on at every bump.)
+            if x == h.x || x == 0.0 || hugs && d.x.abs() <= node + 1.0 && y != 0.0 || leaps && y > 0.0 || d.x.abs() <= node && y != 0.0 && !k.loco.backed {
                 s(h.x, if y != 0.0 { y } else if x != 0.0 { 1.0 } else { 0.0 })
             } else if k.loco.backed {
                 s(x, y)

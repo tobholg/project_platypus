@@ -1,5 +1,11 @@
 //! The Hollow has no visual target. It remembers a point in the world.
 //! Once the breath starts, even a louder noise cannot redirect the leap.
+//!
+//! Once it's sure there's somebody (footsteps close by, a blow), it hunts
+//! (`Mind::hunt`): it hears further, it follows the scent they leave behind
+//! them wherever they went (`Trails`: not through water), it doesn't stop
+//! to listen between one attack and the next, and it takes to the rock over
+//! them to come down from there. A thing thrown still draws it off.
 use super::{CustomCreature, CustomSet};
 use crate::combat::{Felt, Hit};
 use crate::creatures::body::animation::Animator;
@@ -10,10 +16,44 @@ use crate::creatures::moves::unwalled;
 use crate::creatures::{Controls, Creature, Dormant, Harm, Health, Kinematics, Landed, MoveStats, Team};
 use crate::sound::PlaySound;
 use crate::world::SimWorld;
+use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
+use std::collections::VecDeque;
 use serde::Deserialize;
 
 const DT: f32 = 1.0 / crate::world::TICK_HZ as f32;
+
+/// Its pace when it isn't hunting (of its run).
+const UNHURRIED: f32 = 0.88;
+/// How long it keeps at it with nothing new to hear or smell (s), and how
+/// much further it hears meanwhile.
+const HUNTS: f32 = 14.0;
+const KEEN: f32 = 1.5;
+/// A trail: how far off its freshest scent carries in the open, how far
+/// off it knows where one leads (rock or no rock between; cells), a bit of
+/// it every so far, and how long it lasts (s).
+const NOSE: f32 = 88.0;
+const KNOWS: f32 = 700.0;
+const CRUMB: f32 = 8.0;
+const LASTS: f32 = 25.0;
+/// No fresher scent for this long (s): there's no getting through that
+/// way. For a while it goes round, to where the trail leads.
+const STALE: f32 = 1.4;
+const ROUND: f32 = 4.0;
+/// It springs at where they'll be, going on as they were: this share of
+/// the way they'd get, no further than this (cells).
+const LEADS: f32 = 0.7;
+const LEAD_MOST: f32 = 58.0;
+/// A thing thrown draws it off the trail this long (s).
+const LURED: f32 = 1.8;
+/// It hasn't got its own size away in this long, on the move (s): it isn't
+/// getting there. It tries somewhere else for a while.
+const STILL: f32 = 0.9;
+const AWAY: f32 = 14.0;
+const BALKS: f32 = 1.5;
+/// Rakes in a row; and attacks before it takes to the rock overhead.
+const RAKES: u8 = 2;
+const EXCHANGES: u8 = 2;
 
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
 enum Phase {
@@ -26,6 +66,8 @@ enum Phase {
     Retreat,
     Listen,
     Follow,
+    /// Up onto the rock over them, to come down from there.
+    Above,
     Coil,
     Leap,
     Recover,
@@ -68,6 +110,80 @@ struct Mind {
     swing: bool,
     last_pick: f32,
     rake_end: f32,
+    /// Hunting: seconds left of it, unless it hears or smells more.
+    hunt: f32,
+    /// The freshest scent it's had (when it was left), and whether `point`
+    /// is where they are now, not somewhere they've been.
+    fresh: f32,
+    live: bool,
+    /// How long since it had fresher; how long it still goes round.
+    stale: f32,
+    round: f32,
+    /// How they were going, by the last it heard or smelled of them (where,
+    /// how long ago).
+    going: Vec2,
+    last: (Vec2, f32),
+    lured: f32,
+    /// Where it's off to by itself (its feet), and since when it's been
+    /// where it is.
+    goal: Option<Vec2>,
+    anchor: Vec2,
+    still: f32,
+    balked: f32,
+    chain: u8,
+    exchanges: u8,
+    /// It came down on rock and springs off it again.
+    rebound: bool,
+}
+
+/// What everyone hunted leaves behind them: where, and when (s).
+#[derive(Default)]
+struct Trails {
+    now: f32,
+    of: HashMap<Entity, VecDeque<(Vec2, f32)>>,
+}
+
+/// A scent: where, when it was left, and if whoever left it is there still.
+#[derive(Clone, Copy, Debug)]
+struct Whiff {
+    at: Vec2,
+    left: f32,
+    live: bool,
+}
+
+impl Trails {
+    fn leave<'a>(&mut self, living: impl Iterator<Item = (Entity, &'a Kinematics)>) {
+        self.now += DT;
+        let now = self.now;
+        for (e, k) in living {
+            // (Water carries none.)
+            if k.loco.contacts.submerged > 0.3 {
+                continue;
+            }
+            let trail = self.of.entry(e).or_default();
+            match trail.back_mut() {
+                Some(last) if last.0.distance(k.body.pos) < CRUMB => last.1 = now,
+                _ => trail.push_back((k.body.pos, now)),
+            }
+        }
+        self.of.retain(|_, t| {
+            while t.front().is_some_and(|c| c.1 < now - LASTS) {
+                t.pop_front();
+            }
+            !t.is_empty()
+        });
+    }
+
+    /// The freshest scent that reaches it through the open air (fresher
+    /// than `than`), or, with none, the end of the nearest trail.
+    fn whiff(&self, pos: Vec2, than: f32, open: impl Fn(Vec2) -> bool) -> Option<Whiff> {
+        let of = |c: &(Vec2, f32)| Whiff { at: c.0, left: c.1, live: c.1 > self.now - 0.3 };
+        let air = self.of.values().filter_map(|t| t.iter().rev().take_while(|c| c.1 > than).filter(|c| c.0.distance(pos) < NOSE).step_by(2).take(8).find(|c| open(c.0))).max_by(|a, b| a.1.total_cmp(&b.1));
+        air.map(of).or_else(|| {
+            let near = self.of.values().filter_map(|t| t.back()).filter(|c| c.0.distance(pos) < KNOWS).min_by(|a, b| a.0.distance(pos).total_cmp(&b.0.distance(pos)))?;
+            Some(Whiff { live: false, ..of(near) })
+        })
+    }
 }
 
 impl Default for Hollow {
@@ -180,11 +296,13 @@ struct Noise {
     range: f32,
     pick: bool,
     step: bool,
+    /// Something, not somebody: thrown, fallen, shot.
+    thing: bool,
 }
 
 impl Noise {
     fn impact(at: Vec2, range: f32) -> Self {
-        Self { at, range, pick: false, step: false }
+        Self { at, range, pick: false, step: false, thing: false }
     }
 
     // Only physical impacts, not music, torches burning, the answering
@@ -196,7 +314,7 @@ impl Noise {
             "torch_land" | "arrow_stone" => (290.0, false),
             _ => return None,
         };
-        Some(Self { at: s.at?, range: range * s.volume, pick, step: false })
+        Some(Self { at: s.at?, range: range * s.volume, pick, step: false, thing: !pick })
     }
 
     fn feet(k: &Kinematics) -> Option<Self> {
@@ -230,9 +348,9 @@ impl Mind {
 
     fn hear(&mut self, noise: Noise) {
         match self.phase {
-            Phase::Rake | Phase::Coil | Phase::Leap | Phase::Recover | Phase::Retreat => return,
+            Phase::Rake | Phase::Coil | Phase::Leap | Phase::Recover | Phase::Retreat | Phase::Above => return,
             Phase::Rest | Phase::Roam | Phase::Sniff | Phase::Creep | Phase::Search => {
-                self.enter(if self.agitated > 0.0 { Phase::Follow } else { Phase::Listen });
+                self.enter(if self.agitated > 0.0 || self.hunt > 0.0 { Phase::Follow } else { Phase::Listen });
                 self.samples = 0;
                 self.answer = noise.pick;
                 self.knocks = 0;
@@ -245,6 +363,65 @@ impl Mind {
         }
         self.point = noise.at;
         self.age = 0.0;
+        self.live = true;
+        if noise.step {
+            self.placed(noise.at);
+        }
+        if noise.thing {
+            self.lured = LURED;
+        } else if self.hunt > 0.0 {
+            self.lured = 0.0;
+            self.hunt = HUNTS;
+        }
+    }
+
+    /// Sure there's somebody: after them.
+    fn hunts(&mut self) {
+        self.hunt = HUNTS;
+    }
+
+    /// Hunting by scent: after the freshest there is. Not off after a thing
+    /// thrown, nor in the middle of an attack.
+    fn track(&mut self, w: Whiff) {
+        if w.left > self.fresh + 0.05 {
+            (self.fresh, self.hunt, self.stale) = (w.left, HUNTS, 0.0);
+        }
+        if w.live {
+            self.placed(w.at);
+        }
+        (self.point, self.live, self.age) = (w.at, w.live, 0.0);
+        if self.phase != Phase::Follow {
+            self.enter(Phase::Follow);
+        }
+    }
+
+    /// They're here, now: how they're going, from where they were.
+    fn placed(&mut self, at: Vec2) {
+        let (was, ago) = self.last;
+        if ago < 0.02 {
+            return;
+        }
+        let v = if ago < 0.35 { ((at - was) / ago).clamp_length_max(260.0) } else { Vec2::ZERO };
+        self.going = self.going.lerp(v, if ago < 0.35 { 0.35 } else { 1.0 });
+        self.last = (at, 0.0);
+    }
+
+    /// Where to spring at: where they'll be when it gets there, if they go
+    /// on as they are.
+    fn lead(&self, pos: Vec2, windup: f32) -> Vec2 {
+        if self.hunt <= 0.0 || !self.live || self.last.1 > 0.25 {
+            return self.point;
+        }
+        let takes = windup + (self.point.distance(pos) / 352.0).clamp(0.14, 0.31);
+        self.point + (self.going * Vec2::new(1.0, 0.25) * takes * LEADS).clamp_length_max(LEAD_MOST)
+    }
+
+    /// Somewhere else, a while: it can't get where it wanted.
+    fn balk(&mut self, to: Option<Vec2>) {
+        self.balked = BALKS;
+        self.goal = to;
+        self.still = 0.0;
+        self.enter(Phase::Roam);
     }
 
     // Smell is sampled, never homing. One inhalation buys a short step
@@ -270,6 +447,7 @@ impl Mind {
             Phase::Listen | Phase::Search if self.tall => "listen",
             Phase::Listen | Phase::Search => "low",
             Phase::Follow => "crawl",
+            Phase::Above => "climb",
             Phase::Coil => "coil",
             Phase::Leap => "leap",
             Phase::Recover => "recover",
@@ -306,6 +484,28 @@ fn claw(paw: Vec2, center: Vec2, half: Vec2) -> bool {
     gap.length_squared() <= 12.0 * 12.0
 }
 
+/// Of these places, one on the rock over them, to come down from: the one
+/// it's soonest at.
+fn over(sim: &SimWorld, perches: &[Vec2], pos: Vec2, them: Vec2) -> Option<Vec2> {
+    perches
+        .iter()
+        .copied()
+        .filter(|p| p.distance(pos) < 120.0 && p.y > them.y + 26.0 && (p.x - them.x).abs() < 60.0 && unwalled(sim, *p + Vec2::Y * 8.0, them))
+        .min_by(|a, b| a.distance(pos).total_cmp(&b.distance(pos)))
+}
+
+/// Room for all of its body on the way down off what it stands on (or it
+/// springs into its own floor: it goes to the edge first).
+fn room(sim: &SimWorld, pos: Vec2, half: Vec2, to: Vec2) -> bool {
+    let h = half - 2.0;
+    [0.15, 0.3, 0.45, 0.6].into_iter().all(|f| {
+        [Vec2::new(-1.0, -1.0), Vec2::new(0.0, -1.0), Vec2::new(1.0, -1.0), Vec2::new(-1.0, 1.0), Vec2::ONE].into_iter().all(|c| {
+            let at = pos + to * f + c * h;
+            !sim.world.is_solid(platypus_sim::CellPos::from_world(at.x, at.y))
+        })
+    })
+}
+
 type Prey<'a> = (Entity, &'a Kinematics, &'a Team, &'a Health);
 
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
@@ -326,6 +526,7 @@ fn think(
     mut alerts: MessageReader<SoundAlert>,
     mut picks: MessageReader<crate::hands::PickStrike>,
     mut hits: MessageWriter<Hit>,
+    mut trails: Local<Trails>,
 ) {
     if hunters.is_empty() {
         audio.p0().clear();
@@ -334,12 +535,13 @@ fn think(
         blasts.clear();
         alerts.clear();
         picks.clear();
+        trails.of.clear();
         return;
     }
     let mut noises: Vec<_> = audio.p0().read().filter_map(Noise::sound).collect();
-    noises.extend(picks.read().map(|p| Noise { at: p.from, range: if p.hard { 365.0 } else { 230.0 }, pick: true, step: false }));
+    noises.extend(picks.read().map(|p| Noise { at: p.from, range: if p.hard { 365.0 } else { 230.0 }, pick: true, step: false, thing: false }));
     noises.extend(blasts.read().map(|b| Noise::impact(b.at, 270.0 + b.radius * 12.0)));
-    noises.extend(alerts.read().map(|a| Noise::impact(a.at, a.reach)));
+    noises.extend(alerts.read().map(|a| Noise { thing: true, ..Noise::impact(a.at, a.reach) }));
     let mut hurt = Vec::new();
     for f in blows.read().filter(|f| f.dealt > 0.0) {
         noises.push(Noise::impact(f.at, 254.0));
@@ -358,6 +560,7 @@ fn think(
     }
     let living: Vec<_> = prey.iter().filter(|(_, _, team, hp)| team.hunted() && hp.hp > 0.0).collect();
     noises.extend(living.iter().filter_map(|(_, k, ..)| Noise::feet(k)));
+    trails.leave(living.iter().map(|(e, k, ..)| (*e, *k)));
     let mut sound = audio.p1();
     for (entity, mut hollow, mut k, mut c, mut anim, stats, creature, mut way, hp) in &mut hunters {
         if hp.hp <= 0.0 {
@@ -375,23 +578,45 @@ fn think(
         m.retreat_cd -= DT;
         m.last_pick -= DT;
         m.confidence = (m.confidence - DT * 0.11).max(0.0);
+        m.hunt -= DT;
+        m.lured -= DT;
+        m.balked -= DT;
+        m.still += DT;
+        m.stale += DT;
+        m.round -= DT;
+        m.last.1 += DT;
+        if pos.distance(m.anchor) > AWAY || !matches!(m.phase, Roam | Follow | Above) {
+            (m.anchor, m.still) = (pos, 0.0);
+        }
+        let hearing = *hearing * if m.hunt > 0.0 { KEEN } else { 1.0 };
+        let smell = |m: &Mind| (m.hunt > 0.0).then(|| trails.whiff(pos, if m.round > 0.0 { m.fresh + 0.3 } else { 0.0 }, |at| unwalled(&sim, pos, at))).flatten();
+        // Somewhere with rock to hold, to go by itself.
+        let salt = entity.to_bits() ^ sim.world.tick();
+        let elsewhere = |ways: &mut Ways, about: Vec2, span: (f32, f32)| {
+            let all = ways.perches(&sim.world, &defs, &tempo, &creature.kind, about, span, salt);
+            all.iter().copied().find(|p| unwalled(&sim, pos, *p + Vec2::Y * 8.0)).or(all.first().copied())
+        };
         let frantic = hp.hp < hp.max * 0.32;
         let cling = k.loco.clinging();
         let held = k.loco.grounded() || cling.is_some();
         let stunned = k.loco.state == platypus_physics::MoveState::Stunned;
-        let receptive = matches!(m.phase, Rest | Roam | Listen | Follow | Search | Sniff | Creep);
+        let receptive = matches!(m.phase, Rest | Roam | Listen | Follow | Search | Sniff | Creep) && m.balked <= 0.0;
 
         if let Some((_, from, dealt)) = hurt.iter().filter(|(e, _, _)| *e == entity).max_by(|a, b| a.2.total_cmp(&b.2)) {
             // A light tap no longer sends the animal back to listening.
             // Its own ballistic launch also uses the stunned move state.
             m.agitated = 2.9;
-            if (stunned && m.phase != Leap || *dealt >= 32.0) && m.retreat_cd <= 0.0 && !frantic {
+            m.hunts();
+            if (stunned && !matches!(m.phase, Leap | Coil | Rake) || *dealt >= 32.0 && receptive) && m.retreat_cd <= 0.0 && !frantic {
+                // Hurt: up out of reach, and down on them from there.
                 m.point = *from;
-                m.retreat_cd = 3.6;
+                m.retreat_cd = 5.0;
+                m.exchanges = EXCHANGES;
                 m.enter(Retreat);
             } else if receptive {
                 m.point = *from;
                 m.age = 0.0;
+                m.live = true;
                 m.enter(Follow);
             }
         } else if receptive {
@@ -399,7 +624,7 @@ fn think(
                 .iter()
                 .filter_map(|n| {
                     let d = pos.distance(n.at);
-                    if d > n.range * *hearing {
+                    if d > n.range * hearing {
                         return None;
                     }
                     // A shallow ledge can block the straight ray along the floor.
@@ -409,8 +634,8 @@ fn think(
                         let mid = pos.lerp(n.at, 0.5) + Vec2::Y * 13.0;
                         walls = walls.min(wall_thickness(&sim, pos, mid) + wall_thickness(&sim, mid, n.at));
                     }
-                    let mut strength = n.strength(d, walls, *hearing);
-                    if strength <= 0. && n.overhead(n.at - pos, 0, *hearing) > 0. {
+                    let mut strength = n.strength(d, walls, hearing);
+                    if strength <= 0. && n.overhead(n.at - pos, 0, hearing) > 0. {
                         // The ordinary sound ray stops counting at seven
                         // samples. Measure the short vibration path in cells.
                         let dir = (n.at - pos) / d;
@@ -421,16 +646,24 @@ fn think(
                             })
                             .take(49)
                             .count();
-                        strength = n.overhead(n.at - pos, depth as u32, *hearing);
+                        strength = n.overhead(n.at - pos, depth as u32, hearing);
                     }
                     (strength > 0.0).then_some((*n, strength))
                 })
                 .max_by(|a, b| a.1.total_cmp(&b.1));
             if let Some((n, _)) = loudest {
                 m.hear(n);
-                if n.step && pos.distance(n.at) <= 122. && m.phase == Listen {
-                    m.enter(Follow);
+                if n.step && pos.distance(n.at) <= 122. && matches!(m.phase, Listen | Follow) {
+                    if m.phase == Listen {
+                        m.enter(Follow);
+                    }
+                    m.hunts();
                 }
+            } else if let Some(w) = smell(m).filter(|_| m.lured <= 0.0) {
+                if m.stale > STALE && !w.live {
+                    (m.stale, m.round) = (0.0, ROUND);
+                }
+                m.track(w);
             } else if !matches!(m.phase, Listen | Follow | Creep | Sniff) {
                 let closest = living
                     .iter()
@@ -462,7 +695,7 @@ fn think(
             m.descending = false;
         }
         let to = m.point - pos;
-        if !matches!(m.phase, Rest | Roam | Leap | Recover | Retreat) {
+        if !matches!(m.phase, Rest | Roam | Above | Leap | Recover | Retreat) {
             c.0.aim = m.point;
             if to.x.abs() > 1.0 {
                 k.loco.facing = to.x.signum();
@@ -476,8 +709,9 @@ fn think(
                 });
         }
         let mut walk = None;
+        let mut dest = m.point;
         match m.phase {
-            Rest if m.time > 2.1 + 0.36 * (m.trips % 4) as f32 => {
+            Rest if m.time > if m.hunt > 0.0 { 0.3 } else { 2.1 + 0.36 * (m.trips % 4) as f32 } => {
                 // Vary its route between excursions, independent of prey.
                 m.trips += 1;
                 if m.patrol == 0.0 {
@@ -486,7 +720,41 @@ fn think(
                 if m.trips.is_multiple_of(3) {
                     m.patrol = -m.patrol;
                 }
+                // Now and then somewhere a way off; lost the scent, round
+                // about where it had it.
+                m.goal = if m.hunt > 0.0 {
+                    elsewhere(&mut ways, m.point, (20.0, 130.0))
+                } else if m.trips % 4 == 3 {
+                    elsewhere(&mut ways, pos, (90.0, 260.0))
+                } else {
+                    None
+                };
                 m.enter(Roam);
+            }
+            Roam if m.goal.is_some() => {
+                let goal = m.goal.unwrap_or(pos) + Vec2::Y * k.body.half.y;
+                // (There, with a hold on the rock.)
+                if pos.distance(goal) < if cling == Some(Vec2::ZERO) { 3.0 } else { 13.0 } || m.time > 6.0 || m.balked <= 0.0 && m.balked > -DT * 1.5 {
+                    m.goal = None;
+                    m.enter(if m.hunt > 0.0 { Search } else { Rest });
+                } else if m.still > STILL {
+                    // Not there either.
+                    m.still = 0.0;
+                    m.goal = elsewhere(&mut ways, pos, (30.0, 160.0));
+                } else {
+                    dest = goal;
+                    walk = Some(if m.hunt > 0.0 { UNHURRIED } else { 0.7 });
+                }
+            }
+            // On the wall behind with rock to go to, or pushing at a corner
+            // and getting nowhere: off to somewhere it can get.
+            Roam if m.still > STILL && m.time > 1.2 || cling == Some(Vec2::ZERO) && m.time > 0.3 => {
+                m.still = 0.0;
+                m.descending = false;
+                m.goal = elsewhere(&mut ways, pos, (24.0, 150.0));
+                if m.goal.is_none() {
+                    m.enter(Rest);
+                }
             }
             Roam | Retreat => {
                 let fleeing = m.phase == Retreat;
@@ -494,15 +762,16 @@ fn think(
                     m.patrol = if to.x > 0.0 { -1.0 } else { 1.0 };
                 }
                 let contact = k.loco.contacts;
-                let speed = if fleeing {
-                    1.0
-                } else if m.time < 0.69 {
-                    0.28
-                } else if m.time < 0.91 {
-                    0.0
-                } else {
-                    0.89
-                };
+                let speed = UNHURRIED
+                    * if fleeing {
+                        1.0
+                    } else if m.time < 0.69 {
+                        0.28
+                    } else if m.time < 0.91 {
+                        0.0
+                    } else {
+                        0.89
+                    };
                 if !fleeing && m.time >= 0.91 && m.time < 0.91 + DT {
                     sound.write(PlaySound::at("hollow_scrape", pos));
                 }
@@ -552,9 +821,9 @@ fn think(
                     m.enter(Search);
                 } else {
                     // Short scent steps need finer control than a path node.
-                    c.0.move_x = (to.x / 6.0).clamp(-1., 1.) * 0.19;
+                    c.0.move_x = (to.x / 6.0).clamp(-1., 1.) * 0.167;
                     if cling.is_some() {
-                        c.0.move_y = (to.y / 6.0).clamp(-1., 1.) * 0.19;
+                        c.0.move_y = (to.y / 6.0).clamp(-1., 1.) * 0.167;
                     }
                 }
             }
@@ -574,30 +843,68 @@ fn think(
                 // body rounds the edge before launching across it.
                 let lip = cling.is_some_and(|face| face.x * to.x > 0.)
                     && !k.loco.contacts.ceiling && to.y > -k.body.half.y;
-                if m.age > 4.5 {
+                let hunting = m.hunt > 0.0;
+                if m.age > if hunting { 7.0 } else { 4.5 } || !m.live && to.length() < 14.0 {
                     m.enter(Search);
+                } else if m.still > STILL && to.length() > 20.0 {
+                    m.balk(elsewhere(&mut ways, pos.lerp(m.point, 0.4), (30.0, 140.0)));
+                } else if hunting && m.live && m.exchanges >= EXCHANGES && let Some(up) = over(&sim, &ways.perches(&sim.world, &defs, &tempo, &creature.kind, m.point, (36.0, 100.0), salt), pos, m.point) {
+                    m.exchanges = 0;
+                    m.goal = Some(up);
+                    m.enter(Above);
+                    sound.write(PlaySound::at("hollow_scrape", pos));
                 } else if lip {
                     c.0.move_x = to.x.signum();
                     c.0.move_y = 1.;
-                } else if held && to.length() <= *reach && unwalled(&sim, pos, aim) {
+                } else if held && (m.live || !hunting) && to.length() <= *reach && unwalled(&sim, pos, aim) && (to.y > -20.0 || !k.loco.grounded() || room(&sim, pos, k.body.half, to)) {
                     m.direction = to.normalize_or(Vec2::X * k.loco.facing);
                     if to.length() < 38.0 && k.loco.grounded() {
                         m.swing = !m.swing;
+                        m.chain = 1;
                         m.enter(Rake);
                         sound.write(PlaySound::at("hollow_rake", pos));
                     } else {
+                        let lead = m.lead(pos, *windup);
+                        if unwalled(&sim, pos, lead) {
+                            m.point = lead;
+                            m.direction = (lead - pos).normalize_or(m.direction);
+                        }
+                        m.chain = 0;
                         m.enter(Coil);
                         sound.write(PlaySound::at("hollow_breath", pos));
                     }
                 } else {
-                    walk = Some(if frantic { 1.17 } else { 1.0 });
+                    walk = Some(if frantic || hunting { 1.0 } else { UNHURRIED });
+                }
+            }
+            Above => {
+                // Over them, by the rock. From there it comes down on
+                // where they are by then.
+                let goal = m.goal.unwrap_or(pos) + Vec2::Y * k.body.half.y;
+                if let Some(w) = smell(m).filter(|w| w.live) {
+                    (m.point, m.age, m.live) = (w.at, 0.0, true);
+                    m.placed(w.at);
+                }
+                let to = m.point - pos;
+                let there = pos.distance(goal) < 13.0 || to.y < -26.0 && to.x.abs() < 40.0;
+                if held && cling.is_some_and(|c| c != Vec2::ZERO) && there && to.length() <= *reach && unwalled(&sim, pos, m.point) {
+                    m.direction = to.normalize_or(Vec2::NEG_Y);
+                    m.goal = None;
+                    m.enter(Coil);
+                    sound.write(PlaySound::at("hollow_breath", pos));
+                } else if m.time > 1.2 || m.age > 0.3 || m.still > 0.6 || pos.distance(goal) < 5.0 {
+                    m.goal = None;
+                    m.enter(Follow);
+                } else {
+                    dest = goal;
+                    walk = Some(1.0);
                 }
             }
             Coil => {
                 let delay = *windup
                     * if frantic {
-                        0.65
-                    } else if m.agitated > 0.0 {
+                        0.72
+                    } else if m.agitated > 0.0 || m.rebound {
                         0.81
                     } else {
                         1.0
@@ -620,6 +927,10 @@ fn think(
                     k.body.vel.x = std::mem::take(&mut m.launch_x);
                 }
                 let dir = m.direction;
+                // A step into each rake.
+                if rake && m.hunt > 0.0 && k.loco.grounded() && (0.08..0.2).contains(&m.time) && !stunned {
+                    k.body.vel.x = dir.x.signum() * 150.0;
+                }
                 let paw = pos + dir * if rake { 19.0 } else { 24.0 };
                 let struck = living.iter().find(|(_, b, ..)| {
                     (!rake || (0.175..0.30).contains(&m.time)) && claw(paw, b.body.pos, b.body.half) && unwalled(&sim, pos, b.body.pos)
@@ -628,7 +939,7 @@ fn think(
                     hits.write(Hit {
                         by: Some(entity),
                         target: *target,
-                        damage: if rake { 13.0 } else { *damage },
+                        damage: if rake { *damage * 0.5 } else { *damage },
                         harm: Harm::Slash,
                         knock: dir * if rake { 110.0 } else { 185.0 } + Vec2::Y * 68.0,
                         stun: 0.12,
@@ -640,6 +951,8 @@ fn think(
                     m.point = b.body.pos;
                     m.age = 0.0;
                     m.agitated = 2.1;
+                    m.live = true;
+                    m.hunts();
                 }
                 let ended = if rake {
                     m.time >= 0.34
@@ -650,24 +963,56 @@ fn think(
                     k.body.vel.x *= 0.24;
                     m.rake_end = if rake { m.time } else { 0.0 };
                     m.landed = struck.is_some();
-                    m.enter(Recover);
+                    let contact = k.loco.contacts;
+                    let near = smell(m).filter(|w| w.live && !stunned).map(|w| (w.at, w.at - pos));
+                    if let Some((at, d)) = near.filter(|(_, d)| rake && m.chain < RAKES && d.length() < 66.0) {
+                        // The other hand.
+                        m.point = at;
+                        m.direction = d.normalize_or(dir);
+                        k.loco.facing = if d.x == 0.0 { k.loco.facing } else { d.x.signum() };
+                        m.swing = !m.swing;
+                        m.chain += 1;
+                        m.rake_end = 0.0;
+                        m.enter(Rake);
+                        sound.write(PlaySound::at("hollow_rake", pos).pitch(1.12));
+                    } else if let Some((at, d)) = near.filter(|(_, d)| !rake && !m.landed && !m.rebound && (contact.wall_left || contact.wall_right || contact.ceiling) && d.length() > 30.0 && d.length() <= *reach) {
+                        // Off the rock it came to, straight back at them.
+                        m.point = at;
+                        m.direction = d.normalize_or(dir);
+                        m.rebound = true;
+                        m.enter(Coil);
+                        sound.write(PlaySound::at("hollow_breath", pos).pitch(1.15));
+                    } else {
+                        m.rebound = false;
+                        m.exchanges = m.exchanges.saturating_add(1);
+                        m.enter(Recover);
+                    }
                 }
             }
             Recover => {
-                let delay = if m.landed { 0.30 } else { 0.79 };
+                let delay = match (m.landed, m.hunt > 0.0) {
+                    // (Both hands spent: an opening.)
+                    (true, _) if m.chain >= RAKES => 0.45,
+                    (true, _) => 0.30,
+                    (false, true) => 0.55,
+                    (false, false) => 0.79,
+                };
                 if m.time > delay * if frantic { 0.72 } else { 1.0 } {
-                    // One follow-up at the point of contact. No player lock.
-                    m.enter(if m.landed { Follow } else { Search });
+                    // One follow-up at the point of contact. Hunting, on at
+                    // what it hears or smells by then.
+                    m.live &= m.landed;
+                    m.enter(if m.landed || m.hunt > 0.0 { Follow } else { Search });
                 }
             }
-            Search if m.time > 1.4 => {
+            Search if m.time > if m.hunt > 0.0 { 0.7 } else { 1.4 } => {
                 m.samples = 0;
                 m.enter(Rest);
             }
             _ => {}
         }
         if let Some(pace) = walk {
-            let goal = m.point - Vec2::Y * k.body.half.y;
+            let to = dest - pos;
+            let goal = dest - Vec2::Y * k.body.half.y;
             // A stale climb step can press back into the wall at its
             // foot. Walk away as soon as the floor to the sound is clear.
             let contact = k.loco.contacts;
@@ -705,8 +1050,13 @@ fn think(
                 c.0.move_y = if to.y.abs() > 12.0 { to.y.signum() * pace } else { 0.0 };
             }
         }
+        // Out over a drop with nothing to come down on near by: it catches
+        // at the wall behind. (Anywhere else it comes down onto its feet.)
+        if !held && m.phase != Leap && c.0.move_y == 0.0 && !c.0.jump && k.body.vel.y < 0.0 && unwalled(&sim, pos, pos - Vec2::Y * 70.0) {
+            c.0.move_y = -0.05;
+        }
         let clip = match m.clip() {
-            "roam" | "creep" | "retreat" => "crawl",
+            "roam" | "climb" | "creep" | "retreat" => "crawl",
             "sniff" => "low",
             "rake" => "leap",
             clip => clip,
@@ -753,6 +1103,55 @@ mod tests {
         m.hear(decoy);
         assert_eq!(m.phase, Phase::Listen);
         assert_eq!(m.point, decoy.at);
+    }
+
+    #[test]
+    fn a_trail_leads_to_whoever_left_it_and_water_breaks_it() {
+        let mut world = World::new();
+        let e = world.spawn_empty().id();
+        let mut t = Trails::default();
+        let mut k = Kinematics { body: platypus_physics::Body::new(Vec2::ZERO, Vec2::new(5.5, 14.5)), loco: default(), prev_pos: Vec2::ZERO };
+        for i in 0..240 {
+            k.body.pos = Vec2::X * i as f32 * 2.4;
+            t.leave(std::iter::once((e, &k)));
+        }
+        // From where they set out: the freshest it can smell, on the way.
+        let w = t.whiff(Vec2::ZERO, 0.0, |_| true).unwrap();
+        assert!(!w.live && w.at.x > 60.0 && w.at.x < NOSE, "{w:?}");
+        // Along it, fresher and fresher, to them.
+        let further = t.whiff(w.at, 0.0, |_| true).unwrap();
+        assert!(further.left > w.left && further.at.x > w.at.x);
+        assert!(t.whiff(k.body.pos - Vec2::X * 40.0, 0.0, |_| true).unwrap().live);
+        // Rock all round: where the trail ends, but not that they're there.
+        let round = t.whiff(Vec2::ZERO, 0.0, |_| false).unwrap();
+        assert!(!round.live && round.at.x > 560.0);
+        // Under water they leave none, and what there was goes cold.
+        k.loco.contacts.submerged = 1.0;
+        for _ in 0..((LASTS + 1.0) / DT) as usize {
+            t.leave(std::iter::once((e, &k)));
+        }
+        assert!(t.whiff(k.body.pos, 0.0, |_| true).is_none());
+    }
+
+    #[test]
+    fn hunting_it_springs_ahead_of_a_runner_but_not_of_a_thing_thrown() {
+        let mut m = Mind::default();
+        m.hunts();
+        for i in 0..30 {
+            m.last.1 += DT;
+            m.track(Whiff { at: Vec2::new(60.0 + i as f32 * 143.0 * DT, 0.0), left: i as f32, live: true });
+        }
+        let ahead = m.lead(Vec2::ZERO, 0.35).x - m.point.x;
+        assert!((25.0..=LEAD_MOST).contains(&ahead), "{ahead}");
+        // Standing still, at them.
+        for i in 0..60 {
+            m.last.1 += DT;
+            m.track(Whiff { at: Vec2::X * 80.0, left: 30.0 + i as f32, live: true });
+        }
+        assert!((m.lead(Vec2::ZERO, 0.35).x - 80.0).abs() < 1.0);
+        // A torch thrown: off after that, the trail let be a while.
+        m.hear(Noise::sound(&PlaySound::at("torch_land", Vec2::NEG_X * 90.0)).unwrap());
+        assert!(m.lured > 1.0 && m.point.x < 0.0);
     }
 
     #[test]
