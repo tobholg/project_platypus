@@ -19,6 +19,15 @@
     ),
     brain: (
         kind: "critter",
-        params: (flee_range: 53, calm_after: 2.5, hops: true, wander_every: 2.5, rest: 0.75, wander_speed: 0.4),
+        params: (
+            flee_range: 53,
+            calm_after: 2.5,
+            hops: true,
+            wander_every: 2.5,
+            rest: 0.8,
+            wander_speed: 0.4,
+            fears: ["heron"],
+            does: [("croak", 3), ("look", 1), ("stand", 3)],
+        ),
     ),
 )

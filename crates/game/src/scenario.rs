@@ -336,6 +336,7 @@ mod manor;
 mod restless;
 mod spar;
 mod swipe;
+mod wild;
 mod wits;
 mod wraiths;
 
@@ -403,6 +404,9 @@ impl Plugin for ScenarioPlugin {
             app.init_resource::<hollow::Stage>()
                 .add_systems(Update, hollow::stage)
                 .add_systems(PreUpdate, hollow::mine.after(InputSystems).before(crate::camera::track_cursor));
+        }
+        if name == "wild" || name == "wild_world" {
+            app.add_systems(Update, wild::stage);
         }
         app.insert_resource(Scenario { name, elapsed: 0.0, duration, next_report: 2.0, next_drop: 1.0, reports: Vec::new(), screenshot: std::env::var("PLATYPUS_SCREENSHOT").ok(), frames: None, film: film() })
             .add_systems(Update, run)

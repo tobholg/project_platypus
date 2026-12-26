@@ -59,7 +59,9 @@ pub struct CorpsesPlugin;
 
 impl Plugin for CorpsesPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(FixedUpdate, (lay_out, (batter, rot, slump, ragdoll::step_all.after(batter)).after(crate::props::fly)).in_set(TickSet::Bodies))
+        // (Laid out the same tick it dies: a blow's hit-stop holds the next
+        // one, and there was nothing there meanwhile.)
+        app.add_systems(FixedUpdate, (lay_out.after(crate::creatures::deaths), (batter, rot, slump, ragdoll::step_all.after(batter)).after(crate::props::fly)).in_set(TickSet::Bodies))
             .add_systems(PostUpdate, (ragdoll, ragdoll::draw).after(crate::creatures::interpolate).before(bevy::transform::TransformSystems::Propagate));
     }
 }
@@ -443,12 +445,13 @@ fn lay_out(
         // from above) as it was; a walker on legs down on its belly, its
         // box no more than its body (not its legs).
         let side = d.def.legs.as_ref().is_some_and(|l| l.view == crate::creatures::body::legs::View::Side);
-        let turn = if d.def.legs.is_some() { 0.0 } else { std::f32::consts::FRAC_PI_2 * d.facing };
+        // (A wild thing goes down on its side, as `body::alive` draws it.)
+        let turn = if d.def.legs.is_some() || d.held.is_some() { 0.0 } else { std::f32::consts::FRAC_PI_2 * d.facing };
         let rot = Quat::from_rotation_z(turn);
         let size = d.body.half * 2.0;
         let size = if turn == 0.0 { size } else { Vec2::new(size.y, size.x) };
-        let (at, size, lowered) = if side {
-            let h = BELLY.min(size.y);
+        let (at, size, lowered) = if side || d.held.is_some() {
+            let h = if side { BELLY.min(size.y) } else { (size.y * 0.36).max(3.0) };
             (Vec2::new(at.x, at.y - d.body.half.y + h / 2.0), Vec2::new(size.x, h), d.body.half.y - h / 2.0)
         } else {
             (at, size, 0.0)
@@ -474,6 +477,10 @@ fn lay_out(
         if let Some((sprite, offset)) = &d.sprite {
             let mut sprite = sprite.clone();
             sprite.color = Color::srgb(DIM, DIM, DIM);
+            if let Some((down, image)) = d.held.and_then(|h| crate::creatures::body::alive::GoesDown::new(&d.def, h, &mut images)) {
+                (sprite.image, sprite.texture_atlas) = (image, None);
+                e.insert(down);
+            }
             let flip = sprite.flip_x;
             let offset = *offset + Vec3::Y * lowered;
             let scale = Vec3::splat(d.def.scale);

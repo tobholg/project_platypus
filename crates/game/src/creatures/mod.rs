@@ -1094,6 +1094,7 @@ fn separate_creatures(
                 Has<crate::combat::Touch>,
                 Option<&custom::dread::captain::Captain>,
                 Option<&custom::household::cook::Cook>,
+                Has<body::alive::Alive>,
             ),
         ),
         (
@@ -1132,8 +1133,9 @@ fn separate_creatures(
         rooted: bool,
     }
     let mut list: Vec<Entry> = Vec::new();
-    for (e, k, team, stats, phasing, held, is_player, inv, (hunter, mv, has_touch, captain, cook)) in &q {
-        if phasing || held || stats.0.fly_speed > 0.0 {
+    for (e, k, team, stats, phasing, held, is_player, inv, (hunter, mv, has_touch, captain, cook, wild)) in &q {
+        // (Wild things keep their own distance: brain/critters.rs.)
+        if phasing || held || wild || stats.0.fly_speed > 0.0 {
             continue;
         }
         if k.loco.is_dashing() || inv.is_some_and(|i| i.dodge) {
@@ -1754,6 +1756,8 @@ pub struct Died {
     pub def: std::sync::Arc<def::CreatureDef>,
     pub body: platypus_physics::Body,
     pub facing: f32,
+    /// How a wild thing held itself as it fell (`body::alive`).
+    pub held: Option<(platypus_art::clay::wild::Wild, platypus_art::clay::wild::Pose)>,
     /// Its picture as it fell, and where it sat on the body.
     pub sprite: Option<(Sprite, Vec3)>,
     pub worn: Vec<crate::hands::items::Stack>,
@@ -1852,7 +1856,7 @@ pub(crate) fn deaths(
     lineages: Query<(Option<&body::rise::Lineage>, Option<&Stable>)>,
     wounds: Query<&body::marks::Marks>,
     gibbed: Query<&Gibbed>,
-    gases: Query<&body::hurt::DeathGas>,
+    (gases, alive): (Query<&body::hurt::DeathGas>, Query<&body::alive::Alive>),
 ) {
     for (entity, mut h, mut k, is_player, bleeds, anim, creature, eq, children) in &mut q {
         if h.hp > 0.0 {
@@ -1903,7 +1907,7 @@ pub(crate) fn deaths(
                     cuts.write(body::wounds::Cut { target: entity, limb, dir: Vec2::new(-k.loco.facing, 0.6) });
                 }
             }
-            died.write(Died { kind, def: anim.def.clone(), body: k.body, facing: k.loco.facing, sprite, worn, spin, rising: None, risen: 0, fatal, charred, empty: is_player, limbs, severed: lost, lineage: lineage_of(lineages.get(entity).ok()), marks: wounds.get(entity).map(|m| m.list.clone()).unwrap_or_default(), gib });
+            died.write(Died { kind, def: anim.def.clone(), body: k.body, facing: k.loco.facing, held: alive.get(entity).ok().and_then(|a| a.last()), sprite, worn, spin, rising: None, risen: 0, fatal, charred, empty: is_player, limbs, severed: lost, lineage: lineage_of(lineages.get(entity).ok()), marks: wounds.get(entity).map(|m| m.list.clone()).unwrap_or_default(), gib });
         }
         if let Some(&body::hurt::Bleeds(blood, much)) = bleeds
             && (is_player || !matches!(h.fatal, Some(Harm::Fire | Harm::Frost)) || sim.world.materials().phys(blood).corrosive > 0 || sim.world.materials().phys(blood).hot) {

@@ -1,0 +1,38 @@
+// A fawn: never far from a doe; races about for no reason at all.
+(
+    name: "Fawn",
+    size: (12, 18),
+    health: 10,
+    team: Neutral,
+    // Its kind (kinds.ron): how it takes each kind of hurt.
+    kind: "beast",
+    fall_damage: (safe_height: 120, per_cell: 0.3),
+    // (No two run quite as fast.)
+    pace: 0.07,
+    blood: "blood",
+    art: "fawn",
+    movement: (
+        run_speed: 205,
+        ground_accel: 760,
+        ground_decel: 900,
+        air_accel: 300,
+        jump_height: 28,
+        air_jumps: 0,
+        step_height: 5,
+    ),
+    brain: (
+        kind: "critter",
+        params: (
+            flee_range: 135,
+            calm_after: 4.5,
+            wander_every: 2.0,
+            rest: 0.62,
+            wander_speed: 0.14,
+            wary: 200,
+            herd: 40,
+            mother: "doe",
+            plays: true,
+            does: [("graze", 3), ("look", 3), ("stand", 1), ("scratch", 1)],
+        ),
+    ),
+)

@@ -1,6 +1,7 @@
-// A rabbit: sits, twitches, hops about; bolts from you (and blasts).
+// A hare: washes, nibbles, sits up to look; hops about; freezes when you
+// come, bolts when you're near (and from foxes, and blasts).
 (
-    name: "Rabbit",
+    name: "Hare",
     size: (9, 8),
     health: 8,
     team: Neutral,
@@ -20,6 +21,16 @@
     ),
     brain: (
         kind: "critter",
-        params: (flee_range: 68, calm_after: 3.0, hops: true, wander_every: 1.6, rest: 0.65, wander_speed: 0.45),
+        params: (
+            flee_range: 68,
+            calm_after: 3.0,
+            hops: true,
+            wander_every: 1.6,
+            rest: 0.72,
+            wander_speed: 0.45,
+            wary: 105,
+            fears: ["fox"],
+            does: [("nibble", 3), ("groom", 2), ("look", 2), ("stand", 2)],
+        ),
     ),
 )

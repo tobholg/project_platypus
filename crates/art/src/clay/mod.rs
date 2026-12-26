@@ -16,6 +16,7 @@ pub mod empty_crown;
 pub mod household;
 pub mod knight;
 pub mod rat;
+pub mod wild;
 pub mod wraith;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -224,6 +225,7 @@ pub fn prepare(name: &str, file: &mut crate::ArtFile) {
     household::prepare(name, file);
     knight::prepare(name, file);
     rat::prepare(name, file);
+    wild::prepare(name, file);
     wraith::prepare(name, file);
 }
 

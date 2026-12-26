@@ -1,0 +1,38 @@
+// A doe: grazes with her herd, walks on, grazes; up comes her head when she
+// hears you. Creep, and she'll let you nearer; run, and they're all gone.
+(
+    name: "Doe",
+    size: (18, 28),
+    health: 26,
+    team: Neutral,
+    // Its kind (kinds.ron): how it takes each kind of hurt.
+    kind: "beast",
+    fall_damage: (safe_height: 120, per_cell: 0.3),
+    heft: 1.6,
+    // (No two run quite as fast.)
+    pace: 0.07,
+    blood: "blood",
+    art: "doe",
+    movement: (
+        run_speed: 232,
+        ground_accel: 620,
+        ground_decel: 800,
+        air_accel: 300,
+        jump_height: 34,
+        air_jumps: 0,
+        step_height: 6,
+    ),
+    brain: (
+        kind: "critter",
+        params: (
+            flee_range: 135,
+            calm_after: 4.5,
+            wander_every: 3.0,
+            rest: 0.78,
+            wander_speed: 0.15,
+            wary: 215,
+            herd: 75,
+            does: [("graze", 6), ("look", 2), ("stand", 1), ("scratch", 1)],
+        ),
+    ),
+)

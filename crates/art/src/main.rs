@@ -92,6 +92,36 @@ fn run(args: &[String]) -> Result<(), String> {
             write_png(&scaled(&art.frames[i], scale), &out)?;
             println!("wrote {}", out.display());
         }
+        // One of `clay::wild`'s: a row for every way it moves (or only
+        // those named), a dozen moments of each (`--turn` degrees round).
+        "wild" => {
+            use platypus_art::clay::wild::Wild;
+            let (file, _) = load(input)?;
+            let w = Path::new(input).file_stem().and_then(|n| Wild::of(&n.to_string_lossy())).ok_or("not one of the wild things")?;
+            let turn: f32 = flag(args, "--turn").and_then(|s| s.parse().ok()).unwrap_or(0.0);
+            let n: u32 = flag(args, "-n").and_then(|s| s.parse().ok()).unwrap_or(12);
+            let only = flag(args, "--clips").unwrap_or_default();
+            let clips: Vec<&str> = w.clips().iter().copied().filter(|c| only.is_empty() || only.split(',').any(|o| o == *c)).collect();
+            let (fw, fh) = file.size;
+            let mut all = Pixels::new(fw * n, fh * clips.len() as u32);
+            for (row, clip) in clips.iter().enumerate() {
+                for i in 0..n {
+                    let mut pose = w.pose(clip, (i as f32 + 0.01) / n as f32);
+                    pose.yaw += turn;
+                    let px = w.picture(&file, &pose, 0);
+                    for y in 0..fh as i32 {
+                        for x in 0..fw as i32 {
+                            let ground = y == file.feet.1 as i32;
+                            let c = if px.opaque(x, y) { px.get(x, y) } else if ground { [96, 110, 84, 255] } else if i % 2 == 0 { [150, 168, 178, 255] } else { [142, 160, 171, 255] };
+                            all.set((i * fw) as i32 + x, (row as u32 * fh) as i32 + y, c);
+                        }
+                    }
+                }
+            }
+            let out = out_path(args, input, "wild");
+            write_png(&scaled(&all, scale), &out)?;
+            println!("{}\nwrote {}", clips.join(", "), out.display());
+        }
         "turns" => {
             let (_, art) = load(input)?;
             let name = args.get(2).ok_or("turns <file> <frame>")?;

@@ -1,7 +1,7 @@
-// A songbird: hops and pecks on the ground; flies off when you come near (or
+// A robin: hops and pecks on the ground; flies off when you come near (or
 // something blows up), glides back down somewhere once it's calm.
 (
-    name: "Bird",
+    name: "Robin",
     size: (8, 6),
     health: 4,
     team: Neutral,
@@ -21,6 +21,16 @@
     ),
     brain: (
         kind: "critter",
-        params: (flee_range: 90, calm_after: 4.0, hops: true, flies: true, wander_every: 1.2, rest: 0.55, wander_speed: 0.6),
+        params: (
+            flee_range: 90,
+            calm_after: 4.0,
+            hops: true,
+            flies: true,
+            wander_every: 0.9,
+            rest: 0.72,
+            wander_speed: 0.6,
+            fears: ["fox"],
+            does: [("peck", 4), ("look", 3), ("preen", 1), ("stand", 1)],
+        ),
     ),
 )

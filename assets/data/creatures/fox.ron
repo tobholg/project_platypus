@@ -1,0 +1,35 @@
+// A fox: trots by, sits, sniffs about, creeps up on a mouse in the grass and
+// pounces on it; runs at a hare now and then (and never gets it).
+(
+    name: "Fox",
+    size: (16, 14),
+    health: 16,
+    team: Neutral,
+    // Its kind (kinds.ron): how it takes each kind of hurt.
+    kind: "beast",
+    fall_damage: (safe_height: 110, per_cell: 0.3),
+    blood: "blood",
+    art: "fox",
+    movement: (
+        run_speed: 178,
+        ground_accel: 900,
+        ground_decel: 1100,
+        air_accel: 400,
+        jump_height: 24,
+        air_jumps: 0,
+        step_height: 5,
+    ),
+    brain: (
+        kind: "critter",
+        params: (
+            flee_range: 95,
+            calm_after: 4.0,
+            wander_every: 2.4,
+            rest: 0.6,
+            wander_speed: 0.30,
+            wary: 165,
+            chases: "rabbit",
+            does: [("mouse", 4), ("sniff", 3), ("sit", 2), ("look", 2)],
+        ),
+    ),
+)

@@ -1,0 +1,35 @@
+// A heron: stands at the water's edge as if it were made of wood; strikes;
+// steps on. Goes up on slow wings, its legs behind it.
+(
+    name: "Heron",
+    size: (10, 28),
+    health: 12,
+    team: Neutral,
+    // Its kind (kinds.ron): how it takes each kind of hurt.
+    kind: "beast",
+    blood: "blood",
+    art: "heron",
+    movement: (
+        run_speed: 70,
+        ground_accel: 700,
+        ground_decel: 1200,
+        jump_height: 10,
+        air_jumps: 0,
+        step_height: 5,
+        fly_speed: 150,
+        fly_accel: 520,
+    ),
+    brain: (
+        kind: "critter",
+        params: (
+            flee_range: 120,
+            calm_after: 4.5,
+            flies: true,
+            wander_every: 3.0,
+            rest: 0.8,
+            wander_speed: 0.26,
+            wary: 170,
+            does: [("strike", 4), ("stand", 4), ("look", 2), ("peck", 2), ("preen", 1)],
+        ),
+    ),
+)

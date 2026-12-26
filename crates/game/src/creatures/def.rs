@@ -828,6 +828,10 @@ pub fn spawn_creature(commands: &mut Commands, kind: &str, feet: Vec2, then: imp
         if def.rig.as_ref().is_some_and(|r| r.anchors.contains_key("foot_near")) {
             e.insert(super::body::animation::Soles::default());
         }
+        // (A wild thing: posed as it goes.)
+        if let Some(w) = def.art.as_deref().and_then(platypus_art::clay::wild::Wild::of) {
+            e.insert((super::body::alive::Alive::new(w, number), super::body::alive::Doing::default()));
+        }
         if def.plants() {
             e.insert(super::body::planted::Planted::default());
         }

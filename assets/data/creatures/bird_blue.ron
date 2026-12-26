@@ -1,0 +1,36 @@
+// A blue tit: as a robin is, but there's never only one: one up, all up.
+(
+    name: "Blue tit",
+    size: (8, 6),
+    health: 4,
+    team: Neutral,
+    // Its kind (kinds.ron): how it takes each kind of hurt.
+    kind: "beast",
+    blood: "blood",
+    art: "bird_blue",
+    movement: (
+        run_speed: 45,
+        ground_accel: 3000,
+        ground_decel: 3000,
+        jump_height: 6,
+        air_jumps: 0,
+        step_height: 3,
+        fly_speed: 195,
+        fly_accel: 1350,
+    ),
+    brain: (
+        kind: "critter",
+        params: (
+            flee_range: 90,
+            calm_after: 4.0,
+            hops: true,
+            flies: true,
+            wander_every: 0.9,
+            rest: 0.72,
+            wander_speed: 0.6,
+            fears: ["fox"],
+            herd: 60,
+            does: [("peck", 4), ("look", 3), ("preen", 1), ("stand", 1)],
+        ),
+    ),
+)

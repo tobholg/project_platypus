@@ -239,7 +239,7 @@ fn wanted(k: &Kinematics, anim: &mut Animator, guarding: bool, dt: f32) -> &'sta
 
 impl Plugin for AnimationPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, (animate, blink));
+        app.add_systems(Update, (animate, super::alive::draw, super::alive::goes_down, blink));
     }
 }
 
@@ -255,7 +255,7 @@ pub fn animate(
     mut art: ResMut<CreatureArt>,
     mut images: ResMut<Assets<Image>>,
     mut layouts: ResMut<Assets<TextureAtlasLayout>>,
-    mut creatures: Query<Animated>,
+    mut creatures: Query<Animated, Without<super::alive::Alive>>,
     mut sprites: Query<(&mut Sprite, &mut Transform), BodySprites>,
     mut arms: Query<Arms, With<ArmSprite>>,
     mut eyes: Query<(&mut Sprite, &mut Transform), EyeSprites>,

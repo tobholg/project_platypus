@@ -9,6 +9,9 @@ use platypus_sim::rng::Rng;
 use platypus_sim::{CellPos, Kind};
 use serde::Deserialize;
 
+use platypus_art::clay::wild::{Pace, Wild};
+
+use crate::creatures::body::alive::{Alive, Doing};
 use crate::creatures::brain::RegisterBrain;
 use crate::creatures::def::spawn_creature;
 use crate::creatures::{Controls, Creature, Health, Kinematics, Team};
@@ -48,6 +51,30 @@ pub struct Critter {
     /// fireflies drifting, bats flitting (with a short `wander_every`).
     #[serde(deserialize_with = "crate::data::some")]
     pub hovers: Option<(f32, f32)>,
+    /// What it does at rest, by its art's clips, each so likely against the
+    /// others (`clay::wild`: a graze, a wash, a look round); none: sits.
+    /// (`mouse`: a fox's: it creeps up on something in the grass, and
+    /// pounces.)
+    pub does: Vec<(String, f32)>,
+    /// Nearer than this (cells) it stops and watches a player, and after a
+    /// while moves off; nearer than `flee_range`, it's gone. One that
+    /// creeps up on it is let nearer than one that runs.
+    pub wary: f32,
+    /// Keeps with those it came with (its `Pack`): the first of them goes
+    /// where it likes, the rest within this of it (cells). When one takes
+    /// fright, so do they all.
+    pub herd: f32,
+    /// Keeps by the nearest of this kind in its herd, not its first (a
+    /// fawn, a doe).
+    #[serde(deserialize_with = "crate::data::some")]
+    pub mother: Option<String>,
+    /// Flees these kinds, near (a hare, foxes); runs at this one, now and
+    /// then, for a while (it never gets it).
+    pub fears: Vec<String>,
+    #[serde(deserialize_with = "crate::data::some")]
+    pub chases: Option<String>,
+    /// Now and then it races about for no reason (the young).
+    pub plays: bool,
     /// Lives in water: swims about in it and turns back at its edges;
     /// stranded, it flops.
     pub swims: bool,
@@ -55,7 +82,7 @@ pub struct Critter {
 
 impl Default for Critter {
     fn default() -> Self {
-        Critter { flee_range: 60.0, calm_after: 3.0, hops: false, flies: false, wander_every: 2.0, rest: 0.6, wander_speed: 0.5, hovers: None, swims: false }
+        Critter { flee_range: 60.0, calm_after: 3.0, hops: false, flies: false, wander_every: 2.0, rest: 0.6, wander_speed: 0.5, hovers: None, does: Vec::new(), wary: 0.0, herd: 0.0, mother: None, fears: Vec::new(), chases: None, plays: false, swims: false }
     }
 }
 
@@ -75,6 +102,22 @@ pub struct CritterMind {
     /// at a wall since without getting `ROAM` away: walled in (`trapped`).
     home: Vec2,
     turns: u8,
+    /// How long it's watched someone (seconds); what it chases, till when,
+    /// and when it next may; since when it's been creeping up on a mouse;
+    /// racing about.
+    watched: f32,
+    chase: f32,
+    rested: f32,
+    mouse: Option<f32>,
+    race: bool,
+    /// What it did last, at rest.
+    last: Option<String>,
+    /// In over its head: which way it swims for land (0: not yet looked).
+    shore: f32,
+    /// Making for land till then (a while past its last wet step).
+    ashore: f32,
+    /// How often it's come up against a wall just here (across).
+    stuck: (f32, u8),
 }
 
 impl CritterMind {
@@ -166,6 +209,232 @@ fn liquid(world: &platypus_sim::World, at: Vec2) -> bool {
     world.get(CellPos::from_world(at.x, at.y)).is_some_and(|c| world.materials().phys(c.material).kind == Kind::Liquid)
 }
 
+/// The nearest land from under water: which way (0: none near), by where
+/// the water ends at its surface, but not at a cliff.
+fn land(world: &platypus_sim::World, from: Vec2) -> f32 {
+    let Some(top) = (0..300).map(|d| from.y + d as f32).find(|&y| !liquid(world, Vec2::new(from.x, y))) else { return 0.0 };
+    let ends = |x: f32| !liquid(world, Vec2::new(x, top - 2.0)) && !world.is_solid(CellPos::from_world(x, top + 14.0));
+    (1..150).flat_map(|n| [n as f32 * 4.0, n as f32 * -4.0]).find(|d| ends(from.x + d)).map_or(0.0, f32::signum)
+}
+
+/// Seen from this share of its `flee_range` (and `wary`) by one that
+/// creeps; by one that runs.
+const CREPT: f32 = 0.45;
+const RUN_AT: f32 = 1.35;
+/// Its herd's fright reaches this far (cells).
+const FRIGHT: f32 = 320.0;
+/// What it's afraid of, this near.
+const FEARED: f32 = 75.0;
+/// Watched this long (seconds), it moves off.
+const WATCHES: f32 = 5.0;
+/// A chase: from this near, this long, then not again for this long.
+const CHASE: (f32, f32, f32) = (150.0, 3.2, 30.0);
+/// Won't walk (calm) off a drop deeper than this, or into water deeper
+/// than this (cells).
+const DROP: i32 = 14;
+const WADES: i32 = 7;
+/// Out of the water, it goes on up from it this long (seconds).
+const ASHORE: f32 = 0.9;
+/// Come up against a wall this often without getting on, it's walled.
+const STUCK: u8 = 3;
+/// A bird flees up to this high over the ground (cells).
+const FLEES_UP: f32 = 110.0;
+/// Those of a herd stand this many times their half-widths apart.
+const APART: f32 = 1.9;
+/// Creeping up on a mouse: so long creeping, so long stock-still.
+const CREEPS: f32 = 1.7;
+const COILS: f32 = 0.7;
+
+/// How a critter with a life of its own (`Critter::does`) goes when nothing
+/// frightens it: which way (-1..1, a share of its run), whether it leaps,
+/// whom it faces.
+#[derive(Default)]
+struct Calm {
+    go: f32,
+    leap: bool,
+    face: Option<Vec2>,
+}
+
+/// One of the critters near, as the others see it.
+struct Seen {
+    e: Entity,
+    kind: String,
+    pack: Option<super::tactics::Pack>,
+    at: Vec2,
+    half: f32,
+    until: f32,
+    from: Vec2,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn calm(c: &Critter, m: &mut CritterMind, doing: &mut Doing, k: &Kinematics, me: Entity, pack: Option<super::tactics::Pack>, all: &[Seen], player: Option<Vec2>, world: &platypus_sim::World, wild: Wild, now: f32, dt: f32, unit: &mut impl FnMut() -> f32) -> Calm {
+    let pos = k.body.pos;
+    let grounded = k.loco.grounded();
+    // Someone's there: it looks up, and after a while goes its way.
+    if let Some(p) = player {
+        m.watched += dt;
+        m.mouse = None;
+        m.race = false;
+        if m.watched < WATCHES {
+            doing.keep("alert", false);
+            m.next = now + 0.4;
+            m.dir = Vec2::ZERO;
+            return Calm { face: Some(p), ..default() };
+        }
+        doing.stop();
+        let off = (pos.x - p.x).signum();
+        return Calm { go: off * c.wander_speed * safe(world, k, off, wild), ..default() };
+    }
+    m.watched = (m.watched - dt * 0.5).max(0.0);
+    // After something, for the fun of it.
+    if let Some(prey) = &c.chases {
+        let it = all.iter().filter(|o| o.kind == *prey && o.at.distance(pos) < CHASE.0 && (o.at.y - pos.y).abs() < 40.0).min_by(|a, b| a.at.distance(pos).total_cmp(&b.at.distance(pos)));
+        match it {
+            Some(o) if now < m.chase && o.at.distance(pos) > 14.0 => {
+                doing.stop();
+                m.mouse = None;
+                let to = (o.at.x - pos.x).signum();
+                return Calm { go: to * safe(world, k, to, wild), ..default() };
+            }
+            Some(_) if now >= m.chase && now >= m.rested && m.mouse.is_none() => {
+                (m.chase, m.rested) = (now + CHASE.1, now + CHASE.2);
+            }
+            _ => {}
+        }
+    }
+    // Creeping up on a mouse: low, a step at a time; still; up and down on
+    // it, nose first; then a good sniff at where it was.
+    if let Some(since) = m.mouse {
+        let t = now - since;
+        let way = if m.dir.x == 0.0 { k.loco.facing } else { m.dir.x };
+        if t < CREEPS {
+            doing.keep("stalk", true);
+            return Calm { go: way * 0.075 * safe(world, k, way, wild), ..default() };
+        }
+        if t < CREEPS + COILS {
+            return Calm::default();
+        }
+        if doing.clip.as_deref() == Some("stalk") {
+            doing.start("pounce", true);
+            return Calm { go: way * 0.42 * safe(world, k, way, wild), leap: true, ..default() };
+        }
+        if t < CREEPS + COILS + 0.2 || !grounded {
+            return Calm { go: way * 0.42, leap: k.body.vel.y > 0.0, ..default() };
+        }
+        m.mouse = None;
+        m.dir = Vec2::ZERO;
+        doing.start("sniff", false);
+        m.next = now + span(wild, "sniff", 2.0);
+        return Calm::default();
+    }
+    // With its own: near enough to the one it keeps by.
+    let lead = (c.herd > 0.0).then(|| {
+        let mine = |o: &&Seen| o.e != me && pack.zip(o.pack).is_some_and(|(a, b)| a.id == b.id);
+        match &c.mother {
+            Some(kind) => all.iter().filter(|o| o.e != me && o.kind == *kind && (mine(o) || o.at.distance(pos) < 250.0)).min_by(|a, b| a.at.distance(pos).total_cmp(&b.at.distance(pos))),
+            None => all.iter().filter(mine).filter(|o| o.pack.map(|p| p.rank) < pack.map(|p| p.rank)).min_by_key(|o| o.pack.map(|p| p.rank)),
+        }
+    });
+    let lead = lead.flatten().map(|o| o.at.x - pos.x);
+    let strayed = lead.is_some_and(|d| d.abs() > c.herd);
+    if now >= m.next || (strayed && m.dir.x == 0.0 && doing.clip.is_none()) {
+        m.race = false;
+        // (One of its own, who came before it, right where it stands: it
+        // moves off a bit. The first of them stays where it is.)
+        let crowd = all.iter().filter(|o| c.herd > 0.0 && pack.zip(o.pack).is_some_and(|(a, b)| a.id == b.id && b.rank < a.rank)).find(|o| (o.at.x - pos.x).abs() < (o.half + k.body.half.x) * if c.mother.is_some() { APART * 0.5 } else { APART } && (o.at.y - pos.y).abs() < 40.0);
+        if let Some(d) = lead.filter(|_| strayed) {
+            // (Each stops where it likes near it, not all on one spot.)
+            m.dir = Vec2::new(d.signum(), 0.0);
+            m.next = now + 0.5 + unit();
+            doing.stop();
+        } else if let Some(o) = crowd {
+            doing.stop();
+            // (On the way it was going, if it was; and just as far as it
+            // needs to.)
+            let off = pos.x - o.at.x;
+            let way = if m.dir.x != 0.0 { m.dir.x } else if off.abs() < 1.0 { k.loco.facing } else { off.signum() };
+            m.dir = Vec2::new(way, 0.0);
+            m.next = now + 0.25;
+        } else if unit() < c.rest {
+            m.dir = Vec2::ZERO;
+            // (Not the same again, unless it's what it does most.)
+            let may = || c.does.iter().enumerate().filter(|(i, d)| *i == 0 || m.last.as_ref() != Some(&d.0)).map(|(_, d)| d);
+            let mut left = unit() * may().map(|d| d.1).sum::<f32>();
+            let what = may().find(|d| {
+                left -= d.1;
+                left < 0.0
+            });
+            m.last = what.map(|d| d.0.clone());
+            match what.map(|d| d.0.as_str()) {
+                Some("mouse") => {
+                    m.mouse = Some(now);
+                    m.dir.x = if unit() < 0.5 { -1.0 } else { 1.0 };
+                    m.next = now;
+                }
+                Some(clip) => {
+                    doing.start(clip, false);
+                    m.next = now + span(wild, clip, c.wander_every * (0.5 + unit()));
+                }
+                None => {
+                    doing.stop();
+                    m.next = now + c.wander_every * (0.5 + unit());
+                }
+            }
+        } else {
+            doing.stop();
+            m.dir = Vec2::new(if unit() < 0.5 { -1.0 } else { 1.0 }, 0.0);
+            m.race = c.plays && unit() < 0.45;
+            m.next = now + c.wander_every * if m.race { 0.35 + 0.4 * unit() } else { 0.5 + unit() };
+        }
+    }
+    // (Far behind, it hurries.)
+    let hurry = lead.filter(|d| c.herd > 0.0 && d.abs() > c.herd * 2.2 && d.signum() == m.dir.x).map_or(1.0, |d| (d.abs() / (c.herd * 2.2)).clamp(1.0, 2.6));
+    let go = if m.race { 0.95 } else { (c.wander_speed * hurry).min(1.0) };
+    let ok = safe(world, k, m.dir.x, wild);
+    if ok == 0.0 && m.dir.x != 0.0 {
+        m.dir.x = if strayed { 0.0 } else { -m.dir.x };
+        m.next = m.next.max(now + 0.8);
+    }
+    Calm { go: m.dir.x * go * ok, ..default() }
+}
+
+/// How long it does something (`or`: for what has no end of its own).
+fn span(w: Wild, clip: &str, or: f32) -> f32 {
+    match w.pace(clip) {
+        Pace::Once(s) => s,
+        _ => or,
+    }
+}
+
+/// 1: it may walk that way; 0: there's a drop there, or deep water.
+fn safe(world: &platypus_sim::World, k: &Kinematics, way: f32, wild: Wild) -> f32 {
+    if way == 0.0 || !k.loco.grounded() {
+        return 1.0;
+    }
+    let deep = if wild == Wild::Heron { WADES } else { 2 };
+    let foot = k.body.pos.y - k.body.half.y;
+    let ok = [3.0, 9.0].into_iter().all(|on| {
+        let x = k.body.pos.x + way.signum() * (k.body.half.x + on);
+        // (From over its knees down: the first ground there.)
+        let mut wet = 0;
+        for d in -9..=DROP {
+            let at = Vec2::new(x, foot - d as f32 - 0.5);
+            if liquid(world, at) {
+                wet += 1;
+                if wet > deep {
+                    return false;
+                }
+            } else if world.is_solid(CellPos::from_world(at.x, at.y)) {
+                return true;
+            }
+        }
+        false
+    });
+    ok as u8 as f32
+}
+
+type Critters<'a> = (Entity, &'a Critter, &'a Kinematics, &'a mut Controls, Option<&'a mut CritterMind>, &'a Creature, Option<&'a super::tactics::Pack>, Option<&'a Alive>, Option<&'a mut Doing>);
+
 fn critters(
     mut commands: Commands,
     time: Res<Time>,
@@ -174,22 +443,44 @@ fn critters(
     // (Not the far ones, at rest (`Dormant`): they can't move where the
     // ground isn't loaded, and every critter in the world thinking every
     // tick grew with the world explored.)
-    mut q: Query<(Entity, &Critter, &Kinematics, &mut Controls, Option<&mut CritterMind>), Without<crate::creatures::Dormant>>,
+    mut q: Query<Critters, Without<crate::creatures::Dormant>>,
     ids: Query<&crate::creatures::Stable>,
 ) {
     let now = time.elapsed_secs();
     let world = &sim.world;
     // (The players, found once: not every creature gone through for each.)
-    let players: Vec<Vec2> = players.iter().filter(|(_, t)| **t == Team::Player).map(|(pk, _)| pk.body.pos).collect();
-    for (e, c, k, mut controls, mind) in &mut q {
+    // (And how plainly each is seen, by those that keep a look out.)
+    let players: Vec<(Vec2, f32)> = players
+        .iter()
+        .filter(|(_, t)| **t == Team::Player)
+        .map(|(pk, _)| (pk.body.pos, if pk.loco.crouching { CREPT } else if pk.body.vel.x.abs() > 150.0 { RUN_AT } else { 1.0 }))
+        .collect();
+    let all: Vec<Seen> = q
+        .iter()
+        .filter(|q| q.7.is_some())
+        .map(|(e, _, k, _, m, kind, pack, _, _)| Seen { e, kind: kind.kind.clone(), pack: pack.copied(), at: k.body.pos, half: k.body.half.x, until: m.map_or(0.0, |m| m.until), from: m.map_or(Vec2::ZERO, |m| m.from) })
+        .collect();
+    let dt = time.delta_secs();
+    for (e, c, k, mut controls, mind, _, pack, alive, mut doing) in &mut q {
         let Some(mut m) = mind else {
             commands.entity(e).insert(CritterMind::default());
             continue;
         };
         let pos = k.body.pos;
-        if let Some(p) = players.iter().copied().find(|p| p.distance(pos) < c.flee_range) {
+        let plain = |by: f32| if c.wary > 0.0 { by } else { 1.0 };
+        if let Some((p, _)) = players.iter().copied().find(|(p, by)| p.distance(pos) < c.flee_range * plain(*by)) {
             m.until = now + c.calm_after;
             m.from = p;
+        }
+        if let Some(o) = all.iter().find(|o| c.fears.contains(&o.kind) && o.at.distance(pos) < FEARED) {
+            m.until = m.until.max(now + 1.5);
+            m.from = o.at;
+        }
+        // (One takes fright: they all do, as long as it does.)
+        if let (true, Some(mine)) = (c.herd > 0.0, pack)
+            && let Some(o) = all.iter().find(|o| o.e != e && o.pack.is_some_and(|p| p.id == mine.id) && o.until > m.until.max(now) && o.at.distance(pos) < FRIGHT)
+        {
+            (m.until, m.from) = (o.until, o.from);
         }
         let fleeing = now < m.until;
         let grounded = k.loco.grounded();
@@ -260,10 +551,60 @@ fn critters(
                 move_y = 0.15;
             }
         } else {
+            controls.0.aim = Vec2::ZERO;
+            // In over its head: up, and for land.
+            // (Till it's well out of it, unless something's after it once
+            // it's on its feet.)
+            if m.shore != 0.0 && cts.submerged > 0.0 {
+                m.ashore = now + ASHORE;
+            }
+            if alive.is_some() && (cts.submerged > 0.75 || (m.shore != 0.0 && now < m.ashore && !(fleeing && grounded && cts.submerged < 0.4))) {
+                if m.shore == 0.0 {
+                    m.shore = land(world, pos);
+                    if m.shore == 0.0 {
+                        m.shore = k.loco.facing;
+                    }
+                }
+                if (m.shore > 0.0 && cts.wall_right || m.shore < 0.0 && cts.wall_left) && cts.submerged > 0.9 && unit(&mut rng) < 0.02 {
+                    m.shore = -m.shore;
+                }
+                if let Some(d) = &mut doing {
+                    d.stop();
+                }
+                (m.mouse, m.next, m.dir) = (None, now, Vec2::ZERO);
+                controls.0.move_x = m.shore * if c.hops || c.flies { 0.6 } else { 0.45 };
+                // (Its head out, no more than that: near the top it strokes
+                // along, not up out of the water.)
+                let near = !liquid(world, pos + Vec2::Y * (k.body.half.y + 9.0));
+                controls.0.move_y = if near { 0.16 } else { 1.0 };
+                controls.0.jump = (cts.submerged > 0.8 && k.body.vel.y < 40.0) || (c.hops && grounded && !controls.0.jump);
+                continue;
+            }
+            m.shore = 0.0;
             if fleeing {
+                if let Some(d) = &mut doing {
+                    d.stop();
+                }
+                m.mouse = None;
+                m.next = now;
                 move_x = if pos.x >= m.from.x { 1.0 } else { -1.0 };
                 if c.flies {
-                    move_y = 0.8;
+                    // (Up over the trees, then on, not into the sky.)
+                    let up = height(world, pos, FLEES_UP as i32 + 20);
+                    move_y = ((FLEES_UP - up) * 0.05).clamp(-0.15, 0.8);
+                }
+            } else if let (Some(a), Some(d), true) = (alive, &mut doing, !c.does.is_empty() && (grounded || !c.flies)) {
+                let someone = players.iter().copied().find(|(p, by)| p.distance(pos) < c.wary * by).map(|p| p.0);
+                let calm = calm(c, &mut m, d, k, e, pack.copied(), &all, someone, world, a.wild, now, dt, &mut || unit(&mut rng));
+                move_x = calm.go;
+                if let Some(at) = calm.face {
+                    controls.0.aim = at;
+                }
+                if calm.leap {
+                    controls.0.move_x = move_x;
+                    controls.0.move_y = 0.0;
+                    controls.0.jump = true;
+                    continue;
                 }
             } else {
                 decide(&mut m, &mut rng, false);
@@ -284,6 +625,14 @@ fn critters(
                 (m.home, m.turns) = (pos, 0);
             }
             let walled = (move_x > 0.0 && cts.wall_right) || (move_x < 0.0 && cts.wall_left);
+            // (Against it time and again, not a slope brushed in passing.)
+            if (pos.x - m.stuck.0).abs() > 9.0 {
+                m.stuck = (pos.x, 0);
+            }
+            if walled && (grounded || c.flies) {
+                m.stuck.1 = m.stuck.1.saturating_add(1);
+            }
+            let walled = walled && m.stuck.1 >= if c.flies { 1 } else { STUCK };
             if walled && grounded && m.leap == 0 && m.leapt == 0 && !c.flies && !c.swims && c.hovers.is_none() {
                 m.leap = LEAP_TICKS;
                 m.leapt = LEAP_AGAIN;
@@ -299,8 +648,9 @@ fn critters(
                 controls.0.jump = true;
                 continue;
             }
-            // Walled: turn round.
-            if (move_x > 0.0 && cts.wall_right) || (move_x < 0.0 && cts.wall_left) {
+            // Walled: turn round. (Not a hopper brushing a slope in the air:
+            // it'd turn back at what it's running from.)
+            if walled && (grounded || c.flies) {
                 m.turns = m.turns.saturating_add(1);
                 m.dir.x = -m.dir.x;
                 if fleeing {
@@ -366,6 +716,10 @@ pub struct Haunt {
     /// side by side (still no more than `most` near).
     #[serde(default)]
     pub group: Option<(usize, usize)>,
+    /// Others with them, of the same pack: each kind, how likely, between
+    /// this many and that many (a stag with his does, their fawns).
+    #[serde(default)]
+    pub with: Vec<(String, f32, usize, usize)>,
     /// Packs by depth, in place of `group`: from this deep (cells), one up
     /// to this many (`pack_size`: from four up, the smaller more often).
     #[serde(default)]
@@ -544,10 +898,11 @@ fn ambient(
     // (Only what life.ron brings comes and goes this way.)
     for (e, c, k, mind) in &critters {
         let d = k.body.pos.distance(p);
-        let haunts = life.haunts.iter().any(|h| h.kind == c.kind);
+        let of = |h: &Haunt| h.kind == c.kind || h.with.iter().any(|w| w.0 == c.kind);
+        let haunts = life.haunts.iter().any(of);
         // (Off its hours only when none of its kind's haunts are in theirs:
         // a zombie of the night, by day, is still the dark wood's.)
-        let off_hours = life.haunts.iter().filter(|h| h.kind == c.kind).all(|h| !h.when.now(day.time));
+        let off_hours = life.haunts.iter().filter(|h| of(h)).all(|h| !h.when.now(day.time));
         // (One walled in where it can't get out, too: no pile in a pit.)
         let trapped = mind.is_some_and(|m| m.trapped());
         if haunts && (d > GONE || ((off_hours || trapped) && d > OUT_OF_SIGHT)) {
@@ -745,9 +1100,19 @@ fn ambient(
         let roll = unit(&mut rng);
         let count = if h.packs.is_empty() { h.group.map_or(1, |(lo, hi)| lo + (roll * (hi.saturating_sub(lo) + 1) as f32) as usize) } else { pack_size(&h.packs, depth, roll) }.clamp(1, most.saturating_sub(near).max(1));
         // (Together, a pack: the first its leader.)
-        let pack = (count > 1).then(|| ((rng.next_u32() as u64) << 32) | sim.world.tick() & 0xFFFF_FFFF);
-        for n in 0..count {
-            let mut here = at + Vec2::X * (n as f32 * PACK_GAP);
+        let mut kinds: Vec<&str> = vec![&h.kind; count];
+        for (kind, likely, lo, hi) in &h.with {
+            if unit(&mut rng) < *likely {
+                let n = lo + (unit(&mut rng) * (hi.saturating_sub(*lo) + 1) as f32) as usize;
+                kinds.extend(std::iter::repeat_n(kind.as_str(), n.min(*hi)));
+            }
+        }
+        debug!("life: {} at {:.0},{:.0}", kinds.join("+"), at.x, at.y);
+        let pack = (kinds.len() > 1).then(|| ((rng.next_u32() as u64) << 32) | sim.world.tick() & 0xFFFF_FFFF);
+        // (Big ones further apart.)
+        let gap = if h.with.is_empty() { PACK_GAP } else { PACK_GAP * 1.6 };
+        for (n, kind) in kinds.into_iter().enumerate() {
+            let mut here = at + Vec2::X * (n as f32 * gap);
             if n > 0 && matches!(h.place, Place::Surface | Place::Shore) {
                 let x = here.x as i32;
                 let top = here.y as i32 + 40;
@@ -757,7 +1122,7 @@ fn ambient(
                 here.y = y as f32 + 1.0;
             }
             let emerges = h.emerges;
-            spawn_creature(&mut commands, &h.kind, here, move |e| {
+            spawn_creature(&mut commands, kind, here, move |e| {
                 if let Some(id) = pack {
                     e.insert(super::tactics::Pack { id, rank: n as u32 });
                 }

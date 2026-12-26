@@ -19,6 +19,8 @@
 //   biomes: only over those surface biomes (plains, forest, desert, tundra,
 //     jungle, swamp, deep forest, mountains, ocean); none: anywhere
 //   group: (min, max): come as a pack, side by side
+//   with: [(kind, how likely, min, max), ..]: others with them, of the same
+//     pack (a stag, fawns)
 //   packs: [(depth, most), ..]: in place of group, packs by depth: from that
 //     deep (cells), one up to that many (from four up, smaller more often);
 //     and no more near the player than its biggest pack where it is
@@ -39,8 +41,14 @@
     // Out in space: star wisps, cold flames drifting among the asteroids,
     // diving at what comes by (a few at a time).
     (kind: "star_wisp", place: Space, most: 3, rate: 0.12),
-    (kind: "bird", place: Surface, when: Day, most: 8, rate: 0.6),
+    (kind: "bird", place: Surface, when: Day, most: 4, rate: 0.4),
+    (kind: "bird_blue", place: Surface, when: Day, most: 6, rate: 0.12, group: (2, 4)),
     (kind: "frog", place: Shore, most: 4, rate: 0.6),
+    // Rarer, and shyer: deer (a doe or three, as often as not with a fawn,
+    // now and then the stag), a fox, a heron by the water.
+    (kind: "doe", place: Surface, biomes: ["plains", "forest", "deep forest", "tundra", "mountains"], most: 3, rate: 0.05, group: (1, 3), with: [("stag", 0.4, 1, 1), ("fawn", 0.6, 1, 2)]),
+    (kind: "fox", place: Surface, biomes: ["plains", "forest", "deep forest", "tundra"], most: 1, rate: 0.04),
+    (kind: "heron", place: Shore, when: Day, most: 1, rate: 0.15),
     (kind: "firefly", place: Surface, when: Night, above: (9, 36), most: 14, rate: 3.0),
     (kind: "fish", place: Water, most: 8, rate: 1.2),
     // Slimes live on the surface, by day: the day's trouble in grass and

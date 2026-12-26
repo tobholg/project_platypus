@@ -7,6 +7,7 @@
 //! where the player sees it (`sight`); knocked about, it spins (`tumble`); killed, a skeleton's bones heap
 //! and pull themselves back together (`rise`).
 
+pub mod alive;
 pub mod animation;
 pub mod chains;
 pub mod elements;

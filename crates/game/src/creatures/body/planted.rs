@@ -65,6 +65,14 @@ pub struct Live {
     pub cuts: std::sync::OnceLock<Arc<Vec<super::ragdoll::Cut>>>,
 }
 
+impl Live {
+    /// A picture all of a piece (`PAD` rows more than its frame above and
+    /// below).
+    pub fn plain(pixels: Pixels) -> Self {
+        Live { pixels, points: default(), layers: Vec::new(), skip: None, cuts: default() }
+    }
+}
+
 /// What its drawing needs, and where its feet are.
 #[derive(Component, Default)]
 pub struct Planted {
