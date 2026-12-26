@@ -590,7 +590,7 @@ fn think(
             *r -= DT;
         }
         let maw = frame_anchor(&anim, &k, "maw", "").unwrap_or(pos);
-        let target = hunted.iter().filter(|(_, _, t, _)| t.hunted()).filter(|(_, tk, ..)| tk.body.pos.distance(pos) < AGGRO).min_by(|a, b| a.1.body.pos.distance(pos).total_cmp(&b.1.body.pos.distance(pos)));
+        let target = hunted.iter().filter(|(_, _, t, _)| t.hunted()).filter(|(_, tk, ..)| tk.body.pos.distance(pos) < AGGRO).min_by(|a, b| a.2.off(a.1.body.pos.distance(pos)).total_cmp(&b.2.off(b.1.body.pos.distance(pos))));
         // (Waiting in its nook: only what comes near it, or near the nook,
         // or hurts it; then it hunts, out after it, till it's gone a while
         // or led it far from home.)

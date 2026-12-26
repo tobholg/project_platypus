@@ -797,7 +797,7 @@ fn tick(
             w.victim = prey
                 .iter()
                 .filter(|(_, tk, team, th, ..)| team.hunted() && th.hp > 0.0 && p.distance(tk.body.pos) < AGGRO)
-                .min_by(|a, b| (*a.2 != Team::Player).cmp(&(*b.2 != Team::Player)).then(p.distance_squared(a.1.body.pos).total_cmp(&p.distance_squared(b.1.body.pos))))
+                .min_by(|a, b| a.2.off(p.distance(a.1.body.pos)).total_cmp(&b.2.off(p.distance(b.1.body.pos))))
                 .map(|q| q.0);
         }
         // Its chains: struck by a blade while it's using them, they give.

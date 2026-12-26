@@ -200,7 +200,7 @@ fn think(
             trauma.0 = (trauma.0 + 0.12).min(1.0);
         }
         o.aloft = !grounded;
-        let target = hunted.iter().filter(|(_, _, t)| t.hunted()).map(|(e, tk, _)| (e, tk.body.pos)).filter(|(_, p)| p.distance(pos) < AGGRO).min_by(|a, b| a.1.distance(pos).total_cmp(&b.1.distance(pos)));
+        let target = hunted.iter().filter(|(_, _, t)| t.hunted()).filter(|(_, tk, _)| tk.body.pos.distance(pos) < AGGRO).min_by(|a, b| a.2.off(a.1.body.pos.distance(pos)).total_cmp(&b.2.off(b.1.body.pos.distance(pos)))).map(|(e, tk, _)| (e, tk.body.pos));
         let mouth = o.mouth;
         let doing = o.doing;
         let mut next = doing;

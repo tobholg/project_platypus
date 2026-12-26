@@ -207,6 +207,12 @@ impl Team {
     pub fn hunted(self) -> bool {
         matches!(self, Team::Player | Team::Villager)
     }
+
+    /// How far off one of them counts as, to a monster picking whom to go
+    /// for: the player before any villager, however near.
+    pub fn off(self, d: f32) -> f32 {
+        if self == Team::Villager { d + 1.0e5 } else { d }
+    }
 }
 
 /// Health points per discrete player heart (Silksong-style heart pool).
@@ -2074,6 +2080,12 @@ pub(crate) fn interpolate(time: Res<Time<Fixed>>, virt: Res<Time<Virtual>>, mut 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_player_comes_before_any_villager() {
+        assert!(Team::Player.off(900.0) < Team::Villager.off(1.0));
+        assert!(Team::Villager.off(1.0) < Team::Villager.off(2.0));
+    }
 
     #[test]
     fn shut_to_magic_a_blade_still_hurts_and_shut_nothing_does() {

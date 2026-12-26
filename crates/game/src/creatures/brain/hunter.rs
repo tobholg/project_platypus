@@ -380,10 +380,9 @@ fn hunt(
             }),
             None => hunted
                 .iter()
-                .filter(|(_, t)| t.hunted())
-                .map(|(pk, _)| (pk.body.pos, pk.body.vel, pk.body.half))
-                .filter(|(p, ..)| p.distance(pos) < h.aggro && home.is_none_or(|hm| p.distance(hm) < h.leash))
-                .min_by(|a, b| a.0.distance_squared(pos).total_cmp(&b.0.distance_squared(pos))),
+                .filter(|(pk, t)| t.hunted() && pk.body.pos.distance(pos) < h.aggro && home.is_none_or(|hm| pk.body.pos.distance(hm) < h.leash))
+                .min_by(|a, b| a.1.off(a.0.body.pos.distance(pos)).total_cmp(&b.1.off(b.0.body.pos.distance(pos))))
+                .map(|(pk, _)| (pk.body.pos, pk.body.vel, pk.body.half)),
         };
         // (Only what it senses now does it strike at; looking, suspicious or
         // searching, it goes slower.)

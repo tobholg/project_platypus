@@ -818,7 +818,7 @@ pub(super) fn think(
         let target = hunted
             .iter()
             .filter(|(_, tk, t, _)| t.hunted() && tk.body.pos.distance(pos) < AGGRO)
-            .min_by(|a, b| a.1.body.pos.distance(pos).total_cmp(&b.1.body.pos.distance(pos)))
+            .min_by(|a, b| a.2.off(a.1.body.pos.distance(pos)).total_cmp(&b.2.off(b.1.body.pos.distance(pos))))
             .map(|(e, tk, ..)| (e, tk.body.pos, tk.body.vel, tk.loco.facing));
         // It looks where it last saw them, turning only so fast.
         // (Or one of its eyes in the walls sees them.)

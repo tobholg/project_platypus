@@ -316,7 +316,7 @@ fn think(
             k.prev_pos = free;
         }
         let pos = k.body.pos;
-        let target = hunted.iter().copied().filter(|(_, tk, _)| tk.body.pos.distance(pos) < HUNT).min_by(|a, b| a.1.body.pos.distance(pos).total_cmp(&b.1.body.pos.distance(pos)));
+        let target = hunted.iter().copied().filter(|(_, tk, _)| tk.body.pos.distance(pos) < HUNT).min_by(|a, b| a.2.off(a.1.body.pos.distance(pos)).total_cmp(&b.2.off(b.1.body.pos.distance(pos))));
         let tp = target.map(|(_, tk, _)| tk.body.pos);
         if o.awake() {
             o.lost = if tp.is_some() { 0.0 } else { o.lost + DT };

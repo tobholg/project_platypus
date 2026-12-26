@@ -551,11 +551,15 @@ fn think(
         let target = hunted
             .iter()
             .filter(|(_, _, t)| t.hunted())
-            .map(|(e, tk, _)| (e, tk.body.pos, tk.body.half))
-            .filter(|(_, p, _)| {
-                p.distance(pos) < AGGRO && crate::creatures::moves::unwalled(&sim, pos, *p)
+            .filter(|(_, tk, _)| {
+                tk.body.pos.distance(pos) < AGGRO
+                    && crate::creatures::moves::unwalled(&sim, pos, tk.body.pos)
             })
-            .min_by(|a, b| a.1.distance(pos).total_cmp(&b.1.distance(pos)));
+            .min_by(|a, b| {
+                a.2.off(a.1.body.pos.distance(pos))
+                    .total_cmp(&b.2.off(b.1.body.pos.distance(pos)))
+            })
+            .map(|(e, tk, _)| (e, tk.body.pos, tk.body.half));
         if target.is_some() && !d.shrieked {
             d.shrieked = true;
             sounds.write(

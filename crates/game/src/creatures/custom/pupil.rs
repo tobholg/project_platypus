@@ -87,7 +87,7 @@ fn circle(
         let (at, home) = (k.body.pos, ek.body.pos);
         o.shut = elder.sightless();
         o.round += TURNS * DT;
-        let prey = hunted.iter().filter(|(_, t)| t.hunted()).map(|(tk, _)| tk.body.pos).filter(|p| p.distance(home) < LEASH).min_by(|a, b| a.distance(at).total_cmp(&b.distance(at)));
+        let prey = hunted.iter().filter(|(tk, t)| t.hunted() && tk.body.pos.distance(home) < LEASH).min_by(|a, b| a.1.off(a.0.body.pos.distance(at)).total_cmp(&b.1.off(b.0.body.pos.distance(at)))).map(|(tk, _)| tk.body.pos);
         // Round who it's after; else (or shut) by its elder.
         let turn = Vec2::from_angle(o.round);
         let middle = prey.filter(|_| !o.shut).map_or(home, |p| p + Vec2::Y * OVER);

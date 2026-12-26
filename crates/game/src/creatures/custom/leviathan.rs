@@ -257,7 +257,7 @@ fn think(
         }
         o.struck.retain(|s| s.1 > 0.0);
         let maw = anchor(&anim, &k, hug.0, "maw").unwrap_or(pos);
-        let target = hunted.iter().filter(|(_, _, t)| t.hunted()).filter(|(_, tk, _)| tk.body.pos.distance(maw) < AGGRO && wet(tk.body.pos)).min_by(|a, b| a.1.body.pos.distance(maw).total_cmp(&b.1.body.pos.distance(maw))).map(|(te, tk, _)| (te, tk.body.pos + Vec2::Y * CHEST));
+        let target = hunted.iter().filter(|(_, _, t)| t.hunted()).filter(|(_, tk, _)| tk.body.pos.distance(maw) < AGGRO && wet(tk.body.pos)).min_by(|a, b| a.2.off(a.1.body.pos.distance(maw)).total_cmp(&b.2.off(b.1.body.pos.distance(maw)))).map(|(te, tk, _)| (te, tk.body.pos + Vec2::Y * CHEST));
         let tp = target.map(|(_, p)| p);
         let dist = tp.map_or(f32::MAX, |p| p.distance(maw));
         let doing = o.doing;

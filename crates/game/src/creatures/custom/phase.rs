@@ -199,9 +199,9 @@ fn think(
         let quarry = hunted
             .iter()
             .filter(|(_, _, t)| t.hunted())
-            .map(|(o, ok, _)| (o, ok.body.pos))
-            .filter(|(_, at)| at.distance(pos) < HUNT)
-            .min_by(|a, b| a.1.distance(pos).total_cmp(&b.1.distance(pos)));
+            .filter(|(_, ok, _)| ok.body.pos.distance(pos) < HUNT)
+            .min_by(|a, b| a.2.off(a.1.body.pos.distance(pos)).total_cmp(&b.2.off(b.1.body.pos.distance(pos))))
+            .map(|(o, ok, _)| (o, ok.body.pos));
         match p.doing {
             Doing::Here => {
                 p.wait -= DT;

@@ -105,7 +105,7 @@ fn look(sim: Res<SimWorld>, mut q: Query<(Entity, &mut WallEye, &mut Kinematics,
         (k.body.pos, k.body.vel) = (w.home, Vec2::ZERO);
         w.shut = elder.sightless() || w.age < OPENS;
         let at = w.home;
-        let near = hunted.iter().filter(|(_, t)| t.hunted()).map(|(tk, _)| tk.body.pos).filter(|p| p.distance(at) < SEES).min_by(|a, b| a.distance(at).total_cmp(&b.distance(at)));
+        let near = hunted.iter().filter(|(tk, t)| t.hunted() && tk.body.pos.distance(at) < SEES).min_by(|a, b| a.1.off(a.0.body.pos.distance(at)).total_cmp(&b.1.off(b.0.body.pos.distance(at)))).map(|(tk, _)| tk.body.pos);
         w.sees = near.filter(|p| !w.shut && clear(&sim, at + w.out * 2.0, *p));
         // Its elder's jet: its own, in its turn, if it has them.
         let (cross, hurts) = elder.crossfire();

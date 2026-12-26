@@ -731,8 +731,8 @@ fn think(
         let target = bodies
             .iter()
             .filter(|(o, _, t, ..)| *o != e && t.is_some_and(|t| t.hunted()))
-            .map(|(o, ok, _, c, i, _)| (o, ok.body.pos, ok.body.half, c.is_some_and(|c| c.0.dash || c.0.jump), i.is_some_and(|i| i.dodge)))
-            .min_by(|x, y| x.1.distance(pos).total_cmp(&y.1.distance(pos)));
+            .min_by(|x, y| x.2.map_or(f32::MAX, |t| t.off(x.1.body.pos.distance(pos))).total_cmp(&y.2.map_or(f32::MAX, |t| t.off(y.1.body.pos.distance(pos)))))
+            .map(|(o, ok, _, c, i, _)| (o, ok.body.pos, ok.body.half, c.is_some_and(|c| c.0.dash || c.0.jump), i.is_some_and(|i| i.dodge)));
         // (Frozen with fright: she lets them be, but to come nearer. And
         // nobody's terrified twice running.)
         let terror = target.and_then(|t| bodies.get(t.0).ok()?.5.copied());
@@ -1374,7 +1374,7 @@ fn flying(
     for (e, mut b, k) in &mut brides {
         let b = &mut *b;
         let her = k.body.pos;
-        let target = targets.iter().filter(|(_, _, t, _)| t.hunted()).map(|(o, k, _, i)| (o, k.body.pos, k.body.half, i.is_some_and(|i| i.dodge))).min_by(|x, y| x.1.distance(her).total_cmp(&y.1.distance(her)));
+        let target = targets.iter().filter(|(_, _, t, _)| t.hunted()).min_by(|x, y| x.2.off(x.1.body.pos.distance(her)).total_cmp(&y.2.off(y.1.body.pos.distance(her)))).map(|(o, k, _, i)| (o, k.body.pos, k.body.half, i.is_some_and(|i| i.dodge)));
         let mut strike = |who: Entity, damage: f32, harm: Harm, at: Vec2, way: Vec2, knock: f32| {
             hits.write(Hit { by: Some(e), target: who, damage, harm, knock: way * knock, stun: 0.16, at, dir: way, weight: 0.9, crit: false });
         };

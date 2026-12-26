@@ -349,6 +349,7 @@ pub fn perceive(
     // Calls: one starting to hunt brings its pack, and its kind near
     // (its tactics' `call`).
     let mut calls: Vec<Call> = Vec::new();
+    let first = |q: Entity, d: f32| quarry.get(q).map_or(d, |(_, _, t, ..)| t.off(d));
     for (e, h, k, tf, alert, keeps, (health, pack, kind, faction)) in &mut hunters {
         let Some(mut a) = alert else {
             commands.entity(e).insert(Alert::default());
@@ -363,6 +364,7 @@ pub fn perceive(
         // What it senses: seen (in sight, in the light or seeing in the
         // dark, nothing in the way) or smelled (wounded, near enough).
         let mut best: Option<(Entity, Vec2, f32, bool, f32)> = None;
+        let mut you = None;
         // (Its quarry: the player and the villagers; what its faction hunts.)
         let quarry_of = |q: Entity, ours: bool, their: Option<crate::creatures::factions::Faction>| q != e && (ours || faction.zip(their).is_some_and(|(f, t)| f.hunts(&t)));
         for (&(q, at, share, _, _, ours, their), &light) in hunted.iter().zip(&light) {
@@ -375,10 +377,21 @@ pub fn perceive(
             let seen = a.told && ours || d < see && crate::creatures::moves::clear(&sim, eye, at);
             // Scent doesn't pass freely through closed doors or solid walls.
             let smelled = s.smell > 0.0 && d < s.smell && share < 0.75 && wall_thickness(&sim, pos, at) <= 1;
-            if (seen || smelled) && best.is_none_or(|b| d < b.2) {
+            if seen || smelled {
                 // (Close in its sight, or smelled: no doubt about it.)
-                best = Some((q, at, d, smelled || d < see * 0.45, light));
+                let it = (q, at, d, smelled || d < see * 0.45, light);
+                if best.is_none_or(|b| d < b.2) {
+                    best = Some(it);
+                }
+                if me.contains(q) {
+                    you = Some(it);
+                }
             }
+        }
+        // (You before any villager nearer; a foe of its own, or a raider's
+        // village, it doesn't leave for you.)
+        if !a.told && you.is_some() && best.is_some_and(|b| quarry.get(b.0).is_ok_and(|q| *q.2 == Team::Villager)) {
+            best = you;
         }
         let was = a.wary;
         a.since += dt;
@@ -478,7 +491,7 @@ pub fn perceive(
             if let Some(&(q, at, ..)) = hunted
                 .iter()
                 .filter(|(q, at, _, _, _, ours, their)| *q != e && (*ours || crate::creatures::factions::hostile(faction, their.as_ref())) && at.distance(pos) < sight * 1.5)
-                .min_by(|x, y| x.1.distance(pos).total_cmp(&y.1.distance(pos)))
+                .min_by(|x, y| first(x.0, x.1.distance(pos)).total_cmp(&first(y.0, y.1.distance(pos))))
             {
                 a.target = Some(q);
                 a.last = at;

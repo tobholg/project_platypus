@@ -313,7 +313,7 @@ fn think(
         for r in o.ready.iter_mut() {
             *r -= DT;
         }
-        let target = hunted.iter().filter(|(_, _, t)| t.hunted()).map(|(e, tk, _)| (e, tk.body.pos, tk.body.half, tk.loco.grounded())).filter(|(_, p, ..)| p.distance(pos) < AGGRO).min_by(|a, b| a.1.distance(pos).total_cmp(&b.1.distance(pos)));
+        let target = hunted.iter().filter(|(_, _, t)| t.hunted()).filter(|(_, tk, _)| tk.body.pos.distance(pos) < AGGRO).min_by(|a, b| a.2.off(a.1.body.pos.distance(pos)).total_cmp(&b.2.off(b.1.body.pos.distance(pos)))).map(|(e, tk, _)| (e, tk.body.pos, tk.body.half, tk.loco.grounded()));
         o.met |= target.is_some_and(|(_, p, ..)| crate::creatures::moves::unwalled(&sim, pos, p)) || health.hp < health.max;
         let target = target.filter(|(_, p, ..)| o.storey == 0.0 || o.met && (p.y - pos.y).abs() < o.storey);
         o.palm = frame_anchor(&anim, &k, "palm", "").unwrap_or(pos + Vec2::new(facing * 12.0, 8.0));
